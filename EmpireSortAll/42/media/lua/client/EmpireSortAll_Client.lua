@@ -2767,25 +2767,38 @@ function Storage.noHome()
     return out
 end
 
--- The box the one-click fix would tag: the nearest EMPTY storage that is not a fridge, freezer, compost bin,
--- placed can or PRIMARY box. Untagged boxes first, then furniture with an automatic home (wardrobe...), then an
--- empty box tagged for something else. Another floor counts as 8 tiles further. Searched in the same place the
--- sort looked, so the re-sort sees it.
-function Storage.nearestEmptyBox(player, vehicle)
+-- The box the one-click fix would tag: the nearest storage that is EMPTY (or holds only items of the categories
+-- being fixed: the sort's overflow drops homeless items into the emptiest box, so that box is the natural home)
+-- and is not a fridge, freezer, compost bin, placed can or PRIMARY box. Untagged boxes first, then furniture with an
+-- automatic home (wardrobe...), then a box tagged for something else. Another floor counts as 8 tiles further.
+-- Searched in the same place the sort looked, so the re-sort sees it. cats: set of categories (default: last sort's).
+local function onlyHolds(c, cats)
+    local ok, only, n = true, true, 0
+    ok = pcall(function()
+        local items = c:getItems()
+        n = items:size()
+        if n > 200 then only = false; return end
+        for i = 0, n - 1 do
+            if not cats[categoryOf(items:get(i))] then only = false; return end
+        end
+    end)
+    return ok and only, n == 0
+end
+function Storage.nearestEmptyBox(player, vehicle, cats)
     player = player or getSpecificPlayer(0)
     if not player then return nil end
     local psq = player:getCurrentSquare()
     if not psq then return nil end
+    if not cats then cats = {}; for cat in pairs(lastNoHome or {}) do cats[cat] = true end end
     _ss_cache = nil
     local stores = collectStorages(player, vehicle and baseBounds() or nil)
-    local best, bestRank, bestDist = nil, nil, nil
+    local best, bestRank, bestDist, bestEmpty = nil, nil, nil, false
     local px, py, pz = psq:getX(), psq:getY(), psq:getZ()
     for _, st in ipairs(stores) do
         local ct = st.ctype or ""
         if not st.placedAmmo and not isFridge(ct) and not isFreezer(ct) and not isComposter(ct) and not isPrimaryCont(st.c) then
-            local empty, cap = false, capOf(st.c, player)
-            pcall(function() empty = st.c:getItems():isEmpty() end)
-            if empty and cap > 0 then
+            local fits, empty = onlyHolds(st.c, cats)
+            if fits and capOf(st.c, player) > 0 then
                 local rank = 1
                 if st.tag then rank = 3 elseif affinityOf(ct) then rank = 2 end
                 local sq = holderSquare(st)
@@ -2795,14 +2808,14 @@ function Storage.nearestEmptyBox(player, vehicle)
                     d = math.sqrt(dx * dx + dy * dy) + math.abs(sq:getZ() - pz) * 8
                 end
                 if not best or rank < bestRank or (rank == bestRank and d < bestDist) then
-                    best, bestRank, bestDist = st, rank, d
+                    best, bestRank, bestDist, bestEmpty = st, rank, d, empty
                 end
             end
         end
     end
     if not best then return nil end
     local sq = holderSquare(best)
-    return { st = best, c = best.c, obj = best.obj, title = titleOf(best), dist = bestDist,
+    return { st = best, c = best.c, obj = best.obj, title = titleOf(best), dist = bestDist, empty = bestEmpty,
              x = sq and sq:getX() or px, y = sq and sq:getY() or py, z = sq and sq:getZ() or pz,
              wasTag = best.tag and prettyTags(best.tag) or nil }
 end
@@ -2819,12 +2832,10 @@ function Storage.fixNoHome(player, cats, box)
     end
     if #list == 0 then return false, "nothing" end
     local veh = lastNoHomeVehicle
-    if box then
-        local stillEmpty = false
-        pcall(function() stillEmpty = box.c:getItems():isEmpty() end)
-        if not stillEmpty then box = nil end
-    end
-    box = box or Storage.nearestEmptyBox(player, veh)
+    local set = {}
+    for _, cat in ipairs(list) do set[cat] = true end
+    if box and not onlyHolds(box.c, set) then box = nil end      -- something else went in since the question
+    box = box or Storage.nearestEmptyBox(player, veh, set)
     if not box then
         pcall(function() HaloTextHelper.addBadText(player, "No empty box in reach -- put down a crate or empty one, then sort again") end)
         return false, "nobox"
@@ -2833,8 +2844,8 @@ function Storage.fixNoHome(player, cats, box)
     writeTag(box.c, table.concat(list, ","))
     writePrimary(box.c, false)
     _ss_cache = nil
-    local set = readTagSet(box.c) or {}
-    pcall(function() HaloTextHelper.addGoodText(player, "Tagged " .. box.title .. " for " .. prettyTags(set)) end)
+    local now = readTagSet(box.c) or {}
+    pcall(function() HaloTextHelper.addGoodText(player, "Tagged " .. box.title .. " for " .. prettyTags(now)) end)
     pcall(smartSort, player, { vehicle = veh, noAsk = true })
     if not veh then pcall(consolidateTypes, player) end
     if EmpireBaseCache and EmpireBaseCache.invalidate then EmpireBaseCache.invalidate() end

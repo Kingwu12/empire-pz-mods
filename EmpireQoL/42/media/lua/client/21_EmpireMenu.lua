@@ -6,7 +6,8 @@
 --   Numpad 0   opens / closes the Empire menu          Right-click the ground > "Empire: Menu"
 --
 --   Travel      Travel window (coordinates, saved places)   Go Home (the Base waypoint)
---   Base        Sort the base now     Find an item...     Loot nearby corpses     Top off magazines
+--   Base        Sort the base now     Storage overview (every box: tag, fill, PRIMARY, retag)     Find an item...
+--               Loot nearby corpses     Top off magazines
 --               Auto-chores ON/OFF (the 10-minute beat: unload the truck, sort, loot, farm, production)
 --   Base zone   Set the base here (flood-fills the walled area you stand in)     Show / Hide the outline
 --   Cheats      Item list     Spawn a vehicle     Check vehicle (weight, power)     Zombies attack my walls ON/OFF
@@ -17,7 +18,7 @@
 -- re-label themselves in place and keep the window open; action buttons close it and run.
 --
 -- Everything it calls is a public entry the features already had or got for this menu: EmpireSortAll.run,
--- EmpireQoL_Vacuum, EmpireQoL_TopOffMags, EmpireQoL_FindPrompt, EmpireAutoChores.toggle, EmpireZonesPaint,
+-- EmpireSortAll.openOverview, EmpireQoL_Vacuum, EmpireQoL_TopOffMags, EmpireQoL_FindPrompt, EmpireAutoChores.toggle, EmpireZonesPaint,
 -- EmpireCheats, EmpireVehicleCheck, EmpireFurniture, EmpireWaypoints. A feature that is not installed shows its button greyed out.
 -- PERFORMANCE: nothing per frame; the window removes itself from the UI manager when closed.
 
@@ -69,6 +70,9 @@ local SECTIONS = {
         { label = "Sort the base   [Numpad 3]",
           ok = function() return EmpireSortAll ~= nil and EmpireSortAll.run ~= nil end,
           run = function(p) EmpireSortAll.run(p) end },
+        { label = "Storage overview (boxes, tags, fill)",
+          ok = function() return EmpireSortAll ~= nil and EmpireSortAll.openOverview ~= nil end,
+          run = function(p) EmpireSortAll.openOverview(p) end },
         { label = "Find an item   [Numpad 2]", ok = function() return has("EmpireQoL_FindPrompt") end,
           run = function() EmpireQoL_FindPrompt() end },
         { label = "Loot corpses   [Numpad 7]", ok = function() return has("EmpireQoL_Vacuum") end,

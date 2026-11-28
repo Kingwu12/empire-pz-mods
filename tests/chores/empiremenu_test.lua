@@ -52,7 +52,7 @@ expect("Numpad 0 opens the menu", win and win:isVisible() and uiManager[win])
 expect("menu is centred and sized by its content", win.x > 300 and win.height > 300 and win.height < 800)
 local allOff = true
 for _, b in ipairs(win.buttons) do if b.enable then allOff = false end end
-expect("with no feature installed every button is greyed out", allOff and #win.buttons == 15)
+expect("with no feature installed every button is greyed out", allOff and #win.buttons == 16)
 fire("OnKeyPressed", 82)
 expect("Numpad 0 again closes it", not win:isVisible() and not uiManager[win] and UI.instance == nil)
 fire("OnKeyPressed", 12)
@@ -62,7 +62,7 @@ expect("other keys ignored", UI.instance == nil)
 local calls = {}
 local function rec(name) return function(...) calls[#calls + 1] = name; return 0 end end
 EmpireWaypoints = {openUI = rec("travel"), homeOrBack = rec("home")}
-EmpireSortAll = {run = rec("sort")}
+EmpireSortAll = {run = rec("sort"), openOverview = rec("storage")}
 EmpireQoL_FindPrompt = rec("find"); EmpireQoL_Vacuum = rec("vacuum"); EmpireQoL_TopOffMags = rec("mags")
 local chores = {state = {on = true}}
 chores.toggle = function() chores.state.on = not chores.state.on; calls[#calls + 1] = "chores" end
@@ -78,14 +78,15 @@ EmpireCheats = {openItems = rec("items"), openVehicles = rec("vehicles"), thumpO
 M.open(P); win = UI.instance
 local enabled = 0
 for _, b in ipairs(win.buttons) do if b.enable then enabled = enabled + 1 end end
-expect("with everything installed all but 'Show outline' are on", enabled == 12 and btn(win, "Show the outline").enable == false)
+expect("with everything installed all but 'Show outline' are on", enabled == 13 and btn(win, "Show the outline").enable == false)
 expect("no label is wider than its button", (function()
   for _, b in ipairs(win.buttons) do if #b.title * 7 + 12 > b.width then return false end end return true end)())
 
 click(btn(win, "Sort the base"))
 expect("an action button runs the feature and closes the menu", calls[#calls] == "sort" and not win:isVisible() and UI.instance == nil)
 for _, t in ipairs({{"Find an item", "find"}, {"Loot corpses", "vacuum"}, {"Top off mags", "mags"}, {"Item list", "items"},
-                    {"Spawn vehicle", "vehicles"}, {"Travel window", "travel"}, {"Home / Back", "home"}}) do
+                    {"Spawn vehicle", "vehicles"}, {"Travel window", "travel"}, {"Home / Back", "home"},
+                    {"Storage overview", "storage"}}) do
   M.open(P); win = UI.instance; click(btn(win, t[1]))
   expect("button '" .. t[1] .. "' calls " .. t[2], calls[#calls] == t[2] and UI.instance == nil)
 end
