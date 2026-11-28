@@ -27,6 +27,7 @@ run production $Q/13_AutoChores.lua tests/chores/production_test.lua $Q/16_AutoP
 run restock    $Q/13_AutoChores.lua tests/chores/restock_test.lua $Q/17_PreTripRestock.lua
 run sorter     $S/EmpireSortAll_Client.lua tests/chores/sorter_test.lua $S/EmpireSortAll_Config.lua ${ORIG_SORTER:-}
 run storagemenu $S/EmpireSortAll_Client.lua tests/chores/storagemenu_test.lua
+run overview $S/EmpireSortAll_Client.lua tests/chores/overview_test.lua $S/EmpireSortAll_Overview.lua $S/EmpireSortAll_Config.lua
 run waypoints $Q/18_Waypoints.lua tests/chores/waypoints_test.lua
 run travelmenu $Q/18_Waypoints.lua tests/chores/travelmenu_test.lua $Q/20_TravelMenu.lua
 run empiremenu $Q/21_EmpireMenu.lua tests/chores/empiremenu_test.lua

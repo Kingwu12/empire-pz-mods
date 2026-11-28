@@ -26,6 +26,11 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
 - `sorter_test.lua` (EmpireSortAll_Client): `carriedOnly`, `sources`, `noCarried`, `itemFilter`, `quiet`,
   capacity with the `freeOf` memo, category-count cache, no-opts behaviour against the unpatched sorter, and
   `transferVehicle` returning the items that really left the truck (0 when no storage is in range).
+- `storagemenu_test.lua` (EmpireSortAll_Client): the world right-click "Empire Storage" menu, group tags, tags that follow a moved box.
+- `overview_test.lua` (EmpireSortAll_Client + EmpireSortAll_Overview + Config): the Storage overview rows (order, kind, fill, PRIMARY,
+  placed cans), retag buttons, highlight, and the no-home flow end to end (question names the nearest box that is not a fridge or
+  PRIMARY, Yes tags it and re-sorts, No is remembered per set, no box gives a halo, auto sorts never ask, the window's own fix button).
+- `empiremenu_test.lua` (21_EmpireMenu): every button, its enable rule and what it calls.
 - `waypoints_test.lua` (18_Waypoints): seed, save/update/cap, chase and re-entry guards, truck carry (world-delta transform with physics offsets, relative layout vs saved truck spot, seat re-entry, missing truck, trailer refusal), which vehicle qualifies, Numpad 1 home/back, blocked-arrival search, right-click menu, world-map right-click. Engine behaviour of the real teleport is NOT covered: read the `[EmpireWaypoints]` lines in console.txt after the first trip.
 - `cheats_test.lua` (50_Cheats): Numpad 4 / 6 and the right-click submenu open the vanilla item list and spawn-vehicle windows; one vehicle window at a time; a missing vanilla UI never throws.
 - `zone_test.lua`: EmpireBases.getEmpireZoneBase cache and EmpireZones.version invalidation.

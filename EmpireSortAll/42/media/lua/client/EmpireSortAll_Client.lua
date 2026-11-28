@@ -809,6 +809,7 @@ local function collectStorages(player, boundsOverride)
                                         out[#out+1] = {
                                             c = ic, obj = nil, ctype = "placed:" .. t,
                                             tag = nil, placedAmmo = true, placedCat = pcat,
+                                            sq = s, wobj = wo,     -- where it stands (the Storage overview)
                                         }
                                     end
                                 end
@@ -2043,6 +2044,7 @@ local function smartSort(player, opts)
     if next(lastNoHome) ~= nil and not quiet and not opts.noAsk and EmpireSortAll and EmpireSortAll.askNoHome then
         pcall(EmpireSortAll.askNoHome, player)
     end
+    if EmpireSortAll and EmpireSortAll.overviewRefresh then pcall(EmpireSortAll.overviewRefresh) end   -- an open Storage overview shows the new fill
 
     -- OVERFLOW: deposits that landed in a NON-matching tagged box because their proper
     -- home was full/missing. They self-heal on later sorts once space opens.
@@ -2661,8 +2663,8 @@ Storage.PRETTY = PRETTY
 Storage.prettyTags = prettyTags
 
 local function holderSquare(st)
-    local sq = nil
-    pcall(function() if st.obj then sq = st.obj:getSquare() end end)
+    local sq = st.sq
+    if not sq then pcall(function() if st.obj then sq = st.obj:getSquare() end end) end
     if not sq then pcall(function() sq = st.c:getSourceGrid() end) end
     return sq
 end
@@ -2725,7 +2727,7 @@ function Storage.list(player)
         local kind, tagText = kindOf(st)
         local dx, dy = x - px, y - py
         rows[#rows + 1] = {
-            st = st, c = st.c, obj = st.obj, x = x, y = y, z = z,
+            st = st, c = st.c, obj = st.obj or st.wobj, x = x, y = y, z = z,
             title = titleOf(st), kind = kind, tagText = tagText, tags = st.tag,
             primary = (not st.placedAmmo) and isPrimaryCont(st.c) or false,
             used = used, cap = cap, fill = (cap > 0) and math.min(1, used / cap) or 0, items = items,

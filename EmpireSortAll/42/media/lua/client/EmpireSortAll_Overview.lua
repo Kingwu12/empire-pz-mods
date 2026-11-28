@@ -294,7 +294,7 @@ function UI:refresh(keepRow)
     local full, tagged, prim = 0, 0, 0
     for _, row in ipairs(rows) do
         local it = self.list:addItem(row.title, row)
-        if keepRow and row.c == keepRow.c then self.list.selected = it.index end
+        if keepRow and row.c == keepRow.c then self.list.selected = it.itemindex end
         if row.fill >= 0.95 then full = full + 1 end
         if row.kind == "tagged" then tagged = tagged + 1 end
         if row.primary then prim = prim + 1 end
