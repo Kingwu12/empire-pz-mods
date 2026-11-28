@@ -34,4 +34,17 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
 - `waypoints_test.lua` (18_Waypoints): seed, save/update/cap, chase and re-entry guards, truck carry (world-delta transform with physics offsets, relative layout vs saved truck spot, seat re-entry, missing truck, trailer refusal), which vehicle qualifies, Numpad 1 home/back, blocked-arrival search, right-click menu, world-map right-click. Engine behaviour of the real teleport is NOT covered: read the `[EmpireWaypoints]` lines in console.txt after the first trip.
 - `cheats_test.lua` (50_Cheats): Numpad 4 / 6 and the right-click submenu open the vanilla item list and spawn-vehicle windows; one vehicle window at a time; a missing vanilla UI never throws.
 - `zone_test.lua`: EmpireBases.getEmpireZoneBase cache and EmpireZones.version invalidation.
+- `travelmenu_test.lua` (20_TravelMenu): the Travel window on top of 18_Waypoints (logic only; how it looks is judged in game).
+- `basecache_test.lua` (31_BaseCache): what the base index counts (fridge freezers, basements within reach), the debounced
+  rebuild, and that only transfers into or out of a base box mark it stale (not looting outside, bag to bag, or a parked truck).
+- `finditem_test.lua` (19_FindItem): finds in a fridge's freezer and inside a bag in a crate; a find with no result stops
+  re-tinting inventory windows; Numpad 2.
+- `deleteitem_test.lua` (37_DeleteItem): deleting a spare never strips the worn item of the same kind; floor items leave the world.
+- `vehiclecheck_test.lua` (42_VehicleCheck): the sheet, the weak-engine boost (trailer included), the drive log, seat moves
+  (OnSwitchVehicleSeat, the waypoint re-seat), right-click and button.
+- `furniture_test.lua` (43_FurnitureClear): pick up / remove furniture, clear a room.
+- `roofplumbing_test.lua` (40_RoofPlumbing): 42.22 collectors (IsWaterCollector tile) are found, no modData is created on
+  objects, tanks drain by what lands and keep their water type, the tank list is cached for a game hour, removed sinks drop out.
+- `enginestart_test.lua` (EmpireLoot): the auto engine start only starts what vanilla would (key, ignition, hotwire, easy use,
+  working engine, charged battery).
 - `stockpiles_test.lua`: EmpireStockpiles against the real vanilla ProceduralDistributions and Distributions (rolls, home weights, port room aliases, idempotence). Needs the vanilla files: `VANILLA_ITEMS=<42.22.2>/media/lua/server/Items bash tests/chores/run_all.sh`.
