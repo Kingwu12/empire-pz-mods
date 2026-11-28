@@ -17,7 +17,7 @@
 -- ============================================================
 
 local RADIUS = 12
-local EMPIRE_SORT_DEBUG = true   -- TEMP: prints a full breakdown to console on each sort (revert when done)
+local EMPIRE_SORT_DEBUG = false  -- true prints a full breakdown to console on each sort (slow: classifies every stored item)
 
 -- ---- item categorisation ----
 local DRY_FOOD = {
@@ -201,6 +201,17 @@ local function isVehicleAmmo(item)
         or t:find("antitankmissile", 1, true) ~= nil or t:find("rocketnest", 1, true) ~= nil
 end
 
+-- jewellery / watch / belt / glasses slots: the 42.22 ItemBodyLocation objects (vanilla keys tables by them,
+-- ISWearClothing WearClothingAnimations) plus the old strings for earlier builds
+local ACC_SLOTS = { Necklace=true, Necklace_Long=true, Ears=true, EarTop=true, Nose=true, BellyButton=true,
+    Right_MiddleFinger=true, Left_MiddleFinger=true, Right_RingFinger=true, Left_RingFinger=true,
+    Belt=true, BeltExtra=true, Wrist=true, Eyes=true }
+for _, n in ipairs({ "NECKLACE", "NECKLACE_LONG", "EARS", "EAR_TOP", "NOSE", "BELLY_BUTTON", "RIGHT_MIDDLE_FINGER",
+        "LEFT_MIDDLE_FINGER", "RIGHT_RING_FINGER", "LEFT_RING_FINGER", "BELT", "BELT_EXTRA", "RIGHT_WRIST",
+        "LEFT_WRIST", "EYES" }) do
+    pcall(function() local v = ItemBodyLocation and ItemBodyLocation[n]; if v ~= nil then ACC_SLOTS[v] = true end end)
+end
+
 local function categoryOfRaw(item)
     local result = "Misc"
     pcall(function()
@@ -260,7 +271,8 @@ local function categoryOfRaw(item)
             local worn = instanceof(item, "Clothing")
             local bl = nil
             pcall(function() bl = item:getBodyLocation() end)
-            if not worn and bl and bl ~= "" and bl ~= "Bag" then worn = true end
+            if bl == "" or bl == "Bag" then bl = nil end   -- pre-42.22 strings; 42.22 returns an ItemBodyLocation or nil
+            if not worn and bl then worn = true end
             if worn then
                 local d = nil
                 pcall(function() d = item:getDisplayCategory() end)
@@ -275,11 +287,7 @@ local function categoryOfRaw(item)
                 end
                 -- ACCESSORY: jewellery / watches / belts / glasses -> their own shelf
                 if d == "Accessory" then result = "Accessory"; return end
-                local accSlots = { Necklace=true, Necklace_Long=true, Ears=true, EarTop=true,
-                    Nose=true, BellyButton=true, Right_MiddleFinger=true, Left_MiddleFinger=true,
-                    Right_RingFinger=true, Left_RingFinger=true, Belt=true, BeltExtra=true,
-                    Wrist=true, Eyes=true }
-                if bl and accSlots[bl] then result = "Accessory"; return end
+                if bl and ACC_SLOTS[bl] then result = "Accessory"; return end
                 result = "Clothing"; return
             end
         end
@@ -399,6 +407,14 @@ local function isProtected(it)
     -- a belt-and-suspenders signal.
     pcall(function() local s = it:getAttachedSlot(); p = (type(s) == "number" and s ~= -1) end)
     if not p then pcall(function() local t = it:getAttachedSlotType(); p = (t ~= nil and t ~= "") end) end
+    if p == true then return true end
+    -- keys and key rings stay where they are: a car key filed into Misc strands the truck
+    -- (vanilla tests: instanceof(item, "Key"), ItemType.KEY_RING / ItemTag.KEY_RING, ISInventoryPane)
+    if instanceof(it, "Key") then return true end
+    pcall(function()
+        p = (ItemType ~= nil and ItemType.KEY_RING ~= nil and it:isItemType(ItemType.KEY_RING))
+            or (ItemTag ~= nil and ItemTag.KEY_RING ~= nil and it:hasTag(ItemTag.KEY_RING)) or false
+    end)
     return p == true
 end
 
@@ -530,7 +546,7 @@ local function containerKey(c)
     if not c then return nil end
     local sq = nil
     pcall(function() local pa = c:getParent(); if pa then sq = pa:getSquare() end end)
-    if not sq then pcall(function() sq = c:getSquare() end) end
+    if not sq then pcall(function() sq = c:getSourceGrid() end) end
     if not sq then return nil end
     local x, y, z = 0, 0, 0
     pcall(function() x = sq:getX(); y = sq:getY(); z = sq:getZ() end)
@@ -1442,7 +1458,12 @@ local function smartSort(player, opts)
             local at, mt = nil, nil
             -- some modded weapons return a non-string here; tostring() before any
             -- string op, or Kahlua throws "Object tried to call nil" on :gsub.
-            pcall(function() at = w:getAmmoType(); if at ~= nil then at = tostring(at) end end)
+            -- 42.22: getAmmoType() is an AmmoType object; its item is getItemKey() (ISInventoryPaneContextMenu).
+            -- tostring() of the object never matched a round's full type, so loose rounds were filed away.
+            pcall(function()
+                local a = w:getAmmoType()
+                if type(a) == "string" then at = a elseif a ~= nil then at = tostring(a:getItemKey()) end
+            end)
             pcall(function() mt = w:getMagazineType(); if mt ~= nil then mt = tostring(mt) end end)
             if at and at ~= "" then neededAmmo[at] = true; neededAmmo[at:gsub("^.*%.", "")] = true end
             if mt and mt ~= "" then neededMags[mt] = true; neededMags[mt:gsub("^.*%.", "")] = true end
@@ -1528,7 +1549,7 @@ local function smartSort(player, opts)
         end
     end
 
-    do
+    if EMPIRE_SORT_DEBUG then
         local swPlan = 0
         for _, m in ipairs(moves) do if m.carried then swPlan = swPlan + 1 end end
         print("[EmpireSort DIAG] carried sweep: items=" .. swTotal .. " planned=" .. swPlan
@@ -1735,7 +1756,7 @@ local function smartSort(player, opts)
             end
         end
     end
-    if #compostBins > 0 then
+    if EMPIRE_SORT_DEBUG and #compostBins > 0 then
         local txt = ""
         for _, cb in ipairs(compostBins) do
             txt = txt .. string.format(" %.1f/%.0f", usedCache[cb], binCap(cb))
@@ -2126,12 +2147,12 @@ end
 -- ============================================================
 local CONSOLIDATE_MIN_TOTAL = 2   -- ignore types you only own one of -- nothing to merge
 
-local function consolidateTypes(player)
+local function consolidateTypes(player, bounds)
     if not player then player = getSpecificPlayer(0) end
     if not player then return end
 
     _catCache = {}
-    local stores = collectStorages(player)
+    local stores = collectStorages(player, bounds)
     if #stores == 0 then
         HaloTextHelper.addTextWithArrow(player, "No storage nearby to consolidate", "[br/]", false, HaloTextHelper.getColorRed())
         player:Say("No storage close enough.")
@@ -2452,10 +2473,13 @@ end
 -- base. The semi never fits indoors, so we dock by proximity instead of "park inside".
 local DOCK_RADIUS = 8
 
-local function onTransferVehicleToBase(player, veh, itemFilter)
+-- depositOnly (the auto-unload at the dock): file the truck's load into homes and stop there, no base-wide
+-- tidy or consolidate on every parking. The right-click keeps the full sort; its consolidate pass covers the
+-- base, not the street around the truck you stand beside.
+local function onTransferVehicleToBase(player, veh, itemFilter, depositOnly)
     if not player or not veh then return end
-    pcall(function() smartSort(player, { vehicle = veh, itemFilter = itemFilter }) end)
-    pcall(function() consolidateTypes(player) end)
+    pcall(function() smartSort(player, { vehicle = veh, itemFilter = itemFilter, carriedOnly = depositOnly == true }) end)
+    if not depositOnly then pcall(function() consolidateTypes(player, baseBounds()) end) end
     if EmpireBaseCache and EmpireBaseCache.invalidate then EmpireBaseCache.invalidate() end
 end
 
@@ -2544,7 +2568,7 @@ Events.OnFillWorldObjectContextMenu.Add(function(playerNum, context, worldobject
     local __t0 = getTimestampMs()
     onFillWorldObjectContextMenu(playerNum, context, worldobjects, test)
     local __dt = getTimestampMs() - __t0
-    if EMPIRE_DEBUG_ON ~= false and __dt >= 1 then print("[EMPIRE-DEBUG]   H EmpireSortAll: " .. __dt .. "ms") end
+    if EMPIRE_DEBUG_ON == true and __dt >= 1 then print("[EMPIRE-DEBUG]   H EmpireSortAll: " .. __dt .. "ms") end
 end)
 
 -- ---- right-click inventory option ----
@@ -2645,7 +2669,7 @@ function EmpireSortAll.transferVehicle(player, veh, minItems, opts)
     local n = vehicleItemCount(veh, false)
     if n == 0 or n < (minItems or 1) then return 0 end
     local before = vehicleItemCount(veh, true)
-    local ok = pcall(onTransferVehicleToBase, player, veh, opts and opts.itemFilter or nil)
+    local ok = pcall(onTransferVehicleToBase, player, veh, opts and opts.itemFilter or nil, true)
     if EmpireSortAll.refreshUI then pcall(EmpireSortAll.refreshUI) end
     if not ok then return 0 end
     local moved = before - vehicleItemCount(veh, true)

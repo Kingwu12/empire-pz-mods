@@ -558,5 +558,36 @@ do
   expect("7 itemFilter: the held item stays in the truck, the count says 7", got == 7 and #trunk.list == 1 and trunk.list[1] == keep, tostring(got) .. " " .. worldSig())
 end
 
+-- ======================================================================
+-- 8. review fixes (29 Nov 2026)
+-- ======================================================================
+do
+  -- 8a 42.22 getAmmoType() returns an AmmoType object; the round's full type is getItemKey()
+  local W = newWorld(); store("ammobox", 12, 10, "crate", {tag = "Ammo"})
+  local ammoType = obj({getItemKey = "Base.Bullets9mm"})
+  local gun = item("Base.Pistol", {kind = "HandWeapon", equipped = true, extra = {isRanged = true, getAmmoType = ammoType}})
+  W.inv:addItem(gun); W.hand = gun
+  fill(W.inv, "Base.Bullets9mm", 5); fill(W.inv, "Base.Bullets45", 3)
+  sortWith(RUN, {carriedOnly = true})
+  expect("8a AmmoType object: loose rounds for the gun in hand stay on him, other rounds are filed",
+    count(W.inv, "Base.Bullets9mm") == 5 and count(W.named.ammobox, "Base.Bullets45") == 3 and count(W.named.ammobox, "Base.Bullets9mm") == 0, worldSig())
+
+  -- 8b keys and key rings are never filed
+  W = newWorld(); store("shelf1", 12, 10, "shelves")
+  local key = item("Base.CarKey", {kind = "Key", cat = "Material"}); W.inv:addItem(key)
+  fill(W.inv, "Base.Nails", 2)
+  sortWith(RUN, {carriedOnly = true})
+  expect("8b a car key stays in the pack while the nails are filed", W.inv:contains(key) and count(W.named.shelf1, "Base.Nails") == 2, worldSig())
+
+  -- 8c the auto-unload is a deposit: the truck's load is filed, the base is not re-tidied or consolidated
+  baseWorld()
+  local veh, trunk = truckWith(8)
+  local got = SA_PATCHED.transferVehicle(P, veh, 6)
+  local s2, s3 = WORLD.named.shelf2, WORLD.named.shelf3
+  expect("8c auto-unload files the 8 truck items", got == 8 and #trunk.list == 0, tostring(got) .. " " .. worldSig())
+  expect("8c auto-unload leaves the stray shelf hammer and the split books alone (no tidy, no consolidate)",
+    count(s3, "Base.Hammer") == 1 and count(s3, "Base.Book") == 1 and not hasHalo("CONSOLIDATED"), worldSig())
+end
+
 realPrint(string.format("%d checks, %d failed", n, fails))
 if fails > 0 then os.exit(1) end
