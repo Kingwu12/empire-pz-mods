@@ -667,8 +667,27 @@ end
 -- every F9 was the lag. Scan once, reuse for a short TTL, then auto-rescan. ----
 local _ss_cache, _ss_cacheKey, _ss_cacheAt = nil, nil, 0
 local lastNoHome = {}    -- cat -> items that had no home at the end of the last sort (see "NO-HOME" in smartSort)
+local lastNoHomeVehicle = nil   -- the truck that sort unloaded, if it was a truck unload (the fix re-runs the same unload)
 local SS_CACHE_TTL_MS = 20000   -- reuse the scanned container list for up to 20s
 local SS_MAX_SPAN     = 64      -- runaway guard: never sweep a box bigger than this
+
+-- The base footprint as collectStorages bounds: the painted EmpireZone base, else the registered base rectangle,
+-- reaching down into basements. nil when no base is set. Used by the truck unload (you stand outside by the truck)
+-- and by the Storage overview when it is opened outside the base.
+local function baseBounds()
+    if not EmpireBases then return nil end
+    local b = EmpireBases.getEmpireZoneBase and EmpireBases.getEmpireZoneBase() or nil
+    if not b and EmpireBases.list then
+        local lst = EmpireBases.list()
+        if lst and lst[1] and lst[1].x1 then
+            local r = lst[1]; b = { x1 = r.x1, x2 = r.x2, y1 = r.y1, y2 = r.y2, zmin = r.z, zmax = r.z }
+        end
+    end
+    if not b then return nil end
+    local down = EmpireBases.BASEMENT_REACH or 6
+    local up   = EmpireBases.FLOOR_SPREAD or 2
+    return { b.x1, b.x2, b.y1, b.y2, (b.zmin or b.z or 0) - down, (b.zmax or b.z or 0) + up }
+end
 
 -- ---- gather every storage within radius, on every floor ----
 -- Returns list of { c=container, obj=ownerObject, ctype=string, tag=set|nil }.
@@ -956,21 +975,7 @@ local function smartSort(player, opts)
     -- Use the painted EmpireZone base if there is one, ELSE fall back to the registered base
     -- rectangle (KS/SSC-seeded) so the unload still targets base storage instead of the street.
     -- Reach DOWN into basement floors either way.
-    local _boundsOverride = nil
-    if opts.vehicle and EmpireBases then
-        local b = EmpireBases.getEmpireZoneBase and EmpireBases.getEmpireZoneBase() or nil
-        if not b and EmpireBases.list then
-            local lst = EmpireBases.list()
-            if lst and lst[1] and lst[1].x1 then
-                local r = lst[1]; b = { x1 = r.x1, x2 = r.x2, y1 = r.y1, y2 = r.y2, zmin = r.z, zmax = r.z }
-            end
-        end
-        if b then
-            local down = EmpireBases.BASEMENT_REACH or 6
-            local up   = EmpireBases.FLOOR_SPREAD or 2
-            _boundsOverride = { b.x1, b.x2, b.y1, b.y2, (b.zmin or b.z or 0) - down, (b.zmax or b.z or 0) + up }
-        end
-    end
+    local _boundsOverride = opts.vehicle and baseBounds() or nil
     local stores = collectStorages(player, _boundsOverride)
     -- XFER DIAG (transfer only): show WHY a truck unload isn't landing -- truck container
     -- count, the bounds actually swept (incl. z-range), and a per-floor container tally.
@@ -1460,6 +1465,10 @@ local function smartSort(player, opts)
     -- these categories -- dumping logs never rummages your fridges. Empty-handed = full tidy.
     local activeCats, anyCarried = {}, false
     local noHomeCat = {}   -- cat -> count of carried items with NO home container at all
+    -- cat -> carried items whose category has no box of its own (no tag, no general box), whether they then
+    -- stuck or overflowed into a spare box for something else. Report only: the Storage overview and the
+    -- one-click "tag a box for these" read it (lastNoHome). It changes no move.
+    local homelessCat = {}
     if opts.vehicle then anyCarried = true end
     for _, cont in ipairs(carried) do
         local items = nil
@@ -1605,6 +1614,9 @@ local function smartSort(player, opts)
                 -- drains into ANY container with room (unlabelled first, then any
                 -- non-matching box). Nothing stays misfiled just because its shelf is
                 -- full -- overflow self-heals to the proper home on later sorts.
+                if mv.carried and not destFor[cat] and #generals == 0 then
+                    homelessCat[cat] = (homelessCat[cat] or 0) + 1
+                end
                 local dst = placeInto(mv.item, mv.from, spillCands(cat, true))
                 if dst then
                     moved = moved + 1; byCat[cat] = (byCat[cat] or 0) + 1
@@ -2017,14 +2029,19 @@ local function smartSort(player, opts)
     local noHomeN, noHomeList = 0, {}
     for cat, n in pairs(noHomeCat) do noHomeN = noHomeN + n; noHomeList[#noHomeList+1] = (LABELS[cat] or cat) end
     lastNoHome = {}
-    for cat, n in pairs(noHomeCat) do lastNoHome[cat] = n end     -- the overview window and the one-click fix read this
+    for cat, n in pairs(homelessCat) do lastNoHome[cat] = n end   -- the overview window and the one-click fix read this
+    for cat, n in pairs(noHomeCat) do if not lastNoHome[cat] then lastNoHome[cat] = n end end
+    lastNoHomeVehicle = opts.vehicle
     if noHomeN > 0 then
         table.sort(noHomeList)
         local cats = table.concat(noHomeList, ", ")
         HaloTextHelper.addTextWithArrow(player, noHomeN .. " items have NO home -- tag a box for: " .. cats, "[br/]", false, HaloTextHelper.getColorRed())
         player:Say("Nowhere set for " .. cats .. ". Tag a container for it and sort again.")
-        -- one click instead of a walk round the base: offer to tag a box for it (manual sorts only, never the auto chores)
-        if not quiet and not opts.noAsk and EmpireSortAll and EmpireSortAll.askNoHome then pcall(EmpireSortAll.askNoHome, player) end
+    end
+    -- one click instead of a walk round the base: offer to tag a box for what had no home of its own, stuck or
+    -- overflowed (manual sorts only, never the auto chores)
+    if next(lastNoHome) ~= nil and not quiet and not opts.noAsk and EmpireSortAll and EmpireSortAll.askNoHome then
+        pcall(EmpireSortAll.askNoHome, player)
     end
 
     -- OVERFLOW: deposits that landed in a NON-matching tagged box because their proper
@@ -2326,6 +2343,7 @@ local TAG_GROUPS = {
 local function onClearTag(playerNum, obj)
     pcall(function()
         writeTag(obj, nil)
+        _ss_cache = nil                                   -- the scan cache holds the old tags
         local p = getSpecificPlayer(playerNum)
         if p then pcall(function() HaloTextHelper.addBadText(p, "Lock cleared -- takes anything") end) end
     end)
@@ -2372,6 +2390,7 @@ local function onToggleTag(playerNum, obj, cat)
         for c in pairs(set) do parts[#parts+1] = c end
         table.sort(parts)
         writeTag(obj, table.concat(parts, ","))           -- PERSIST -- the part that matters
+        _ss_cache = nil                                   -- the scan cache holds the old tags
         local p = getSpecificPlayer(playerNum)
         if not p then return end
         local added = set[cat] ~= nil
@@ -2629,6 +2648,198 @@ function EmpireSortAll.transferVehicle(player, veh, minItems, opts)
     if not ok then return 0 end
     local moved = before - vehicleItemCount(veh, true)
     return moved > 0 and moved or 0
+end
+
+-- ============================================================
+-- Storage API for the Storage overview window and the one-click "no home" fix (EmpireSortAll_Overview.lua).
+-- Read and retag only: it never moves an item itself, it calls smartSort like Numpad 3 does.
+-- ============================================================
+local Storage = {}
+EmpireSortAll.storage = Storage
+Storage.GROUPS = TAG_GROUPS
+Storage.PRETTY = PRETTY
+Storage.prettyTags = prettyTags
+
+local function holderSquare(st)
+    local sq = nil
+    pcall(function() if st.obj then sq = st.obj:getSquare() end end)
+    if not sq then pcall(function() sq = st.c:getSourceGrid() end) end
+    return sq
+end
+
+-- what kind of home a box is, in words the window shows ("Fridge (auto)", "takes anything", "All weapons")
+local function kindOf(st)
+    local ct = st.ctype or ""
+    if st.placedAmmo then return "placed", "Placed " .. (PRETTY[st.placedCat or "Ammo"] or "ammo"):lower() .. " box (auto)" end
+    if st.tag then return "tagged", prettyTags(st.tag) end
+    if isComposter(ct) then return "compost", "Compost (auto)" end
+    if isFreezer(ct) then return "freezer", "Freezer: frozen food (auto)" end
+    if isFridge(ct) then return "fridge", "Fridge: fresh food (auto)" end
+    local aff = affinityOf(ct)
+    if aff then return "affinity", (PRETTY[aff] or aff) .. " (auto)" end
+    return "general", "Untagged: takes anything"
+end
+
+local function titleOf(st)
+    local ct = st.ctype or ""
+    if st.placedAmmo then ct = ct:gsub("^placed:", "") end
+    local t = nil
+    pcall(function() t = getTextOrNull("IGUI_ContainerTitle_" .. ct) end)
+    if t and t ~= "" then return t end
+    if ct == "" then return "Container" end
+    return (ct:gsub("^%l", string.upper))
+end
+
+-- the storages the window lists: the whole base when one is set (also from outside it), else the sort's radius
+local function overviewStores(player)
+    local inBase = false
+    pcall(function()
+        if EmpireBases and EmpireBases.scanBounds then
+            local r = { EmpireBases.scanBounds(player, RADIUS) }
+            inBase = r[7] ~= nil
+        end
+    end)
+    if inBase then return collectStorages(player) end
+    return collectStorages(player, baseBounds())
+end
+
+-- One row per storage box: { st, c, obj, x, y, z, title, kind, tagText, tags, primary, used, cap, fill, items, canTag }.
+-- Floors in order, nearest first on each. A fresh scan every call (the window calls it on open and after a change).
+function Storage.list(player)
+    player = player or getSpecificPlayer(0)
+    if not player then return {} end
+    _ss_cache = nil
+    local stores = overviewStores(player)
+    local psq = player:getCurrentSquare()
+    local px, py, pz = 0, 0, 0
+    if psq then px, py, pz = psq:getX(), psq:getY(), psq:getZ() end
+    local rows = {}
+    for _, st in ipairs(stores) do
+        local sq = holderSquare(st)
+        local x, y, z = px, py, pz
+        if sq then x, y, z = sq:getX(), sq:getY(), sq:getZ() end
+        local cap, used, items = capOf(st.c, player), 0, 0
+        pcall(function() used = st.c:getCapacityWeight() end)
+        used = safeNum(used, 0)
+        pcall(function() items = st.c:getItems():size() end)
+        local kind, tagText = kindOf(st)
+        local dx, dy = x - px, y - py
+        rows[#rows + 1] = {
+            st = st, c = st.c, obj = st.obj, x = x, y = y, z = z,
+            title = titleOf(st), kind = kind, tagText = tagText, tags = st.tag,
+            primary = (not st.placedAmmo) and isPrimaryCont(st.c) or false,
+            used = used, cap = cap, fill = (cap > 0) and math.min(1, used / cap) or 0, items = items,
+            dist = math.sqrt(dx * dx + dy * dy), dx = dx, dy = dy, dz = z - pz,
+            canTag = not st.placedAmmo,
+        }
+    end
+    table.sort(rows, function(a, b)
+        if a.z ~= b.z then return a.z < b.z end
+        if a.dist ~= b.dist then return a.dist < b.dist end
+        if a.x ~= b.x then return a.x < b.x end
+        return a.y < b.y
+    end)
+    return rows
+end
+
+-- retag one box. what = a TAG_GROUPS entry (toggled like the right-click "All weapons"), "primary" or "clear".
+-- Returns the box's new tag set (or nil when untagged) and its PRIMARY state.
+function Storage.retag(c, what)
+    if not c then return nil, false end
+    if what == "primary" then
+        writePrimary(c, not isPrimaryCont(c))
+    elseif what == "clear" then
+        writeTag(c, nil)
+    elseif type(what) == "table" and what[2] then
+        toggleGroupSet(c, what)
+    end
+    _ss_cache = nil
+    return readTagSet(c), isPrimaryCont(c)
+end
+
+-- the categories the last sort could not give a box of their own: { {cat, n, label} ... }, most items first
+function Storage.noHome()
+    local out = {}
+    for cat, n in pairs(lastNoHome or {}) do
+        if VALID[cat] then out[#out + 1] = { cat = cat, n = n, label = PRETTY[cat] or cat } end
+    end
+    table.sort(out, function(a, b) if a.n ~= b.n then return a.n > b.n end return a.cat < b.cat end)
+    return out
+end
+
+-- The box the one-click fix would tag: the nearest EMPTY storage that is not a fridge, freezer, compost bin,
+-- placed can or PRIMARY box. Untagged boxes first, then furniture with an automatic home (wardrobe...), then an
+-- empty box tagged for something else. Another floor counts as 8 tiles further. Searched in the same place the
+-- sort looked, so the re-sort sees it.
+function Storage.nearestEmptyBox(player, vehicle)
+    player = player or getSpecificPlayer(0)
+    if not player then return nil end
+    local psq = player:getCurrentSquare()
+    if not psq then return nil end
+    _ss_cache = nil
+    local stores = collectStorages(player, vehicle and baseBounds() or nil)
+    local best, bestRank, bestDist = nil, nil, nil
+    local px, py, pz = psq:getX(), psq:getY(), psq:getZ()
+    for _, st in ipairs(stores) do
+        local ct = st.ctype or ""
+        if not st.placedAmmo and not isFridge(ct) and not isFreezer(ct) and not isComposter(ct) and not isPrimaryCont(st.c) then
+            local empty, cap = false, capOf(st.c, player)
+            pcall(function() empty = st.c:getItems():isEmpty() end)
+            if empty and cap > 0 then
+                local rank = 1
+                if st.tag then rank = 3 elseif affinityOf(ct) then rank = 2 end
+                local sq = holderSquare(st)
+                local d = 999
+                if sq then
+                    local dx, dy = sq:getX() - px, sq:getY() - py
+                    d = math.sqrt(dx * dx + dy * dy) + math.abs(sq:getZ() - pz) * 8
+                end
+                if not best or rank < bestRank or (rank == bestRank and d < bestDist) then
+                    best, bestRank, bestDist = st, rank, d
+                end
+            end
+        end
+    end
+    if not best then return nil end
+    local sq = holderSquare(best)
+    return { st = best, c = best.c, obj = best.obj, title = titleOf(best), dist = bestDist,
+             x = sq and sq:getX() or px, y = sq and sq:getY() or py, z = sq and sq:getZ() or pz,
+             wasTag = best.tag and prettyTags(best.tag) or nil }
+end
+
+-- Tag box (or the nearest empty box) for exactly cats (default: what the last sort had no home for), then sort
+-- again the way that sort ran (Numpad 3, or the same truck unload). Returns true, box on success; false, reason.
+function Storage.fixNoHome(player, cats, box)
+    player = player or getSpecificPlayer(0)
+    if not player or player:isDead() then return false, "noplayer" end
+    local list = {}
+    for _, e in ipairs(cats or Storage.noHome()) do
+        local cat = type(e) == "table" and e.cat or e
+        if VALID[cat] then list[#list + 1] = cat end
+    end
+    if #list == 0 then return false, "nothing" end
+    local veh = lastNoHomeVehicle
+    if box then
+        local stillEmpty = false
+        pcall(function() stillEmpty = box.c:getItems():isEmpty() end)
+        if not stillEmpty then box = nil end
+    end
+    box = box or Storage.nearestEmptyBox(player, veh)
+    if not box then
+        pcall(function() HaloTextHelper.addBadText(player, "No empty box in reach -- put down a crate or empty one, then sort again") end)
+        return false, "nobox"
+    end
+    table.sort(list)
+    writeTag(box.c, table.concat(list, ","))
+    writePrimary(box.c, false)
+    _ss_cache = nil
+    local set = readTagSet(box.c) or {}
+    pcall(function() HaloTextHelper.addGoodText(player, "Tagged " .. box.title .. " for " .. prettyTags(set)) end)
+    pcall(smartSort, player, { vehicle = veh, noAsk = true })
+    if not veh then pcall(consolidateTypes, player) end
+    if EmpireBaseCache and EmpireBaseCache.invalidate then EmpireBaseCache.invalidate() end
+    if EmpireSortAll.refreshUI then pcall(EmpireSortAll.refreshUI) end
+    return true, box
 end
 
 print("[EmpireSortAll] Smart Sort v19.11 loaded. CAN RESTOCK: placed cans now PULL matching stock from cabinets/shelves until full (PRIMARY-marked never raided). Denormal-weight crash fixed. CAPACITY FIX: all limits now use EFFECTIVE (trait-adjusted) capacity like vanilla - Organized +30% respected, shelves fill to true cap, shed pass no longer drains them. Deposits always drain (emergency overflow, self-heals); composter auto-detect; PRIMARY homes; stable consolidate. Numpad3 = sort + consolidate (Numpad4 retired).")
