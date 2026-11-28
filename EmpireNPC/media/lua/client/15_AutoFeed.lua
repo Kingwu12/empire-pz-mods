@@ -98,7 +98,7 @@ local function feedHungry()
             local char = ss:Get()
             if not char or char:isDead() then return end
             if char:getStats():getHunger() < HUNGER_AT then return end           -- not hungry enough
-            if ss:getDangerSeenCount and ss:getDangerSeenCount() > 0 then return end  -- threat near: don't stop to eat
+            if ss.getDangerSeenCount and ss:getDangerSeenCount() > 0 then return end  -- threat near: don't stop to eat
             local tm = ss:getTaskManager()
             if tm and SKIP_TASKS[tm:getCurrentTask()] then return end             -- busy / already eating
             if ss.isInAction and ss:isInAction() then return end
