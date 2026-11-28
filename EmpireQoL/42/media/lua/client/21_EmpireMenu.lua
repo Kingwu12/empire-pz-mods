@@ -9,7 +9,7 @@
 --   Base        Sort the base now     Find an item...     Loot nearby corpses     Top off magazines
 --               Auto-chores ON/OFF (the 10-minute beat: unload the truck, sort, loot, farm, production)
 --   Base zone   Set the base here (flood-fills the walled area you stand in)     Show / Hide the outline
---   Cheats      Item list     Spawn a vehicle     Zombies attack my walls ON/OFF
+--   Cheats      Item list     Spawn a vehicle     Check vehicle (weight, power)     Zombies attack my walls ON/OFF
 --
 -- Pattern: the command-palette / quick-actions panel of mod menus (a short grouped list of verbs with their
 -- keys written on the button), two columns so the whole thing is one screen. State buttons (auto-chores, walls)
@@ -17,7 +17,7 @@
 --
 -- Everything it calls is a public entry the features already had or got for this menu: EmpireSortAll.run,
 -- EmpireQoL_Vacuum, EmpireQoL_TopOffMags, EmpireQoL_FindPrompt, EmpireAutoChores.toggle, EmpireZonesPaint,
--- EmpireCheats, EmpireWaypoints. A feature that is not installed shows its button greyed out.
+-- EmpireCheats, EmpireVehicleCheck, EmpireWaypoints. A feature that is not installed shows its button greyed out.
 -- PERFORMANCE: nothing per frame; the window removes itself from the UI manager when closed.
 
 if not (ISCollapsableWindow and ISButton and ISLabel and getTextManager) then
@@ -99,6 +99,9 @@ local SECTIONS = {
         { label = "Spawn vehicle   [Numpad 6]",
           ok = function() return EmpireCheats ~= nil and EmpireCheats.openVehicles ~= nil end,
           run = function() EmpireCheats.openVehicles() end },
+        { label = "Check vehicle (weight, power)",
+          ok = function() return EmpireVehicleCheck ~= nil and EmpireVehicleCheck.checkNearest ~= nil end,
+          run = function(p) EmpireVehicleCheck.checkNearest(p) end },
         { label = function()
               local cur = EmpireCheats and EmpireCheats.thumpOn and EmpireCheats.thumpOn()
               if cur == nil then return "Zombies and my walls" end
