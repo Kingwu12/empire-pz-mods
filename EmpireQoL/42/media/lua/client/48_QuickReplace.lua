@@ -14,7 +14,17 @@
 --   condition <  UPGRADE  -> swap only if the spare beats it by >= MIN_GAIN
 -- Skipped (named): wheels/tires/battery/gas tank (specialized vanilla flows:
 -- jack, charge, siphon), parts gated by skill/recipe, parts with no spare.
+--
+-- 29 Nov 2026: a FILLED slot never passed the old gate. vehicle:canInstallPart runs
+-- Vehicles.InstallTest.Default, which says no while the slot holds a part, so the wrecked and
+-- upgrade swaps were always skipped. A filled slot is now gated on canUninstallPart plus the install
+-- table's own requirements (the checks InstallTest.Default makes once the slot is empty). A part
+-- whose install table names its own test is not swapped (that test cannot be run on a filled slot,
+-- and a failed install after the uninstall would leave the slot empty). The checks that need no
+-- tools run first; only then are the tools fetched from base (45's EmpireQoL_FetchPartTools) for
+-- vanilla's tool tests, and they go back to their shelf when a test still says no.
 
+local DEBUG    = false   -- true: per-part gate results in console.txt
 local WRECKED  = 25   -- at or below: replace unconditionally if a spare exists
 local UPGRADE  = 60   -- below this, consider an upgrade swap
 local MIN_GAIN = 25   -- upgrade swap must improve condition by at least this
@@ -54,10 +64,99 @@ local function bestSpare(part, minCond)
     return best, bestCond, bestCont
 end
 
+-- an install table naming a test other than vanilla's Default (scripts give it by name)
+local function hasOwnInstallTest(kv)
+    local t = kv and kv.test
+    if t == nil or t == "" or t == "Vehicles.InstallTest.Default" then return false end
+    if Vehicles and Vehicles.InstallTest and t == Vehicles.InstallTest.Default then return false end
+    return true
+end
+
+-- The install table's requirements, checked the way Vehicles.InstallTest.Default checks them,
+-- minus its "slot must be empty" line: for a filled slot the uninstall runs first.
+-- withItems = false: everything but the tools (run before anything is fetched).
+local function installRequirementsMet(vehicle, part, playerObj, withItems)
+    if ISVehicleMechanics and ISVehicleMechanics.cheat then return true end
+    local kv = part:getTable("install")
+    if not kv or not VehicleUtils then return false end
+    local types = part:getItemType()
+    if not types or types:isEmpty() then return false end
+    if kv.requireInstalled then
+        for _, v in ipairs(kv.requireInstalled:split(";")) do
+            local rp = vehicle:getPartById(v)
+            if not rp or not rp:getInventoryItem() then return false end
+        end
+    end
+    if VehicleUtils.testProfession and not VehicleUtils.testProfession(playerObj, kv.professions) then return false end
+    if VehicleUtils.testRecipes and not VehicleUtils.testRecipes(playerObj, kv.recipes) then return false end
+    if VehicleUtils.testTraits and not VehicleUtils.testTraits(playerObj, kv.traits) then return false end
+    if withItems and VehicleUtils.testItems and VehicleUtils.getItems then
+        local typeToItem, tagToItem = VehicleUtils.getItems(playerObj:getPlayerNum())
+        if not VehicleUtils.testItems(playerObj, kv.items, typeToItem, tagToItem) then return false end
+    end
+    if VehicleUtils.RequiredKeyNotFound and VehicleUtils.RequiredKeyNotFound(part, playerObj) then return false end
+    return true
+end
+
+-- tools fetched for a swap that is not going ahead go back where they came from; returns how many
+-- could not (they stay on the player, so the base index must be rebuilt)
+local function putBack(playerObj, moves)
+    local stranded = 0
+    if not moves then return 0 end
+    local inv = playerObj:getInventory()
+    for _, m in ipairs(moves) do
+        if not pcall(function() inv:Remove(m.it); m.from:addItem(m.it) end) then stranded = stranded + 1 end
+    end
+    return stranded
+end
+
+-- true, nil, moves when the swap may go ahead (moves = the tools fetched for it);
+-- false, why, nil, stranded when a gate says no (fetched tools are put back first)
+local function swapGate(playerObj, vehicle, part, filled)
+    local kv = nil
+    pcall(function() kv = part:getTable("install") end)
+    local own = hasOwnInstallTest(kv)
+    -- 1) the checks that need no tools: nothing leaves the base for a swap that cannot happen
+    if filled and own then return false, "own install test " .. tostring(kv.test) .. " -- swap by hand" end
+    if not own then
+        local ok, r = pcall(installRequirementsMet, vehicle, part, playerObj, false)
+        if not (ok and r) then return false, "skill/recipe gate (install)" end
+    end
+    -- 2) the tools from base, then vanilla's tests (they read the player's own inventory)
+    local moves = nil
+    if EmpireQoL_FetchPartTools then
+        local ok, _, m = pcall(EmpireQoL_FetchPartTools, playerObj, part, filled and { "uninstall", "install" } or { "install" })
+        if ok then moves = m end
+    end
+    local pass, why = false, "skill/recipe/tool gate (install)"
+    if not filled then
+        local canIn = false
+        pcall(function() canIn = vehicle:canInstallPart(playerObj, part) end)
+        if DEBUG then print("[EmpireQoL] QuickReplace gate " .. tostring(part:getId()) .. ": empty slot canInstallPart=" .. tostring(canIn)) end
+        pass = canIn
+    else
+        local canOut, reqIn = false, false
+        pcall(function() canOut = vehicle:canUninstallPart(playerObj, part) end)
+        if canOut then
+            local ok, r = pcall(installRequirementsMet, vehicle, part, playerObj, true)
+            reqIn = ok and r
+        end
+        if DEBUG then
+            print("[EmpireQoL] QuickReplace gate " .. tostring(part:getId()) .. ": canUninstallPart=" .. tostring(canOut)
+                .. " installRequirements=" .. tostring(reqIn))
+        end
+        pass = canOut and reqIn
+        if not canOut then why = "skill/recipe/tool gate (uninstall)" end
+    end
+    if pass then return true, nil, moves end
+    return false, why, nil, putBack(playerObj, moves)
+end
+
 local function quickReplace(playerObj, vehicle)
     if not playerObj or not vehicle then return end
     local inv = playerObj:getInventory()
     local replaced, skips = {}, {}
+    local moved = false
     local function skip(pid, cond, why)
         skips[#skips + 1] = tostring(pid) .. " (" .. tostring(cond) .. "%): " .. why
     end
@@ -97,23 +196,26 @@ local function quickReplace(playerObj, vehicle)
                         skip(pid, cond or "missing", "no spare in base")
                     end
                 else
-                    -- gates BEFORE touching anything
-                    local canIn, canOut = false, true
-                    pcall(function() canIn = vehicle:canInstallPart(playerObj, part) end)
-                    if invItem then
-                        pcall(function() canOut = vehicle:canUninstallPart(playerObj, part) end)
-                    end
-                    if not (canIn and canOut) then
-                        skip(pid, cond or "missing", "skill/recipe gate")
+                    -- gates BEFORE touching the spare
+                    local pass, why, moves, stranded = swapGate(playerObj, vehicle, part, invItem ~= nil)
+                    if (stranded or 0) > 0 then moved = true end
+                    if not pass then
+                        skip(pid, cond or "missing", why)
                     else
-                        local ok = pcall(function() fromCont:Remove(spare); inv:addItem(spare) end)
+                        local ok = pcall(function()
+                            local src = spare:getContainer() or fromCont   -- the bag or shelf it really sits in
+                            src:Remove(spare); inv:addItem(spare)
+                        end)
                         if ok then
+                            moved = true
                             if EmpireAutoChores and EmpireAutoChores.hold then pcall(EmpireAutoChores.hold, spare) end   -- taken from base: the auto sort leaves it on you
                             pcall(function()
                                 if invItem then ISVehiclePartMenu.onUninstallPart(playerObj, part) end
                                 ISVehiclePartMenu.onInstallPart(playerObj, part, spare)
                             end)
                             replaced[#replaced + 1] = tostring(pid) .. " " .. tostring(cond or "missing") .. "%->" .. tostring(spareCond) .. "%"
+                        elseif putBack(playerObj, moves) > 0 then
+                            moved = true   -- the spare would not move: its tools go back too
                         end
                     end
                 end
@@ -121,8 +223,9 @@ local function quickReplace(playerObj, vehicle)
         end
     end
 
-    print("[EmpireQoL] QuickReplace: queued=" .. #replaced
+    print("[EmpireQoL] QuickReplace: queued=" .. #replaced .. " skipped=" .. #skips
         .. (#replaced > 0 and (" | " .. table.concat(replaced, ", ")) or ""))
+    if moved and EmpireBaseCache and EmpireBaseCache.invalidate then pcall(EmpireBaseCache.invalidate) end
     if #skips > 0 then
         print("[EmpireQoL] QuickReplace skips: " .. table.concat(skips, " | "))
     end
@@ -175,8 +278,10 @@ Events.OnFillWorldObjectContextMenu.Add(function(playerNum, context, worldobject
         local veh = nil
         pcall(function() veh = ISVehicleMenu.getVehicleToInteractWith(player) end)
         if not veh then return end
+        -- cheap read: no base re-sweep on every right-click near a vehicle
         local src = nil
-        pcall(function() src = EmpireQoL_BaseContainers(player) end)
+        local reader = EmpireQoL_BaseContainersCached or EmpireQoL_BaseContainers
+        pcall(function() src = reader(player) end)
         if not src or #src == 0 then return end
         context:addOption("Empire: FIX vehicle (replace + repair)", player, fixVehicle, veh)
         context:addOption("Empire: Quick replace from base spares", player, quickReplace, veh)

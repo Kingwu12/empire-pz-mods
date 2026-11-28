@@ -1,0 +1,194 @@
+-- Mock test for 44_CraftFromBase.lua and 46_M998PartCompat.lua (29 Nov 2026): panel refreshes read the
+-- cached base list (peek) and clicks the fresh one (get); the no-base proximity scan is not redone on
+-- every refresh; telemetry is quiet; the dead ISCraftInputItems shim is gone; the M998 bridge only
+-- hooks when a target item exists, walks each container once and skips QuickRepair's hidden menus.
+-- Run: node tests/chores/runner.js EmpireQoL/42/media/lua/client/44_CraftFromBase.lua tests/chores/mechanics_craft_test.lua EmpireQoL/42/media/lua/client/46_M998PartCompat.lua
+unpack = unpack or table.unpack
+local handlers = {}
+Events = setmetatable({}, {__index = function(t, name)
+  local e = {Add = function(f) handlers[name] = handlers[name] or {}; table.insert(handlers[name], f) end,
+             Remove = function(f) for i, h in ipairs(handlers[name] or {}) do if h == f then table.remove(handlers[name], i); return end end end}
+  rawset(t, name, e); return e end})
+local function fire(name, ...) for _, h in ipairs({table.unpack(handlers[name] or {})}) do h(...) end end
+
+local lines = {}
+local realprint = print
+function print(...) local t = {}; for i = 1, select("#", ...) do t[#t + 1] = tostring((select(i, ...))) end; lines[#lines + 1] = table.concat(t, " ") end
+local function logged(pat) local n = 0; for _, l in ipairs(lines) do if l:find(pat, 1, true) then n = n + 1 end end; return n end
+local n, fails = 0, 0
+local function expect(name, c) n = n + 1; if c then realprint("PASS " .. name) else fails = fails + 1; realprint("FAIL " .. name) end end
+
+local AL = {}; AL.__index = AL
+local function list(t) return setmetatable({ t = t or {} }, AL) end
+function AL:size() return #self.t end
+function AL:get(i) return self.t[i + 1] end
+function AL:add(x) self.t[#self.t + 1] = x end
+function AL:isEmpty() return #self.t == 0 end
+local function has(l, x) for _, v in ipairs(l.t) do if v == x then return true end end; return false end
+
+local now = 5000000
+function getTimestampMs() return now end
+local invC, shelfC, crateC = { name = "inv" }, { name = "shelf" }, { name = "crate" }
+
+-- world: the proximity scan walks getGridSquare; one crate stands near the player
+local squares = 0
+local crateObj = { getContainerCount = function() return 1 end, getContainerByIndex = function() return crateC end }
+local crateSq = { getObjects = function() return list({ crateObj }) end }
+function getCell() return { getGridSquare = function(_, x, y, z) squares = squares + 1; if x == 101 and y == 100 and z == 0 then return crateSq end; return nil end } end
+local P = { getSquare = function() return { getX = function() return 100 end, getY = function() return 100 end } end }
+function getSpecificPlayer() return P end
+
+-- base registry and cache (31_BaseCache's API)
+local activeBase = { name = "Home" }
+EmpireBases = { activeBase = function() return activeBase end }
+local gets, built = 0, nil
+EmpireBaseCache = {
+  get = function() gets = gets + 1; if activeBase then built = { base = "Home", containers = { shelfC } }; return built end; return { containers = {} } end,
+  peek = function() return built end,
+  invalidate = function() end,
+}
+
+ISInventoryPaneContextMenu = { getContainers = function() return list({ invC }) end }
+ISBuildPanel = {
+  updateContainers = function(self) self.conts = ISInventoryPaneContextMenu.getContainers(self.player) end,
+  createBuildIsoEntity = function(self) self.conts = ISInventoryPaneContextMenu.getContainers(self.player) end,
+}
+local cii = function(self) self.conts = ISInventoryPaneContextMenu.getContainers(self.player) end
+ISCraftInputItems = { updateContainers = cii }
+local made = { getFullType = function() return "Base.Plank" end, getDisplayName = function() return "Plank" end, getCondition = function() return 100 end }
+local addOrDrop = function() end
+Actions = { addOrDropItem = addOrDrop }
+ISHandcraftAction = {
+  start = function() end,
+  performRecipe = function(self) Actions.addOrDropItem(self.character, made) end,
+}
+
+assert(load(SRC, "craftfrombase"))()
+fire("OnGameStart"); fire("OnTick")
+
+-- 1. base set: refreshes peek, clicks get --------------------------------------------------
+local panel = { player = P }
+lines = {}
+for _ = 1, 50 do ISBuildPanel.updateContainers(panel) end
+expect("50 build-panel refreshes build the base index at most once (was a get() per refresh)", gets <= 1)
+expect("the refresh list still carries the base storage", has(panel.conts, shelfC) and has(panel.conts, invC))
+local g0 = gets
+ISBuildPanel.createBuildIsoEntity(panel)
+expect("a build click reads the fresh index (get)", gets == g0 + 1 and has(panel.conts, shelfC))
+expect("getContainers is restored after the call", ISInventoryPaneContextMenu.getContainers({}).t[2] == nil)
+expect("no per-refresh telemetry lines", logged("storage containers visible") == 0 and logged("fired; storage source") == 0)
+
+-- 2. the dead ISCraftInputItems shim is gone ------------------------------------------------
+expect("ISCraftInputItems:updateContainers is left as it was", ISCraftInputItems.updateContainers == cii)
+
+-- 3. quiet craft actions ----------------------------------------------------------------------
+lines = {}
+ISHandcraftAction.start({ character = P })
+ISHandcraftAction.performRecipe({ character = P })
+expect("craft action start and output print nothing (DEBUG off)", logged("action-start containers reset") == 0 and logged("craft OUTPUT") == 0)
+expect("Actions.addOrDropItem is untouched", Actions.addOrDropItem == addOrDrop)
+
+-- 4. no base: the proximity scan is shared by refreshes for a minute ---------------------------
+activeBase = nil
+squares = 0
+ISBuildPanel.updateContainers(panel)
+local oneScan = squares
+expect("no base: the refresh scans the ground once and finds the crate", oneScan > 0 and has(panel.conts, crateC))
+now = now + 20000
+ISBuildPanel.updateContainers(panel)
+expect("no base: a refresh 20 s later reuses the scan (was re-scanned after 10 s)", squares == oneScan and has(panel.conts, crateC))
+ISBuildPanel.createBuildIsoEntity(panel)
+expect("no base: a click 20 s later scans afresh", squares == 2 * oneScan)
+now = now + 70000
+ISBuildPanel.updateContainers(panel)
+expect("no base: a refresh after a minute scans again", squares == 3 * oneScan)
+expect("the proximity radius is exported for QuickRepair's halo", EmpireQoL_ProximityRadius == 16)
+
+-- 46: M998 bridge ------------------------------------------------------------------------------
+local fullTypeCalls = 0
+local Item = {}; Item.__index = Item
+local function item(ft, cond) return setmetatable({ ft = ft, cond = cond or 100 }, Item) end
+function Item:getFullType() fullTypeCalls = fullTypeCalls + 1; return self.ft end
+function Item:getCondition() return self.cond end
+function Item:setCondition(c) self.cond = c end
+function Item:getDisplayName() return self.ft end
+local Cont = {}; Cont.__index = Cont
+local KNOWN = {}
+local function cont(items) return setmetatable({ items = items or {} }, Cont) end
+function Cont:getItems() return list({ table.unpack(self.items) }) end
+function Cont:AddItem(ft) if not KNOWN[ft] then return nil end; local it = item(ft); self.items[#self.items + 1] = it; return it end
+function Cont:Remove(it) for i, x in ipairs(self.items) do if x == it then table.remove(self.items, i); return end end end
+function Cont:has(ft) for _, it in ipairs(self.items) do if it.ft == ft then return it end end; return nil end
+function instanceof() return false end
+function getItem(ft) if KNOWN[ft] then return { ft = ft } end; return nil end
+ScriptManager = { instance = { FindItem = function(_, ft) if KNOWN[ft] then return { ft = ft } end; return nil end } }
+HaloTextHelper = { addTextWithArrow = function() end, getColorGreen = function() end }
+local pInv = cont()
+local M = { getInventory = function() return pInv end }
+local baseShelf = cont()
+EmpireQoL_BaseContainers = function() return { baseShelf } end
+
+local function loadBridge()
+  handlers = {}
+  ISVehicleMechanics = { setVehicle = function() return "set" end, createChildren = function() end, doPartContextMenu = function() return "menu" end }
+  ISVehicleTuning2 = { createChildren = function() end }
+  local orig = ISVehicleMechanics.setVehicle
+  lines = {}
+  assert(load(SRC2, "m998compat"))()
+  fire("OnGameStart"); fire("OnTick")
+  return orig
+end
+
+-- 5. no M998 target items in this game: no hooks ------------------------------------------------
+local orig = loadBridge()
+expect("no target items: no hooks installed", ISVehicleMechanics.setVehicle == orig and logged("hooked") == 0)
+expect("no target items: one 'bridge off' line", logged("bridge off") == 1 and #lines == 1)
+
+-- 5b. KI5 new-name items exist, no target: the condition floor still runs, nothing converts ---------
+KNOWN["Base.92amgeneralM998BullbarA"] = true
+orig = loadBridge()
+expect("sources but no targets: hooks still go in for the condition floor", ISVehicleMechanics.setVehicle ~= orig and logged("condition floor only") == 1)
+local bar0 = item("Base.92amgeneralM998BullbarA", 0)
+pInv.items = { bar0 }
+now = now + 11000
+lines = {}
+ISVehicleMechanics.setVehicle({ character = M })
+expect("sources but no targets: a crafted part at condition 0 is lifted to 100, not converted, no spawn failure",
+  bar0.cond == 100 and pInv:has(bar0.ft) and logged("spawnFail=0") == 1)
+KNOWN["Base.92amgeneralM998BullbarA"] = nil
+
+-- 6. Papa_Chad's bull bar exists: bridge on, one walk, only real targets --------------------------
+KNOWN["Base.M998_Bull_Bar2"] = true
+orig = loadBridge()
+expect("target present: hooks installed, 'bridge on' line", ISVehicleMechanics.setVehicle ~= orig and logged("bridge on") == 1 and logged("hooked") == 4)
+local bar = item("Base.92amgeneralM998BullbarA", 0)
+pInv.items = { bar, item("Base.Hammer"), item("Base.Nails") }
+baseShelf.items = { item("Base.92amgeneralM998FrontArmor"), item("Base.Plank"), item("Base.M998_Bull_Bar2", 0) }
+fullTypeCalls = 0
+now = now + 11000
+lines = {}
+local r = ISVehicleMechanics.setVehicle({ character = M })
+local newBar = pInv:has("Base.M998_Bull_Bar2")
+expect("the crafted bull bar becomes the installable one, condition lifted to 100", r == "set" and newBar and newBar.cond == 100 and not pInv:has(bar.ft))
+expect("an installed-vintage bar at condition 0 in base is lifted to 100", baseShelf:has("Base.M998_Bull_Bar2").cond == 100)
+expect("an armor whose target does not exist is left alone, no spawn failure", baseShelf:has("Base.92amgeneralM998FrontArmor") and logged("spawnFail=0") == 1)
+expect("one walk per container: each item's type read once (+1 per converted part)", fullTypeCalls <= 6 + 1)
+
+-- 7. QuickRepair's hidden part menus do not sweep; a sweep with nothing to do is quiet ---------------
+local bar2 = item("Base.92amgeneralM998BullbarB")
+pInv.items = { bar2 }
+now = now + 11000
+lines = {}
+ISVehicleMechanics.doPartContextMenu({ character = M, inhibitAutoMechanics_doPartContextMenu = true })
+expect("inhibit flag: no sweep", pInv:has(bar2.ft) and #lines == 0)
+ISVehicleMechanics.doPartContextMenu({ character = M })
+expect("an ordinary part right-click still converts", pInv:has("Base.M998_Bull_Bar2") and not pInv:has(bar2.ft))
+pInv.items = { item("Base.Hammer") }
+baseShelf.items = { item("Base.Plank") }
+now = now + 11000
+lines = {}
+ISVehicleMechanics.setVehicle({ character = M })
+expect("a sweep that finds nothing prints nothing", #lines == 0)
+
+realprint(string.format("%d checks, %d failed", n, fails))
+if fails > 0 then os.exit(1) end

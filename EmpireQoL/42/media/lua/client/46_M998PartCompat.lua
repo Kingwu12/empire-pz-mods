@@ -23,8 +23,38 @@ local MAP = {
     ["Base.92amgeneralM998WindshieldArmor1"] = "Base.M998WindshieldArmor2_Item",
 }
 
-local REV = {}
-for k, v in pairs(MAP) do REV[v] = k end
+-- 29 Nov 2026: only the pairs whose target item exists in this game are converted. The condition
+-- floor still covers every M998 name in MAP (either vintage) that exists, converted or not. With
+-- no M998 item in the game at all, no hooks are installed. One walk per container does the
+-- conversion and the floor together (it used to walk every base item twice).
+local DEBUG = false   -- true: print the sweep line even when it found nothing
+
+local ACTIVE, FLOOR = {}, {}   -- ACTIVE: new name -> existing target; FLOOR: every M998 name in MAP
+
+local function itemExists(fullType)
+    local sc = nil
+    if getItem then pcall(function() sc = getItem(fullType) end) end
+    if not sc and ScriptManager and ScriptManager.instance then
+        pcall(function() sc = ScriptManager.instance:FindItem(fullType) end)
+    end
+    return sc ~= nil
+end
+
+-- returns the pairs that convert, and how many M998 names exist at all (none: nothing to floor)
+local function buildActive()
+    local n, known, seen = 0, 0, {}
+    for k, v in pairs(MAP) do
+        FLOOR[k] = true; FLOOR[v] = true   -- the floor covers both vintages, as it always did
+        if itemExists(v) then ACTIVE[k] = v; n = n + 1 end
+        for _, ft in ipairs({ k, v }) do
+            if not seen[ft] then
+                seen[ft] = true
+                if itemExists(ft) then known = known + 1 end
+            end
+        end
+    end
+    return n, known
+end
 
 local _last = 0
 
@@ -32,36 +62,29 @@ local function convertContainer(c, out, stats)
     local items = nil
     pcall(function() items = c:getItems() end)
     if not items then return end
+    -- one walk: collect what converts, and lift any M998 part (either vintage) at
+    -- condition <= 0 to 100 -- vanilla's install menu silently drops items at condition 0
+    -- (VehicleUtils.getItems filters getCondition() > 0), and crafted outputs can spawn at 0.
     local snap = {}
     for i = 0, items:size() - 1 do
         local it = items:get(i)
         local ft = nil
         pcall(function() ft = it and it:getFullType() end)
-        if ft and MAP[ft] then snap[#snap + 1] = it end
-    end
-    stats.candidates = stats.candidates + #snap
-    -- condition floor for BOTH vintages: vanilla's install menu silently drops
-    -- items at condition 0 (VehicleUtils.getItems filters getCondition() > 0),
-    -- and crafted outputs can spawn at 0. Lift any M998 part at <=0 to 100.
-    pcall(function()
-        for i = 0, items:size() - 1 do
-            local it = items:get(i)
-            local ft = nil
-            pcall(function() ft = it and it:getFullType() end)
-            if ft and (MAP[ft] or REV[ft]) then
-                local cond = nil
-                pcall(function() cond = it:getCondition() end)
-                if cond ~= nil and cond <= 0 then
-                    pcall(function() it:setCondition(100) end)
-                    stats.condFloored = stats.condFloored + 1
-                end
+        if ft and FLOOR[ft] then
+            if ACTIVE[ft] then snap[#snap + 1] = it end
+            local cond = nil
+            pcall(function() cond = it:getCondition() end)
+            if cond ~= nil and cond <= 0 then
+                pcall(function() it:setCondition(100) end)
+                stats.condFloored = stats.condFloored + 1
             end
         end
-    end)
+    end
+    stats.candidates = stats.candidates + #snap
     for _, old in ipairs(snap) do
-        local tgt = MAP[old:getFullType()]
-        -- no script-existence pre-check: AddItem returns nil for unknown types,
-        -- and we only Remove the original after the twin exists.
+        local tgt = ACTIVE[old:getFullType()]
+        -- the target is known to exist (buildActive); AddItem nil is still handled,
+        -- and the original is only removed after the twin exists.
         pcall(function()
             local newIt = c:AddItem(tgt)
             if newIt then
@@ -98,9 +121,11 @@ local function convertEverywhere(player)
         local src = EmpireQoL_BaseContainers and EmpireQoL_BaseContainers(player)
         if src then for _, c in ipairs(src) do convertContainer(c, out, stats) end end
     end)
-    print("[EmpireQoL] M998Compat: sweep candidates=" .. stats.candidates
-        .. " converted=" .. #out .. " spawnFail=" .. stats.spawnFail
-        .. " condFloored=" .. stats.condFloored)
+    if DEBUG or stats.candidates > 0 or stats.condFloored > 0 then
+        print("[EmpireQoL] M998Compat: sweep candidates=" .. stats.candidates
+            .. " converted=" .. #out .. " spawnFail=" .. stats.spawnFail
+            .. " condFloored=" .. stats.condFloored)
+    end
     if #out > 0 then
         print("[EmpireQoL] M998Compat: converted " .. #out .. " crafted part(s) to installable legacy items: " .. table.concat(out, ", "))
         pcall(function()
@@ -116,12 +141,24 @@ Events.OnGameStart.Add(function()
         if installed then return end
         installed = true
         Events.OnTick.Remove(install)
+        local nActive, nKnown = buildActive()
+        if nKnown == 0 then
+            print("[EmpireQoL] M998Compat: no M998 items in this game (Papa_Chad / KI5) -- bridge off")
+            return
+        end
+        if nActive == 0 then
+            print("[EmpireQoL] M998Compat: no M998 target items -- condition floor only (" .. nKnown .. " M998 item types)")
+        else
+            print("[EmpireQoL] M998Compat: " .. nActive .. " of the mapped target items exist -- bridge on")
+        end
         local function hook(klassName, methodName)
             local k = _G[klassName]
             if not k or type(k[methodName]) ~= "function" then return false end
             local prev = k[methodName]
             k[methodName] = function(self, ...)
                 local r = { prev(self, ...) }
+                -- 47_QuickRepair's off-screen part menus: no sweep there
+                if self and self.inhibitAutoMechanics_doPartContextMenu then return unpack(r) end
                 pcall(function()
                     local p = (self and self.character) or getSpecificPlayer(0)
                     if p then convertEverywhere(p) end

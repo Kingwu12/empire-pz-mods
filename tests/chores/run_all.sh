@@ -36,6 +36,10 @@ run cheats    $Q/50_Cheats.lua tests/chores/cheats_test.lua
 run vehiclecheck $Q/42_VehicleCheck.lua tests/chores/vehiclecheck_test.lua
 run roofplumbing $Q/40_RoofPlumbing.lua tests/chores/roofplumbing_test.lua
 run enginestart EmpireLoot/42/media/lua/client/EmpireLoot.lua tests/chores/enginestart_test.lua
+run mechrepair  $Q/47_QuickRepair.lua tests/chores/mechanics_repair_test.lua
+run mechreplace $Q/48_QuickReplace.lua tests/chores/mechanics_replace_test.lua
+run mechparts   $Q/45_MechanicFromBase.lua tests/chores/mechanics_parts_test.lua
+run mechcraft   $Q/44_CraftFromBase.lua tests/chores/mechanics_craft_test.lua $Q/46_M998PartCompat.lua
 run furniture $Q/43_FurnitureClear.lua tests/chores/furniture_test.lua
 run deleteitem $Q/37_DeleteItem.lua tests/chores/deleteitem_test.lua
 run finditem   $Q/19_FindItem.lua tests/chores/finditem_test.lua

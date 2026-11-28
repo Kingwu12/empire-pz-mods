@@ -9,9 +9,12 @@
 -- the duration of the build/craft panel methods. The global stays vanilla -- that's
 -- what keeps right-click menus lag-free.
 
+local DEBUG    = false   -- true: per-refresh and per-craft telemetry lines in console.txt
 local RADIUS   = 16
 local TTL_MS   = 10000
+local REFRESH_PROX_MS = 60000   -- panel refreshes accept a proximity list up to a minute old (same 8-tile cell)
 local _cache, _cacheKey, _cacheAt = nil, nil, 0
+EmpireQoL_ProximityRadius = RADIUS   -- 47's "no base set" halo names the radius
 
 -- Quartermaster stamp. The consume-time rescue and the manual-input remap further down are ONLY
 -- for crafts that went through the quartermaster (QM fetched items from base storage onto the
@@ -30,13 +33,13 @@ local function qmCraftFresh(logic)
     return nm == nil or nm == _qmRecipeName
 end
 
-local function proximityContainers(player)
+local function proximityContainers(player, maxAge)
     local sq = player and player:getSquare()
     if not sq then return nil end
     local px, py = sq:getX(), sq:getY()
     local key = math.floor(px / 8) .. ":" .. math.floor(py / 8)
     local now = getTimestampMs()
-    if _cache and _cacheKey == key and (now - _cacheAt) < TTL_MS then return _cache end
+    if _cache and _cacheKey == key and (now - _cacheAt) < (maxAge or TTL_MS) then return _cache end
     local out, seen = {}, {}
     local cell = getCell()
     for z = 0, 7 do
@@ -90,9 +93,31 @@ function EmpireQoL_BaseContainers(player)
     return prox
 end
 
+-- Cheap source for panel REFRESH paths (29 Nov 2026). ISBuildPanel:update refreshes its containers
+-- whenever the player moves, and the Neat panels on every stop; going through EmpireBaseCache.get()
+-- there re-swept the base after every item move. peek() never rebuilds: it hands back the last-built
+-- container list, and the panel reads item counts live from those containers, so the counts stay
+-- right. Build / craft CLICKS still use EmpireQoL_BaseContainers (get(), rebuilds when dirty).
+function EmpireQoL_BaseContainersCached(player)
+    local p = player
+    if not p and getSpecificPlayer then p = getSpecificPlayer(0) end
+    if not p then return nil end
+    local base = nil
+    if EmpireBases and EmpireBases.activeBase then base = EmpireBases.activeBase(p) end
+    if base then
+        local c = EmpireBaseCache and EmpireBaseCache.peek and EmpireBaseCache.peek()
+        if c and c.base == base.name and c.containers and #c.containers > 0 then return c.containers end
+        return EmpireQoL_BaseContainers(p)   -- first read in this base: build the index once
+    end
+    local ok, prox = pcall(proximityContainers, p, REFRESH_PROX_MS)
+    if ok then return prox end
+    return nil
+end
+
 local _lastNote = 0
-local function augment(list)
-    local extra = EmpireQoL_BaseContainers(nil)
+local function augment(list, live)
+    local extra = nil
+    if live then extra = EmpireQoL_BaseContainers(nil) else extra = EmpireQoL_BaseContainersCached(nil) end
     if not list or not extra then return list end
     pcall(function()
         local seen, added = {}, 0
@@ -101,7 +126,7 @@ local function augment(list)
             if c and not seen[c] then list:add(c); seen[c] = true; added = added + 1 end
         end
         local now = getTimestampMs()
-        if added > 0 and (now - _lastNote) > 5000 then
+        if DEBUG and added > 0 and (now - _lastNote) > 5000 then
             _lastNote = now
             print("[EmpireQoL] CraftFromBase: +" .. added .. " storage containers visible to this panel")
         end
@@ -228,7 +253,9 @@ local function fetchForBuild(panel)
     EmpireQoL_FetchForRecipe(playerObj, recipe, 1)
 end
 
-local function shim(klassName, methodName)
+-- live = true for click paths (build / place): they read the freshly rebuilt index. Refresh paths
+-- (updateContainers, setSeeAllRecipe) read the cached list, see EmpireQoL_BaseContainersCached.
+local function shim(klassName, methodName, live)
     local k = _G[klassName]
     if not k or type(k[methodName]) ~= "function" then
         print("[EmpireQoL] CraftFromBase: " .. klassName .. ":" .. methodName .. " not found -- skipped (game update?)")
@@ -236,16 +263,18 @@ local function shim(klassName, methodName)
     end
     local origMethod = k[methodName]
     k[methodName] = function(self, ...)
-        local now = getTimestampMs()
-        if (now - _lastNote) > 5000 then
-            _lastNote = now
-            local src = nil
-            pcall(function() src = EmpireQoL_BaseContainers(nil) end)
-            print("[EmpireQoL] CraftFromBase: " .. klassName .. ":" .. methodName .. " fired; storage source = " .. tostring(src and #src or 0) .. " containers")
+        if DEBUG then
+            local now = getTimestampMs()
+            if (now - _lastNote) > 5000 then
+                _lastNote = now
+                local src = nil
+                pcall(function() if live then src = EmpireQoL_BaseContainers(nil) else src = EmpireQoL_BaseContainersCached(nil) end end)
+                print("[EmpireQoL] CraftFromBase: " .. klassName .. ":" .. methodName .. " fired; storage source = " .. tostring(src and #src or 0) .. " containers")
+            end
         end
         local gc = ISInventoryPaneContextMenu.getContainers
         ISInventoryPaneContextMenu.getContainers = function(...)
-            return augment(gc(...))
+            return augment(gc(...), live)
         end
         local r = { pcall(origMethod, self, ...) }
         ISInventoryPaneContextMenu.getContainers = gc   -- always restore, even on error
@@ -265,22 +294,21 @@ Events.OnGameStart.Add(function()
         installed = true
         Events.OnTick.Remove(install)
         shim("ISBuildPanel", "updateContainers")        -- build menu material counts
-        shim("ISBuildPanel", "createBuildIsoEntity")    -- build placement / consume start
+        shim("ISBuildPanel", "createBuildIsoEntity", true)  -- build placement / consume start
         shim("ISHandCraftPanel", "updateContainers")    -- handcraft panel counts
         shim("ISHandCraftPanel", "setSeeAllRecipe")     -- recipe list refresh path
         shim("ISCraftLogicPanel", "updateContainers")   -- crafting-station logic panel
-        -- v4: the sites ABOVE never fired in live play (telemetry-proven) -- the real
-        -- flows route through these two: world right-click Build clicks land in
-        -- ISEntityBuildMenu.onBuildEntity, and craft windows count via the
-        -- ISCraftInputItems widget. Shim the live doors, keep the old ones as belt.
-        shim("ISEntityBuildMenu", "onBuildEntity")      -- LIVE: world build-menu click -> place/consume
-        shim("ISCraftInputItems", "updateContainers")   -- LIVE: craft window ingredient counting
+        -- v4: the sites ABOVE never fired in live play (telemetry-proven) -- world
+        -- right-click Build clicks land in ISEntityBuildMenu.onBuildEntity.
+        -- (29 Nov 2026: the ISCraftInputItems shim is gone -- 42.22 never builds that
+        -- widget, vanilla and every installed mod included.)
+        shim("ISEntityBuildMenu", "onBuildEntity", true)  -- LIVE: world build-menu click -> place/consume
         -- v5: King's ACTUAL windows are the Neat Rocco suite -- Neat_Building and
         -- Neat_Crafting replace the vanilla UIs entirely (telemetry: vanilla doors
         -- installed-but-silent, tuning window +52 proved the source is alive).
         -- Same getContainers chokepoint, the right classes this time:
         shim("NB_BuildingPanel", "updateContainers")        -- Neat build menu counts
-        shim("NB_BuildingPanel", "createBuildIsoEntity")    -- Neat build place/consume
+        shim("NB_BuildingPanel", "createBuildIsoEntity", true)  -- Neat build place/consume
         shim("NC_CraftLogicPanel", "updateContainers")      -- Neat craft-station logic
         shim("NC_HandCraftPanel", "updateContainers")       -- Neat handcraft window
         -- v6: quartermaster fetch runs FIRST on build click, then the shimmed original
@@ -293,11 +321,11 @@ Events.OnGameStart.Add(function()
                 -- pointed at far base shelves and fail range checks at action time).
                 -- Refreshing containers makes selection land on the items now carried.
                 pcall(function() if self.updateContainers then self:updateContainers() end end)
-                pcall(function()
+                if DEBUG then pcall(function()
                     if self.logic and self.logic.canPerformCurrentRecipe then
                         print("[EmpireQoL] build QM: post-fetch canPerform = " .. tostring(self.logic:canPerformCurrentRecipe()))
                     end
-                end)
+                end) end
                 return prev(self, ...)
             end
             print("[EmpireQoL] CraftFromBase: build quartermaster armed (tools + materials fetched from base on build click)")
@@ -323,14 +351,14 @@ Events.OnGameStart.Add(function()
                 pcall(function()
                     if self.logic then
                         local list = ISInventoryPaneContextMenu.getContainers(self.player)
-                        self.logic:setContainers(augment(list))
+                        self.logic:setContainers(augment(list, true))
                     end
                 end)
-                pcall(function()
+                if DEBUG then pcall(function()
                     if self.logic and self.logic.canPerformCurrentRecipe then
                         print("[EmpireQoL] craft QM: post-fetch canPerform = " .. tostring(self.logic:canPerformCurrentRecipe()))
                     end
-                end)
+                end) end
                 return prevSH(self, force, craftTimes, ...)
             end
             print("[EmpireQoL] CraftFromBase: craft quartermaster armed (materials fetched from base on craft click, batch-aware)")
@@ -378,7 +406,7 @@ Events.OnGameStart.Add(function()
                 pcall(function()
                     if self.character then
                         self.containers = ISInventoryPaneContextMenu.getContainers(self.character)
-                        print("[EmpireQoL] craft QM: action-start containers reset to in-range set")
+                        if DEBUG then print("[EmpireQoL] craft QM: action-start containers reset to in-range set") end
                     end
                     -- v10: manualInputs hold refs to the EXACT items picked at click
                     -- time -- shelf copies, while QM fetched different copies of the
@@ -443,7 +471,7 @@ Events.OnGameStart.Add(function()
                 pcall(function()
                     if self.logic and self.logic.canPerformCurrentRecipe and qmCraftFresh(self.logic) then
                         local ok = self.logic:canPerformCurrentRecipe()
-                        print("[EmpireQoL] craft QM: consume-time canPerform = " .. tostring(ok))
+                        if DEBUG then print("[EmpireQoL] craft QM: consume-time canPerform = " .. tostring(ok)) end
                         if ok == false then
                             pcall(function() self.logic:setManualSelectInputs(false) end)
                             pcall(function() ok = self.logic:canPerformCurrentRecipe() end)
@@ -456,7 +484,7 @@ Events.OnGameStart.Add(function()
                 -- to print the item the game ACTUALLY made -- internal fullType,
                 -- display name, condition -- so crafted-vs-required identity can
                 -- be compared against the PART AUTOPSY line by line.
-                local addOrig = Actions and Actions.addOrDropItem
+                local addOrig = DEBUG and Actions and Actions.addOrDropItem
                 if addOrig then
                     Actions.addOrDropItem = function(chr, item, ...)
                         pcall(function()
