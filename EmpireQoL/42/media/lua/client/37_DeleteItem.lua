@@ -36,8 +36,20 @@ local function doDelete(player, list)
             -- drop it out of hands / off the body first so nothing keeps holding a reference
             if player:getPrimaryHandItem() == it then player:setPrimaryHandItem(nil) end
             if player:getSecondaryHandItem() == it then player:setSecondaryHandItem(nil) end
-            local bl = nil; pcall(function() bl = it:getBodyLocation() end)
-            if bl and bl ~= "" then pcall(function() player:setWornItem(bl, nil) end) end
+            -- worn: take off exactly this item (42.22 getBodyLocation() is an object, so the old
+            -- "bl ~= ''" test was always true and stripped whatever was worn in that slot)
+            if player:isEquippedClothing(it) then player:removeWornItem(it) end
+            -- on the floor: remove the world object too, as vanilla ISGrabItemAction:transferItem does,
+            -- or it comes back after a reload
+            local wi = it:getWorldItem()
+            if wi then
+                local sq = wi:getSquare()
+                if sq then sq:transmitRemoveItemFromSquare(wi) end
+                wi:removeFromWorld()
+                wi:removeFromSquare()
+                wi:setSquare(nil)
+                it:setWorldItem(nil)
+            end
             local c = it:getContainer()
             if c then c:Remove(it) end
             n = n + 1
