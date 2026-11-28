@@ -83,12 +83,16 @@ HandcraftLogic = {new = function()
   return L
 end}
 
+-- vanilla's bait table (shared/Fishing/fishing_properties.lua: Fishing.lure.Insect / .Worms)
+Fishing = {IsLure = function(ft) return ft == "Base.Worm" or ft == "Base.Cockroach" or ft == "Base.Maggots" end}
+
 -- item builders
 local function food(o)
   o = o or {}
   return obj({
     getFullType = o.ft or ("Base." .. (o.type or "Food")), getType = o.type or "Food", getDisplayName = o.name or o.type or "Food",
     getHungChange = o.hung or -0.4, getOffAgeMax = o.off or 100000, getAge = o.age or 0, getUnhappyChange = o.unhappy or 0,
+    getBoredomChange = o.bored or 0, isFishingLure = o.lure or false,
     isBurnt = o.burnt or false, isRotten = o.rotten or false, isFrozen = o.frozen or false, isSpice = false, isTainted = o.tainted or false,
     isFavorite = o.fav or false, isAlcoholic = false, isbDangerousUncooked = o.raw or false, isCooked = o.cooked or false,
     getScriptItem = obj({isCantEat = o.sealed or false}),
@@ -252,6 +256,26 @@ expect("hunger never drops (e.g. nausea): three tries", #eats == 3)
 fire("EveryTenMinutes")
 expect("fourth beat: stands down instead of trying again", #eats == 3 and N.state.nextTry.eat == S.beat + N.cfg.BACKOFF_BEATS)
 effect = true
+
+-- 10b bait and last-resort food (console 28 Nov: Cockroach x3, Maggots x3 eaten while hunger sat at 0.20)
+clear(); P.hunger = 0.6
+main.list = {food{type = "Cockroach", hung = -0.01}, food{type = "Worm", hung = -0.01}, food{type = "Spinner", lure = true}}
+fire("EveryTenMinutes"); expect("fishing bait is never eaten, even very hungry", #eats == 0)
+clear(); P.hunger = 0.3; base = {name = "Main"}
+main.list = {food{type = "Crumb", hung = -0.02}}; local steak = food{type = "Steak", off = 3, age = 1}; baseConts[1].list = {steak}
+fire("EveryTenMinutes"); expect("a carried crumb loses to real food in base stock", #eats == 1 and eats[1].item == steak and main:has(steak))
+clear(); P.hunger = 0.3; main.list = {food{type = "Crumb", hung = -0.02}, food{type = "Bland", unhappy = 10}, food{type = "Dull", bored = 5}}
+fire("EveryTenMinutes"); expect("peckish: crumbs, unhappy and boring food stay in the bag", #eats == 0)
+clear(); P.hunger = 0.6; main.list = {food{type = "Dull", bored = 5}}
+fire("EveryTenMinutes"); expect("very hungry and nothing else: eats the boring food", #eats == 1 and eats[1].item.p.getType == "Dull"
+  and halos[1] == "Eating Dull (nothing better)")
+clear(); P.hunger = 0.6; base = {name = "Main"}; main.list = {food{type = "Dull", bored = 5}}
+local bread2 = food{type = "Bread"}; baseConts[2].list = {bread2}
+fire("EveryTenMinutes"); expect("very hungry: base bread beats the boring food he carries", #eats == 1 and eats[1].item == bread2)
+clear(); P.hunger = 0.6; base = {name = "Main"}; local crumb = food{type = "Crumb", hung = -0.02}; baseConts[1].list = {crumb}
+fire("EveryTenMinutes"); expect("very hungry, only a crumb in base stock: fetched and eaten", #eats == 1 and eats[1].item == crumb and main:has(crumb))
+clear(); P.hunger = 0.6; main.list = {food{type = "Dull", bored = 5}, food{type = "Apple", hung = -0.1}}
+fire("EveryTenMinutes"); expect("an apple beats boring food", #eats == 1 and eats[1].item.p.getType == "Apple")
 
 -- 11 one throw does not kill the chore; many do (breaker)
 clear(); P.hunger = 0.5; main.list = {food{type = "Bread"}}

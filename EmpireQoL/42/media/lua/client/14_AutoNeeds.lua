@@ -31,6 +31,7 @@ local CFG = {
     BASE_STOCK    = true,  -- may take food/water/can opener from base storage while inside the base
     BIG_CONTAINER = 2.5,   -- litres: buckets and jugs are only used for drinking when no bottle is left
     FAR_FUTURE    = 100000,-- spoilage "days left" at or above this = never spoils
+    TINY_HUNGER   = 0.03,  -- food that moves hunger less than this is a last resort (SEVERE_AT, nothing else left)
 }
 
 local state = {
@@ -93,6 +94,23 @@ local function edibleBase(player, it)
 end
 local function hungerChange(it) return tonumber(m(it, "getHungChange")) or 0 end
 
+-- fishing bait (worms, maggots, cockroaches, crickets...): never eaten automatically. Fishing.IsLure is
+-- the table vanilla's own "use as bait" menu reads (ISInventoryPaneContextMenu); isFishingLure covers made lures.
+local function isBait(it)
+    local ft = m(it, "getFullType")
+    local yes = false
+    pcall(function() yes = Fishing ~= nil and Fishing.IsLure ~= nil and Fishing.IsLure(ft) == true end)
+    return yes or m(it, "isFishingLure") == true
+end
+
+-- food he only eats when very hungry and nothing better exists anywhere: it makes him unhappy or bored,
+-- or it is a crumb that barely moves hunger (a beat-after-beat snack loop)
+local function isPoorFood(it)
+    if (tonumber(m(it, "getUnhappyChange")) or 0) > 0 then return true end
+    if (tonumber(m(it, "getBoredomChange")) or 0) > 0 then return true end
+    return math.abs(hungerChange(it)) < CFG.TINY_HUNGER
+end
+
 -- "days until it rots" (lower = eat it sooner). Never-spoiling food ranks last. Food that makes the
 -- survivor unhappy (raw, bland) costs ten extra days of priority so it only wins when it is about to rot.
 local function spoilScore(it)
@@ -145,7 +163,7 @@ local carriedContainers, baseContainers = AC.carriedContainers, AC.baseContainer
 
 -- One pass over a container list: best food, sealed foods, best water, an opener.
 local function survey(conts, player, needLitres)
-    local r = { food = nil, foodS = math.huge, sealed = {}, water = nil, waterS = math.huge, opener = nil }
+    local r = { food = nil, foodS = math.huge, poor = nil, poorS = math.huge, sealed = {}, water = nil, waterS = math.huge, opener = nil }
     for _, cont in ipairs(conts or {}) do
         local items = nil
         pcall(function() items = cont:getItems() end)
@@ -154,12 +172,14 @@ local function survey(conts, player, needLitres)
             local it = m(items, "get", i)
             local k = it and kindOf(it)
             if k == "food" then
-                if hungerChange(it) < 0 and edibleBase(player, it) then
+                if hungerChange(it) < 0 and edibleBase(player, it) and not isBait(it) then
                     if isSealedFood(it) then
                         if #r.sealed < 3 then r.sealed[#r.sealed + 1] = { item = it, cont = cont } end
                     elseif not (m(m(it, "getScriptItem"), "isCantEat")) then
                         local s = spoilScore(it)
-                        if s < r.foodS then r.food, r.foodS, r.foodC = it, s, cont end
+                        if isPoorFood(it) then
+                            if s < r.poorS then r.poor, r.poorS, r.poorC = it, s, cont end
+                        elseif s < r.foodS then r.food, r.foodS, r.foodC = it, s, cont end
                     end
                 end
             elseif k == "fluid" then
@@ -249,7 +269,18 @@ local function doEat(player, ctx, hunger)
             return true
         end
     end
-    return false
+
+    -- 3) last resort: food that makes him unhappy or bored, or barely feeds him. Only when very hungry.
+    if hunger < CFG.SEVERE_AT then return false end
+    local poor, poorC, poorFrom = carried.poor, carried.poorC, "carried"
+    if not poor and b and b.poor then poor, poorC, poorFrom = b.poor, b.poorC, "base" end
+    if not poor then return false end
+    if poorFrom == "base" and not fetch(player, poor, poorC) then return false end
+    local pct, eatPct = portion(poor, hunger)
+    ISInventoryPaneContextMenu.eatItem(poor, pct, playerNum(player))
+    EmpireAutoChores.say(player, "Eating " .. nameOf(poor) .. " (nothing better)", true)
+    print(string.format("[EmpireAutoNeeds] eat %s (hunger %.2f, %s, %d%%, last resort)", nameOf(poor), hunger, poorFrom, eatPct))
+    return true
 end
 
 local function doDrink(player, ctx, thirst)
