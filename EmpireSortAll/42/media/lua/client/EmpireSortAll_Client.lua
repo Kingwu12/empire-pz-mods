@@ -550,11 +550,52 @@ local function readTagSet(c)
     if not any then return nil end
     return set
 end
+-- ---- TAGS FOLLOW A MOVED BOX (King, 28 Nov 2026) ----
+-- The tag table is keyed by WORLD POSITION, so picking a locker up and putting it down elsewhere used to leave
+-- its tag behind. Vanilla copies obj:getModData().movableData onto the item when a piece is picked up and back onto
+-- the object when it is placed, so every tag and PRIMARY mark is ALSO written there, stamped with the position it
+-- was set at. syncMoved() (run once per container per scan, and when you right-click it) compares that stamp with
+-- where the box stands now: different = it was moved, so the tag is carried to the new position and the old
+-- entry is dropped. The position table stays the source of truth otherwise (the RV/vehicle fix above).
+local function mirrorEntry(c, create)
+    local h = nil
+    pcall(function() h = c:getParent() end)
+    if not h then return nil end
+    if instanceof(h, "BaseVehicle") or instanceof(h, "VehiclePart") then return nil end
+    local md = nil
+    pcall(function() md = h:getModData() end)
+    if not md then return nil end
+    local mv = md.movableData
+    if not mv then
+        if not create then return nil end
+        mv = {}; md.movableData = mv
+    end
+    local es = mv.empireStore
+    if not es then
+        if not create then return nil end
+        es = {}; mv.empireStore = es
+    end
+    local ct = ""
+    pcall(function() ct = c:getType() or "" end)
+    local e = es[ct]
+    if not e and create then e = {}; es[ct] = e end
+    return e, es, ct
+end
+local function mirrorSave(c, field, val)
+    local key = containerKey(c)
+    if not key then return end
+    local e, es, ct = mirrorEntry(c, val ~= nil)
+    if not e then return end
+    e[field] = val
+    e.key = key
+    if e.tag == nil and e.primary == nil then es[ct] = nil end
+end
 local function writeTag(c, str)
     local key = containerKey(c)
     if not key then return end
     local t = tagTable()
     if str == nil or str == "" then t[key] = nil else t[key] = str end
+    pcall(mirrorSave, c, "tag", (str ~= nil and str ~= "") and str or nil)
 end
 
 -- ---- PRIMARY homes ("fill this one first") ----
@@ -576,6 +617,39 @@ local function writePrimary(c, on)
     if not key then return end
     local t = primaryTable()
     if on then t[key] = true else t[key] = nil end
+    pcall(mirrorSave, c, "primary", on and true or nil)
+end
+
+-- Reconcile one container's table entries with the stamp on the box (see "TAGS FOLLOW A MOVED BOX").
+-- Returns true when it changed anything. Never throws.
+local function syncMoved(c)
+    local changed = false
+    pcall(function()
+        local key = containerKey(c)
+        if not key then return end
+        local e = mirrorEntry(c, false)
+        local t, pt = tagTable(), primaryTable()
+        if not e then
+            -- a box tagged before this existed: give it a stamp so it can travel from now on
+            if t[key] ~= nil then mirrorSave(c, "tag", t[key]); changed = true end
+            if pt[key] == true then mirrorSave(c, "primary", true); changed = true end
+            return
+        end
+        if e.key ~= nil and e.key ~= key then
+            -- moved since the tag was written: carry it to where the box stands now, drop the old entry
+            if t[e.key] == e.tag then t[e.key] = nil end
+            if e.primary and pt[e.key] == true then pt[e.key] = nil end
+            t[key] = e.tag
+            pt[key] = e.primary and true or nil
+            e.key = key
+            changed = true
+        else
+            -- same place: refill a table entry that went missing from the box's own copy
+            if e.tag and t[key] == nil then t[key] = e.tag; changed = true end
+            if e.primary and pt[key] == nil then pt[key] = true; changed = true end
+        end
+    end)
+    return changed
 end
 -- stable partition: primary containers first, original order kept within each half.
 local function primaryFirst(list)
@@ -592,6 +666,7 @@ end
 -- ---- storage-scan cache: containers don't move, so re-sweeping the whole base on
 -- every F9 was the lag. Scan once, reuse for a short TTL, then auto-rescan. ----
 local _ss_cache, _ss_cacheKey, _ss_cacheAt = nil, nil, 0
+local lastNoHome = {}    -- cat -> items that had no home at the end of the last sort (see "NO-HOME" in smartSort)
 local SS_CACHE_TTL_MS = 20000   -- reuse the scanned container list for up to 20s
 local SS_MAX_SPAN     = 64      -- runaway guard: never sweep a box bigger than this
 
@@ -670,6 +745,7 @@ local function collectStorages(player, boundsOverride)
                                         and EmpireSortConfig.isExcludedContainer(c)) then
                                     local holder = obj
                                     pcall(function() local pa = c:getParent(); if pa then holder = pa end end)
+                                    syncMoved(c)    -- a box that was picked up and put down elsewhere brings its tag along
                                     out[#out+1] = {
                                         c = c, obj = holder, ctype = containerType(c),
                                         tag = readTagSet(c),
@@ -1940,11 +2016,15 @@ local function smartSort(player, opts)
     -- them. Name the exact category that needs a box instead of failing silently.
     local noHomeN, noHomeList = 0, {}
     for cat, n in pairs(noHomeCat) do noHomeN = noHomeN + n; noHomeList[#noHomeList+1] = (LABELS[cat] or cat) end
+    lastNoHome = {}
+    for cat, n in pairs(noHomeCat) do lastNoHome[cat] = n end     -- the overview window and the one-click fix read this
     if noHomeN > 0 then
         table.sort(noHomeList)
         local cats = table.concat(noHomeList, ", ")
         HaloTextHelper.addTextWithArrow(player, noHomeN .. " items have NO home -- tag a box for: " .. cats, "[br/]", false, HaloTextHelper.getColorRed())
         player:Say("Nowhere set for " .. cats .. ". Tag a container for it and sort again.")
+        -- one click instead of a walk round the base: offer to tag a box for it (manual sorts only, never the auto chores)
+        if not quiet and not opts.noAsk and EmpireSortAll and EmpireSortAll.askNoHome then pcall(EmpireSortAll.askNoHome, player) end
     end
 
     -- OVERFLOW: deposits that landed in a NON-matching tagged box because their proper
@@ -2306,16 +2386,22 @@ end
 
 -- ONE CLICK FOR A WHOLE GROUP: every category of the group on, or, when they are all already on, all off.
 -- The tag stays a plain set of leaf categories, so the sorter itself needs no change.
+local function toggleGroupSet(c, group)
+    local set = readTagSet(c) or {}
+    local all = true
+    for _, cat in ipairs(group[2]) do if not set[cat] then all = false; break end end
+    for _, cat in ipairs(group[2]) do set[cat] = (not all) or nil end
+    local parts = {}
+    for cat in pairs(set) do parts[#parts+1] = cat end
+    table.sort(parts)
+    writeTag(c, table.concat(parts, ","))                 -- PERSIST first, feedback after
+    _ss_cache = nil                                       -- the scan cache holds the old tags
+    return set, all
+end
+
 local function onToggleGroup(playerNum, obj, group)
     pcall(function()
-        local set = readTagSet(obj) or {}
-        local all = true
-        for _, cat in ipairs(group[2]) do if not set[cat] then all = false; break end end
-        for _, cat in ipairs(group[2]) do set[cat] = (not all) or nil end
-        local parts = {}
-        for c in pairs(set) do parts[#parts+1] = c end
-        table.sort(parts)
-        writeTag(obj, table.concat(parts, ","))           -- PERSIST first, feedback after
+        local set, all = toggleGroupSet(obj, group)
         local p = getSpecificPlayer(playerNum)
         if not p then return end
         local msg
@@ -2392,6 +2478,7 @@ local function onFillWorldObjectContextMenu(playerNum, context, worldobjects, te
     local holder = owner
     pcall(function() local pa = ownerC:getParent(); if pa then holder = pa end end)
 
+    syncMoved(ownerC)
     local current = readTagSet(ownerC)
     local label = current and ("Empire Storage (" .. prettyTags(current) .. ")") or "Empire Storage"
 

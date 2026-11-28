@@ -32,8 +32,9 @@ local n, fails = 0, 0
 local function expect(name, c) n = n + 1; if c then realprint("PASS " .. name) else fails = fails + 1; realprint("FAIL " .. name) end end
 
 -- a shelf with a container, standing on a tile
-local sq = {getX = function() return 10 end, getY = function() return 20 end, getZ = function() return 0 end}
-local shelfObj = {}
+local sq = {x = 10, y = 20, getX = function(self) return self.x end, getY = function(self) return self.y end, getZ = function() return 0 end}
+local shelfObj = {md = {}}
+function shelfObj:getModData() return self.md end
 local box = {}
 function box:getParent() return shelfObj end
 function box:getType() return "shelf" end
@@ -103,6 +104,54 @@ expect("a lone leaf plus a group reads 'Alcohol, All survival'", menu().label ==
 -- 7. clear all still works
 click(find(menu().sub, "-- Clear all --"))
 expect("Clear all empties the box", menu().label == "Empire Storage")
+
+-- ================= 8. tags follow a moved box =================
+click(find(menu().sub, "[ ] All weapons"))
+click(find(menu().sub, "PRIMARY", 1) or find(menu().sub, "[ ] PRIMARY"))
+local store = shelfObj.md.movableData and shelfObj.md.movableData.empireStore and shelfObj.md.movableData.empireStore.shelf
+expect("tagging also writes the tag and PRIMARY onto the box itself, stamped with its position",
+  store and store.tag == "Ammo,AmmoVehicle,Armor,Explosives,Gun,GunParts,Weapon" and store.primary == true and store.key == "10|20|0|shelf")
+local tags, prim = md["EmpireStorageTags"], md["EmpireStoragePrimary"]
+expect("the position table still has it too", tags["10|20|0|shelf"] ~= nil and prim["10|20|0|shelf"] == true)
+-- pick the shelf up and put it down 40 tiles away: vanilla carries movableData along, the position changes
+sq.x = 50
+local moved = menu()
+expect("moved box: the right-click label still shows the tag", moved.label == "Empire Storage (All weapons)")
+expect("moved box: the tag now lives at the new position, the old entry is gone",
+  tags["50|20|0|shelf"] ~= nil and tags["10|20|0|shelf"] == nil and prim["50|20|0|shelf"] == true and prim["10|20|0|shelf"] == nil)
+expect("moved box: the stamp moved with it", shelfObj.md.movableData.empireStore.shelf.key == "50|20|0|shelf")
+expect("moved box: PRIMARY came along", find(moved.sub, "[x] PRIMARY") ~= nil)
+-- a different box put down on the old spot does not inherit anything
+local other = {md = {}}
+function other:getModData() return self.md end
+local osq = {getX = function() return 10 end, getY = function() return 20 end, getZ = function() return 0 end}
+local obox = {}
+function obox:getParent() return other end
+function obox:getType() return "shelf" end
+function other:getSquare() return osq end
+function other:getContainer() return obox end
+local octx = ISContextMenu:getNew()
+for _, h in ipairs(handlers.OnFillWorldObjectContextMenu or {}) do pcall(h, 0, octx, {other}, false) end
+local oopt; for _, o in ipairs(octx.opts) do if o.label:find("^Empire Storage") then oopt = o end end
+expect("a different box on the old spot starts untagged", oopt and oopt.label == "Empire Storage")
+-- retag at the new place, move back: the newest tag wins over the stale table entry at the first place
+click(find(menu().sub, "[x] All weapons"))     -- clears weapons
+click(find(menu().sub, "[ ] All food & drink"))
+sq.x = 10
+expect("moved back: the retag wins, not whatever was once stored here", menu().label == "Empire Storage (All food & drink)")
+-- a box tagged before this existed (table entry, no stamp) gets stamped on first sight
+shelfObj.md.movableData = nil
+tags["10|20|0|shelf"] = "Medical"
+local legacy = menu()
+expect("legacy box: tag kept", legacy.label == "Empire Storage (Medical)")
+expect("legacy box: now carries a stamp so it can travel", shelfObj.md.movableData and shelfObj.md.movableData.empireStore.shelf.tag == "Medical")
+-- the table entry lost (new save table) but the box remembers
+tags["10|20|0|shelf"] = nil
+expect("table entry lost: the box's own copy refills it", menu().label == "Empire Storage (Medical)" and tags["10|20|0|shelf"] == "Medical")
+-- clearing removes the stamp as well
+click(find(menu().sub, "-- Clear all --"))
+local after = shelfObj.md.movableData.empireStore.shelf
+expect("clear all removes the tag from the box's own copy too (PRIMARY is a separate mark and stays)", after and after.tag == nil and after.primary == true)
 
 realprint(string.format("%d checks, %d failed", n, fails))
 if fails > 0 then os.exit(1) end
