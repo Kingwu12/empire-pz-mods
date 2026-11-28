@@ -300,5 +300,30 @@ P.extra = {}
 fire("OnGameStart"); S.on = true
 base = {name="Main"}; expect("after another game start the transfer hook still holds", grab(shelf, mkItem(806)) == true)
 fire("OnGameStart"); S.on = true; expect("a game start clears holds", EmpireAutoChores.heldCount() == 0)
+-- 29 Nov 2026: no base set at all -> one reminder per session (the 28 Nov save played a whole evening without one)
+do
+  local savedBases, savedCache = EmpireBases, EmpireBaseCache
+  local function reminders() local k = 0; for _, h in ipairs(halos) do if h:find("no base set yet", 1, true) then k = k + 1 end end return k end
+  EmpireBases = {activeBase = function() return nil end, getEmpireZoneBase = function() return nil end, list = function() return {} end}
+  S.baseKnown = nil; S.on = true
+  local before = reminders()
+  fire("EveryTenMinutes"); fire("EveryTenMinutes"); fire("EveryTenMinutes")
+  expect("no base set: the first beat says so once, not every beat", reminders() - before == 1)
+  EmpireBases = {activeBase = function() return nil end, getEmpireZoneBase = function() return {x1 = 0, x2 = 9, y1 = 0, y2 = 9} end, list = function() return {} end}
+  S.baseKnown = nil; before = reminders()
+  fire("EveryTenMinutes")
+  expect("a painted base: no reminder", reminders() == before)
+  -- a fetch from base storage counts the one item down instead of forcing a full base re-sweep
+  local noted, inval = {}, 0
+  EmpireBaseCache = {noteConsumed = function(ft, k) noted[#noted + 1] = ft .. "x" .. k end, invalidate = function() inval = inval + 1 end}
+  local it = {getFullType = function() return "Base.Nails" end}
+  local cont = {Remove = function() end}
+  local got = {}
+  local inv = {addItem = function(_, x) got[#got + 1] = x end}
+  local p = {getInventory = function() return inv end}
+  EmpireAutoChores.fetch(p, it, cont)
+  expect("fetch: the item reaches the inventory and the cache counts it down (no full rebuild)", got[1] == it and noted[1] == "Base.Nailsx1" and inval == 0)
+  EmpireBases, EmpireBaseCache = savedBases, savedCache
+end
 print(string.format("%d checks, %d failed", n, fails))
 if fails > 0 then error("failures") end

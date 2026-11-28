@@ -279,9 +279,13 @@ end
 function EmpireAutoChores.fetch(player, it, cont)
     local main = m(player, "getInventory")
     if not main or cont == main then return true end
+    local ft = m(it, "getFullType")
     local ok = pcall(function() main:addItem(it); cont:Remove(it) end)
     if ok then
-        pcall(function() EmpireBaseCache.invalidate() end)
+        -- one known item left the base: count it down instead of forcing a full base re-sweep on the next read
+        pcall(function()
+            if ft and EmpireBaseCache.noteConsumed then EmpireBaseCache.noteConsumed(ft, 1) else EmpireBaseCache.invalidate() end
+        end)
         pcall(function() if EmpireSortAll and EmpireSortAll.refreshUI then EmpireSortAll.refreshUI() end end)
     end
     return ok
@@ -389,6 +393,17 @@ local function onBeat()
     if not state.on then return end
     local player = getSpecificPlayer(0)
     if not player or player:isDead() then return end
+    -- no base set at all: the base chores never run and every "from base" feature sees only the boxes within
+    -- 16 tiles (the 28 Nov 2026 save played a whole evening like that). Say so once per session.
+    if not state.baseKnown then
+        local any = false
+        pcall(function() any = EmpireBases.getEmpireZoneBase() ~= nil or #EmpireBases.list() > 0 end)
+        state.baseKnown = true
+        if not any then
+            say(player, "Empire: no base set yet. Stand inside your compound, then Numpad 0 > Set the base here", false)
+            print("[EmpireAutoChores] no base set: auto-sort, truck unload and the from-base features are limited to 16 tiles")
+        end
+    end
     -- base edge tracking happens before the busy check so a busy beat does not lose it
     local nowIn = inBase(player)
     if state.wasInBase and not nowIn then state.leftBeat = state.beat end

@@ -6,13 +6,15 @@
 
 local function runTests()
     local pass, fail = 0, 0
-    local function check(name, ok, detail)
+    -- detail: printed on both (a count, a state); hint: what breaks, printed only on FAIL
+    local function check(name, ok, detail, hint)
         if ok then
             pass = pass + 1
             print("[EmpireTest] PASS " .. name .. (detail and (" -- " .. detail) or ""))
         else
             fail = fail + 1
-            print("[EmpireTest] FAIL " .. name .. (detail and (" -- " .. detail) or ""))
+            local why = hint or detail
+            print("[EmpireTest] FAIL " .. name .. (why and (" -- " .. why) or ""))
         end
     end
 
@@ -62,9 +64,7 @@ local function runTests()
         "ModData.getOrCreate",
     }
     local optional = {
-        "ISReloadManager.startReloadFromUi", -- absent from vanilla 42.22.2 Lua (checked); 35_ReloadFromGear guards it
         "ISCraftAction.perform",          -- B41-era; BaseCache wraps it only if present
-        "ISCraftingUI.new",               -- Craft Helper UI (EmpireCraftFix)
         "ISVehicleTuning2.getContainers", -- tsarslib / ATA tuning UI
         "ISVehicleTuning2.onInstallPart",
         "ISVehicleTuning2.render",
@@ -103,16 +103,16 @@ local function runTests()
     check("auto.chores.module", type(EmpireAutoChores) == "table" and type(EmpireAutoChores.state) == "table",
         EmpireAutoChores and (EmpireAutoChores.state.on and "ON" or "OFF (Numpad 5)") or "13_AutoChores not loaded")
     check("auto.sort.entry", type(EmpireSortAll) == "table" and type(EmpireSortAll.run) == "function",
-        "EmpireSortAll.run (Smart Sort + consolidate) missing -> auto-sort is dead")
+        nil, "EmpireSortAll.run (Smart Sort + consolidate) missing -> auto-sort is dead")
     check("auto.sort.uiRefresh", type(EmpireSortAll) == "table" and type(EmpireSortAll.refreshUI) == "function")
     check("auto.unload.entry", type(EmpireSortAll) == "table" and type(EmpireSortAll.transferVehicle) == "function",
-        "EmpireSortAll.transferVehicle missing -> auto-unload at the dock is dead")
+        nil, "EmpireSortAll.transferVehicle missing -> auto-unload at the dock is dead")
     check("auto.vehicle.events", Events ~= nil and Events.OnEnterVehicle ~= nil and Events.OnExitVehicle ~= nil)
     check("auto.dock.check", type(EmpireBases) == "table" and type(EmpireBases.vehicleNearBase) == "function")
-    check("auto.loot.entry", type(EmpireQoL_Vacuum) == "function", "EmpireQoL_Vacuum missing -> auto-loot is dead")
+    check("auto.loot.entry", type(EmpireQoL_Vacuum) == "function", nil, "EmpireQoL_Vacuum missing -> auto-loot is dead")
     check("auto.base.registry", type(EmpireBases) == "table" and type(EmpireBases.activeBase) == "function")
     check("auto.zones.version", type(EmpireZones) == "table" and type(EmpireZones.version) == "number",
-        "EmpireZones.version missing -> getEmpireZoneBase falls back to walking every tile on each call")
+        nil, "EmpireZones.version missing -> getEmpireZoneBase falls back to walking every tile on each call")
     pcall(function()
         local s = getSpecificPlayer(0):getStats()
         check("auto.stats.zombieCounts", type(s:getNumVisibleZombies()) == "number"
@@ -133,13 +133,13 @@ local function runTests()
             and type(EmpireAutoChores.baseContainers) == "function" and type(EmpireAutoChores.noteLoot) == "function"
             and type(EmpireAutoChores.hold) == "function" and type(EmpireAutoChores.isHeld) == "function")
         check("chore.base.peek", type(EmpireBaseCache) == "table" and type(EmpireBaseCache.peek) == "function"
-            and type(EmpireBaseCache.containersFor) == "function", "restock's just-left-base catch-up needs EmpireBaseCache.peek")
-        check("chore.topoff.export", type(EmpireQoL_TopOffMags) == "function", "restock cannot top the mags off")
+            and type(EmpireBaseCache.containersFor) == "function", nil, "restock's just-left-base catch-up needs EmpireBaseCache.peek")
+        check("chore.topoff.export", type(EmpireQoL_TopOffMags) == "function", nil, "restock cannot top the mags off")
         check("chore.production.registry", type(EmpireProd) == "table" and type(EmpireProd.registry) == "function"
             and type(EmpireProd.nodeOnSquare) == "function" and type(EmpireProd.countType) == "function",
-            "EmpireProduction core without the node registry -> production nodes never feed")
+            nil, "EmpireProduction core without the node registry -> production nodes never feed")
         check("chore.sorter.excludesNodes", type(EmpireSortConfig) == "table" and type(EmpireSortConfig.isExcludedContainer) == "function",
-            "production-node containers must be excluded or the sorter pulls their inputs back out")
+            nil, "production-node containers must be excluded or the sorter pulls their inputs back out")
         -- vanilla entry points the chores call (functions / classes), resolved by dotted path like T1b
         for _, path in ipairs({
             "ISInventoryPaneContextMenu.eatItem", "ISInventoryPaneContextMenu.onDrinkFluid", "ISInventoryPaneContextMenu.getContainers",
@@ -167,12 +167,12 @@ local function runTests()
         pcall(function()
             local fs = CFarmingSystem and CFarmingSystem.instance
             check("chore.farm.registry", fs ~= nil and type(fs.getLuaObjectCount) == "function" and type(fs.getLuaObjectByIndex) == "function",
-                "auto-farm walks the vanilla plant registry through these two calls")
+                nil, "auto-farm walks the vanilla plant registry through these two calls")
         end)
         pcall(function()
             local st = getSpecificPlayer(0):getStats()
             check("chore.stats.hungerThirst", type(st:get(CharacterStat.HUNGER)) == "number" and type(st:get(CharacterStat.THIRST)) == "number",
-                "auto-needs reads hunger/thirst through Stats:get(CharacterStat.X)")
+                nil, "auto-needs reads hunger/thirst through Stats:get(CharacterStat.X)")
         end)
     end
 
@@ -241,6 +241,15 @@ local function runTests()
     local conts = nil
     pcall(function() conts = EmpireQoL_BaseContainers(getSpecificPlayer(0)) end)
     check("base.containers", conts ~= nil, conts and (#conts .. " container(s) in range") or "call failed")
+    -- no base set = every "from base" feature quietly uses only the boxes within 16 tiles (28 Nov 2026 save)
+    local based = false
+    pcall(function() based = EmpireBases.getEmpireZoneBase() ~= nil or #EmpireBases.list() > 0 end)
+    if based then
+        print("[EmpireTest] PASS base.set")
+    else
+        print("[EmpireTest] WARN base.set -- no base set: auto-sort, truck unload, quick repair and craft-from-base only see"
+            .. " boxes within 16 tiles. Stand inside the compound, Numpad 0 > Set the base here")
+    end
 
     print("[EmpireTest] ---- " .. pass .. " pass, " .. fail .. " fail ----")
     pcall(function()
