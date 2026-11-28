@@ -36,6 +36,7 @@ run cheats    $Q/50_Cheats.lua tests/chores/cheats_test.lua
 run vehiclecheck $Q/42_VehicleCheck.lua tests/chores/vehiclecheck_test.lua
 run furniture $Q/43_FurnitureClear.lua tests/chores/furniture_test.lua
 run deleteitem $Q/37_DeleteItem.lua tests/chores/deleteitem_test.lua
+run finditem   $Q/19_FindItem.lua tests/chores/finditem_test.lua
 run zone       EmpireZones/42/media/lua/shared/EmpireZones_Core.lua tests/chores/zone_test.lua "$(cat $Q/29_BaseRegistry.lua)"
 # Needs the vanilla loot tables (not shipped here): VANILLA_ITEMS=<42.22.2>/media/lua/server/Items
 if [ -n "${VANILLA_ITEMS:-}" ]; then

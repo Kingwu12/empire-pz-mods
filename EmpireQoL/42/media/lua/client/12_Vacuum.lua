@@ -105,14 +105,6 @@ local function corpsesNear(player)
                         if c then out[#out+1] = c end
                     end
                 end
-                -- belt and braces: square's single dead body, if not already caught
-                local body = nil
-                pcall(function() body = sq:getDeadBody() end)
-                if body then
-                    local c = nil
-                    pcall(function() c = body:getContainer() end)
-                    if c then out[#out+1] = c end
-                end
             end
         end
     end
@@ -179,9 +171,9 @@ local function doVacuum(opts)
 
     if grabbed > 0 then
         HaloTextHelper.addTextWithArrow(player, "Looted " .. grabbed .. " items into your pack from " .. #conts .. " corpses", "[br/]", false, HaloTextHelper.getColorGreen())
-        if not auto then player:Say("Stripped " .. grabbed .. " bodies' worth. F9 to sort it.") end
+        if not auto then player:Say("Stripped " .. grabbed .. " bodies' worth. Numpad 3 to sort it.") end
         if full then
-            HaloTextHelper.addTextWithArrow(player, "Backpack full - empty it and F1 again", "[br/]", false, HaloTextHelper.getColorRed())
+            HaloTextHelper.addTextWithArrow(player, "Backpack full - empty it and Numpad 7 again", "[br/]", false, HaloTextHelper.getColorRed())
         end
     elseif full then
         HaloTextHelper.addTextWithArrow(player, "Backpack full - nothing grabbed", "[br/]", false, HaloTextHelper.getColorRed())
