@@ -11,6 +11,7 @@
 -- that already exists). Result: crawls forward, reverses fine.
 --
 -- WHAT IT DOES (nothing per frame unless you are driving):
+--   (A trailer hitched behind counts: the engine has to pull it, so its mass is added to the vehicle's own.)
 --   1. Every time you sit in the DRIVER seat it writes one line to the console with the vehicle's real numbers:
 --        [EmpireVehicle] sheet Tatra815 id=248: mass=3120 (empty 1000) power=8100 (script 8500) 2.6/kg ...
 --      and, if the engine is too weak for the weight (power below 2.6 per kg of mass, a crawl; vanilla cars
@@ -56,10 +57,19 @@ local function vname(veh) return try(function() return veh:getScript():getName()
 
 -- ---------- the numbers ----------
 
+-- what the engine really has to move: the vehicle itself plus a trailer hitched behind it
+local function pulledMass(veh)
+    local towed = try(function() return veh:getVehicleTowing() end, nil)
+    if not towed then return 0 end
+    return try(function() return towed:getMass() end, 0)
+end
+
 function V.sheet(veh)
     local s = { name = vname(veh) }
     s.id = try(function() return veh:getId() end, -1)
-    s.mass = try(function() return veh:getMass() end, 0)
+    s.ownMass = try(function() return veh:getMass() end, 0)
+    s.towedMass = pulledMass(veh)
+    s.mass = s.ownMass + s.towedMass
     s.baseMass = try(function() return veh:getInitialMass() end, 0)
     s.power = try(function() return veh:getEnginePower() end, 0)
     s.scriptForce = try(function() return veh:getScript():getEngineForce() end, 0)
@@ -89,8 +99,9 @@ end
 local function fmt(n) return string.format("%d", math.floor((n or 0) + 0.5)) end
 
 function V.describe(s)
-    return string.format("sheet %s id=%s: mass=%s (empty %s) power=%s (script %s) %.1f/kg quality=%s engineCond=%s maxSpeed=%s wheels=%d [%s] tires: %s",
-        s.name, tostring(s.id), fmt(s.mass), fmt(s.baseMass), fmt(s.power), fmt(s.scriptForce), s.ratio,
+    return string.format("sheet %s id=%s: mass=%s (empty %s%s) power=%s (script %s) %.1f/kg quality=%s engineCond=%s maxSpeed=%s wheels=%d [%s] tires: %s",
+        s.name, tostring(s.id), fmt(s.mass), fmt(s.baseMass), s.towedMass > 0 and (", incl. trailer " .. fmt(s.towedMass)) or "",
+        fmt(s.power), fmt(s.scriptForce), s.ratio,
         tostring(s.quality), tostring(s.engineCondition), fmt(s.maxSpeed), s.wheels, table.concat(s.wheelIds, ","),
         table.concat(s.tires, ", "))
 end
@@ -99,6 +110,7 @@ end
 -- returns raised(bool), powerBefore, powerAfter
 function V.boostIfWeak(veh)
     local mass = try(function() return veh:getMass() end, 0)
+    if mass > 0 then mass = mass + pulledMass(veh) end
     local power = try(function() return veh:getEnginePower() end, 0)
     if mass <= 0 or power <= 0 then return false, power, power end   -- no engine installed: nothing to scale
     if power >= MIN_RATIO * mass then return false, power, power end

@@ -25,6 +25,7 @@ local function mkVeh(o)
   local parts = {Engine = {cond = o.engCond or 80}, TireFrontLeft = {cond = 90, item = true}, TireFrontRight = {cond = 70, item = true},
                  TireRearLeft = {cond = 60, item = true}, TireRearRight = {cond = 0, item = false}}
   function v:getMass() return o.mass end
+  function v:getVehicleTowing() return o.towing end
   function v:getInitialMass() return 1000 end
   function v:getEnginePower() return o.power end
   function v:getEngineQuality() return o.quality or 70 end
@@ -115,6 +116,19 @@ expect("leaving the vehicle removes the sampler", count("OnTick") == 0)
 fire("OnEnterVehicle", P); P.veh = nil
 for _ = 1, 120 do fire("OnTick") end
 expect("sampler stops when the player is no longer in a vehicle", count("OnTick") == 0)
+
+-- 5b. a trailer hitched behind counts toward the load
+local o9 = {mass = 1000, power = 8000, driver = P, id = 88, towing = {getMass = function() return 3500 end}}
+local semi = mkVeh(o9); P.veh = semi
+lines = {}
+fire("OnEnterVehicle", P)
+expect("tractor alone is 8.0/kg but with a 3500 kg trailer it is 1.8/kg: boosted for the whole load", semi.features and semi.features[3] == math.ceil(3.8 * 4500))
+expect("sheet says the trailer is included", lines[1] and lines[1]:find("incl. trailer 3500", 1, true))
+local o10 = {mass = 1000, power = 8000, driver = P, id = 89, towing = {getMass = function() return 500 end}}
+local semi2 = mkVeh(o10); P.veh = semi2
+fire("OnEnterVehicle", P)
+expect("light trailer: 8000 on 1500 kg is fine, not touched", semi2.features == nil)
+fire("OnExitVehicle", P)
 
 -- 6. right-click and the button entry
 ISVehicleMenu = {getVehicleToInteractWith = function() return nil end}
