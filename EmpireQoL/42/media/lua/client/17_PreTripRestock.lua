@@ -117,9 +117,15 @@ end
 
 local function sourcesFor(ft, how)
     local list = {}
-    if how == "edge" then
+    -- boarding a vehicle reads the last-built index too: get() would re-sweep the whole base right as he
+    -- gets in when anything had moved (the car-entry hitch). take() re-checks every item anyway.
+    if how == "edge" or how == "vehicle" then
         local pk = nil
         pcall(function() pk = EmpireBaseCache.peek() end)
+        if not pk and how == "vehicle" then   -- nothing built yet this session: build it once
+            pcall(function() list = EmpireBaseCache.containersFor(ft) or {} end)
+            return list
+        end
         local rec = pk and pk.byType and pk.byType[ft]
         for _, c in ipairs(rec and rec.containers or {}) do if live(c) then list[#list + 1] = c end end
     else

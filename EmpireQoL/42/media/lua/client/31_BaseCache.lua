@@ -10,6 +10,7 @@
 
 EmpireBaseCache = EmpireBaseCache or {}
 EmpireBaseCache.DEBUG = true       -- one console line per rebuild (mute by setting false)
+EmpireBaseCache._rebuilds = 0       -- rebuild counter (tests, AutoTest)
 
 local REFRESH_MS = 300000           -- SAFETY NET ONLY (5 min). Real freshness is event-driven: the cache
                                     -- is marked dirty the moment items move (transfer/sort/loot/craft/build),
@@ -25,18 +26,16 @@ local MIN_REBUILD_MS = 2000         -- DEBOUNCE. Even when items have moved, nev
 local state = {
     baseName = nil, builtMs = 0, dirty = true,
     byType = {}, containers = {}, totalItems = 0,
+    contSet = {}, bounds = nil,      -- what the last build swept: its containers and its box (for invalidation)
 }
 
--- Sweep the base (player floor +/- FLOOR_SPREAD) and build a fresh index.
-local function enumerate(base, playerObj)
-    local idx = { byType = {}, containers = {}, totalItems = 0 }
-    local sq = playerObj:getCurrentSquare()
-    if not sq then return idx end
-    local cell = getCell()
-    if not cell then return idx end
-    local pz = sq:getZ()
-    -- painted zones carry their exact floor span (auto-detect stamps basement +
-    -- upper floors), so sweep zmin..zmax; legacy rects fall back to +/- spread.
+-- The box a build sweeps: the same one the sorter uses (EmpireBases.scanBounds: the painted base plus
+-- BASEMENT_REACH floors down and FLOOR_SPREAD up), so craft/needs/restock see the boxes Numpad 3 files into.
+local function sweepBounds(base, playerObj, pz)
+    local bx1, bx2, by1, by2, lo, hi, b = nil, nil, nil, nil, nil, nil, nil
+    pcall(function() bx1, bx2, by1, by2, lo, hi, b = EmpireBases.scanBounds(playerObj) end)
+    if b and bx1 then return { x1 = bx1, x2 = bx2, y1 = by1, y2 = by2, zlo = lo, zhi = hi } end
+    -- painted zones carry their exact floor span; legacy rects fall back to +/- spread
     local zlo, zhi
     if base.zmin or base.zmax then
         zlo = math.min(base.zmin or pz, pz)
@@ -45,47 +44,57 @@ local function enumerate(base, playerObj)
         local spread = (EmpireBases and EmpireBases.FLOOR_SPREAD) or 0
         zlo, zhi = pz - spread, pz + spread
     end
-    local x1 = math.min(base.x1, base.x2)
-    local x2 = math.max(base.x1, base.x2)
-    local y1 = math.min(base.y1, base.y2)
-    local y2 = math.max(base.y1, base.y2)
-    local seen = {}
-    for z = zlo, zhi do
-        for x = x1, x2 do
-            for y = y1, y2 do
+    return { x1 = math.min(base.x1, base.x2), x2 = math.max(base.x1, base.x2),
+             y1 = math.min(base.y1, base.y2), y2 = math.max(base.y1, base.y2), zlo = zlo, zhi = zhi }
+end
+
+local function indexContainer(idx, c)
+    local items = c:getItems()
+    if not items then return end
+    for k = 0, items:size() - 1 do
+        local it = items:get(k)
+        local ft = it and it:getFullType()
+        if ft then
+            local rec = idx.byType[ft]
+            if not rec then rec = { count = 0, containers = {}, seenC = {} }; idx.byType[ft] = rec end
+            rec.count = rec.count + 1
+            if not rec.seenC[c] then rec.seenC[c] = true; rec.containers[#rec.containers + 1] = c end
+            idx.totalItems = idx.totalItems + 1
+        end
+    end
+end
+
+-- Sweep the base and build a fresh index. Every container of an object counts (a fridge's freezer is its
+-- second container). Verified engine calls run bare: a pcall closure per object was most of the build cost.
+local function enumerate(base, playerObj)
+    local idx = { byType = {}, containers = {}, totalItems = 0, contSet = {}, bounds = nil }
+    local sq = playerObj:getCurrentSquare()
+    if not sq then return idx end
+    local cell = getCell()
+    if not cell then return idx end
+    local bb = sweepBounds(base, playerObj, sq:getZ())
+    idx.bounds = bb
+    local seen = idx.contSet
+    local excl = EmpireSortConfig and EmpireSortConfig.isExcludedContainer
+    for z = bb.zlo, bb.zhi do
+        for x = bb.x1, bb.x2 do
+            for y = bb.y1, bb.y2 do
                 local s = cell:getGridSquare(x, y, z)
                 if s then
                     local objs = s:getObjects()
                     for i = 0, objs:size() - 1 do
                         local obj = objs:get(i)
-                        local c = nil
-                        pcall(function() c = obj:getContainer() end)
-                        if c and not seen[c] then
-                            seen[c] = true
-                            local excluded = false
-                            pcall(function()
-                                if EmpireSortConfig and EmpireSortConfig.isExcludedContainer then
-                                    excluded = EmpireSortConfig.isExcludedContainer(c)
-                                end
-                            end)
-                            if not excluded then
-                                idx.containers[#idx.containers + 1] = c
-                                local items = nil
-                                pcall(function() items = c:getItems() end)
-                                if items then
-                                    for k = 0, items:size() - 1 do
-                                        local it = items:get(k)
-                                        local ft = nil
-                                        pcall(function() ft = it:getFullType() end)
-                                        if not ft then pcall(function() ft = it:getType() end) end
-                                        if ft then
-                                            local rec = idx.byType[ft]
-                                            if not rec then rec = { count = 0, containers = {}, seenC = {} }; idx.byType[ft] = rec end
-                                            rec.count = rec.count + 1
-                                            if not rec.seenC[c] then rec.seenC[c] = true; rec.containers[#rec.containers + 1] = c end
-                                            idx.totalItems = idx.totalItems + 1
-                                        end
-                                    end
+                        local nc = obj:getContainerCount()
+                        for ci = 0, nc - 1 do
+                            local c = obj:getContainerByIndex(ci)
+                            if c and not seen[c] then
+                                seen[c] = true
+                                local excluded = false
+                                if excl then pcall(function() excluded = excl(c) end) end
+                                if not excluded then
+                                    idx.containers[#idx.containers + 1] = c
+                                    -- one guard per container: a broken modded item cannot end the whole build
+                                    pcall(indexContainer, idx, c)
                                 end
                             end
                         end
@@ -105,8 +114,11 @@ local function rebuild(base, playerObj)
     state.byType     = idx.byType
     state.containers = idx.containers
     state.totalItems = idx.totalItems
+    state.contSet    = idx.contSet
+    state.bounds     = idx.bounds
     state.builtMs    = getTimestampMs()
     state.dirty      = false
+    EmpireBaseCache._rebuilds = EmpireBaseCache._rebuilds + 1
     if EmpireBaseCache.DEBUG then
         local types = 0; for _ in pairs(idx.byType) do types = types + 1 end
         print(string.format("[EmpireBaseCache] %s: %d items / %d containers / %d types (built in %dms)",
@@ -129,8 +141,10 @@ function EmpireBaseCache.get(force)
     -- Always rebuild immediately on: explicit force, switching to a different base, an empty
     -- index, or the 5-min safety net. For an ordinary "items moved" dirty flag, DEBOUNCE -- a
     -- busy base can't trigger back-to-back full re-sweeps; rebuild at most once per MIN_REBUILD_MS.
+    -- (an empty index is retried, but no more than once per MIN_REBUILD_MS: a base with no boxes, or one
+    -- whose squares have not loaded, used to re-sweep on every single read)
     local mustRebuild = force or state.baseName ~= base.name
-        or #state.containers == 0 or (now - state.builtMs) >= REFRESH_MS
+        or (#state.containers == 0 and (now - state.builtMs) >= MIN_REBUILD_MS) or (now - state.builtMs) >= REFRESH_MS
     local debouncedDirty = state.dirty and (now - state.builtMs) >= MIN_REBUILD_MS
     if mustRebuild or debouncedDirty then rebuild(base, p) end
     return { base = base, byType = state.byType, containers = state.containers, totalItems = state.totalItems }
@@ -161,6 +175,27 @@ end
 function EmpireBaseCache.invalidate()
     state.dirty = true
 end
+
+-- Does a transfer from/to this container change the base? Yes for a container the last build indexed, or one
+-- standing inside the swept box (a crate built since). No for the survivor's own bags, vehicles, other houses.
+local function touchesBase(c)
+    if not c then return false end
+    if state.contSet[c] then return true end
+    local b = state.bounds
+    if not b then return false end
+    local sq = nil
+    pcall(function()
+        local pa = c:getParent()
+        if pa then
+            if instanceof(pa, "IsoGameCharacter") or instanceof(pa, "BaseVehicle") then return end
+            sq = pa:getSquare()
+        end
+    end)
+    if not sq then return false end
+    local x, y, z = sq:getX(), sq:getY(), sq:getZ()
+    return x >= b.x1 and x <= b.x2 and y >= b.y1 and y <= b.y2 and z >= b.zlo and z <= b.zhi
+end
+EmpireBaseCache.touchesBase = touchesBase
 
 -- Cheap in-place adjustment: a build consume removes a KNOWN number of a KNOWN type from the
 -- base, so we just decrement the cached count instead of forcing a full re-sweep of the whole
@@ -235,6 +270,12 @@ Events.OnGameStart.Add(function()
         local origT = ISInventoryTransferAction.perform
         ISInventoryTransferAction.perform = function(self)
             origT(self)
+            if state.dirty then return end   -- already stale: nothing to do (the common case while looting)
+            -- Only a move that touches a base container changes the base. Looting a house, bag-to-bag
+            -- shuffles and the truck's own load no longer throw the whole index away.
+            local base = false
+            pcall(function() base = touchesBase(self.srcContainer) or touchesBase(self.destContainer) end)
+            if not base then return end
             -- Skip invalidation for AMMO. "Grab 200 bullets" is 200 separate transfer actions;
             -- ammo counts don't drive sort/craft/build, so we must NOT mark the whole base dirty
             -- (which forces a full ~17k-item re-sweep on the next read) once per round moved.

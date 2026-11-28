@@ -280,8 +280,16 @@ function EmpireBases.vehicleNearBase(veh, n)
     pcall(function() vx = veh:getX(); vy = veh:getY() end)
     if not vx or not vy then return false end
     if not (EmpireZones and EmpireZones.all and EmpireZones.parseKey) then return false end
+    -- the same spot asks the same question every beat while parked: answer from memory until it moves or the
+    -- zones change, and skip the tile walk entirely when it is outside the base's box (the usual case)
+    local ver = EmpireZones.version
+    local fx, fy = math.floor(vx), math.floor(vy)
+    local mem = EmpireBases._vnb
+    if ver ~= nil and mem and mem.ver == ver and mem.x == fx and mem.y == fy and mem.n == n then return mem.r end
     local found = false
-    pcall(function()
+    local zb = EmpireBases.getEmpireZoneBase()
+    local inBox = zb ~= nil and vx >= zb.x1 - n and vx <= zb.x2 + n and vy >= zb.y1 - n and vy <= zb.y2 + n
+    if inBox then pcall(function()
         for _, zone in pairs(EmpireZones.all()) do
             if zone and zone.type == "base" and zone.tiles then
                 for k in pairs(zone.tiles) do
@@ -293,7 +301,8 @@ function EmpireBases.vehicleNearBase(veh, n)
             end
             if found then break end
         end
-    end)
+    end) end
+    if ver ~= nil then EmpireBases._vnb = { ver = ver, x = fx, y = fy, n = n, r = found } end
     return found
 end
 

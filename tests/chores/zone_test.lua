@@ -32,6 +32,19 @@ EZ.delete(id)
 expect("delete invalidates -> nil", EB.getEmpireZoneBase() == nil)
 local id2 = EZ.newZone("B2", "base"); EZ.addTile(id2, 5, 5, 1); EZ.addTile(id2, 9, 9, 1)
 expect("newZone invalidates", EB.getEmpireZoneBase() ~= nil)
+-- vehicleNearBase (the dock check, asked every beat while parked): walks tiles only near the base, once per spot
+local id3 = EZ.newZone("Dock", "base"); for x=0,19 do for y=0,19 do EZ.addTile(id3, 1000+x, 1000+y, 0) end end
+local function veh(x, y) return {getX=function() return x end, getY=function() return y end} end
+EB.getEmpireZoneBase()   -- bounds cached
+local w0 = walks
+expect("dock: a truck beside the base is near", EB.vehicleNearBase(veh(1025, 1010), 8) == true)
+local w1b = walks
+for i=1,20 do EB.vehicleNearBase(veh(1025.4, 1010.2), 8) end
+expect("dock: the same spot again walks ZERO tiles", walks == w1b)
+expect("dock: a truck across town is not near, without a tile walk", EB.vehicleNearBase(veh(3000, 3000), 8) == false and walks == w1b)
+expect("dock: just outside the reach is not near", EB.vehicleNearBase(veh(1028, 1010), 8) == false)
+EZ.removeTile(id3, 1019, 1010, 0)
+expect("dock: a zone edit is seen (memo dropped)", EB.vehicleNearBase(veh(1025, 1010), 8) == true and walks > w1b)
 -- game start clears cache
 for _,h in ipairs(handlers.OnGameStart or {}) do h() end
 expect("OnGameStart handler registered and safe", #(handlers.OnGameStart or {}) >= 1)

@@ -25,6 +25,7 @@ run farm       $Q/13_AutoChores.lua tests/chores/farm_test.lua $Q/15_AutoFarm.lu
 run production $Q/13_AutoChores.lua tests/chores/production_test.lua $Q/16_AutoProduction.lua \
                EmpireProduction/42/media/lua/shared/EmpireProd_Core.lua $S/EmpireSortAll_Config.lua
 run restock    $Q/13_AutoChores.lua tests/chores/restock_test.lua $Q/17_PreTripRestock.lua
+run basecache  $Q/31_BaseCache.lua tests/chores/basecache_test.lua
 run sorter     $S/EmpireSortAll_Client.lua tests/chores/sorter_test.lua $S/EmpireSortAll_Config.lua ${ORIG_SORTER:-}
 run storagemenu $S/EmpireSortAll_Client.lua tests/chores/storagemenu_test.lua
 run overview $S/EmpireSortAll_Client.lua tests/chores/overview_test.lua $S/EmpireSortAll_Overview.lua $S/EmpireSortAll_Config.lua

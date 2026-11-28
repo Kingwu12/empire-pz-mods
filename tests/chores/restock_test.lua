@@ -189,6 +189,10 @@ expect("a container whose square is no longer loaded is never touched", baseCont
 reset(); P.primary = gun(B9, R9); baseConts[1]:fill(B9, 4, {ammo = 15}):fill(R9, 100)
 fire("OnEnterVehicle", P)
 expect("boarding inside the base packs the guns, no top-off", main:count(B9) == 3 and main:count(R9) == 40 and #topCalls == 0)
+expect("boarding reads the last-built index: no base re-sweep as he gets in (car-entry hitch)", lookups == 0)
+reset(); P.primary = gun(B9, R9); baseConts[1]:fill(B9, 4, {ammo = 15}):fill(R9, 100); peekNil = true
+fire("OnEnterVehicle", P)
+expect("boarding with no index built yet builds it once and still packs", lookups > 0 and main:count(B9) == 3)
 reset(); P.primary = gun(B9, R9); baseConts[1]:fill(B9, 4, {ammo = 15}):fill(R9, 100); base = nil
 fire("OnEnterVehicle", P); base = {x1 = 0, x2 = 50, y1 = 0, y2 = 50, name = "Main"}
 expect("boarding outside any base -> nothing", #main.list == 0)
