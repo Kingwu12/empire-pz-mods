@@ -221,7 +221,8 @@ local function freeSquare(sq)
     pcall(function() free = sq:isFree(false) and sq:hasFloor() end)
     pcall(function() if sq:hasWater() then free = false end end)
     pcall(function()
-        if IsoFlagType and IsoFlagType.water and sq:getProperties():Is(IsoFlagType.water) then free = false end
+        -- B42.22 renamed PropertyContainer:Is to :has (the old call threw 'tried to call nil' and filled the console)
+        if IsoFlagType and IsoFlagType.water and sq:getProperties():has(IsoFlagType.water) then free = false end
     end)
     pcall(function() if sq:HasTree() then free = false end end)
     return free

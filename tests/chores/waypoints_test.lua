@@ -50,7 +50,7 @@ local function sqFor(x, y, z)
   local key = math.floor(x) .. "," .. math.floor(y)
   return {isFree = function() return not world.blocked[key] end, hasFloor = function() return true end,
           HasTree = function() return false end, hasWater = function() return world.water and world.water[key] or false end,
-          getProperties = function() return {Is = function() return false end} end}
+          getProperties = function() return {has = function() return false end} end}
 end
 function getCell() return {
   -- 42.22: java.util.Set, iterator only (no get(i): calling it throws)

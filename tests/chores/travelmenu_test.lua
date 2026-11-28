@@ -49,7 +49,7 @@ function getCell() return {
   getGridSquare = function(_, x, y, z)
     if not world.loaded then return nil end
     return {isFree = function() return true end, hasFloor = function() return true end, HasTree = function() return false end,
-            hasWater = function() return false end, getProperties = function() return {Is = function() return false end} end}
+            hasWater = function() return false end, getProperties = function() return {has = function() return false end} end}
   end} end
 local function newVehicle(id, name, x, y)
   local v = {id = id, name = name, x = x, y = y, z = 0, moves = {}, entered = nil}
