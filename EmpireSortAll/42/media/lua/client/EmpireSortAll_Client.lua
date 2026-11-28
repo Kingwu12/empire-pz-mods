@@ -2263,9 +2263,19 @@ local PRETTY = {
     Entertainment="Entertainment", Clothing="Clothing", Accessory="Accessories", Bags="Bags",
     Furniture="Furniture", Household="Household", Misc="Misc",
 }
+-- A group that is entirely on reads "All weapons" instead of seven names (King, 28 Nov 2026: tagging a
+-- box for weapons took opening Weapons, then clicking each of its seven sub-categories).
 local function prettyTags(set)
-    local names = {}
-    for cat in pairs(set) do names[#names+1] = PRETTY[cat] or cat end
+    local names, covered = {}, {}
+    for _, g in ipairs(TAG_GROUPS) do
+        local all = true
+        for _, cat in ipairs(g[2]) do if not set[cat] then all = false; break end end
+        if all then
+            names[#names+1] = "All " .. g[1]:lower()
+            for _, cat in ipairs(g[2]) do covered[cat] = true end
+        end
+    end
+    for cat in pairs(set) do if not covered[cat] then names[#names+1] = PRETTY[cat] or cat end end
     table.sort(names)
     return table.concat(names, ", ")
 end
@@ -2290,6 +2300,28 @@ local function onToggleTag(playerNum, obj, cat)
         else msg = (added and "+ " or "- ") .. (PRETTY[cat] or cat) .. "  ->  " .. prettyTags(set) end
         -- addGoodText/addBadText are the simple 2-arg halos (no nil-prone color lookups)
         pcall(function() if added then HaloTextHelper.addGoodText(p, msg) else HaloTextHelper.addBadText(p, msg) end end)
+        pcall(function() p:Say(next(set) == nil and "Unlocked -- takes anything now." or ("Holds: " .. prettyTags(set) .. ".")) end)
+    end)
+end
+
+-- ONE CLICK FOR A WHOLE GROUP: every category of the group on, or, when they are all already on, all off.
+-- The tag stays a plain set of leaf categories, so the sorter itself needs no change.
+local function onToggleGroup(playerNum, obj, group)
+    pcall(function()
+        local set = readTagSet(obj) or {}
+        local all = true
+        for _, cat in ipairs(group[2]) do if not set[cat] then all = false; break end end
+        for _, cat in ipairs(group[2]) do set[cat] = (not all) or nil end
+        local parts = {}
+        for c in pairs(set) do parts[#parts+1] = c end
+        table.sort(parts)
+        writeTag(obj, table.concat(parts, ","))           -- PERSIST first, feedback after
+        local p = getSpecificPlayer(playerNum)
+        if not p then return end
+        local msg
+        if next(set) == nil then msg = "Lock cleared -- takes anything now"
+        else msg = (all and "- All " or "+ All ") .. group[1]:lower() .. "  ->  " .. prettyTags(set) end
+        pcall(function() if all then HaloTextHelper.addBadText(p, msg) else HaloTextHelper.addGoodText(p, msg) end end)
         pcall(function() p:Say(next(set) == nil and "Unlocked -- takes anything now." or ("Holds: " .. prettyTags(set) .. ".")) end)
     end)
 end
@@ -2376,10 +2408,22 @@ local function onFillWorldObjectContextMenu(playerNum, context, worldobjects, te
     local priMark = isPrimaryCont(ownerC) and "[x] " or "[ ] "
     root:addOption(priMark .. "PRIMARY - fill this one first", playerNum, onTogglePrimary, ownerC)
 
+    -- whole groups first: ONE click tags the box for everything in the group ("All weapons" = guns, melee, ammo,
+    -- vehicle ammo, gun parts, explosives, armour). [x] all on, [-] some on, [ ] none.
     for _, group in ipairs(TAG_GROUPS) do
-        local gopt = root:addOption(group[1], nil, nil)
-        local gsub = ISContextMenu:getNew(root)
-        root:addSubMenu(gopt, gsub)
+        local on = 0
+        for _, cat in ipairs(group[2]) do if current and current[cat] then on = on + 1 end end
+        local mark = (on == #group[2]) and "[x] " or (on > 0 and "[-] " or "[ ] ")
+        root:addOption(mark .. "All " .. group[1]:lower(), playerNum, onToggleGroup, ownerC, group)
+    end
+    -- the old drill-down, for when a box should take only some of a group (just ammo, just armour...)
+    local exactOpt = root:addOption("Pick exact categories...", nil, nil)
+    local exact = ISContextMenu:getNew(root)
+    root:addSubMenu(exactOpt, exact)
+    for _, group in ipairs(TAG_GROUPS) do
+        local gopt = exact:addOption(group[1], nil, nil)
+        local gsub = ISContextMenu:getNew(exact)
+        exact:addSubMenu(gopt, gsub)
         for _, cat in ipairs(group[2]) do
             local on = current and current[cat]
             local mark = on and "[x] " or "[ ] "
