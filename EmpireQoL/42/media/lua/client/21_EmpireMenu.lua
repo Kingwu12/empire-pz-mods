@@ -10,6 +10,7 @@
 --               Auto-chores ON/OFF (the 10-minute beat: unload the truck, sort, loot, farm, production)
 --   Base zone   Set the base here (flood-fills the walled area you stand in)     Show / Hide the outline
 --   Cheats      Item list     Spawn a vehicle     Check vehicle (weight, power)     Zombies attack my walls ON/OFF
+--               Clear this room of furniture (asks first; right-click furniture for pick up / remove one piece)
 --
 -- Pattern: the command-palette / quick-actions panel of mod menus (a short grouped list of verbs with their
 -- keys written on the button), two columns so the whole thing is one screen. State buttons (auto-chores, walls)
@@ -17,7 +18,7 @@
 --
 -- Everything it calls is a public entry the features already had or got for this menu: EmpireSortAll.run,
 -- EmpireQoL_Vacuum, EmpireQoL_TopOffMags, EmpireQoL_FindPrompt, EmpireAutoChores.toggle, EmpireZonesPaint,
--- EmpireCheats, EmpireVehicleCheck, EmpireWaypoints. A feature that is not installed shows its button greyed out.
+-- EmpireCheats, EmpireVehicleCheck, EmpireFurniture, EmpireWaypoints. A feature that is not installed shows its button greyed out.
 -- PERFORMANCE: nothing per frame; the window removes itself from the UI manager when closed.
 
 if not (ISCollapsableWindow and ISButton and ISLabel and getTextManager) then
@@ -109,6 +110,9 @@ local SECTIONS = {
           end, keep = true,
           ok = function() return EmpireCheats ~= nil and EmpireCheats.thumpOn ~= nil and EmpireCheats.thumpOn() ~= nil end,
           run = function(p) EmpireCheats.toggleThump(p) end },
+        { label = "Clear this room of furniture",
+          ok = function() return EmpireFurniture ~= nil and EmpireFurniture.askClear ~= nil end,
+          run = function(p) EmpireFurniture.askClear(p, p:getSquare()) end },
     } },
 }
 M.SECTIONS = SECTIONS
