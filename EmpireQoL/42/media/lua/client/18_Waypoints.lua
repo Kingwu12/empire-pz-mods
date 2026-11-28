@@ -303,6 +303,8 @@ onTick = function()
             local entered = false
             pcall(function() entered = v:enter(0, player) end)
             if not entered then msg = msg .. " (take the driver's seat)" end
+            -- vehicle:enter() fires no OnEnterVehicle (vanilla fires it from ISEnterVehicle), so tell the vehicle check
+            if entered and EmpireVehicleCheck and EmpireVehicleCheck.onSeat then pcall(EmpireVehicleCheck.onSeat, player) end
         end
         pcall(function()
             if EmpireAutoChores and EmpireAutoChores.armUnload then EmpireAutoChores.armUnload(v) end

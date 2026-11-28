@@ -26,7 +26,6 @@ local function mkVeh(o)
                  TireRearLeft = {cond = 60, item = true}, TireRearRight = {cond = 0, item = false}}
   function v:getMass() return o.mass end
   function v:getVehicleTowing() return o.towing end
-  function v:getInitialMass() return 1000 end
   function v:getEnginePower() return o.power end
   function v:getEngineQuality() return o.quality or 70 end
   function v:getEngineLoudness() return o.loud or 42 end
@@ -37,7 +36,7 @@ local function mkVeh(o)
   function v:getEngineSpeed() return 3200 end
   function v:getTransmissionNumberLetter() return "2" end
   function v:getScript()
-    return {getName = function() return "Tatra815" end, getEngineForce = function() return 8500 end, getWheelCount = function() return 4 end,
+    return {getName = function() return "Tatra815" end, getMass = function() return 1000 end, getEngineForce = function() return 8500 end, getWheelCount = function() return 4 end,
             getWheel = function(_, i) return {getId = function() return ({"FrontLeft", "FrontRight", "RearLeft", "RearRight"})[i + 1] end} end}
   end
   function v:getPartById(id)
@@ -152,6 +151,24 @@ ISVehicleMenu.getVehicleToInteractWith = function() return nil end
 said = {}
 V.checkNearest(P)
 expect("no vehicle: says so", said[1] == "No vehicle here to check.")
+
+-- 8. moving seats (29 Nov 2026): OnSwitchVehicleSeat, fired by ISSwitchVehicleSeat:complete
+local o11 = {mass = 4000, power = 8000, driver = nil, id = 91}
+local swap = mkVeh(o11); P.veh = swap
+lines = {}
+fire("OnEnterVehicle", P)
+expect("getting in as a passenger checks nothing", #lines == 0 and count("OnTick") == 0)
+o11.driver = P
+fire("OnSwitchVehicleSeat", P)
+expect("moving into the driver's seat runs the check and starts the drive log", swap.features ~= nil and count("OnTick") == 1)
+expect("the empty weight comes from the vehicle script (getInitialMass is no vanilla Lua call)", lines[1] and lines[1]:find("(empty 1000", 1, true))
+o11.driver = nil
+fire("OnSwitchVehicleSeat", P)
+expect("moving out of the driver's seat stops the drive log", count("OnTick") == 0)
+o11.driver = P
+V.onSeat(P)
+expect("the waypoint re-seat entry point checks too", count("OnTick") == 1)
+fire("OnExitVehicle", P)
 
 -- 7. a vehicle with broken getters never throws
 local bad = {getId = function() error("boom") end, getScript = function() error("boom") end}

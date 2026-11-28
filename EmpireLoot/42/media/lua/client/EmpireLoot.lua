@@ -31,6 +31,18 @@ local function onPlayerEnterVehicle(player)
     end
 end
 
+-- Would vanilla offer "Start engine" here? The same test as ISVehicleMenu's radial menu (engine works, and a key
+-- on him or in the ignition, the car hotwired, or easy use on), plus a battery with charge, which tryStartEngine
+-- needs. Without it the old code queued a start that could not work and still said "Engine on".
+local function canStart(player, vehicle)
+    if not vehicle:isEngineWorking() then return false end
+    if vehicle:getBatteryCharge() <= 0 then return false end
+    if SandboxVars and SandboxVars.VehicleEasyUse then return true end
+    if vehicle:isHotwired() or vehicle:isKeysInIgnition() then return true end
+    return player:getInventory():haveThisKeyId(vehicle:getKeyId())
+end
+EmpireLoot.canStart = canStart
+
 tryPendingEngineStart = function()
     Events.OnTick.Remove(tryPendingEngineStart)
     tickArmed = false
@@ -42,8 +54,9 @@ tryPendingEngineStart = function()
         if not vehicle then return end
         if not vehicle:isDriver(player) then return end                       -- driver only
         if vehicle:isEngineRunning() or vehicle:isEngineStarted() then return end
+        if not canStart(player, vehicle) then return end                     -- no key, dead battery, broken engine
         ISVehicleMenu.onStartEngine(player)
-        HaloTextHelper.addTextWithArrow(player, "Engine on", "[br/]", false, HaloTextHelper.getColorWhite())
+        HaloTextHelper.addTextWithArrow(player, "Starting engine", "[br/]", false, HaloTextHelper.getColorWhite())
     end)
 end
 

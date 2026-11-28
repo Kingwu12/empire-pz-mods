@@ -70,7 +70,9 @@ function V.sheet(veh)
     s.ownMass = try(function() return veh:getMass() end, 0)
     s.towedMass = pulledMass(veh)
     s.mass = s.ownMass + s.towedMass
-    s.baseMass = try(function() return veh:getInitialMass() end, 0)
+    -- empty weight = the script's mass (Vehicles.lua reads it this way); getInitialMass is no vanilla Lua call,
+    -- and a missing method in a pcall still logs a Java stack on 42.22
+    s.baseMass = try(function() return veh:getScript():getMass() end, 0)
     s.power = try(function() return veh:getEnginePower() end, 0)
     s.scriptForce = try(function() return veh:getScript():getEngineForce() end, 0)
     s.quality = try(function() return veh:getEngineQuality() end, 0)
@@ -186,12 +188,14 @@ function V.check(player, veh, speak)
     return s, raised
 end
 
-local function onEnterVehicle(character)
+-- getting in, moving seats (OnSwitchVehicleSeat, ISSwitchVehicleSeat:complete) and the waypoint re-seat all
+-- come here: in the driver's seat the vehicle is checked and the drive log starts; any other seat stops it.
+function V.onSeat(character)
     local p = player0()
     if not p or character ~= p then return end
     local veh = try(function() return p:getVehicle() end, nil)
     if not veh then return end
-    if try(function() return veh:getDriver() end, nil) ~= p then return end
+    if try(function() return veh:getDriver() end, nil) ~= p then V.stopSampling(); return end
     V.check(p, veh, false)
     V.startSampling()
 end
@@ -219,7 +223,8 @@ function V.checkNearest(player)
     return true
 end
 
-Events.OnEnterVehicle.Add(onEnterVehicle)
+Events.OnEnterVehicle.Add(V.onSeat)
+Events.OnSwitchVehicleSeat.Add(V.onSeat)
 Events.OnExitVehicle.Add(onExitVehicle)
 
 Events.OnFillWorldObjectContextMenu.Add(function(playerNum, context, worldobjects, test)
