@@ -41,7 +41,8 @@ ISTimedActionQueue = {isPlayerDoingAction = function(p) return false end, add = 
 local base = nil
 EmpireBases = {activeBase = function(p) return base end}
 local baseConts = {}
-EmpireBaseCache = {get = function() if base then return {containers = baseConts} end return nil end, invalidate = function() end}
+local bcGets = 0
+EmpireBaseCache = {get = function() bcGets = bcGets + 1; if base then return {containers = baseConts} end return nil end, invalidate = function() end}
 EmpireSortAll = {run = function() return true end}
 function getTimestampMs() return 0 end
 
@@ -115,8 +116,13 @@ reset(); plant{x = 101, y = 100, ripe = true}
 counts = 0; local r = run()
 expect("no farm zone painted -> does nothing and does not even read the registry", r == false and counts == 0 and #queue == 0)
 addZone("base", 90, 90, 110, 110)
-counts = 0; run(); expect("a base zone is not a farm zone", counts == 0 and #queue == 0)
+reset(); plant{x = 101, y = 100, ripe = true}; plant{x = 112, y = 100, ripe = true}
+counts = 0; run()
+expect("no farm zone (the paint menu makes only base zones): plants inside the base are tended, outside are not",
+  kinds("harvest") == 1 and #walks == 1)
 addZone("farm", 95, 95, 105, 105)
+reset(); plant{x = 108, y = 100, ripe = true}
+run(); expect("once a farm zone exists, a plant in the base but outside the farm is left alone", #queue == 0)
 
 -- 1 harvest
 reset()
@@ -207,6 +213,10 @@ local shed = container{type = "Bucket", amount = 5, cap = 10}; baseConts[1].list
 did = run(); expect("outside the base the shed bucket is out of reach", did == false)
 base = {name = "Main"}; did = run()
 expect("at base: takes the bucket from base storage (real item moved)", did == true and main:has(shed) and not baseConts[1]:has(shed) and kinds("water") == 1)
+reset(); addZone("farm", 95, 95, 105, 105); plant{x = 101, y = 100, water = 10}; base = {name = "Main"}
+main.list = {container{type = "Bucket", amount = 10, cap = 10}}; baseConts[1].list = {container{type = "Bucket", amount = 5, cap = 10}}
+bcGets = 0; did = run()
+expect("water he carries covers the plant: base storage is not surveyed", did == true and kinds("water") == 1 and bcGets == 0)
 F.cfg.BASE_STOCK = false; reset(); addZone("farm", 95, 95, 105, 105); plant{x = 101, y = 100, water = 10}; baseConts[1].list = {shed}; base = {name = "Main"}
 did = run(); expect("BASE_STOCK=false keeps the shed shut", did == false); F.cfg.BASE_STOCK = true
 

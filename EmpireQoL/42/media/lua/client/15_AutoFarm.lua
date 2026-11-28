@@ -49,15 +49,22 @@ local function now() return (EmpireAutoChores.state and EmpireAutoChores.state.b
 -- ---- farm zones (the farm-type zones are cached against the zone version, so a save with no farm
 -- zone costs one number compare per beat). Zones may overlap (a farm painted inside the base), so
 -- this looks at the farm zones' own tiles instead of EmpireZones.zoneAt, which returns just one zone. ----
+-- The paint menu makes only base zones (the farm painter was removed), so with no farm zone the plants
+-- inside the painted base are the farm. A farm zone, once there is one, narrows it to those tiles.
 local function farmZones()
     local EZ = EmpireZones
     if not (EZ and EZ.all) then return nil end
     if state.zonesVersion == EZ.version then return state.farms end
-    local list = {}
+    local farms, bases = {}, {}
     pcall(function()
-        for _, z in pairs(EZ.all()) do if z.type == "farm" and z.tiles then list[#list + 1] = z end end
+        for _, z in pairs(EZ.all()) do
+            if z.tiles then
+                if z.type == "farm" then farms[#farms + 1] = z elseif z.type == "base" then bases[#bases + 1] = z end
+            end
+        end
     end)
-    state.zonesVersion, state.farms = EZ.version, list
+    local list = (#farms > 0) and farms or bases
+    state.zonesVersion, state.farms, state.fromBase = EZ.version, list, #farms == 0 and #bases > 0
     return list
 end
 
@@ -111,9 +118,13 @@ local function survey(conts, from, out)
     return out
 end
 
-local function waterSources(player, ctx)
+-- wanted: water uses the queued plants need. Base storage (every base item) is surveyed only when what he
+-- carries does not cover it.
+local function waterSources(player, ctx, wanted)
     local list = survey(AC.carriedContainers(player), "carried", {})
-    if CFG.BASE_STOCK and ctx.inBase then
+    local have = 0
+    for _, s in ipairs(list) do have = have + s.uses end
+    if CFG.BASE_STOCK and ctx.inBase and have < (wanted or math.huge) then
         local bc = AC.baseContainers()
         if bc then survey(bc, "base", list) end
     end
@@ -218,7 +229,9 @@ local function run(player, ctx)
     end
 
     if #water > 0 and tasks < CFG.MAX_TASKS then
-        local sources = waterSources(player, ctx)
+        local wanted = 0
+        for i = 1, math.min(#water, CFG.MAX_TASKS - tasks) do wanted = wanted + math.min(math.ceil(water[i].want / 10), 10) end
+        local sources = waterSources(player, ctx, wanted)
         local prev = m(player, "getPrimaryHandItem")
         local cur = nil
         for _, w in ipairs(water) do
@@ -271,4 +284,4 @@ if AC and AC.register then
     AC.register("farm", 50, run, { enabled = function() return CFG.ENABLED end })
 end
 
-print("[EmpireQoL] AutoFarm loaded: harvests and waters plants inside painted farm zones on the 10-min beat (no per-frame handler, no tile scans).")
+print("[EmpireQoL] AutoFarm loaded: harvests and waters plants inside painted farm zones (or the base zone when there is none) on the 10-min beat.")
