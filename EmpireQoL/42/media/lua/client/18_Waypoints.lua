@@ -42,10 +42,11 @@ local CFG = {
     HOME_NAME      = "Base",
     HOME_RADIUS    = 60,    -- tiles from the Base waypoint that count as "at home" for Numpad 1
     BLOCK_WHEN_CHASED = true,
-    VERIFY_TICKS   = 900,   -- the arrival check gives up after this many ticks (~15 s)
+    VERIFY_TICKS   = 1800,  -- the arrival check gives up after this many ticks (~30 s); a far truck streams in late
     VERIFY_EVERY   = 20,    -- and only does anything on every Nth tick
     VEHICLE_TOL    = 6,     -- tiles: the vehicle counts as arrived when it is this close to its target
-    VEHICLE_TRIES  = 4,     -- looks for the vehicle after the destination loaded, before reporting it missing
+    VEHICLE_TRIES  = 4,     -- looks at a vehicle that is loaded but off target (after the fixes) before reporting it
+    LATE_MINUTES   = 20,    -- game minutes the late watch keeps looking for a vehicle that never streamed in
     VEHICLE_FIXES  = 3,     -- times the vehicle is shifted onto its target again when it landed off (see onTick)
     SAFE_RADIUS    = 10,    -- tiles searched for a free square when the arrival square is blocked
     SEED = { name = "Base", x = 6032, y = 5238, z = 0 },  -- Riverside police / fire station compound (King's map pick)
@@ -54,6 +55,7 @@ W.CFG = CFG
 
 local TAG = "[EmpireWaypoints] "
 local pending = nil     -- the trip being verified (nil when idle)
+local late = nil        -- a vehicle the arrival check gave up on before it streamed in (see lateCheck)
 
 -- ---------- small helpers ----------
 
@@ -273,15 +275,23 @@ onTick = function()
     end
     if not p.landed then
         p.landed = true
-        if not p.seated then safeLanding(player, p) end
+        -- a square he stood on himself (Back, a saved spot) is not second-guessed: the truck or a zombie standing
+        -- on it read as "blocked" and moved him off his own doorstep (console 28 Nov)
+        if not p.seated and not p.stood then safeLanding(player, p) end
     end
     if not p.vid then
         return finish(p, "Arrived at " .. p.name, "ok")
     end
-    p.tries = p.tries + 1
     local v = findVehicle(p.vid)
     local d, vx, vy = nil, nil, nil
     if v then pcall(function() vx, vy = v:getX(), v:getY(); d = dist(vx, vy, p.vtx, p.vty) end) end
+    -- 28 Nov: the truck had not streamed in yet when four looks 20 ticks apart (80 ticks) gave up on it.
+    -- A vehicle that is not loaded uses no look; the trip waits for it until VERIFY_TICKS.
+    if not (v and d) and not timeout then
+        if p.ticks % 300 == 0 then print(TAG .. "waiting for " .. p.vname .. " to load, ticks=" .. p.ticks) end
+        return
+    end
+    p.tries = p.tries + 1
     print(TAG .. "check " .. p.tries .. ": vehicle " .. p.vname .. " id=" .. tostring(p.vid)
         .. ((v and d) and string.format(" found at (%.0f,%.0f), %.1f tiles from target (%.0f,%.0f)", vx, vy, d, p.vtx, p.vty)
             or " not in the loaded world")
@@ -314,12 +324,53 @@ onTick = function()
             msg = string.format("Arrived at %s, but the %s ended up %d tiles away (%d,%d). Walk over to it, or try the trip again.",
                 p.name, p.vname, math.floor(d + 0.5), math.floor(vx), math.floor(vy))
         else
-            local back = store().back
-            msg = "Arrived at " .. p.name .. ", but the " .. p.vname .. " has not shown up here"
-                .. (back and (" (it may still be at " .. math.floor(back.vx or back.x) .. "," .. math.floor(back.vy or back.y) .. ")") or "") .. "."
+            msg = string.format("Arrived at %s. The %s has not loaded yet: it should appear near %d,%d. Watching for it.",
+                p.name, p.vname, math.floor(p.vtx), math.floor(p.vty))
+            W.watchLate(p)
         end
         return finish(p, msg, "bad")
     end
+end
+
+-- ---------- late watch: a vehicle that streamed in after the arrival check gave up ----------
+
+-- Once a game minute for LATE_MINUTES: when the vehicle is loaded, shift it onto its target once (unless someone
+-- is driving it), then report where it is and arm the auto-unload. One cheap cell walk a game minute, no OnTick.
+local function lateCheck()
+    local l = late
+    if not l then Events.EveryOneMinute.Remove(lateCheck); return end
+    l.left = l.left - 1
+    local v = findVehicle(l.vid)
+    local d = nil
+    if v then pcall(function() d = dist(v:getX(), v:getY(), l.vtx, l.vty) end) end
+    if v and d then
+        local driven = false
+        pcall(function() driven = v:getDriver() ~= nil end)
+        if d > CFG.VEHICLE_TOL and not driven and not l.moved then
+            l.moved = true
+            print(string.format(TAG .. "late: %s streamed in %.1f tiles off target, shifting it", l.vname, d))
+            moveVehicle(v, l.vtx, l.vty, l.vtz, "late")
+            return   -- look again next minute
+        end
+        late = nil
+        Events.EveryOneMinute.Remove(lateCheck)
+        pcall(function() if EmpireAutoChores and EmpireAutoChores.armUnload then EmpireAutoChores.armUnload(v) end end)
+        if d <= CFG.VEHICLE_TOL then say(getSpecificPlayer(0), "The " .. l.vname .. " has arrived", "ok")
+        else say(getSpecificPlayer(0), string.format("The %s turned up %d tiles away", l.vname, math.floor(d + 0.5)), "bad") end
+        print(string.format(TAG .. "late: %s loaded, %.1f tiles from target", l.vname, d))
+        return
+    end
+    if l.left <= 0 then
+        late = nil
+        Events.EveryOneMinute.Remove(lateCheck)
+        print(TAG .. "late: " .. l.vname .. " never streamed in within " .. CFG.LATE_MINUTES .. " game minutes")
+    end
+end
+
+function W.watchLate(p)
+    Events.EveryOneMinute.Remove(lateCheck)
+    late = { vid = p.vid, vname = p.vname, vtx = p.vtx, vty = p.vty, vtz = p.vtz, left = CFG.LATE_MINUTES, moved = false }
+    Events.EveryOneMinute.Add(lateCheck)
 end
 
 -- ---------- travel ----------
@@ -355,8 +406,9 @@ function W.travel(player, wp, withVeh)
 
     -- remember where this trip started so "Back" / Numpad 1 returns you (and the truck) to the same spot
     local d = store()
-    d.back = { name = "Back", x = p0x, y = p0y, z = p0z, hasV = veh ~= nil, vx = v0x, vy = v0y, vz = v0z }
+    d.back = { name = "Back", x = p0x, y = p0y, z = p0z, hasV = veh ~= nil, vx = v0x, vy = v0y, vz = v0z, stood = true }
 
+    if late then late = nil; Events.EveryOneMinute.Remove(lateCheck) end   -- a new trip ends the old watch
     pcall(function() ISTimedActionQueue.clear(player) end)
     local moved = nil
     if veh then moved = moveVehicle(veh, vtx, vty, vtz, "first") end
@@ -373,6 +425,7 @@ function W.travel(player, wp, withVeh)
         name = tostring(wp.name), ptx = ptx, pty = pty, ptz = ptz, seated = seated and veh ~= nil,
         vid = veh and vehId(veh) or nil, vname = veh and vehName(veh) or nil,
         vtx = vtx, vty = vty, vtz = vtz, ticks = 0, tries = 0, fixes = 0, landed = false,
+        stood = wp.stood == true and veh == nil,   -- he lands on the very square he saved, not one worked out from a truck
     }
     Events.OnTick.Add(onTick)
     return true
@@ -416,7 +469,7 @@ end
 function W.saveHere(player, name)
     name = cleanName(name)
     if name == "" then say(player, "A waypoint needs a name", "bad"); return false end
-    local wp = { x = player:getX(), y = player:getY(), z = player:getZ(), hasV = false }
+    local wp = { x = player:getX(), y = player:getY(), z = player:getZ(), hasV = false, stood = true }
     local veh = pickVehicle(player, true)
     if veh then
         wp.hasV, wp.vx, wp.vy, wp.vz = true, veh:getX(), veh:getY(), veh:getZ()

@@ -173,9 +173,30 @@ expect("not seated: not put in the seat", truck.entered == nil and lastHalo():fi
 reset(); fire("OnGameStart")
 truck = newVehicle(11, "Tatra815", 100, 100); P.vehicle = truck
 W.travelTo(P, "Base", true)
-for i = #world.vehicles, 1, -1 do table.remove(world.vehicles, i) end   -- the engine dropped it
+for i = #world.vehicles, 1, -1 do table.remove(world.vehicles, i) end   -- not streamed in yet
 ticks(20 * 4)
-expect("missing truck is reported, trip ends", lastHalo():find("has not shown up") and count("OnTick") == 0)
+expect("a truck that has not loaded uses no looks: still waiting after 80 ticks (28 Nov: gave up here)",
+  count("OnTick") == 1 and not lastHalo():find("not loaded"))
+ticks(W.CFG.VERIFY_TICKS)
+expect("after VERIFY_TICKS: says where it should appear, trip ends, late watch starts",
+  lastHalo():find("has not loaded yet: it should appear near 6032,5238") and count("OnTick") == 0 and count("EveryOneMinute") == 1)
+fire("EveryOneMinute")
+expect("late watch: still not loaded, keeps watching", count("EveryOneMinute") == 1 and #truck.moves == 1)
+truck.phys = {x = 6053 - OFFX, y = 5238 - OFFY}; world.vehicles[1] = truck     -- streams in 21 tiles off
+fire("EveryOneMinute")
+expect("late watch: streamed in 21 tiles off, shifted onto the target once", #truck.moves == 2 and near(truck:getX(), 6032))
+fire("EveryOneMinute")
+expect("late watch: on target, says it arrived, arms the unload, stops", lastHalo():find("has arrived") and armed[1] == truck
+  and count("EveryOneMinute") == 0)
+
+-- 7a. a truck that never streams in: the late watch stops after LATE_MINUTES
+reset(); handlers.EveryOneMinute = {}; fire("OnGameStart")
+truck = newVehicle(13, "Tatra815", 100, 100); P.vehicle = truck
+W.travelTo(P, "Base", true)
+world.vehicles = {}
+ticks(W.CFG.VERIFY_TICKS)
+for _ = 1, W.CFG.LATE_MINUTES do fire("EveryOneMinute") end
+expect("late watch gives up after LATE_MINUTES", count("EveryOneMinute") == 0)
 
 -- 7b. the real engine re-centres its physics frame on the player's jump: the truck lands ~69 tiles off
 --     (28 Nov 2026 first trip). The arrival check measures the error and shifts it onto the target.
@@ -242,6 +263,18 @@ W.travelTo(P, "Base", false)
 ticks(20)
 local last = P.tp[#P.tp]
 expect("blocked arrival: moved to a free neighbour", #P.tp == 2 and (math.floor(last.x) ~= 6032 or math.floor(last.y) ~= 5238))
+
+-- 11b. a square he stood on himself is not second-guessed (28 Nov console: his own Back square read as blocked)
+reset(); fire("OnGameStart")
+P.x, P.y = 300, 300; W.saveHere(P, "Porch"); P.x, P.y = 100, 100
+world.water = {["300,300"] = true}
+W.travelTo(P, "Porch", false)
+ticks(20)
+expect("saved spot: no safe-landing shuffle", #P.tp == 1 and near(P.tp[1].x, 300) and near(P.tp[1].y, 300))
+world.water = {["100,100"] = true}
+W.back(P, false); ticks(20)
+expect("Back: lands on the departure square", #P.tp == 2 and near(P.tp[2].x, 100) and near(P.tp[2].y, 100))
+world.water = nil
 
 -- 12. right-click menu
 reset(); fire("OnGameStart")
