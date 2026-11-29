@@ -104,6 +104,7 @@ Everything else (random houses, shops, streets) stays at the normal dial, and zo
 - **Proximity Inventory is back in the pack** (`ProximityInventory`, 178th mod). It adds one "Proximity" tab to the loot window that lists everything in the containers around you. I had cut it for cost (it rebuilds that list on every refresh, so it gets slower with thousands of items nearby), which was the wrong trade for how you play.
 - It sees what the loot window sees (the containers next to you), not the whole base. For the whole base: **Numpad 2** (or right-click inventory, "Find item in base...") types a name and lights up every chest holding it, within 14 tiles, all floors.
 - EmpireSortAll does not read the loot window, so the two do not collide. If a big base makes the Proximity tab stutter, switch the mod off in the Mods screen and rely on Numpad 2 plus auto-sort.
+- Its own keys were Numpad 1 (turn the tab off/on) and Numpad 0, the Travel and Empire menu keys, so opening Travel hid the tab. Since 29 Nov EmpireQoL (`22_KeyClash.lua`) unbinds them at game start and turns the tab back on once. Rebind them in Options > Mods if you want them.
 
 ## What the check found (so you do not have to)
 
