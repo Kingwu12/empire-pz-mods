@@ -85,6 +85,12 @@ local function floodDetect(startSq, passDoors)
                             local dw = false
                             pcall(function() dw = csq:isDoorTo(nsq) or csq:isWindowTo(nsq) end)
                             if dw then blocked = false end
+                        elseif not blocked and not passDoors then
+                            -- STRICT: an open gate or a smashed window is not isBlockedTo, so it leaked
+                            -- in both modes. Strict now treats every door and window edge as a wall.
+                            local dw = false
+                            pcall(function() dw = csq:isDoorTo(nsq) or csq:isWindowTo(nsq) end)
+                            if dw then blocked = true end
                         end
                         if not blocked then
                             visited[k] = true
@@ -98,18 +104,91 @@ local function floodDetect(startSq, passDoors)
     return order, #order
 end
 
+-- BUILDING MODE: every square of the building you stand in, on every floor and the basement: a walk
+-- over neighbouring squares (4 sides plus up and down) that report the same building. A yard that is
+-- open to the street can never close for the flood fill, so a compound of several buildings is set
+-- one press per building; each press adds to the one base zone.
+local MAX_BUILDING = 20000
+local DIRS6 = { {1,0,0}, {-1,0,0}, {0,1,0}, {0,-1,0}, {0,0,1}, {0,0,-1} }
+local function buildingOf(sq)
+    local b = nil
+    pcall(function() b = sq:getBuilding() end)
+    return b
+end
+local function buildingTiles(startSq)
+    local b = buildingOf(startSq)
+    if not b then return nil end
+    local bid = nil
+    pcall(function() bid = b:getID() end)
+    local function same(s)
+        local b2 = buildingOf(s)
+        if not b2 then return false end
+        if b2 == b then return true end
+        local id2 = nil
+        pcall(function() id2 = b2:getID() end)
+        return bid ~= nil and id2 == bid
+    end
+    local cell = getCell()
+    local sx, sy, sz = startSq:getX(), startSq:getY(), startSq:getZ()
+    local seen, out = { [EZ.key(sx, sy, sz)] = true }, {}
+    local q, head = { { sx, sy, sz } }, 1
+    while head <= #q do
+        local c = q[head]; head = head + 1
+        out[#out + 1] = c
+        if #out > MAX_BUILDING then return nil end
+        for _, d in ipairs(DIRS6) do
+            local nx, ny, nz = c[1] + d[1], c[2] + d[2], c[3] + d[3]
+            local k = EZ.key(nx, ny, nz)
+            if not seen[k] then
+                seen[k] = true
+                local s = cell:getGridSquare(nx, ny, nz)
+                if s and same(s) then q[#q + 1] = { nx, ny, nz } end
+            end
+        end
+    end
+    return out
+end
+
+-- the base's footprint size, said after every define and printed to console.txt
+local function sizeNote(zone)
+    local x1, x2, y1, y2
+    EZ.forEachTile(zone, function(x, y)
+        x1 = x1 and math.min(x1, x) or x; x2 = x2 and math.max(x2, x) or x
+        y1 = y1 and math.min(y1, y) or y; y2 = y2 and math.max(y2, y) or y
+    end)
+    if not x1 then return "" end
+    local w, h = x2 - x1 + 1, y2 - y1 + 1
+    print(string.format("[EmpireZones] base footprint %d,%d to %d,%d (%d x %d tiles, %d tiles painted)",
+        x1, y1, x2, y2, w, h, EZ.tileCount(zone)))
+    return " Base is now " .. w .. " x " .. h .. " tiles."
+end
+
 -- the smart define, shared by the right-click entry and the Empire menu (21_EmpireMenu.lua): flood-fill the walled
--- area around `sq` and stamp every real floor of it into the base zone
+-- area around `sq` and stamp every real floor of it into the base zone. When the fill gets out (a yard open to
+-- the street, a smashed window) and you stand in a building, that whole building is added instead.
 local function autoDetectAt(pl, sq, playerNum)
     local x, y, z = sq:getX(), sq:getY(), sq:getZ()
     local tiles, n = floodDetect(sq, true)
     local mode = "doors passed"
-    if not tiles then
-        tiles, n = floodDetect(sq, false)
-        mode = "strict -- fill leaked through an open gate/door, so doors blocked this run"
+    if not tiles and buildingOf(sq) then
+        local bt = buildingTiles(sq)
+        if bt then
+            local zone = ensureBaseZone()
+            for _, t in ipairs(bt) do EZ.addTile(zone.id, t[1], t[2], t[3]) end
+            showZone(playerNum, zone)
+            halo(pl, "The yard is open, so I added this whole building (" .. #bt .. " tiles, every floor)."
+                .. " Do the same inside each other building: they all join one base."
+                .. sizeNote(zone))
+            pcall(function() if EmpireBases and EmpireBases.syncKSToOurBase then EmpireBases.syncKSToOurBase(pl) end end)
+            return
+        end
     end
     if not tiles then
-        halo(pl, "Area not enclosed (fill escaped even with doors blocked). Close the perimeter and retry.")
+        tiles, n = floodDetect(sq, false)
+        mode = "strict -- the fill got out through an open gate, door or window, so those counted as walls this run"
+    end
+    if not tiles then
+        halo(pl, "This spot is open to the world, so there is nothing to fill. Stand inside a building and try again: that adds the whole building.")
         return
     end
     local zone = ensureBaseZone()
@@ -132,7 +211,7 @@ local function autoDetectAt(pl, sq, playerNum)
         end
     end
     showZone(playerNum, zone)
-    halo(pl, "Auto-detected " .. #tiles .. " footprint tiles -> " .. painted .. " painted incl. basement (" .. mode .. "). Total: " .. EZ.tileCount(zone) .. ".")
+    halo(pl, "Auto-detected " .. #tiles .. " footprint tiles -> " .. painted .. " painted incl. basement (" .. mode .. "). Total: " .. EZ.tileCount(zone) .. "." .. sizeNote(zone))
     pcall(function() if EmpireBases and EmpireBases.syncKSToOurBase then EmpireBases.syncKSToOurBase(pl) end end)
 end
 
@@ -174,7 +253,7 @@ local function onFill(player, context, worldobjects)
     -- DATA of other types still works, only their paint options were removed.
 
     -- 1) THE smart define: flood-fill the walled area, stamp every real floor
-    sub:addOption("AUTO-DETECT base here (walled area, all floors + basement)", pl, function()
+    sub:addOption("Add to base here (the walled area, or this whole building; all floors + basement)", pl, function()
         autoDetectAt(pl, sq, playerNum)
     end)
 
@@ -218,7 +297,7 @@ local function onFill(player, context, worldobjects)
         for id, zz in pairs(EZ.all()) do
             if zz.type == "base" then EZ.delete(zz.id or id) end
         end
-        halo(pl, "Base zone deleted -- run AUTO-DETECT to redefine.")
+        halo(pl, "Base zone deleted -- use Add to base here to set it again.")
     end)
 end
 

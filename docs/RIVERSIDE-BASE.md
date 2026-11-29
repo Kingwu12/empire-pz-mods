@@ -73,8 +73,12 @@ truck stayed behind). Mock-tested with a re-centring physics frame; not yet seen
 
 ## Making the compound a base
 
-1. Paint the **base zone** over the compound with EmpireZones (right-click > zone tools): the fenced area, plus
-   the dock where the truck parks. Base storage, sort, auto-unload and the crew all key off this zone.
+1. Set the **base zone**: stand inside the police (patrol) building, then Numpad 0 > **Set the base here**. The
+   compound's street side is open, so the fill can never close; since 29 Nov it then adds the whole building you
+   stand in (every floor and the basement) and says so. Stand in the fire station and the post office and press
+   **Add this building / area to the base** in each: all three join one base. The message and `console.txt`
+   (`[EmpireZones] base footprint ...`) give the base's size. Base storage, sort, auto-unload and the crew key off
+   this zone. The truck counts as docked within 8 tiles of any base tile.
 2. **Player builds**: `ZombieLore.ThumpOnConstruction` is `true` in the EmpirePlay preset, so zombies can break
    what you build. Right-click the ground > **Empire: Cheats > Zombies attack my walls** flips it to `false` in the
    live world (no debug mode needed; it is the same call the game's own sandbox panel makes). Map fences are not documented as indestructible: close the

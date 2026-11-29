@@ -83,10 +83,10 @@ local SECTIONS = {
           ok = function() return EmpireAutoChores ~= nil and EmpireAutoChores.toggle ~= nil end,
           run = function() EmpireAutoChores.toggle() end },
     } },
-    { title = "Base zone (stand inside the walled area first)", items = {
+    { title = "Base zone (stand inside a building or a walled yard first)", items = {
         { label = function()
               local has_ = EmpireZonesPaint and EmpireZonesPaint.baseZone and EmpireZonesPaint.baseZone()
-              return has_ and "Re-detect the base here" or "Set the base here"
+              return has_ and "Add this building / area to the base" or "Set the base here"
           end,
           ok = function() return EmpireZonesPaint ~= nil and EmpireZonesPaint.autoDetect ~= nil end, keep = true,
           run = function(p) EmpireZonesPaint.autoDetect(0) end },
