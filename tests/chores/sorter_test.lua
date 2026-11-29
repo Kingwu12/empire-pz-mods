@@ -710,5 +710,22 @@ do
   expect("11 a hammer (damage 1.0) stays a tool, a kitchen knife (0.7) goes with cooking", count(toolbox, "Base.Hammer") == 1 and count(kitchen, "Base.KitchenKnife") == 1, worldSig())
 end
 
+-- ======================================================================
+-- 12. placed by hand (29 Nov 2026, King: "a lot of specially i placed items when i press 3 also gets sorted... i dont
+-- want that"). Vanilla's Place cursor sets IsoWorldInventoryObject:setIgnoreRemoveSandbox(true); a plain drop does not.
+do
+  local W = newWorld()
+  local toolbox = store("toolbox", 10, 10, "crate", {tag = "Tools"})
+  local placedHammer = item("Base.Hammer")
+  local sqP = sqAt(11, 11, 0)
+  sqP.wobjs[#sqP.wobjs + 1] = obj({getItem = placedHammer, isIgnoreRemoveSandbox = true})
+  onFloor(sqAt(12, 11, 0), item("Base.Hammer"))
+  onFloor(sqAt(12, 12, 0), item("Base.Nails"))
+  sortWith(RUN)
+  expect("12 a hammer you placed with the Place cursor stays on the floor", floorCount("Base.Hammer") == 1 and sqP.wobjs[1] and sqP.wobjs[1]:getItem() == placedHammer, worldSig())
+  expect("12 a hammer you just dropped is still filed", count(toolbox, "Base.Hammer") == 1, worldSig())
+  expect("12 dropped nails are still picked up", floorCount("Base.Nails") == 0, worldSig())
+end
+
 realPrint(string.format("%d checks, %d failed", n, fails))
 if fails > 0 then os.exit(1) end

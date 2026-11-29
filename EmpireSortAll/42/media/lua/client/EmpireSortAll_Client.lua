@@ -908,6 +908,23 @@ local function isPlacedKeepItem(it)
     return false
 end
 
+-- ---- items you PLACED by hand stay where you put them (29 Nov 2026) ----
+-- King: "a lot of specially i placed items when i press 3 also gets sorted... i dont want that".
+-- Vanilla 42.22.2 marks every item put down with the Place cursor (right-click > Place item, ISPlace3DItemCursor ->
+-- ISDropWorldItemAction:complete) with IsoWorldInventoryObject:setIgnoreRemoveSandbox(true), so the sandbox's
+-- ground-item cleanup never takes it; the flag is written to the save (IsoWorldInventoryObject.save/load). A plain
+-- drop (drag to the floor, right-click > Drop) goes through the inventory transfer and has no flag, so "dump it on
+-- the floor and press 3" still files it. The only other vanilla setters: dropping out of a car door
+-- (ISDropVehicleItemAction) and world-story spawns (ItemSpawner.spawnItem); both are left alone too.
+local LEAVE_PLACED = true
+local function placedByHand(wo)
+    local placed = false
+    pcall(function() placed = wo:isIgnoreRemoveSandbox() == true end)
+    return placed
+end
+EmpireSortAll = EmpireSortAll or {}
+EmpireSortAll._placedByHand = placedByHand
+
 -- ---- gather loose items lying on the FLOOR within radius, every floor ----
 -- You dump loot on the ground for "sort later", so the sort has to see it. Returns
 -- { wo=IsoWorldInventoryObject, item=InventoryItem, sq=square } for each ground item.
@@ -936,7 +953,9 @@ local function collectFloorItems(player)
                             local wo = wos:get(i)
                             local it = nil
                             pcall(function() it = wo:getItem() end)
-                            if it and not isPlacedKeepItem(it) then out[#out+1] = { wo = wo, item = it, sq = s } end
+                            if it and not isPlacedKeepItem(it) and not (LEAVE_PLACED and placedByHand(wo)) then
+                                out[#out+1] = { wo = wo, item = it, sq = s }
+                            end
                         end
                     end
                 end

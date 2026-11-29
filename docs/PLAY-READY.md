@@ -162,6 +162,11 @@ Nine Workshop items added on 29 Nov 2026. Each was checked on the Steam API: upd
 - **Car parts:** bandit and wild-NPC gunfire no longer damages or deletes car doors, windows and tyres (`51_BanditCarParts.lua`), and Bandits' tyre theft (mechanic bandits taking tyres off hotwired cars) is off in the save. Parts already gone: Numpad 0 > Quick replace fills empty slots from base spares.
 - A Workshop mod does the storage list too (Storage Network Terminal, 3800072114), but it needs a built, powered terminal with Electrical 2, a drawn area of about 12x12 tiles, and you standing within 3 tiles of it. Ours reads the whole base you already painted, so the pack uses ours.
 
+## Cupboards close again, placed items stay put (29 Nov, night)
+
+- **Cupboards, drawers and counters close when you stop using them.** The Workshop mod Open All Containers opens a box while the loot window shows it, but its "Auto close" option ships off (yours was off), so every box it opened stayed open. EmpireQoL now ticks that option at game start and saves it. It also closes a box you walked away from too fast for the mod to notice (the mod only looks at the 5x5 tiles around you, about once a second). Boxes already open in your save close the next time you walk past them. Two-tile wardrobes are closed by the mod itself as you pass.
+- **Items you placed with the Place cursor stay where you put them.** Numpad 3 no longer picks them up off the floor or tables. Items you drop (drag to the floor, right-click > Drop) are still picked up and filed, so "dump it and press 3" works as before. Items dropped out of a car door count as placed.
+
 ## Food store, melee locker, whole-base sort, crew beacon (29 Nov, late)
 
 - **Make this room the food store (Numpad 0 > Base):** stand in the room with your fridges and press it. Every fridge and freezer on that floor of the building, and every box there tagged for food or drink, becomes a main (PRIMARY) home. The sort runs at once, and from then on every Numpad 3 pulls food out of the kitchen fridges and other food shelves into the store while it has room. Boxes there tagged for other things (survival, tools) are left alone.
