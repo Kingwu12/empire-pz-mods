@@ -162,6 +162,10 @@ Nine Workshop items added on 29 Nov 2026. Each was checked on the Steam API: upd
 - **Car parts:** bandit and wild-NPC gunfire no longer damages or deletes car doors, windows and tyres (`51_BanditCarParts.lua`), and Bandits' tyre theft (mechanic bandits taking tyres off hotwired cars) is off in the save. Parts already gone: Numpad 0 > Quick replace fills empty slots from base spares.
 - A Workshop mod does the storage list too (Storage Network Terminal, 3800072114), but it needs a built, powered terminal with Electrical 2, a drawn area of about 12x12 tiles, and you standing within 3 tiles of it. Ours reads the whole base you already painted, so the pack uses ours.
 
+## Building works again (29 Nov, late night)
+
+- **Builds no longer fail with everything in your inventory.** The quartermaster did bring the materials into your inventory, but the build also carries a list of boxes it may take from. Right before it paid, Neat Building refreshed its window, and our own hook on that refresh put the far base shelves back on the list. The game saw boxes too far away and cancelled the whole build ("consume failed"), every time, whatever was in your hands. While a build is being paid for, the base shelves now stay off that list, and the list is checked once more just before the game pays. The build window still counts base stock the rest of the time.
+
 ## Cupboards close again, placed items stay put (29 Nov, night)
 
 - **Cupboards, drawers and counters close when you stop using them.** The Workshop mod Open All Containers opens a box while the loot window shows it, but its "Auto close" option ships off (yours was off), so every box it opened stayed open. EmpireQoL now ticks that option at game start and saves it. It also closes a box you walked away from too fast for the mod to notice (the mod only looks at the 5x5 tiles around you, about once a second). Boxes already open in your save close the next time you walk past them. Two-tile wardrobes are closed by the mod itself as you pass.

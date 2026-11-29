@@ -64,6 +64,13 @@ ISHandcraftAction = {
 }
 
 ArrayList = { new = function() return list({}) end }
+-- Neat Building's build window (Workshop 3536052310, nb_buildingpanel.lua 42.22): updateContainers hands the logic
+-- ISInventoryPaneContextMenu.getContainers; createBuildIsoEntity(true) is what its "onUpdateContainers" listener calls.
+local nbCreates = 0
+NB_BuildingPanel = {
+  updateContainers = function(self) self.logic:setContainers(ISInventoryPaneContextMenu.getContainers(self.player)) end,
+  createBuildIsoEntity = function(self, dontSetDrag) nbCreates = nbCreates + 1 end,
+}
 local buildOrder = {}
 ISBuildIsoEntity = { create = function(self) buildOrder[#buildOrder + 1] = "create"; if probeAtCreate then probeAtCreate() end; return "built" end }
 
@@ -185,7 +192,7 @@ expect("containers in reach stay (inventory, bag, near box, open trunk)",
 expect("a box 6 tiles away and a car part you can't reach are dropped", not has(logicConts, farC) and not has(logicConts, gloveC) and logicConts:size() == 4)
 expect("missing materials are fetched for the recipe being built", fetchedFor[1] == "Beacon")
 expect("one telemetry line per build, naming what it did",
-  logged("consume-time resync v12 '?' (4 containers in reach, 2 refused by the game's reach test dropped [far@loose, glovebox@vehicle], inputs automatic for the consume, in-progress copy refreshed); canPerform = true, containers accessible = true") == 1)
+  logged("consume-time resync v13 '?' (4 containers in reach, 2 refused by the game's reach test dropped [far@loose, glovebox@vehicle], 0 put back by another hook and removed, 4 in the list the game checks, inputs automatic for the consume, in-progress copy refreshed); canPerform = true, containers accessible = true") == 1)
 -- v12 (29 Nov 2026, King: "building still fucked i still can't build the crew station"): v11 kept a container that
 -- passed the copied rules but failed the game's test, so the consume refused. Now the game judges each container.
 local oddC = wc("odd", { DistToProper = function() return 1 end })
@@ -242,6 +249,73 @@ expect("build cheat: nothing fetched or touched, the game's create still runs", 
 buildOrder = {}
 ISBuildIsoEntity.create({ character = builder })
 expect("no build logic (old-style build): the game's create runs untouched", table.concat(buildOrder, ",") == "create")
+-- v13 (29 Nov 2026, King: "i literally have all the items in my inventory... but i still can't build"). v12's console:
+-- 8 in reach, 0 refused, still "containers accessible = false". The game's setContainers fires "onUpdateContainers"
+-- when the items change; Neat Building's listener calls createBuildIsoEntity(true), and our own hook on that refreshed
+-- the window with the base shelves added. Mocked the same way: a setContainers that changes the set fires the listener.
+cheatOn = false
+manualMode = true
+local baseFarC = wc("baseshelf", { DistToProper = function() return 30 end })
+local realBC, realBCC = EmpireQoL_BaseContainers, EmpireQoL_BaseContainersCached
+EmpireQoL_BaseContainers = function() return { baseFarC } end
+EmpireQoL_BaseContainersCached = function() return { baseFarC } end
+local nbPanel = setmetatable({ player = P, logic = logic }, { __index = NB_BuildingPanel })   -- a real panel instance
+local function sameSet(a, b)
+  if not a or not b or a:size() ~= b:size() then return false end
+  for i = 0, a:size() - 1 do if not has(b, a:get(i)) then return false end end
+  return true
+end
+local extraHook = nil   -- some other mod re-adding a box on the same event, hold or not
+local plainSet = logic.setContainers
+local depth = 0
+logic.setContainers = function(self, l)
+  local changed = not sameSet(logicConts, l)
+  plainSet(self, l)
+  if changed and depth < 5 then
+    depth = depth + 1
+    NB_BuildingPanel.createBuildIsoEntity(nbPanel, true)
+    if extraHook then extraHook() end
+    depth = depth - 1
+  end
+end
+ISInventoryPaneContextMenu.getContainers = function() return list({ invC, nearC }) end
+-- first: out of a build, Neat's refresh still shows the base shelves (the build window's counts need them)
+NB_BuildingPanel.updateContainers(nbPanel)
+expect("v13: outside a build the window's refresh still carries the base shelves", has(logicConts, baseFarC))
+local atCreate = nil
+probeAtCreate = function() atCreate = logicConts end
+buildOrder, lines, fetchedFor = {}, {}, {}
+local creates0 = nbCreates
+ISBuildIsoEntity.create({ character = builder, buildPanelLogic = logic, craftRecipe = "Beacon" })
+expect("v13: Neat Building's listener ran during the build (the real chain)", nbCreates > creates0)
+expect("v13: the list the game checks at create has no far base shelf", atCreate and not has(atCreate, baseFarC)
+  and has(atCreate, invC) and has(atCreate, nearC))
+expect("v13: the game's own test passes on it", logged("containers accessible = true") == 1)
+expect("v13: Neat's listener does not fetch again mid-build (once, by our create)", #fetchedFor == 1)
+NB_BuildingPanel.updateContainers(nbPanel)
+expect("v13: after the build the hold is off, the window sees the base again", has(logicConts, baseFarC))
+-- another hook re-adding a far box on the same event: caught by the re-check right before the game pays
+local readds = 0
+extraHook = function()   -- re-adds once, the way a refresh with a stale list would
+  if readds > 0 then return end
+  readds = readds + 1
+  local l = list({}); for i = 0, logicConts:size() - 1 do l:add(logicConts:get(i)) end
+  l:add(farC); plainSet(logic, l) end
+buildOrder, lines = {}, {}
+ISBuildIsoEntity.create({ character = builder, buildPanelLogic = logic, craftRecipe = "Beacon" })
+expect("v13: a box put back by another hook is removed before the game checks", atCreate and not has(atCreate, farC)
+  and has(atCreate, invC) and has(atCreate, nearC))
+expect("v13: and the line names it", logged("1 put back by another hook and removed [far@loose]") == 1
+  and logged("containers accessible = true") == 1)
+extraHook = nil
+-- the game's create throws: the hold still comes off
+probeAtCreate = function() error("boom") end
+local okc = pcall(ISBuildIsoEntity.create, { character = builder, buildPanelLogic = logic, craftRecipe = "Beacon" })
+probeAtCreate = function() gameManualAtCreate = manualMode end
+NB_BuildingPanel.updateContainers(nbPanel)
+expect("v13: a create that throws still passes the error on and lifts the hold", okc == false and has(logicConts, baseFarC))
+logic.setContainers = plainSet
+EmpireQoL_BaseContainers, EmpireQoL_BaseContainersCached = realBC, realBCC
 EmpireQoL_FetchForRecipe = realFetch
 ISInventoryPaneContextMenu.getContainers = function() return list({ invC }) end
 

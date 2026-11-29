@@ -115,7 +115,11 @@ function EmpireQoL_BaseContainersCached(player)
 end
 
 local _lastNote = 0
+-- v13 (29 Nov 2026): true while a build is being paid for (ISBuildIsoEntity.create below). The base shelves must stay
+-- out of the build's container list then, or the game refuses the whole build as "container too far".
+local _consumeHold = false
 local function augment(list, live)
+    if _consumeHold then return list end
     local extra = nil
     if live then extra = EmpireQoL_BaseContainers(nil) else extra = EmpireQoL_BaseContainersCached(nil) end
     if not list or not extra then return list end
@@ -316,6 +320,9 @@ Events.OnGameStart.Add(function()
         if nb and type(nb.createBuildIsoEntity) == "function" then
             local prev = nb.createBuildIsoEntity
             nb.createBuildIsoEntity = function(self, ...)
+                -- v13: Neat Building calls this again from its "containers changed" listener while the build is
+                -- being paid for; the fetch is done by then and a refresh here would put the base shelves back.
+                if _consumeHold then return prev(self, ...) end
                 pcall(function() fetchForBuild(self) end)
                 -- re-resolve: the logic picked its input items BEFORE the fetch (they
                 -- pointed at far base shelves and fail range checks at action time).
@@ -449,11 +456,21 @@ Events.OnGameStart.Add(function()
             end
             return out, dropped, names
         end
+        -- v13 (29 Nov 2026, King: "i literally have all the items in my inventory... but i still can't build"). v12's
+        -- console: 8 boxes in reach, none refused, and still "containers accessible = false". The list changed after
+        -- we set it. BaseCraftingLogic.setContainers fires "onUpdateContainers" when the items it sees change; Neat
+        -- Building's listener (NB_BuildingPanel:onLogicUpdateContainers) calls createBuildIsoEntity(true), and our own
+        -- v6 hook on that ran updateContainers with the base shelves added (augment). So every reset we made put the
+        -- far shelves straight back, and performCurrentRecipe's first step (isContainersAccessible) refused the build.
+        -- Fix: _consumeHold is on for the whole create (augment and the v6 hook stand aside), and right before the
+        -- game pays, the list it will check is tested again and anything it refuses is dropped (three passes at most).
+        -- The materials are already on the player (the quartermaster fetched them), so nothing far is needed.
         local bie = _G["ISBuildIsoEntity"]
         if bie and type(bie.create) == "function" then
             local prevCreate = bie.create
             bie.create = function(self, ...)
                 local restoreLogic, restoreManual = nil, nil
+                _consumeHold = true
                 pcall(function()
                     local ch = self.character
                     local logic = self.buildPanelLogic
@@ -473,6 +490,18 @@ Events.OnGameStart.Add(function()
                     end
                     pcall(function() logic:autoPopulateInputs() end)
                     local synced = pcall(function() logic:startCraftAction(nil) end)
+                    local readded, rnames = 0, {}
+                    for _ = 1, 3 do
+                        local all = false
+                        pcall(function() all = logic:isContainersAccessible(logic:getContainers()) == true end)
+                        if all then break end
+                        local kept, d2, n2 = inReach(ch, logic:getContainers(), logic)
+                        readded = readded + d2
+                        for _, nm in ipairs(n2) do rnames[#rnames + 1] = nm end
+                        logic:setContainers(kept)
+                        pcall(function() logic:autoPopulateInputs() end)
+                        synced = pcall(function() logic:startCraftAction(nil) end)
+                    end
                     local ok, reach = nil, nil
                     pcall(function() ok = logic:canPerformCurrentRecipe() end)
                     pcall(function() reach = logic:isContainersAccessible(logic:getContainers()) end)
@@ -485,16 +514,22 @@ Events.OnGameStart.Add(function()
                     end
                     local rn = "?"
                     pcall(function() rn = tostring(recipe and recipe:getName() or "?") end)
-                    print("[EmpireQoL] build QM: consume-time resync v12 '" .. rn .. "' (" .. list:size() .. " containers in reach, "
-                        .. dropped .. " refused by the game's reach test dropped" .. (#names > 0 and (" [" .. table.concat(names, ", ") .. "]") or "") .. ", inputs " .. ((manual and restoreLogic) and "automatic for the consume" or (manual and "manual (fallback)" or "automatic"))
+                    local final = -1
+                    pcall(function() final = logic:getContainers():size() end)
+                    print("[EmpireQoL] build QM: consume-time resync v13 '" .. rn .. "' (" .. list:size() .. " containers in reach, "
+                        .. dropped .. " refused by the game's reach test dropped" .. (#names > 0 and (" [" .. table.concat(names, ", ") .. "]") or "")
+                        .. ", " .. readded .. " put back by another hook and removed" .. (#rnames > 0 and (" [" .. table.concat(rnames, ", ") .. "]") or "")
+                        .. ", " .. final .. " in the list the game checks, inputs " .. ((manual and restoreLogic) and "automatic for the consume" or (manual and "manual (fallback)" or "automatic"))
                         .. ", in-progress copy " .. (synced and "refreshed" or "NOT refreshed")
                         .. "); canPerform = " .. tostring(ok) .. ", containers accessible = " .. tostring(reach))
                 end)
-                local r1, r2 = prevCreate(self, ...)
+                local r = { pcall(prevCreate, self, ...) }
+                _consumeHold = false   -- always off again, even if the game's create threw
                 if restoreLogic then
                     pcall(function() restoreLogic:setManualSelectInputs(restoreManual) end)
                 end
-                return r1, r2
+                if not r[1] then error(r[2]) end
+                return r[2], r[3]
             end
             print("[EmpireQoL] CraftFromBase: consume-time resync armed (ISBuildIsoEntity.create)")
         end
