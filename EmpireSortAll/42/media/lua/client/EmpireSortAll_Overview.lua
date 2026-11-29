@@ -182,43 +182,84 @@ function UI:createChildren()
     self:addChild(self.list)
     y = y + ROW_H * LIST_ROWS + PAD
 
-    label(self, x, y, "Tag the picked box (click again to take it off)", 0.75, 0.75, 0.75)
-    y = y + BTN_H
-    -- three per row: the five groups, then Clear; PRIMARY gets the last row to itself
+    -- What the picked box holds, as a category tree (the storage filters of RimWorld and Oxygen Not Included):
+    -- each group is one row that tags the whole group, its + opens the single kinds under it, and hovering
+    -- the row lists which kinds are on. One group open at a time keeps the window on screen. (King, 29 Nov
+    -- 2026: "instead of having another tab option for detailed ... make the base first layer able to be
+    -- clicked or hovered on for detail parts")
+    self.treeLabel = label(self, x, y, "The picked box holds (click a group for all of it, + for single kinds)", 0.75, 0.75, 0.75)
+    self.tree = {}
     self.groupBtns = {}
-    local third = math.floor((w - PAD * 2) / 3)
-    local slot = 0
-    local function cell(title, fn)
-        local col = slot % 3
-        local bw = (col == 2) and (w - (third + PAD) * 2) or third
-        local b = button(self, x + col * (third + PAD), y, bw, title, fn)
-        slot = slot + 1
-        if col == 2 then y = y + BTN_H + GAP end
-        return b
-    end
+    local openW = BTN_H + 6
     for _, g in ipairs(S.GROUPS) do
-        local b = cell("All " .. g[1]:lower(), UI.onGroup)
-        b.group = g
-        self.groupBtns[#self.groupBtns + 1] = b
+        local node = { group = g, leaves = {} }
+        node.btn = button(self, x, y, w - openW - GAP, "All " .. g[1]:lower(), UI.onGroup)
+        node.btn.group = g
+        node.openBtn = button(self, x + w - openW, y, openW, "+", UI.onOpen)
+        node.openBtn.node = node
+        for _, cat in ipairs(g[2]) do
+            local lb = button(self, x, y, 10, (S.PRETTY and S.PRETTY[cat]) or cat, UI.onLeaf)
+            lb.cat = cat
+            node.leaves[#node.leaves + 1] = lb
+        end
+        self.tree[#self.tree + 1] = node
+        self.groupBtns[#self.groupBtns + 1] = node.btn
     end
-    self.clearBtn = cell("Clear tag", UI.onClear)
-    if slot % 3 ~= 0 then y = y + BTN_H + GAP end
-    self.primaryBtn = button(self, x, y, w, "PRIMARY: off", UI.onPrimary)
-    y = y + BTN_H + PAD
-
+    self.clearBtn = button(self, x, y, 10, "Clear tag", UI.onClear)
+    self.primaryBtn = button(self, x, y, 10, "PRIMARY: off", UI.onPrimary)
     self.noHomeLabel = label(self, x, y, "", 0.9, 0.6, 0.4)
-    y = y + BTN_H
     self.fixBtn = button(self, x, y, w, "Tag the nearest empty box for these and sort again", UI.onFix)
-    y = y + BTN_H + PAD
-
-    local half = math.floor((w - PAD) / 2)
-    self.refreshBtn = button(self, x, y, half, "Refresh", UI.onRefresh)
-    self.closeBtn = button(self, x + half + PAD, y, w - half - PAD, "Close", UI.close)
+    self.refreshBtn = button(self, x, y, 10, "Refresh", UI.onRefresh)
+    self.closeBtn = button(self, x, y, 10, "Close", UI.close)
     self.closeBtn:enableCancelColor()
-    y = y + BTN_H + PAD
-
-    self:setHeight(y)
+    self.treeTop = y + BTN_H
+    self:layout()
     self:refresh()
+end
+
+-- place the tree (only the open group shows its kinds) and everything under it; the window grows to fit
+local function place(el, x, y, w)
+    el:setX(x); el:setY(y)
+    if w then el:setWidth(w) end
+    el:setVisible(true)
+end
+
+function UI:layout()
+    local x = PAD
+    local w = self.width - PAD * 2
+    local y = self.treeTop
+    local openW = BTN_H + 6
+    local indent = PAD * 2
+    local leafW = math.floor((w - indent - GAP * 2) / 3)
+    for _, node in ipairs(self.tree) do
+        place(node.btn, x, y, w - openW - GAP)
+        place(node.openBtn, x + w - openW, y)
+        y = y + BTN_H + GAP
+        local open = self.openGroup == node.group[1]
+        node.openBtn:setTitle(open and "-" or "+")
+        for k, lb in ipairs(node.leaves) do
+            if open then
+                local col = (k - 1) % 3
+                place(lb, x + indent + col * (leafW + GAP), y, leafW)
+                if col == 2 or k == #node.leaves then y = y + BTN_H + GAP end
+            else
+                lb:setVisible(false)
+            end
+        end
+    end
+    y = y + PAD - GAP
+    local half = math.floor((w - PAD) / 2)
+    place(self.clearBtn, x, y, half)
+    place(self.primaryBtn, x + half + PAD, y, w - half - PAD)
+    y = y + BTN_H + PAD
+    place(self.noHomeLabel, x, y)
+    y = y + BTN_H
+    place(self.fixBtn, x, y, w)
+    y = y + BTN_H + PAD
+    place(self.refreshBtn, x, y, half)
+    place(self.closeBtn, x + half + PAD, y, w - half - PAD)
+    y = y + BTN_H + PAD
+    self:setHeight(y)
 end
 
 -- one list row: name, what it holds, PRIMARY / fill bar on the right; second line where it is and item count
@@ -319,12 +360,23 @@ end
 function UI:updateButtons()
     local row = self:picked()
     local can = row ~= nil and row.canTag
-    for _, b in ipairs(self.groupBtns) do
-        local on, all = 0, #b.group[2]
-        if row and row.tags then for _, cat in ipairs(b.group[2]) do if row.tags[cat] then on = on + 1 end end end
+    for _, node in ipairs(self.tree) do
+        local g = node.group
+        local on, all, lines = 0, #g[2], {}
+        for k, cat in ipairs(g[2]) do
+            local has = row ~= nil and row.tags ~= nil and row.tags[cat] == true
+            if has then on = on + 1 end
+            local lb = node.leaves[k]
+            lb:setTitle((has and "[x] " or "[ ] ") .. ((S.PRETTY and S.PRETTY[cat]) or cat))
+            lb:setEnable(can)
+            lines[#lines + 1] = (has and "[x] " or "[ ] ") .. ((S.PRETTY and S.PRETTY[cat]) or cat)
+        end
         local mark = (on == all) and "[x] " or (on > 0 and "[-] " or "")
-        b:setTitle(mark .. "All " .. b.group[1]:lower())
-        b:setEnable(can)
+        local title = mark .. "All " .. g[1]:lower()
+        if on > 0 and on < all then title = title .. "  (" .. on .. " of " .. all .. ")" end
+        node.btn:setTitle(title)
+        node.btn:setEnable(can)
+        pcall(function() node.btn:setTooltip(table.concat(lines, " <LINE> ")) end)   -- hover: which kinds are on
     end
     self.primaryBtn:setTitle((row and row.primary) and "PRIMARY: on (click: off)" or "PRIMARY: off (click: on)")
     self.primaryBtn:setEnable(can)
@@ -351,6 +403,14 @@ function UI:retag(what)
 end
 
 function UI:onGroup(b) self:retag(b.group) end
+function UI:onLeaf(b) self:retag(b.cat) end
+-- + / - on a group row: open its single kinds (closing any other group), or close them
+function UI:onOpen(b)
+    local name = b.node.group[1]
+    self.openGroup = (self.openGroup ~= name) and name or nil
+    self:layout()
+    self:updateButtons()
+end
 function UI:onPrimary() self:retag("primary") end
 function UI:onClear() self:retag("clear") end
 

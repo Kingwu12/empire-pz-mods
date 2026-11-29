@@ -2574,26 +2574,20 @@ local function onFillWorldObjectContextMenu(playerNum, context, worldobjects, te
     local priMark = isPrimaryCont(ownerC) and "[x] " or "[ ] "
     root:addOption(priMark .. "PRIMARY - fill this one first", playerNum, onTogglePrimary, ownerC)
 
-    -- whole groups first: ONE click tags the box for everything in the group ("All weapons" = guns, melee, ammo,
-    -- vehicle ammo, gun parts, explosives, armour). [x] all on, [-] some on, [ ] none.
+    -- one row per group (King, 29 Nov 2026: "make the base first layer able to be clicked or hovered on for detail
+    -- parts"): CLICK the row = tag the box for the whole group, HOVER it = its single kinds. Vanilla's context menu
+    -- calls a row's onSelect on click and opens its submenu on hover (ISContextMenu:onMouseUp), so one row does
+    -- both and the old "Pick exact categories..." layer is gone. [x] all on, [-] some on, [ ] none.
     for _, group in ipairs(TAG_GROUPS) do
         local on = 0
         for _, cat in ipairs(group[2]) do if current and current[cat] then on = on + 1 end end
         local mark = (on == #group[2]) and "[x] " or (on > 0 and "[-] " or "[ ] ")
-        root:addOption(mark .. "All " .. group[1]:lower(), playerNum, onToggleGroup, ownerC, group)
-    end
-    -- the old drill-down, for when a box should take only some of a group (just ammo, just armour...)
-    local exactOpt = root:addOption("Pick exact categories...", nil, nil)
-    local exact = ISContextMenu:getNew(root)
-    root:addSubMenu(exactOpt, exact)
-    for _, group in ipairs(TAG_GROUPS) do
-        local gopt = exact:addOption(group[1], nil, nil)
-        local gsub = ISContextMenu:getNew(exact)
-        exact:addSubMenu(gopt, gsub)
+        local gopt = root:addOption(mark .. "All " .. group[1]:lower(), playerNum, onToggleGroup, ownerC, group)
+        local gsub = ISContextMenu:getNew(root)
+        root:addSubMenu(gopt, gsub)
         for _, cat in ipairs(group[2]) do
-            local on = current and current[cat]
-            local mark = on and "[x] " or "[ ] "
-            gsub:addOption(mark .. (PRETTY[cat] or cat), playerNum, onToggleTag, ownerC, cat)
+            local leafMark = (current and current[cat]) and "[x] " or "[ ] "
+            gsub:addOption(leafMark .. (PRETTY[cat] or cat), playerNum, onToggleTag, ownerC, cat)
         end
     end
     if current then root:addOption("-- Clear all --", playerNum, onClearTag, ownerC) end
@@ -2802,7 +2796,8 @@ function Storage.list(player)
     return rows
 end
 
--- retag one box. what = a TAG_GROUPS entry (toggled like the right-click "All weapons"), "primary" or "clear".
+-- retag one box. what = a TAG_GROUPS entry (toggled like the right-click "All weapons"), one category name
+-- (toggled on its own), "primary" or "clear".
 -- Returns the box's new tag set (or nil when untagged) and its PRIMARY state.
 function Storage.retag(c, what)
     if not c then return nil, false end
@@ -2812,6 +2807,13 @@ function Storage.retag(c, what)
         writeTag(c, nil)
     elseif type(what) == "table" and what[2] then
         toggleGroupSet(c, what)
+    elseif type(what) == "string" and VALID[what] then      -- one category on/off, the rest kept
+        local set = readTagSet(c) or {}
+        if set[what] then set[what] = nil else set[what] = true end
+        local parts = {}
+        for k in pairs(set) do parts[#parts + 1] = k end
+        table.sort(parts)
+        writeTag(c, table.concat(parts, ","))
     end
     _ss_cache = nil
     return readTagSet(c), isPrimaryCont(c)

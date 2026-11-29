@@ -1,5 +1,5 @@
 -- Mock test for the "Empire Storage" right-click menu in EmpireSortAll_Client.lua (28 Nov 2026):
--- one click tags a box for a whole group ("All weapons"), the old drill-down lives under "Pick exact categories...".
+-- one click tags a box for a whole group ("All weapons"); hovering the same row shows its single kinds (29 Nov 2026).
 -- Run: node tests/chores/runner.js EmpireSortAll/42/media/lua/client/EmpireSortAll_Client.lua tests/chores/storagemenu_test.lua
 local realprint = print
 print = function() end
@@ -58,9 +58,9 @@ local labels = {}
 for _, o in ipairs(root.opts) do labels[#labels + 1] = o.label end
 expect("whole groups sit at the top level: one 'All ...' row per group", find(root, "[ ] All food & drink") and find(root, "[ ] All weapons")
   and find(root, "[ ] All survival") and find(root, "[ ] All outdoors") and find(root, "[ ] All goods"))
-expect("the drill-down is still there, one level lower", find(root, "Pick exact categories...") and find(root, "Pick exact categories...").sub ~= nil)
-local exact = find(root, "Pick exact categories...").sub
-local weaponsSub = find(exact, "Weapons").sub
+expect("no extra layer: 'Pick exact categories...' is gone, the group row itself has the kinds", find(root, "Pick exact categories...") == nil
+  and find(root, "[ ] All weapons").sub ~= nil and find(root, "[ ] All weapons").fn ~= nil)
+local weaponsSub = find(root, "[ ] All weapons").sub
 expect("exact categories: Weapons lists its eight leaves", weaponsSub and #weaponsSub.opts == 8 and find(weaponsSub, "[ ] Guns") and find(weaponsSub, "[ ] Armour"))
 
 -- 2. one click on All weapons
@@ -72,7 +72,7 @@ local opt2, ctx2 = menu()
 expect("the entry itself now reads 'Empire Storage (All weapons)'", opt2.label == "Empire Storage (All weapons)")
 expect("status line says what it holds", find(opt2.sub, "Currently: All weapons") ~= nil)
 expect("the row shows [x] when the whole group is on", find(opt2.sub, "[x] All weapons") ~= nil and find(opt2.sub, "[ ] All food & drink") ~= nil)
-local w2 = find(find(opt2.sub, "Pick exact categories...").sub, "Weapons").sub
+local w2 = find(opt2.sub, "[x] All weapons").sub
 expect("exact view shows every leaf ticked", find(w2, "[x] Guns") and find(w2, "[x] Ammo") and find(w2, "[x] Armour"))
 
 -- 3. fine-tune: take armour off the weapons box -> partial
@@ -98,7 +98,7 @@ click(find(menu().sub, "[x] All weapons"))
 expect("turning one group off leaves the other", menu().label == "Empire Storage (All survival)")
 
 -- 6. a single leaf next to a group
-click(find(find(find(menu().sub, "Pick exact categories...").sub, "Food & drink").sub, "[ ] Alcohol"))
+click(find(find(menu().sub, "[ ] All food & drink").sub, "[ ] Alcohol"))
 expect("a lone leaf plus a group reads 'Alcohol, All survival'", menu().label == "Empire Storage (Alcohol, All survival)")
 
 -- 7. clear all still works

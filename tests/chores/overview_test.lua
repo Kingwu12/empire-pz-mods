@@ -164,6 +164,11 @@ function ISButton:initialise() end function ISButton:instantiate() end
 function ISButton:setEnable(e) self.enable = e end
 function ISButton:setTitle(t) self.title = t end
 function ISButton:enableCancelColor() self.cancel = true end
+for _, cls in ipairs({ISButton, ISLabel}) do
+  function cls:setX(x) self.x = x end function cls:setY(y) self.y = y end
+  function cls:setWidth(w) self.width = w end function cls:setVisible(v) self.visible = v end
+end
+function ISButton:setTooltip(t) self.tooltip = t end
 local function click(b) assert(b.enable ~= false, "clicked a disabled button: " .. tostring(b.title)); b.onclick(b.target, b) end
 ISScrollingListBox = class()
 function ISScrollingListBox:new(x, y, w, h) return setmetatable({x = x, y = y, width = w, height = h, items = {}, count = 0, selected = 1, itemheight = 20,
@@ -370,6 +375,38 @@ do
   click(win.fixBtn)
   expect("the window's fix tags the Books shelves for Materials and files the nails", tagOf(W.shelf) == "Materials" and count(W.shelf, "Base.Nails") == 3)
   expect("the window refreshes: fix off, the shelf row reads Materials", win.fixBtn.enable == false and rowOf(win, W.shelf).tagText == "Materials")
+  click(win.closeBtn)
+end
+
+-- ===================== 8. the category tree: a group row tags all, + opens its single kinds =====================
+do
+  local W = base()
+  EmpireSortAll.openOverview(P)
+  local win = UI.instance
+  local h0 = win.height
+  local weapons; for _, node in ipairs(win.tree) do if node.group[1] == "Weapons" then weapons = node end end
+  expect("tree: each group is one row, its kinds hidden until opened", weapons ~= nil and weapons.leaves[1].visible == false
+    and weapons.openBtn.title == "+")
+  pick(win, W.shelf)
+  click(weapons.openBtn)
+  local magsLeaf; for _, lb in ipairs(weapons.leaves) do if lb.cat == "Mags" then magsLeaf = lb end end
+  expect("tree: + opens the kinds (all visible, - to close) and the window grows", magsLeaf and magsLeaf.visible == true
+    and weapons.openBtn.title == "-" and win.height > h0, tostring(win.height) .. " vs " .. tostring(h0))
+  expect("tree: a kind shows whether the box holds it", magsLeaf.title == "[ ] Gun mags" and magsLeaf.enable == true, magsLeaf.title)
+  click(magsLeaf)
+  expect("tree: clicking a kind tags just that kind, the rest kept", tagOf(W.shelf) == "Books,Mags", tagOf(W.shelf))
+  magsLeaf = nil; for _, node in ipairs(win.tree) do if node.group[1] == "Weapons" then weapons = node end end
+  for _, lb in ipairs(weapons.leaves) do if lb.cat == "Mags" then magsLeaf = lb end end
+  expect("tree: after the click the kind reads [x] and the group shows 1 of 8", magsLeaf.title == "[x] Gun mags"
+    and weapons.btn.title == "[-] All weapons  (1 of 8)", weapons.btn.title)
+  expect("tree: hovering the group lists its kinds, on and off", weapons.btn.tooltip and weapons.btn.tooltip:find("[x] Gun mags", 1, true)
+    and weapons.btn.tooltip:find("[ ] Guns", 1, true), tostring(weapons.btn.tooltip))
+  local food; for _, node in ipairs(win.tree) do if node.group[1] == "Food & drink" then food = node end end
+  click(food.openBtn)
+  expect("tree: opening another group closes the first", food.leaves[1].visible == true and magsLeaf.visible == false)
+  click(food.openBtn)
+  expect("tree: - closes it and the window shrinks back", food.leaves[1].visible == false and win.height == h0)
+  click(magsLeaf.visible and magsLeaf or weapons.btn)
   click(win.closeBtn)
 end
 
