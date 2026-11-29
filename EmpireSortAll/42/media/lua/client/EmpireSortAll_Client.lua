@@ -617,10 +617,55 @@ local function containerKey(c)
     local ct = ""; pcall(function() ct = c:getType() or "" end)
     return x .. "|" .. y .. "|" .. z .. "|" .. ct
 end
+-- ---- ONE SHELF, ONE TAG (King, 30 Nov 2026: "when i define the storage of a crate right now i think it also defines
+-- crates on top which is good... but when i define a shelve it have halves... beacuse shelve is two blocks.. make it just
+-- the shelve is good") ----
+-- Crates stacked on one tile already share a tag: same tile and type = same key. A shelf two tiles wide is ONE piece of
+-- furniture made of two objects (a sprite grid), each with its own container on its own tile, so a tag landed on one
+-- half. gridMates(c) finds the containers of the same type in the other parts of the same piece, with the engine's
+-- own sprite-grid lookup (IsoObject.getSpriteGridObjectsExcludingSelf, 42.22.2 jar). Tags and PRIMARY marks are
+-- written to every part, and a part with no tag of its own reads the tag of a part that has one (shelves tagged
+-- before this, one half only).
+local function gridMates(c)
+    local out = {}
+    local h = nil
+    pcall(function() h = c:getParent() end)
+    if not h then return out end
+    local has = false
+    pcall(function() has = h:hasSpriteGrid() == true end)
+    if not has then return out end
+    local list = nil
+    pcall(function() list = h:getSpriteGridObjectsExcludingSelf(ArrayList.new()) end)
+    if not list then return out end
+    local ct = containerType(c)
+    pcall(function()
+        for i = 0, list:size() - 1 do
+            local o = list:get(i)
+            local nc = 0
+            pcall(function() nc = o:getContainerCount() or 0 end)
+            for ci = 0, nc - 1 do
+                local cc = nil
+                pcall(function() cc = o:getContainerByIndex(ci) end)
+                if cc and cc ~= c and containerType(cc) == ct then out[#out + 1] = cc end
+            end
+        end
+    end)
+    return out
+end
+
 local function readTagSet(c)
     local key = containerKey(c)
     if not key then return nil end
     local raw = tagTable()[key]
+    if not raw or raw == "" then
+        -- the other half of the same shelf may carry it (tagged before one tag covered the whole piece)
+        raw = nil
+        for _, m in ipairs(gridMates(c)) do
+            local mk = containerKey(m)
+            local r = mk and tagTable()[mk] or nil
+            if r and r ~= "" then raw = r; break end
+        end
+    end
     if not raw or raw == "" then return nil end
     local set, any = {}, false
     for part in tostring(raw):gmatch("[^,]+") do
@@ -681,12 +726,17 @@ local function expandTag(set)
     return out, wide
 end
 
-local function writeTag(c, str)
+local function writeTagOne(c, str)
     local key = containerKey(c)
     if not key then return end
     local t = tagTable()
     if str == nil or str == "" then t[key] = nil else t[key] = str end
     pcall(mirrorSave, c, "tag", (str ~= nil and str ~= "") and str or nil)
+end
+-- the whole piece of furniture: every part of a two-tile shelf gets the same tag (see ONE SHELF, ONE TAG)
+local function writeTag(c, str)
+    writeTagOne(c, str)
+    for _, m in ipairs(gridMates(c)) do writeTagOne(m, str) end
 end
 
 -- ---- PRIMARY homes ("fill this one first") ----
@@ -701,14 +751,26 @@ end
 local function isPrimaryCont(c)
     local key = containerKey(c)
     if not key then return false end
-    return primaryTable()[key] == true
+    if primaryTable()[key] == true then return true end
+    -- the other half of the same shelf may carry the mark (see ONE SHELF, ONE TAG)
+    if tagTable()[key] == nil then
+        for _, m in ipairs(gridMates(c)) do
+            local mk = containerKey(m)
+            if mk and primaryTable()[mk] == true then return true end
+        end
+    end
+    return false
 end
-local function writePrimary(c, on)
+local function writePrimaryOne(c, on)
     local key = containerKey(c)
     if not key then return end
     local t = primaryTable()
     if on then t[key] = true else t[key] = nil end
     pcall(mirrorSave, c, "primary", on and true or nil)
+end
+local function writePrimary(c, on)
+    writePrimaryOne(c, on)
+    for _, m in ipairs(gridMates(c)) do writePrimaryOne(m, on) end
 end
 
 -- Reconcile one container's table entries with the stamp on the box (see "TAGS FOLLOW A MOVED BOX").

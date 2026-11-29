@@ -167,5 +167,48 @@ click(find(menu().sub, "-- Clear all --"))
 local after = shelfObj.md.movableData.empireStore.shelf
 expect("clear all removes the tag from the box's own copy too (PRIMARY is a separate mark and stays)", after and after.tag == nil and after.primary == true)
 
+-- ================= 9. one shelf, one tag (King, 30 Nov 2026: "when i define a shelve it have halves... make it just the shelve") =================
+-- a shelf two tiles wide: two objects of one sprite grid, each with its own container on its own tile
+ArrayList = {new = function() local l = {items = {}}
+  function l:add(x) self.items[#self.items + 1] = x end
+  function l:size() return #self.items end
+  function l:get(i) return self.items[i + 1] end
+  return l end}
+local function half(x)
+  local o = {md = {}, sq = {getX = function() return x end, getY = function() return 40 end, getZ = function() return 0 end}}
+  local c = {}
+  function c:getParent() return o end
+  function c:getType() return "shelves" end
+  function o:getModData() return self.md end
+  function o:getSquare() return self.sq end
+  function o:getContainer() return c end
+  function o:getContainerCount() return 1 end
+  function o:getContainerByIndex() return c end
+  function o:hasSpriteGrid() return true end
+  function o:getSpriteGridObjectsExcludingSelf(l) l:add(self.mate); return l end
+  o.c = c
+  return o
+end
+local L, R = half(30), half(31)
+L.mate, R.mate = R, L
+local function menuOn(obj)
+  local ctx = ISContextMenu:getNew()
+  for _, h in ipairs(handlers.OnFillWorldObjectContextMenu or {}) do pcall(h, 0, ctx, {obj}, false) end
+  for _, o in ipairs(ctx.opts) do if o.label:find("^Empire Storage") then return o end end
+end
+click(find(menuOn(L).sub, "[ ] All weapons"))
+expect("9 tagging one half of a two-tile shelf tags both halves", tags["30|40|0|shelves"] ~= nil and tags["30|40|0|shelves"] == tags["31|40|0|shelves"])
+expect("9 right-clicking the other half shows the same tag", menuOn(R).label == "Empire Storage (All weapons)")
+click(find(menuOn(R).sub, "[ ] PRIMARY"))
+expect("9 PRIMARY from the other half marks the whole shelf", prim["30|40|0|shelves"] == true and prim["31|40|0|shelves"] == true)
+click(find(menuOn(R).sub, "-- Clear all --"))
+expect("9 clearing from either half clears the whole shelf", tags["30|40|0|shelves"] == nil and tags["31|40|0|shelves"] == nil
+  and menuOn(L).label == "Empire Storage")
+-- a shelf tagged before this fix: one half only. The other half reads it.
+tags["30|40|0|shelves"] = "Medical"
+expect("9 a shelf tagged on one half before the fix: the other half reads that tag", menuOn(R).label == "Empire Storage (Medical)")
+-- a lone box (no sprite grid) is unaffected
+expect("9 a one-tile box still keeps its own tag only", tags["10|20|0|shelf"] == nil or tags["10|20|0|shelf"] ~= tags["30|40|0|shelves"])
+
 realprint(string.format("%d checks, %d failed", n, fails))
 if fails > 0 then os.exit(1) end
