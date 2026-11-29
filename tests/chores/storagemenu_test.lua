@@ -61,13 +61,13 @@ expect("whole groups sit at the top level: one 'All ...' row per group", find(ro
 expect("the drill-down is still there, one level lower", find(root, "Pick exact categories...") and find(root, "Pick exact categories...").sub ~= nil)
 local exact = find(root, "Pick exact categories...").sub
 local weaponsSub = find(exact, "Weapons").sub
-expect("exact categories: Weapons still lists its seven leaves", weaponsSub and #weaponsSub.opts == 7 and find(weaponsSub, "[ ] Guns") and find(weaponsSub, "[ ] Armour"))
+expect("exact categories: Weapons lists its eight leaves", weaponsSub and #weaponsSub.opts == 8 and find(weaponsSub, "[ ] Guns") and find(weaponsSub, "[ ] Armour"))
 
 -- 2. one click on All weapons
 click(find(root, "[ ] All weapons"))
 expect("one click tags every weapon category",
-  tagString() == "Ammo,AmmoVehicle,Armor,Explosives,Gun,GunParts,Weapon")
-expect("the toast and the speech say 'All weapons', not seven names", toasts[#toasts]:find("+ All weapons  ->  All weapons", 1, true) and said[#said] == "Holds: All weapons.")
+  tagString() == "Ammo,AmmoVehicle,Armor,Explosives,Gun,GunParts,Mags,Weapon")
+expect("the toast and the speech say 'All weapons', not eight names", toasts[#toasts]:find("+ All weapons  ->  All weapons", 1, true) and said[#said] == "Holds: All weapons.")
 local opt2, ctx2 = menu()
 expect("the entry itself now reads 'Empire Storage (All weapons)'", opt2.label == "Empire Storage (All weapons)")
 expect("status line says what it holds", find(opt2.sub, "Currently: All weapons") ~= nil)
@@ -83,7 +83,7 @@ expect("with one leaf off the row shows [-] and the label lists the rest by name
 
 -- 4. clicking a partly-on group completes it; clicking a full group clears it
 click(find(opt3.sub, "[-] All weapons"))
-expect("partly on: one click turns the rest on", tagString() == "Ammo,AmmoVehicle,Armor,Explosives,Gun,GunParts,Weapon")
+expect("partly on: one click turns the rest on", tagString() == "Ammo,AmmoVehicle,Armor,Explosives,Gun,GunParts,Mags,Weapon")
 local opt4 = menu()
 click(find(opt4.sub, "[x] All weapons"))
 expect("all on: one click turns the group off and unlocks the box", tagString() == nil or tagString() == "")
@@ -110,7 +110,7 @@ click(find(menu().sub, "[ ] All weapons"))
 click(find(menu().sub, "PRIMARY", 1) or find(menu().sub, "[ ] PRIMARY"))
 local store = shelfObj.md.movableData and shelfObj.md.movableData.empireStore and shelfObj.md.movableData.empireStore.shelf
 expect("tagging also writes the tag and PRIMARY onto the box itself, stamped with its position",
-  store and store.tag == "Ammo,AmmoVehicle,Armor,Explosives,Gun,GunParts,Weapon" and store.primary == true and store.key == "10|20|0|shelf")
+  store and store.tag == "Ammo,AmmoVehicle,Armor,Explosives,Gun,GunParts,Mags,Weapon" and store.primary == true and store.key == "10|20|0|shelf")
 local tags, prim = md["EmpireStorageTags"], md["EmpireStoragePrimary"]
 expect("the position table still has it too", tags["10|20|0|shelf"] ~= nil and prim["10|20|0|shelf"] == true)
 -- pick the shelf up and put it down 40 tiles away: vanilla carries movableData along, the position changes

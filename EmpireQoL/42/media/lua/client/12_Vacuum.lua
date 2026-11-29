@@ -1,7 +1,7 @@
 -- Empire QoL - Corpse Vacuum (F1)
 -- One key: instantly pull every worthwhile item off all corpses within RANGE into your
 -- WORN BACKPACK, VALUE-FIRST: guns/ammo/mags/parts -> meds/food -> melee/tools -> junk.
--- Skips clothing (the bulky junk). Loot goes into your bag, NEVER your body inventory --
+-- Skips clothing and anything the game files under Junk (ID cards). Loot goes into your bag, NEVER your body inventory --
 -- so it never weighs your character down. No animation per item -- direct transfers, same
 -- trick the F9 sort uses -- so a cleared horde is looted in one press. Then F9 sorts it.
 
@@ -11,8 +11,10 @@ local GRAB_CLOTHING = false  -- false = leave the rags; true = take clothing too
 local MAX_ITEMS  = 250    -- safety cap per press
 -- ==================
 
--- Items worth grabbing. Default: everything EXCEPT clothing/bags, weight permitting.
-local SKIP_DISP = { Clothing=true, Accessory=true, Appearance=true }
+-- Items worth grabbing. Default: everything EXCEPT clothing/bags and the game's own Junk category (ID cards,
+-- wallets' paper and the like: King, 29 Nov 2026, "its cateogry is literally called junk and you pick it up?"),
+-- weight permitting.
+local SKIP_DISP = { Clothing=true, Accessory=true, Appearance=true, Junk=true }
 local function wanted(it)
     local keep = true
     pcall(function()

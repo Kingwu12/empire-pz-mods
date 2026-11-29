@@ -49,8 +49,8 @@ local CAT_MAP = {
     WepRange="Gun", WepFire="Gun",
     MilitaryFirearms="Gun", CivilianFirearms="Gun", PoliceFirearms="Gun",
     WeaponPart="GunParts", WepPart="GunParts", FirearmPart="GunParts",
-    Ammo="Ammo", WepAmmoMag="Ammo", AmmoBox="Ammo", AmmoCarton="Ammo",
-    Bullets="Ammo", Casings="Ammo", Magazine="Ammo",
+    Ammo="Ammo", WepAmmoMag="Mags", AmmoBox="Ammo", AmmoCarton="Ammo",
+    Bullets="Ammo", Casings="Ammo", Magazine="Mags",   -- gun mags: own tag, see magsFollowAmmo
     Explosives="Explosives", WepBomb="Explosives",
     -- ===== MEDICAL (incl. HC drugs/pills, which are Type=Food but belong with meds) =====
     FirstAid="Medical", Bandage="Medical", Medical="Medical", Drugs="Medical",
@@ -162,7 +162,7 @@ local function patternBucket(disp)
     local d = disp:lower()
     if d:find("firearm", 1, true) then return "Gun" end
     -- NOTE: "magazine" is deliberately NOT here -- gun magazines are already caught by the
-    -- exact map (Magazine="Ammo") and structurally (getMaxAmmo>0). Keyword-matching "magazine"
+    -- exact map (Magazine="Mags") and structurally (getMaxAmmo>0). Keyword-matching "magazine"
     -- only ever mis-grabs READING magazines (skill/recipe mags) and dumps them in Ammo.
     if d:find("ammo", 1, true) or d:find("bullet", 1, true) or d:find("casing", 1, true)
         or d:find("shell", 1, true) then return "Ammo" end
@@ -255,11 +255,12 @@ local function categoryOfRaw(item)
             -- not a real weapon: do NOT return -- fall through to normal mapping below
         end
         if instanceof(item, "Ammo") then result = "Ammo"; return end
-        -- gun magazines / clips hold rounds -> file them with ammo. They are NOT
-        -- HandWeapons so they slip past the gun check above; getMaxAmmo > 0 = a magazine.
+        -- gun magazines / clips hold rounds -> their own category, Mags (they still go to the ammo boxes
+        -- until a box is tagged Mags: magsFollowAmmo). They are NOT HandWeapons so they slip past the gun
+        -- check above; getMaxAmmo > 0 = a magazine.
         local maxAmmo = 0
         pcall(function() maxAmmo = item:getMaxAmmo() end)
-        if maxAmmo and maxAmmo > 0 then result = "Ammo"; return end
+        if maxAmmo and maxAmmo > 0 then result = "Mags"; return end
 
         -- WEARABLES (armour + clothing). Brita's Armor Pack is 549 clothing pieces + 101
         -- wearable plate-carrier *containers*, and most carry NO DisplayCategory -- so they
@@ -525,7 +526,7 @@ end
 -- ---- tags (persisted on the furniture object's ModData, survives save/load) ----
 local VALID = {
     Perishable=true, Frozen=true, DryFood=true, Water=true, Drinks=true, Alcohol=true, Cooking=true, Compost=true,
-    Gun=true, Weapon=true, Ammo=true, AmmoVehicle=true, GunParts=true, Explosives=true, Armor=true,
+    Gun=true, Weapon=true, Ammo=true, Mags=true, AmmoVehicle=true, GunParts=true, Explosives=true, Armor=true,
     Medical=true, Tools=true, VehicleParts=true, Materials=true, Chemicals=true, Electronics=true,
     Light=true, Gardening=true, Fishing=true, Trapping=true, Camping=true, Animals=true, AnimalParts=true,
     Books=true, SkillBooks=true, Entertainment=true,
@@ -974,6 +975,28 @@ end
 -- tag toggle errored). Test emptiness with pairs instead; tests/chores/runner.js removes next to match the game.
 local function isEmpty(t) for _ in pairs(t) do return false end return true end
 
+-- Gun magazines have their own tag, Mags (29 Nov 2026, King: "for storage we need a mag part too"). Until some
+-- box is tagged Mags, every box that takes Ammo (a tagged box or an auto ammo can) takes mags too, so nothing
+-- leaves the ammo boxes the day the tag appeared. Runs on every pass, after the home rules are set.
+local function magsFollowAmmo(stores)
+    local magsBox = false
+    for _, st in ipairs(stores) do if st.tag and st.tag.Mags then magsBox = true; break end end
+    for _, st in ipairs(stores) do
+        local hc = st.homeCats
+        st.magsViaAmmo = (not magsBox) and st.designated == true and hc ~= nil and hc.Ammo == true and not hc.Mags
+        if st.magsViaAmmo then
+            local copy = {}
+            for k, v in pairs(hc) do copy[k] = v end
+            copy.Mags = true
+            st.homeCats = copy
+        end
+    end
+end
+-- a tagged box takes `cat`: its own tags, plus Mags while mags follow ammo
+local function tagTakes(st, cat)
+    return st.tag ~= nil and (st.tag[cat] == true or (cat == "Mags" and st.magsViaAmmo == true))
+end
+
 local function smartSort(player, opts)
     if not player then player = getSpecificPlayer(0) end
     if not player then return end
@@ -1077,6 +1100,8 @@ local function smartSort(player, opts)
         end
     end
 
+    magsFollowAmmo(stores)
+
     -- which containers are cold (food appliances) -- used so we only warn about
     -- non-food that's genuinely trapped in a fridge/freezer with no shelf to take it.
     local coldConts = {}
@@ -1097,7 +1122,10 @@ local function smartSort(player, opts)
     end
 
     for _, st in ipairs(stores) do        -- tagged first
-        if st.tag then for cat in pairs(st.tag) do offer(cat, st.c) end end
+        if st.tag then
+            for cat in pairs(st.tag) do offer(cat, st.c) end
+            if st.magsViaAmmo then offer("Mags", st.c) end
+        end
     end
     for _, st in ipairs(stores) do        -- cold + affinity
         if st.designated and not st.tag then
@@ -1139,7 +1167,7 @@ local function smartSort(player, opts)
     -- round-robin any general container to categories still without a destination
     if #generals > 0 then
         local CATS = {
-            "Perishable","Frozen","DryFood","Water","Drinks","Alcohol","Cooking","Gun","Weapon","Ammo","AmmoVehicle","GunParts",
+            "Perishable","Frozen","DryFood","Water","Drinks","Alcohol","Cooking","Gun","Weapon","Ammo","Mags","AmmoVehicle","GunParts",
             "Explosives","Armor","Medical","Tools","VehicleParts","Materials","Chemicals","Electronics",
             "Light","Gardening","Fishing","Trapping","Camping","Animals","AnimalParts","Books","SkillBooks",
             "Entertainment","Clothing","Accessory","Bags","Furniture","Household","Misc",
@@ -1369,7 +1397,7 @@ local function smartSort(player, opts)
                 -- IDEMPOTENCY: if the item is ALREADY in a container tagged for its own
                 -- category it's already home -- don't drag it toward the "first" tagged box.
                 -- (That was making two same-tag containers ping-pong items every sort.)
-                local alreadyHome = (st.tag and st.tag[cat]) or (coldCatOf[st.c] == cat)
+                local alreadyHome = tagTakes(st, cat) or (coldCatOf[st.c] == cat)
                 if dest and dest ~= st.c and not alreadyHome then moves[#moves+1] = { item = it, from = st.c, to = dest, magnet = true } end
             end
         end
@@ -1913,7 +1941,7 @@ local function smartSort(player, opts)
     local LABELS = {
         Perishable="fridge", Frozen="freezer", DryFood="dry food", Water="water", Drinks="drinks", Alcohol="alcohol",
         Cooking="cooking", Compost="compost",
-        Gun="guns", Weapon="melee", Ammo="ammo", AmmoVehicle="vehicle ammo", GunParts="gun parts",
+        Gun="guns", Weapon="melee", Ammo="ammo", Mags="gun mags", AmmoVehicle="vehicle ammo", GunParts="gun parts",
         Explosives="explosives", Armor="armour", Medical="meds", Tools="tools", VehicleParts="car parts",
         Materials="materials", Chemicals="chemicals", Electronics="electronics", Light="lights",
         Gardening="gardening", Fishing="fishing", Trapping="trapping", Camping="camping",
@@ -2188,6 +2216,8 @@ local function consolidateTypes(player, bounds)
         end
     end
 
+    magsFollowAmmo(stores)
+
     -- A container may RECEIVE an item of category `cat` only if it's allowed to hold it.
     -- Cold mirrors Smart Sort exactly (freezer=Frozen, fridge=Perishable) so consolidate
     -- never pulls a frozen item out of the freezer that Smart Sort would just put back.
@@ -2198,7 +2228,7 @@ local function consolidateTypes(player, bounds)
             if st.freezer then return cat == "Frozen" end
             return cat == "Perishable"
         end
-        if st.tag then return st.tag[cat] == true end
+        if st.tag then return tagTakes(st, cat) end
         if st.designated then return st.homeCats and st.homeCats[cat] == true end
         return true   -- plain general shelf: takes anything
     end
@@ -2245,7 +2275,7 @@ local function consolidateTypes(player, bounds)
         for st, n in pairs(d.perCont) do
             if eligible(st, d.cat) then
                 local score = n
-                if st.tag and st.tag[d.cat] then score = score + 100000 end
+                if tagTakes(st, d.cat) then score = score + 100000 end
                 if isPrimaryCont(st.c) then score = score + 1000000 end
                 if score > bestScore then best, bestScore = st, score end
             end
@@ -2361,7 +2391,7 @@ end
 -- one box can hold several categories at once (multi-select).
 local TAG_GROUPS = {
     { "Food & drink", { "Perishable", "Frozen", "DryFood", "Cooking", "Water", "Drinks", "Alcohol", "Compost" } },
-    { "Weapons", { "Gun", "Weapon", "Ammo", "AmmoVehicle", "GunParts", "Explosives", "Armor" } },
+    { "Weapons", { "Gun", "Weapon", "Ammo", "Mags", "AmmoVehicle", "GunParts", "Explosives", "Armor" } },
     { "Survival", { "Medical", "Tools", "Materials", "Chemicals", "Electronics", "Light", "VehicleParts" } },
     { "Outdoors", { "Gardening", "Fishing", "Trapping", "Camping", "Animals", "AnimalParts" } },
     { "Goods", { "Clothing", "Accessory", "Bags", "Books", "SkillBooks", "Entertainment", "Household", "Furniture", "Misc" } },
@@ -2379,7 +2409,7 @@ end
 local PRETTY = {
     Perishable="Fresh food", Frozen="Freezer", DryFood="Dry food", Water="Water", Drinks="Soft drinks",
     Alcohol="Alcohol", Cooking="Cooking", Compost="Compost bin",
-    Gun="Guns", Weapon="Melee", Ammo="Ammo", AmmoVehicle="Vehicle ammo", GunParts="Gun parts", Explosives="Explosives",
+    Gun="Guns", Weapon="Melee", Ammo="Ammo", Mags="Gun mags", AmmoVehicle="Vehicle ammo", GunParts="Gun parts", Explosives="Explosives",
     Armor="Armour",
     Medical="Medical", Tools="Tools", VehicleParts="Car parts", Materials="Materials",
     Chemicals="Chemicals", Electronics="Electronics", Light="Lights", Gardening="Gardening",

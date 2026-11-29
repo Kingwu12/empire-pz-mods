@@ -589,5 +589,30 @@ do
     count(s3, "Base.Hammer") == 1 and count(s3, "Base.Book") == 1 and not hasHalo("CONSOLIDATED"), worldSig())
 end
 
+-- 8. gun mags (29 Nov 2026): their own tag, Mags. With no Mags box they go to the ammo box; once a box is
+-- tagged Mags they move there and the rounds stay with the ammo.
+do
+  local function mag() return item("Base.9mmClip", {cat = "Ammo", extra = {getMaxAmmo = 15}}) end
+  local function magWorld(withMagsBox)
+    local W8 = newWorld()
+    local ammo = store("ammobox", 12, 10, "militarycrate", {tag = "Ammo"})
+    local shelf = store("shelf", 13, 10, "shelves"); fill(shelf, "Base.Book", 1)
+    if withMagsBox then store("magbox", 14, 10, "militarycrate", {tag = "Mags"}) end
+    return W8, ammo
+  end
+  local W8, ammo = magWorld(false)
+  W8.inv:addItem(mag()); fill(W8.inv, "Base.Bullets9mm", 2)
+  sortWith(RUN)
+  expect("8 mags: with no Mags box the carried mag goes to the ammo box with the rounds",
+    count(ammo, "Base.9mmClip") == 1 and count(ammo, "Base.Bullets9mm") == 2 and #W8.inv.list == 0, worldSig())
+  sortWith(RUN)
+  expect("8 mags: sorting again leaves the mag in the ammo box", count(ammo, "Base.9mmClip") == 1, worldSig())
+  W8, ammo = magWorld(true)
+  ammo:addItem(mag()); fill(ammo, "Base.Bullets9mm", 2)
+  sortWith(RUN)
+  expect("8 mags: once a box is tagged Mags the mag moves there and the rounds stay",
+    count(WORLD.named.magbox, "Base.9mmClip") == 1 and count(ammo, "Base.9mmClip") == 0 and count(ammo, "Base.Bullets9mm") == 2, worldSig())
+end
+
 realPrint(string.format("%d checks, %d failed", n, fails))
 if fails > 0 then os.exit(1) end
