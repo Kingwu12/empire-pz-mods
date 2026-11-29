@@ -379,6 +379,13 @@ local function haulBuilding(player)
     end
     local veh = haulVehicle(player, HAUL_REACH)
     if not veh then say(player, "No vehicle within " .. HAUL_REACH .. " tiles to haul into", "bad"); return 0, 0 end
+    -- name and fill from the truck at the front, even when the trailer was the vehicle nearest you
+    for _ = 1, 3 do
+        local up = nil
+        pcall(function() up = veh:getVehicleTowedBy() end)
+        if not up then break end
+        veh = up
+    end
     local cargo, nVeh = convoyCargo(veh)
     if #cargo == 0 then say(player, "The " .. vehName(veh) .. " has no cargo space", "bad"); return 0, 0 end
     local t0 = getTimestampMs and getTimestampMs() or 0

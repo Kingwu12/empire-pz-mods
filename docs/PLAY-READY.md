@@ -162,6 +162,13 @@ Nine Workshop items added on 29 Nov 2026. Each was checked on the Steam API: upd
 - **Car parts:** bandit and wild-NPC gunfire no longer damages or deletes car doors, windows and tyres (`51_BanditCarParts.lua`), and Bandits' tyre theft (mechanic bandits taking tyres off hotwired cars) is off in the save. Parts already gone: Numpad 0 > Quick replace fills empty slots from base spares.
 - A Workshop mod does the storage list too (Storage Network Terminal, 3800072114), but it needs a built, powered terminal with Electrical 2, a drawn area of about 12x12 tiles, and you standing within 3 tiles of it. Ours reads the whole base you already painted, so the pack uses ours.
 
+## Unstick frees the trailer too (30 Nov)
+
+- **Unstick now finds the vehicle you are standing at, trailer included.** It used the game's own "vehicle near you" pick, which only looks 4 tiles from a vehicle's centre and takes the first one it finds. Beside a hitched trailer that was the truck, and the bed of a long trailer reaches about 6 tiles from its centre. It now measures to the body, so the end of the trailer counts.
+- **It frees the whole rig.** Use it on the truck or the trailer: it unhitches, levels and lifts both, then hitches the trailer again about a second later. If the hitch does not take, it says so; hitch it from the vehicle menu (V).
+- **A vehicle sunk below the ground comes back up.** The old lift worked inside the floor the vehicle sat on, so a trailer that had sunk through the ground got pushed further down. It is now raised onto your floor first.
+- **Haul names the truck.** Picking the trailer to haul into said "into the TrailerM127stake and its trailer". It now names the truck at the front and fills its trunk first.
+
 ## Crew beacon and crew stations use the base (30 Nov)
 
 - **The beacon upgrade counts what is in your base.** NPC Crew only counted the materials on you. The "Needed to upgrade" list in the beacon window now counts you plus the base shelves (the same boxes the build quartermaster uses), so a line goes green when the base has it.

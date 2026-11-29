@@ -42,6 +42,8 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
 - `deleteitem_test.lua` (37_DeleteItem): deleting a spare never strips the worn item of the same kind; floor items leave the world.
 - `vehiclecheck_test.lua` (42_VehicleCheck): the sheet, the weak-engine boost (trailer included), the drive log, seat moves
   (OnSwitchVehicleSeat, the waypoint re-seat), right-click and button.
+- `unstick_test.lua` (41_VehicleUnstick): picks the nearest body (a long trailer's bed counts), frees the whole rig (unhitch,
+  level and lift both, hitch again once settled), raises a vehicle sunk below the floor, refusals, the right-click row.
 - `furniture_test.lua` (43_FurnitureClear): pick up / remove furniture, clear a room.
 - `roofplumbing_test.lua` (40_RoofPlumbing): 42.22 collectors (IsWaterCollector tile) are found, no modData is created on
   objects, tanks drain by what lands and keep their water type, the tank list is cached for a game hour, removed sinks drop out.

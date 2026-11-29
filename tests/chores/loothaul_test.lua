@@ -263,6 +263,13 @@ expect("trailer: the truck's trunk fills first, then the trailer, the seat stays
 expect("trailer: the message names the trailer", lastHalo():find("and its trailer", 1, true) ~= nil)
 expect("trailer: the trailer's weight is updated", trailer.parts[1].amount == bed:weight())
 expect("convoy from the trailer side finds the truck too", #EmpireLootHaul.convoy(trailer) == 2 and EmpireLootHaul.convoy(trailer)[2] == truck)
+-- only the trailer near you: the message still names the truck at the front ("into the TrailerM127stake and its trailer" before)
+vehicles = {trailer}
+shelf.items = {ammo}; ammo.container = shelf; drawer.items = {}
+bed.items = {}; trunk.items = {}
+m, l = EmpireQoL_HaulBuilding(P)
+expect("trailer picked: the message names the truck and its trailer", m == 1 and lastHalo():find("into the " .. truck:getScriptName():gsub("^Base%.", "") .. " and its trailer", 1, true) ~= nil)
+expect("trailer picked: the truck's trunk still fills first", ammo.container == trunk)
 truck.getVehicleTowing = nil
 
 -- 11. seats are never filled (30 Nov 2026, King: "so it made the seats full now i can't even get in the truck": the game
