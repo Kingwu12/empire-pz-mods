@@ -28,7 +28,17 @@ $items = @(
     @('3722134990', 'Subscribe',   'Guns of Marz (mod ids GunsOfMarz and MarzGuns; enable only GunsOfMarz, the new version)'),
     @('3802070967', 'Subscribe',   'Gunworks Heavy Ordnance (RPG-7 rocket launcher; needs the Framework)'),
     @('3837229266', 'Subscribe',   'Reload Your Weapons Again (fixes reload errors in ALICE-pack style gear)'),
-    @('3837999415', 'Subscribe',   'Gun Hit Fix 42.22 (bullets that connect always do damage)')
+    @('3837999415', 'Subscribe',   'Gun Hit Fix 42.22 (bullets that connect always do damage)'),
+    # 29 Nov 2026: solar and base-building additions (docs/PLAY-READY.md "Solar and the 29 Nov additions")
+    @('3725311427', 'Subscribe',   'Plysken Solar Revolution (mod id PSR: solar panels and battery banks)'),
+    @('515555911',  'Subscribe',   'More Builds (B42 furniture, storage, lights and walls to build)'),
+    @('3629835761', 'Subscribe',   'Ladders?! B42.22+ (enable only Ladders4222)'),
+    @('3006882690', 'Subscribe',   'Repair Wall (right-click a damaged wall to repair it)'),
+    @('3002666175', 'Subscribe',   'Show Wall Health (wall and gate HP)'),
+    @('3596827035', 'Subscribe',   'ShelterHold: Beehive (bees and honey)'),
+    @('3388183573', 'Subscribe',   'Auto Tailoring (one button patches clothes)'),
+    @('2866258937', 'Subscribe',   'Mini Health Panel (wounds on the HUD)'),
+    @('2845952197', 'Subscribe',   'Read While Walking')
     # Guns of 93 (3183820077) and its Ammo Loot Drop (3404184088) stay installed as a fallback until Guns of Marz has been played; unsubscribe them after.
 )
 

@@ -49,4 +49,7 @@ if [ -n "${VANILLA_ITEMS:-}" ]; then
   run stockpiles EmpireStockpiles/42/media/lua/server/Items/EmpireStockpiles.lua tests/chores/stockpiles_test.lua \
       "$VANILLA_ITEMS/ProceduralDistributions.lua" "$VANILLA_ITEMS/Distributions.lua"
 fi
+# PC tool (PowerShell): adds new preset mods to an existing save. Skips itself when pwsh is missing.
+if out=$(bash tests/tools/add_to_save_test.sh 2>&1); then printf '%s\n' "$out" | tail -1
+else failed=1; printf '%s\n' "$out" | grep -E 'FAIL' | head -20; fi
 exit $failed

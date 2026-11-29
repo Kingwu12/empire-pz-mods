@@ -120,6 +120,41 @@ Everything else (random houses, shops, streets) stays at the normal dial, and zo
 3. After a session, search `console.txt` for `[EmpireAutoChores] auto-sort took`. Over about 250 ms means the base sort is too heavy: say so.
 4. Frame rate: if it is bad, switch the mod list to `EmpireB42-22-lean` on a new save and compare. The bake-off steps are in `PLAYTHROUGH-B42.22.md`.
 
+## Solar and the 29 Nov additions (your call: "solar so much better than having a generator")
+
+Nine Workshop items added on 29 Nov 2026. Each was checked on the Steam API: updated in October or November, and made for B42 (most name 42.22). None is an NPC, map or Java mod, and none does a job an Empire mod already does.
+
+| Mod | Mod id | What it gives the empire |
+|---|---|---|
+| [Plysken Solar Revolution](https://steamcommunity.com/sharedfiles/filedetails/?id=3725311427) | `PSR` | Solar panels, battery banks and a Solar Computer. Powers the whole building without fuel. A failsafe can start a generator when the batteries run low |
+| [More Builds](https://steamcommunity.com/sharedfiles/filedetails/?id=515555911) | `MoreBuilds` | Vanilla-style furniture, storage, appliances, lights, walls and fences to build |
+| [Ladders?! B42.22+](https://steamcommunity.com/sharedfiles/filedetails/?id=3629835761) | `Ladders4222` (only this one of its three ids) | Ladders you can carry, place and craft: roofs and upper floors |
+| [Repair Wall](https://steamcommunity.com/sharedfiles/filedetails/?id=3006882690) | read from its mod.info | Right-click a damaged wall to repair it |
+| [Show Wall Health](https://steamcommunity.com/sharedfiles/filedetails/?id=3002666175) | read from its mod.info | Wall and gate health, for raids |
+| [ShelterHold: Beehive](https://steamcommunity.com/sharedfiles/filedetails/?id=3596827035) | `ShelterHold_Beehive` | Bees and honey (needs NeatUI Framework, already in the pack) |
+| [Auto Tailoring](https://steamcommunity.com/sharedfiles/filedetails/?id=3388183573) | `AutoTailoring` | One button patches clothes and trains tailoring |
+| [Mini Health Panel](https://steamcommunity.com/sharedfiles/filedetails/?id=2866258937) | `MiniHealthPanel` | Wounds shown on the HUD |
+| [Read While Walking](https://steamcommunity.com/sharedfiles/filedetails/?id=2845952197) | `SimpleReadWhileWalking41` | Read while you move |
+
+- **Learning solar in a save you're already playing:** the recipes come only from the magazine *New Advancements: Energy From The Sun*. It spawns in electronics stores, and in the Solar Box crates found in sheds, garages, storage units and farm storage. Loot is rolled when an area first loads, so places you have already been will not have it; look further out. No sandbox option unlocks the recipes.
+- **The sorter and the battery bank:** the bank is a container that takes only solar batteries. Back in Build 41, F9 pulled the working battery out of the old ISA solar box. So the sorter's skip list (`EmpireSortAll_Config.lua`, `EXCLUDE_*`) gets the bank's real container type and accept function, read from the PSR files once they are on the PC. Until that is in, don't put batteries in a bank inside the base zone and press F9.
+- Rejected, with reasons: in the research notes of 29 Nov (LG Extended Plumbing and Plysken Irrigation duplicate Empire plumbing and the farm chore; Building Craft overlaps More Builds; Modern Status overlaps CleanUI; Better Sorting and Proximity Inventory have not been updated since 28 Sep).
+
+## Adding mods to a save you're already playing
+
+The game keeps each save's own mod list in `Zomboid\Saves\<mode>\<save>\mods.txt`. Picking a preset only changes new games. With the game closed:
+
+1. Subscribe on Steam (on the website from your phone works too) and let Steam finish downloading.
+2. `.\tools\add-to-save.ps1 -DryRun` shows what the newest save is missing from `EmpirePlay`. Without `-DryRun` it adds those mods.
+   - It only adds; nothing already in the save is removed.
+   - New mods go in preset order, so the Empire mods still load last.
+   - It backs up `mods.txt` first, to `mods.txt.bak-<date>`.
+   - It skips any mod that isn't installed yet and names it.
+   - Use `-Save <folder>` to pick another save.
+3. Load the save. Mod sandbox options start at their defaults, and loot from new mods only shows up in areas you haven't loaded yet.
+
+To undo, copy the backup over `mods.txt`. A mod that added items or built objects leaves them broken if it is removed later, so back the save up before removing anything.
+
 ## Not tested
 
 Nothing here has been run in the real game: the preset has never been loaded, the auto-chores have only mock tests, and the mods marked TEST are plausible but unmeasured on 42.22.2. Expect to cut a few after the first sessions; the console log names the ones that throw.
