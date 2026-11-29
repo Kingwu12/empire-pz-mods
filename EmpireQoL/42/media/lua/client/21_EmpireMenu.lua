@@ -19,7 +19,7 @@
 -- re-label themselves in place and keep the window open; action buttons close it and run.
 --
 -- Everything it calls is a public entry the features already had or got for this menu: EmpireSortAll.run,
--- EmpireSortAll.openOverview, EmpireQoL_Vacuum, EmpireQoL_TopOffMags, EmpireQoL_FindPrompt, EmpireAutoChores.toggle, EmpireZonesPaint,
+-- EmpireSortAll.openOverview, EmpireQoL_Vacuum, EmpireQoL_TopOffMags, EmpireQoL_FindPrompt, EmpireBaseStorage.open, EmpireAutoChores.toggle, EmpireZonesPaint,
 -- EmpireCheats, EmpireVehicleCheck, EmpireFurniture, EmpireWaypoints. A feature that is not installed shows its button greyed out.
 -- PERFORMANCE: nothing per frame; the window removes itself from the UI manager when closed.
 
@@ -98,7 +98,10 @@ local SECTIONS = {
         { label = "Storage overview (boxes, tags, fill)",
           ok = function() return EmpireSortAll ~= nil and EmpireSortAll.openOverview ~= nil end,
           run = function(p) EmpireSortAll.openOverview(p) end },
-        { label = "Find an item   [Numpad 2]", ok = function() return has("EmpireQoL_FindPrompt") end,
+        { label = "Base storage: take, drop  [Numpad 2]",
+          ok = function() return EmpireBaseStorage ~= nil and EmpireBaseStorage.open ~= nil end,
+          run = function(p) EmpireBaseStorage.open(p) end },
+        { label = "Find an item nearby (lights boxes)", ok = function() return has("EmpireQoL_FindPrompt") end,
           run = function() EmpireQoL_FindPrompt() end },
         { label = "Loot corpses   [Numpad 7]", ok = function() return has("EmpireQoL_Vacuum") end,
           run = function() EmpireQoL_Vacuum(nil) end },

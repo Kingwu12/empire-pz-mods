@@ -76,7 +76,7 @@ Supporting changes: `EmpireZones.version` plus a cache in `EmpireBases.getEmpire
 |---|---|---|
 | Numpad 0 | EmpireQoL | Empire menu: every feature as a button (travel, sort, find, loot, mags, chores, base zone, cheats) |
 | Numpad 1 | EmpireQoL | Travel window: saved places, typed coordinates, Home / Back, truck comes along (Shift+Numpad 1 = one-press home / back) |
-| Numpad 2 | EmpireQoL | Find item in base |
+| Numpad 2 | EmpireQoL | In a base: Base storage window (search every base box, take to inventory or drop at your feet). Outside a base: find item nearby (lights boxes within 14 tiles) |
 | Numpad 3 | EmpireSortAll | Smart sort |
 | Numpad 4 | EmpireQoL | Cheat item list (vanilla window, no debug needed) |
 | Numpad 5 | EmpireQoL | Auto-chores on/off |

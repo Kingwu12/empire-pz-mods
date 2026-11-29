@@ -47,6 +47,7 @@ run zone       EmpireZones/42/media/lua/shared/EmpireZones_Core.lua tests/chores
 run zonepaint  EmpireZones/42/media/lua/client/EmpireZones_Paint.lua tests/chores/zonepaint_test.lua EmpireZones/42/media/lua/shared/EmpireZones_Core.lua
 run keyclash  $Q/22_KeyClash.lua tests/chores/keyclash_test.lua
 run banditcars $Q/51_BanditCarParts.lua tests/chores/banditcars_test.lua
+run basestorage $Q/52_BaseStorage.lua tests/chores/basestorage_test.lua $Q/19_FindItem.lua
 # Needs the vanilla loot tables (not shipped here): VANILLA_ITEMS=<42.22.2>/media/lua/server/Items
 if [ -n "${VANILLA_ITEMS:-}" ]; then
   run stockpiles EmpireStockpiles/42/media/lua/server/Items/EmpireStockpiles.lua tests/chores/stockpiles_test.lua \

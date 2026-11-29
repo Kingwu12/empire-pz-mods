@@ -153,6 +153,15 @@ Nine Workshop items added on 29 Nov 2026. Each was checked on the Steam API: upd
 - **Zombies On Map and lag:** it walks the whole loaded zombie list and draws each one, every frame the minimap or the map is on screen. Cheap in the country, a real cost in a city horde. The zombie button left of the world map's buttons switches the dots off (minimap too). If it stutters in towns, say so: a cheaper Empire version (positions read a few times a second, not every frame) is a small job.
 - **Easier guns:** no Workshop mod makes B42 guns easier to hit with. The B42 ports of Advanced Trajectory (3388409893, 3777026775) and its Realistic Overhaul (3036878362) make shooting physical, which means more aiming, not less; B41 Gun AimOutLine (3387165490) only redraws the aim outline and has not been updated since Dec 2024; B42 Controller Aim Assist (3731886676) is for gamepads. So the pack keeps the Empire **Easy aim** switch (Numpad 0 > Cheats, or right-click > Empire: Cheats): guns hit at least 80% of the time, no movement, panic or weather penalty. It sets the game's own hit-chance numbers (`getCombatConfig()`) and the two firearm sandbox multipliers, and it is off until you turn it on.
 
+## Base storage window, furniture, car parts (29 Nov, evening)
+
+- **Base storage (Numpad 2 in the base, or Numpad 0 > Base storage):** one window with everything in your base boxes. Type to search (every word must match, "double bed" finds "Bed (Double)"), pick a kind (Furniture is first), sort A-Z or most first. Pick a row, set How many, then **Take to my inventory** or **Drop at my feet**; **Take all / Drop all**; double-click a row takes it. Items move at once, no walking. It picks the best ones first (fresh food, rotten last; the axe in the best condition). **Light the boxes** makes the boxes holding it glow for 30 seconds. Outside a base Numpad 2 is still the find-nearby prompt.
+- What you take stays on you: the auto-sort leaves it alone until your next trip.
+- **Furniture is never auto-sorted.** The auto-sort runs on its own when you come home with 5+ new items (or unload a truck at the dock); it now skips furniture you carry in, so you can place it first. Numpad 3 (Sort the base) still files everything you carry, furniture too. Numpad 5 turns all auto-chores off.
+- Furniture from the boxes: take it, then right-click it > Place.
+- **Car parts:** bandit and wild-NPC gunfire no longer damages or deletes car doors, windows and tyres (`51_BanditCarParts.lua`), and Bandits' tyre theft (mechanic bandits taking tyres off hotwired cars) is off in the save. Parts already gone: Numpad 0 > Quick replace fills empty slots from base spares.
+- A Workshop mod does the storage list too (Storage Network Terminal, 3800072114), but it needs a built, powered terminal with Electrical 2, a drawn area of about 12x12 tiles, and you standing within 3 tiles of it. Ours reads the whole base you already painted, so the pack uses ours.
+
 ## Adding mods to a save you're already playing
 
 The game keeps each save's own mod list in `Zomboid\Saves\<mode>\<save>\mods.txt`. Picking a preset only changes new games. With the game closed:

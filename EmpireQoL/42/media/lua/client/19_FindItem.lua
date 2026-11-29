@@ -1,6 +1,7 @@
 -- ============================================================
 -- Empire Find Item  v2
--- Numpad 2 (or the Empire menu) -> type a name, press Enter.
+-- Numpad 2 outside a base (or the Empire menu) -> type a name, press Enter.
+-- (29 Nov 2026: inside a base Numpad 2 opens the Base storage window instead, 52_BaseStorage.lua: search, take, drop.)
 -- Scans EVERY storage within RADIUS tiles, all floors, HIGHLIGHTS each
 -- container holding a match green, and reports count + distance/direction.
 -- Highlights auto-clear after a while, or on the next search.
@@ -227,9 +228,38 @@ end
 
 EmpireQoL_FindPrompt = openPrompt   -- the Empire menu (21_EmpireMenu.lua) opens the same prompt as Numpad 2
 
+-- Light these objects green for HIGHLIGHT_MS, the same glow as a find (52_BaseStorage "Light the boxes").
+-- match(item) -> bool tints the matching rows in any container window you open meanwhile. Returns how many lit.
+function EmpireQoL_LightBoxes(objs, match)
+    clearHighlights()
+    local hc = nil
+    pcall(function() hc = getCore():getGoodHighlitedColor() end)
+    for _, o in ipairs(objs or {}) do
+        local ok = pcall(function()
+            if hc then o:setHighlightColor(hc) end
+            o:setHighlighted(true, false)
+        end)
+        if ok then litObjects[#litObjects + 1] = o end
+    end
+    if #litObjects == 0 then return 0 end
+    activeMatch = match
+    clearAt = getTimestampMs() + HIGHLIGHT_MS
+    if armClear then armClear() end
+    pcall(applyHighlightToOpen)
+    return #litObjects
+end
+
 -- ---- triggers ----
+-- Numpad 2: in a base it opens the Base storage window (52_BaseStorage: search, take, drop); anywhere else it is
+-- this find-nearby prompt (a loot site, a town).
 local function onKeyPressed(key)
-    if key == FIND_KEY then pcall(openPrompt) end
+    if key ~= FIND_KEY then return end
+    local took = false
+    if EmpireBaseStorage and EmpireBaseStorage.handleKey then
+        local ok, res = pcall(EmpireBaseStorage.handleKey, getSpecificPlayer(0))
+        took = ok and res == true
+    end
+    if not took then pcall(openPrompt) end
 end
 Events.OnKeyPressed.Add(onKeyPressed)
 
