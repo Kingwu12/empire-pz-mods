@@ -970,6 +970,10 @@ local function vehicleStorageContainers(veh)
     return conts
 end
 
+-- The game's Lua (Kahlua) has no next(): calling it throws "tried to call nil" (29 Nov 2026: every sort and every
+-- tag toggle errored). Test emptiness with pairs instead; tests/chores/runner.js removes next to match the game.
+local function isEmpty(t) for _ in pairs(t) do return false end return true end
+
 local function smartSort(player, opts)
     if not player then player = getSpecificPlayer(0) end
     if not player then return end
@@ -2062,7 +2066,7 @@ local function smartSort(player, opts)
     end
     -- one click instead of a walk round the base: offer to tag a box for what had no home of its own, stuck or
     -- overflowed (manual sorts only, never the auto chores)
-    if next(lastNoHome) ~= nil and not quiet and not opts.noAsk and EmpireSortAll and EmpireSortAll.askNoHome then
+    if not isEmpty(lastNoHome) and not quiet and not opts.noAsk and EmpireSortAll and EmpireSortAll.askNoHome then
         pcall(EmpireSortAll.askNoHome, player)
     end
     if EmpireSortAll and EmpireSortAll.overviewRefresh then pcall(EmpireSortAll.overviewRefresh) end   -- an open Storage overview shows the new fill
@@ -2418,11 +2422,11 @@ local function onToggleTag(playerNum, obj, cat)
         if not p then return end
         local added = set[cat] ~= nil
         local msg
-        if next(set) == nil then msg = "Lock cleared -- takes anything now"
+        if isEmpty(set) then msg = "Lock cleared -- takes anything now"
         else msg = (added and "+ " or "- ") .. (PRETTY[cat] or cat) .. "  ->  " .. prettyTags(set) end
         -- addGoodText/addBadText are the simple 2-arg halos (no nil-prone color lookups)
         pcall(function() if added then HaloTextHelper.addGoodText(p, msg) else HaloTextHelper.addBadText(p, msg) end end)
-        pcall(function() p:Say(next(set) == nil and "Unlocked -- takes anything now." or ("Holds: " .. prettyTags(set) .. ".")) end)
+        pcall(function() p:Say(isEmpty(set) and "Unlocked -- takes anything now." or ("Holds: " .. prettyTags(set) .. ".")) end)
     end)
 end
 
@@ -2447,10 +2451,10 @@ local function onToggleGroup(playerNum, obj, group)
         local p = getSpecificPlayer(playerNum)
         if not p then return end
         local msg
-        if next(set) == nil then msg = "Lock cleared -- takes anything now"
+        if isEmpty(set) then msg = "Lock cleared -- takes anything now"
         else msg = (all and "- All " or "+ All ") .. group[1]:lower() .. "  ->  " .. prettyTags(set) end
         pcall(function() if all then HaloTextHelper.addBadText(p, msg) else HaloTextHelper.addGoodText(p, msg) end end)
-        pcall(function() p:Say(next(set) == nil and "Unlocked -- takes anything now." or ("Holds: " .. prettyTags(set) .. ".")) end)
+        pcall(function() p:Say(isEmpty(set) and "Unlocked -- takes anything now." or ("Holds: " .. prettyTags(set) .. ".")) end)
     end)
 end
 

@@ -101,7 +101,8 @@ expect("a tank that was picked up is dropped at once and the new one is used", t
 -- the sink is removed: it leaves the registry
 sink.sq.objs = {}
 fire("EveryTenMinutes")
-expect("a removed sink leaves the registry", next(store.EmpireRoofSinks) == nil)
+local left = 0; for _ in pairs(store.EmpireRoofSinks) do left = left + 1 end
+expect("a removed sink leaves the registry", left == 0)
 
 print(string.format("%d checks, %d failed", n, fails))
 if fails > 0 then error(fails .. " checks failed") end

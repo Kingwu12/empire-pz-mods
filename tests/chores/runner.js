@@ -12,5 +12,7 @@ for (let i = 4; i < process.argv.length; i++) {
   lua.lua_pushstring(L, to_luastring(text)); lua.lua_setglobal(L, to_luastring('SRC' + (i - 2)));
 }
 if (process.argv.length < 5) { lua.lua_pushstring(L, to_luastring('')); lua.lua_setglobal(L, to_luastring('SRC2')); }
+// The game's Lua (Kahlua) has no next(); remove it so a mod that calls it fails here too (29 Nov 2026).
+lauxlib.luaL_dostring(L, to_luastring('next = nil'));
 const r = lauxlib.luaL_dostring(L, to_luastring(test));
 if (r !== lua.LUA_OK) { console.log('LUA ERROR:', lua.lua_tojsstring(L, -1)); process.exit(1); }
