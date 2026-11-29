@@ -63,6 +63,10 @@ ISHandcraftAction = {
   performRecipe = function(self) Actions.addOrDropItem(self.character, made) end,
 }
 
+ArrayList = { new = function() return list({}) end }
+local buildOrder = {}
+ISBuildIsoEntity = { create = function(self) buildOrder[#buildOrder + 1] = "create"; return "built" end }
+
 assert(load(SRC, "craftfrombase"))()
 fire("OnGameStart"); fire("OnTick")
 
@@ -103,6 +107,59 @@ now = now + 70000
 ISBuildPanel.updateContainers(panel)
 expect("no base: a refresh after a minute scans again", squares == 3 * oneScan)
 expect("the proximity radius is exported for QuickRepair's halo", EmpireQoL_ProximityRadius == 16)
+
+-- 4b. build consume step (29 Nov 2026: every build ended in "consume failed") ----------------------
+-- performCurrentRecipe consumes the in-progress copy taken when the ghost was placed and refuses a
+-- container more than 2.5 tiles away, so right before consume: fetch, keep containers in reach,
+-- re-pick, re-copy with startCraftAction(nil), then let the game's create run.
+local function wc(name, sq, part)
+  local c = { name = name }
+  c.getOutermostContainer = function() return c end
+  c.getVehiclePart = function() return part end
+  c.getSquare = function() return sq end
+  return c
+end
+local function veh(ok) return { getVehicle = function() return { canAccessContainer = function() return ok end } end, getIndex = function() return 1 end } end
+local nearC = wc("near", { DistToProper = function() return 1.4 end })
+local farC = wc("far", { DistToProper = function() return 6 end })
+local trunkC, gloveC = wc("trunk", nil, veh(true)), wc("glovebox", nil, veh(false))
+local bagC = { name = "bag", getOutermostContainer = function() return nearC end }
+ISInventoryPaneContextMenu.getContainers = function() return list({ invC, bagC, nearC, farC, trunkC, gloveC }) end
+local logicConts, canPerform = nil, true
+local logic = {
+  setContainers = function(_, l) buildOrder[#buildOrder + 1] = "set"; logicConts = l end,
+  autoPopulateInputs = function() buildOrder[#buildOrder + 1] = "repick" end,
+  startCraftAction = function(_, a) buildOrder[#buildOrder + 1] = "sync:" .. tostring(a) end,
+  canPerformCurrentRecipe = function() return canPerform end,
+  getRecipe = function() return "LogicRecipe" end,
+}
+local fetchedFor = {}
+local realFetch = EmpireQoL_FetchForRecipe
+EmpireQoL_FetchForRecipe = function(_, rec) fetchedFor[#fetchedFor + 1] = rec; return 0 end
+local cheatOn = false
+local builder = { isBuildCheat = function() return cheatOn end }
+lines = {}
+buildOrder = {}
+local r = ISBuildIsoEntity.create({ character = builder, buildPanelLogic = logic, craftRecipe = "Beacon" })
+expect("consume step runs in order: set reach list, re-pick, re-copy in-progress inputs, then the game's create",
+  table.concat(buildOrder, ",") == "set,repick,sync:nil,create" and r == "built")
+expect("containers in reach stay (inventory, bag, near box, open trunk)",
+  logicConts and has(logicConts, invC) and has(logicConts, bagC) and has(logicConts, nearC) and has(logicConts, trunkC))
+expect("a box 6 tiles away and a car part you can't reach are dropped", not has(logicConts, farC) and not has(logicConts, gloveC) and logicConts:size() == 4)
+expect("missing materials are fetched for the recipe being built", fetchedFor[1] == "Beacon")
+expect("one telemetry line per build, naming what it did", logged("consume-time resync (4 containers in reach, 2 out of reach dropped, in-progress copy refreshed); canPerform = true") == 1)
+buildOrder, fetchedFor = {}, {}
+ISBuildIsoEntity.create({ character = builder, buildPanelLogic = logic, craftRecipe = false })
+expect("no craftRecipe on the ghost: the logic's recipe is fetched for", fetchedFor[1] == "LogicRecipe")
+cheatOn = true
+buildOrder, fetchedFor = {}, {}
+ISBuildIsoEntity.create({ character = builder, buildPanelLogic = logic, craftRecipe = "Beacon" })
+expect("build cheat: nothing fetched or touched, the game's create still runs", table.concat(buildOrder, ",") == "create" and #fetchedFor == 0)
+buildOrder = {}
+ISBuildIsoEntity.create({ character = builder })
+expect("no build logic (old-style build): the game's create runs untouched", table.concat(buildOrder, ",") == "create")
+EmpireQoL_FetchForRecipe = realFetch
+ISInventoryPaneContextMenu.getContainers = function() return list({ invC }) end
 
 -- 46: M998 bridge ------------------------------------------------------------------------------
 local fullTypeCalls = 0

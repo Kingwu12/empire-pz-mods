@@ -371,29 +371,63 @@ Events.OnGameStart.Add(function()
         -- fetched items on the player never get picked. Fix: right before consume,
         -- reset the logic to the vanilla in-range container set (player inventory
         -- is always in range; QM already put the materials there).
+        -- v10 (29 Nov 2026, King: "literally just nothing is building... just animation goes off and
+        -- nothing"). v9 alone never worked: console showed "canPerform = true" then "consume failed" on
+        -- every build. The game jar says why. BuildLogic.performCurrentRecipe does NOT consume
+        -- recipeData (what canPerform reads). It consumes recipeDataInProgress, a copy that
+        -- startCraftAction took when the ghost was placed. The build window runs in manual-select mode
+        -- (ISBuildWidgetIngredientsInputs sets it), so that copy holds the items picked while the panel
+        -- still saw the base shelves. performCurrentRecipe also refuses the whole build if any container
+        -- in the list is more than 2.5 tiles away (isContainersAccessible). Fix, right before consume:
+        -- fetch anything still missing onto the player, keep only containers in reach, re-pick the
+        -- inputs, then re-copy them into the in-progress data with startCraftAction(nil). The game's own
+        -- server path makes that same call right before performCurrentRecipe.
+        local function inReach(ch, list)
+            local out, dropped = ArrayList.new(), 0
+            for i = 0, list:size() - 1 do
+                local c = list:get(i)
+                local ok = true
+                pcall(function()
+                    local o = c:getOutermostContainer() or c
+                    local part = o:getVehiclePart()
+                    if part and part:getVehicle() then
+                        ok = part:getVehicle():canAccessContainer(part:getIndex(), ch) and true or false
+                    elseif not part then
+                        local sq = o:getSquare()
+                        if sq and sq:DistToProper(ch) > 2.5 then ok = false end
+                    end
+                end)
+                if ok then out:add(c) else dropped = dropped + 1 end
+            end
+            return out, dropped
+        end
         local bie = _G["ISBuildIsoEntity"]
         if bie and type(bie.create) == "function" then
             local prevCreate = bie.create
             bie.create = function(self, ...)
                 pcall(function()
                     local ch = self.character
-                    if ch and self.buildPanelLogic then
-                        self.buildPanelLogic:setContainers(ISInventoryPaneContextMenu.getContainers(ch))
-                        local ok = nil
-                        pcall(function() ok = self.buildPanelLogic:canPerformCurrentRecipe() end)
-                        print("[EmpireQoL] build QM: consume-time reset to in-range containers; canPerform = " .. tostring(ok))
-                        if ok == false then
-                            -- stale manual selection can survive the reset: drop to
-                            -- auto-select so java re-picks from carried items
-                            pcall(function() self.buildPanelLogic:setManualSelectInputs(false) end)
-                            pcall(function() ok = self.buildPanelLogic:canPerformCurrentRecipe() end)
-                            print("[EmpireQoL] build QM: fallback auto-select; canPerform = " .. tostring(ok))
-                        end
-                    end
+                    local logic = self.buildPanelLogic
+                    if not ch or not logic then return end
+                    local cheat = false
+                    pcall(function() cheat = ch:isBuildCheat() end)
+                    if cheat then return end   -- build cheat: the game consumes nothing
+                    local recipe = self.craftRecipe or nil
+                    if not recipe then pcall(function() recipe = logic:getRecipe() end) end
+                    if recipe then pcall(EmpireQoL_FetchForRecipe, ch, recipe, 1) end
+                    local list, dropped = inReach(ch, ISInventoryPaneContextMenu.getContainers(ch))
+                    logic:setContainers(list)
+                    pcall(function() logic:autoPopulateInputs() end)
+                    local synced = pcall(function() logic:startCraftAction(nil) end)
+                    local ok = nil
+                    pcall(function() ok = logic:canPerformCurrentRecipe() end)
+                    print("[EmpireQoL] build QM: consume-time resync (" .. list:size() .. " containers in reach, "
+                        .. dropped .. " out of reach dropped, in-progress copy " .. (synced and "refreshed" or "NOT refreshed")
+                        .. "); canPerform = " .. tostring(ok))
                 end)
                 return prevCreate(self, ...)
             end
-            print("[EmpireQoL] CraftFromBase: consume-time container reset armed (ISBuildIsoEntity.create)")
+            print("[EmpireQoL] CraftFromBase: consume-time resync armed (ISBuildIsoEntity.create)")
         end
         -- same medicine for CRAFT: ISHandcraftAction:start() rebuilds its logic
         -- from a containers snapshot captured at click time (our augmented list).
