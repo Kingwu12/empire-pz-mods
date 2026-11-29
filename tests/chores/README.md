@@ -44,6 +44,10 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   (OnSwitchVehicleSeat, the waypoint re-seat), right-click and button.
 - `crewarea_test.lua` (58_CrewBaseArea): the crew base area limit goes to the crew mod's maximum (75), saved with the game,
   never lowered, left alone on an MP client or without the crew mod.
+- `crewautobase_test.lua` (59_CrewAutoBase + the real EmpireZones_Core): the crew base area drawn from the Empire base
+  against a copy of NPC Crew's own area rules (limit, overlap, every piece joined to the beacon, 64 pieces): exact on
+  King's layout, merged cells for a scattered base, a path from a beacon outside the base, islands left out, a refused
+  piece, once per beacon by itself, a hand-drawn area left alone, the menu button growing the area.
 - `unstick_test.lua` (41_VehicleUnstick): picks the nearest body (a long trailer's bed counts), frees the whole rig (unhitch,
   level and lift both, hitch again once settled), raises a vehicle sunk below the floor, refusals, the right-click row.
 - `furniture_test.lua` (43_FurnitureClear): pick up / remove furniture, clear a room.

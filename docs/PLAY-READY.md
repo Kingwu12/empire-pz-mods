@@ -162,12 +162,21 @@ Nine Workshop items added on 29 Nov 2026. Each was checked on the Steam API: upd
 - **Car parts:** bandit and wild-NPC gunfire no longer damages or deletes car doors, windows and tyres (`51_BanditCarParts.lua`), and Bandits' tyre theft (mechanic bandits taking tyres off hotwired cars) is off in the save. Parts already gone: Numpad 0 > Quick replace fills empty slots from base spares.
 - A Workshop mod does the storage list too (Storage Network Terminal, 3800072114), but it needs a built, powered terminal with Electrical 2, a drawn area of about 12x12 tiles, and you standing within 3 tiles of it. Ours reads the whole base you already painted, so the pack uses ours.
 
+## The crew's base area draws itself from your Empire base (30 Nov)
+
+- **You don't draw the crew's base area any more.** NPC Crew does nothing at home until it has one: no eating from base boxes, no ammo refills, no storing loot, no beds. Your save had none. A few seconds after the game loads, EmpireQoL draws it over the Empire base you already painted, up to 75 tiles from the beacon. It goes through the crew mod's own rules, so the crew mod treats it like one you drew.
+- **Food just works then.** The crew eats from any box in the base area that has food in it. No labels needed.
+- **Ammo: Empire menu, "Arm the crew with spare guns".** It hands out your weakest spare guns with mags and rounds, and turns on auto-refill. Crew top up from your ammo boxes when they're back at base. Your tagged Empire boxes get labelled for the crew straight after the area is drawn, if you're standing in the base.
+- **Paint more base, then press "Crew area = Empire base"** in the Empire menu. It adds whatever the crew area doesn't cover yet.
+- **It runs by itself once per beacon.** If you clear or redraw the area in the crew's window, it leaves yours alone.
+- **Farm fields, fishing and forest zones are still yours to draw**, because where they go is your call.
+
 ## The crew's base area reaches 75 tiles (30 Nov)
 
 - **NPC Crew only works what you draw around its beacon.** Its base area must sit within a set distance of the beacon. Your game had it at 45 tiles, the default. Your Empire base reaches 49 tiles east of the beacon, so its east end was out of reach. EmpireQoL now raises it to 75, the most the crew mod allows, and saves it with the game.
 - **Farm fields, forest, fishing and animal zones already reach 75 tiles** from the beacon. River Patrol is 30 tiles away, well inside.
 - **75 is a real ceiling.** The game only keeps about 75 tiles around you loaded. Past that the crew can't work while you are at the beacon, whatever the setting.
-- **Draw the areas from the beacon.** As of your last save the crew had no base area or fields drawn, so it had nowhere to work yet.
+- **The base area now draws itself from your Empire base** (section above). Fields are still drawn from the beacon.
 
 ## Unstick frees the trailer too (30 Nov)
 
