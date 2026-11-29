@@ -57,7 +57,16 @@ local root = opt.sub
 local labels = {}
 for _, o in ipairs(root.opts) do labels[#labels + 1] = o.label end
 expect("whole groups sit at the top level: one 'All ...' row per group", find(root, "[ ] All food & drink") and find(root, "[ ] All weapons")
-  and find(root, "[ ] All survival") and find(root, "[ ] All outdoors") and find(root, "[ ] All goods"))
+  and find(root, "[ ] All building & crafting") and find(root, "[ ] All tools & tech") and find(root, "[ ] All outdoors")
+  and find(root, "[ ] All clothing & bags") and find(root, "[ ] All home & books") and find(root, "[ ] All survival") == nil)
+expect("Medical is its own row, a plain toggle (no 'All medical', no submenu)", find(root, "[ ] Medical") and find(root, "[ ] Medical").sub == nil
+  and find(root, "[ ] All medical") == nil)
+local bsub = find(root, "[ ] All building & crafting").sub
+expect("Building & crafting lists building materials, leather & fabric, smithing & pottery, chemicals and any material",
+  bsub and #bsub.opts == 5 and find(bsub, "[ ] Building materials") and find(bsub, "[ ] Leather & fabric")
+  and find(bsub, "[ ] Smithing & pottery") and find(bsub, "[ ] Chemicals") and find(bsub, "[ ] Any material"))
+expect("medicine and building materials are no longer in one group", find(find(root, "[ ] All tools & tech").sub, "[ ] Medical") == nil
+  and find(find(root, "[ ] All tools & tech").sub, "[ ] Building materials") == nil)
 expect("no extra layer: 'Pick exact categories...' is gone, the group row itself has the kinds", find(root, "Pick exact categories...") == nil
   and find(root, "[ ] All weapons").sub ~= nil and find(root, "[ ] All weapons").fn ~= nil)
 local weaponsSub = find(root, "[ ] All weapons").sub
@@ -92,14 +101,19 @@ expect("unlocking says so", toasts[#toasts] == "Lock cleared -- takes anything n
 -- 5. two groups on one box
 local o5 = menu()
 click(find(o5.sub, "[ ] All weapons"))
-click(find(menu().sub, "[ ] All survival"))
-expect("two groups in one box both read as groups", menu().label == "Empire Storage (All survival, All weapons)")
+click(find(menu().sub, "[ ] All tools & tech"))
+expect("two groups in one box both read as groups", menu().label == "Empire Storage (All tools & tech, All weapons)")
 click(find(menu().sub, "[x] All weapons"))
-expect("turning one group off leaves the other", menu().label == "Empire Storage (All survival)")
+expect("turning one group off leaves the other", menu().label == "Empire Storage (All tools & tech)")
 
 -- 6. a single leaf next to a group
 click(find(find(menu().sub, "[ ] All food & drink").sub, "[ ] Alcohol"))
-expect("a lone leaf plus a group reads 'Alcohol, All survival'", menu().label == "Empire Storage (Alcohol, All survival)")
+expect("a lone leaf plus a group reads 'Alcohol, All tools & tech'", menu().label == "Empire Storage (Alcohol, All tools & tech)")
+click(find(menu().sub, "[ ] Medical"))
+expect("the Medical row tags the box for medical in one click", menu().label == "Empire Storage (Alcohol, All tools & tech, Medical)"
+  and find(menu().sub, "[x] Medical") ~= nil)
+click(find(menu().sub, "[x] Medical"))
+expect("and a second click takes it off", menu().label == "Empire Storage (Alcohol, All tools & tech)")
 
 -- 7. clear all still works
 click(find(menu().sub, "-- Clear all --"))

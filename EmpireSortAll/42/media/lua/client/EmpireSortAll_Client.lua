@@ -156,6 +156,57 @@ end
 local ANIMAL_WORDS = { "raccoon","fox","badger","beaver","bunny","rabbit","hedgehog",
     "mole","squirrel","deer","possum","skunk","carcass","pelt","antler","hoof","talon" }
 
+-- ===== MATERIALS SPLIT (King, 30 Nov 2026: "survival isnt a broad cateogiry that should have medicine and building
+-- materials") =====
+-- Vanilla files 383 items under DisplayCategory "Material" (plus Paint and the MaterialWeapon planks and pipes): wood
+-- and nails, hides and thread, ores and ingots all in one bucket. They are split by item type into three kinds, the
+-- way RimWorld's storage filter splits raw resources into textiles / metals / stone and 7 Days to Die keeps Building
+-- apart from Resources. Rules are lowercase Lua patterns on the item type, first match wins; anything unmatched (and
+-- modded labels like CraftMisc) stays "Materials". A box tagged "Materials" (every box tagged before the split) still
+-- takes all three kinds: see expandTag. Checked against every vanilla 42.22 Material item.
+local MAT_KINDS = { "Building", "Textiles", "Smithing" }
+local MATERIAL_RULES = {
+    -- forge and kiln work first: unfired clay, moulds, crucibles, blades and tool heads (StoneAxeHead, SwordBlade)
+    { "unfired", "Smithing" }, { "mold", "Smithing" }, { "crucible", "Smithing" }, { "head$", "Smithing" },
+    { "head_", "Smithing" }, { "blade", "Smithing" }, { "shard", "Smithing" },
+    -- building: wood, hardware, glass, masonry, plaster and paint, sandbags, tarps, rope, wire, tape and glue, welding
+    { "^log", "Building" }, { "plank", "Building" }, { "branch", "Building" }, { "stick", "Building" },
+    { "sapling", "Building" }, { "twigs", "Building" }, { "firewood", "Building" }, { "nail", "Building" },
+    { "screw", "Building" }, { "hinge", "Building" }, { "doorknob", "Building" }, { "latch", "Building" },
+    { "nutsbolts", "Building" }, { "drawer", "Building" }, { "glasspanel", "Building" }, { "brick", "Building" },
+    { "tile", "Building" }, { "shingle", "Building" }, { "pipesegment", "Building" }, { "cement", "Building" },
+    { "concrete", "Building" }, { "plaster", "Building" }, { "wallpaper", "Building" }, { "paint", "Building" },
+    { "stone", "Building" }, { "quicklime", "Building" }, { "sandbag", "Building" }, { "gravelbag", "Building" },
+    { "dirtbag", "Building" }, { "barricade", "Building" }, { "barbedwire", "Building" }, { "wire", "Building" },
+    { "tarp", "Building" }, { "rope", "Building" }, { "tape", "Building" }, { "glue", "Building" },
+    { "epoxy", "Building" }, { "sheetmetal", "Building" }, { "scrapmetal", "Building" }, { "metalpipe", "Building" },
+    { "leadpipe", "Building" }, { "metalbar", "Building" }, { "weldingrod", "Building" }, { "propane", "Building" },
+    { "chain", "Building" }, { "railroadspike", "Building" },
+    -- leather and fabric: hides, leathers, cloth, strips, thread, yarn, plant fibre, sewing bits
+    { "leather", "Textiles" }, { "hide", "Textiles" }, { "fabric", "Textiles" }, { "denim", "Textiles" },
+    { "strips", "Textiles" }, { "rippedsheet", "Textiles" }, { "^sheet$", "Textiles" }, { "thread", "Textiles" },
+    { "yarn", "Textiles" }, { "twine", "Textiles" }, { "string", "Textiles" }, { "wool", "Textiles" },
+    { "flax", "Textiles" }, { "hemp", "Textiles" }, { "burlap", "Textiles" }, { "button", "Textiles" },
+    { "buckle", "Textiles" }, { "pillow", "Textiles" }, { "cheesecloth", "Textiles" }, { "floss", "Textiles" },
+    { "dye", "Textiles" }, { "braintan", "Textiles" }, { "dogbane", "Textiles" }, { "sinew", "Textiles" },
+    -- metal and clay stock: ores, ingots, metal scrap and bars, anvils, forge fuel, raw clay and pottery
+    { "ingot", "Smithing" }, { "ore$", "Smithing" }, { "bloom", "Smithing" }, { "hematite", "Smithing" },
+    { "malachite", "Smithing" }, { "anvil", "Smithing" }, { "bellows", "Smithing" }, { "drawplate", "Smithing" },
+    { "glassblowing", "Smithing" }, { "^coke$", "Smithing" }, { "charcoal", "Smithing" }, { "^clay", "Smithing" },
+    { "^iron", "Smithing" }, { "^steel", "Smithing" }, { "^pierced", "Smithing" }, { "copper", "Smithing" },
+    { "brass", "Smithing" }, { "gold", "Smithing" }, { "silver", "Smithing" }, { "alumin", "Smithing" },
+    { "handle", "Smithing" }, { "flint", "Smithing" },
+}
+local function materialKind(item)
+    local t = ""
+    pcall(function() t = (item:getType() or ""):lower() end)
+    if t == "" then return nil end
+    for _, r in ipairs(MATERIAL_RULES) do
+        if t:find(r[1]) then return r[2] end
+    end
+    return nil
+end
+
 -- ===== pattern fallback =====
 -- Unmapped labels resolve by keyword so a NEW mod self-classifies instead of spawning a
 -- junk bucket per mod (the main cause of category sprawl). Common cases fold together;
@@ -383,6 +434,7 @@ local function categoryOfRaw(item)
         elseif cat == "Container" then result = "Bags"
         else result = "Misc" end
     end)
+    if result == "Materials" then result = materialKind(item) or "Materials" end
     return result
 end
 
@@ -506,9 +558,9 @@ local ROOM_CATS = {
     closet   = { Clothing = true },
     wardrobe = { Clothing = true },
     bathroom = { Medical = true, Household = true },
-    garage   = { Tools = true, VehicleParts = true, Materials = true },
-    shed     = { Tools = true, Gardening = true, Materials = true },
-    toolshed = { Tools = true, Materials = true },
+    garage   = { Tools = true, VehicleParts = true, Building = true },
+    shed     = { Tools = true, Gardening = true, Building = true },
+    toolshed = { Tools = true, Building = true },
     medical  = { Medical = true },
     clinic   = { Medical = true },
     pharmacy = { Medical = true },
@@ -538,6 +590,7 @@ local VALID = {
     Perishable=true, Frozen=true, DryFood=true, Water=true, Drinks=true, Alcohol=true, Cooking=true, Compost=true,
     Gun=true, Weapon=true, Ammo=true, Mags=true, AmmoVehicle=true, GunParts=true, Explosives=true, Armor=true,
     Medical=true, Tools=true, VehicleParts=true, Materials=true, Chemicals=true, Electronics=true,
+    Building=true, Textiles=true, Smithing=true,
     Light=true, Gardening=true, Fishing=true, Trapping=true, Camping=true, Animals=true, AnimalParts=true,
     Books=true, SkillBooks=true, Entertainment=true,
     Clothing=true, Accessory=true, Bags=true, Furniture=true, Household=true, Misc=true,
@@ -617,6 +670,17 @@ local function mirrorSave(c, field, val)
     e.key = key
     if e.tag == nil and e.primary == nil then es[ct] = nil end
 end
+-- What a box takes when sorting: its tags, where "Materials" (any material: every box tagged before the 30 Nov split)
+-- also takes the three kinds it was split into. The added kinds are listed in set.__wide so a box tagged for one kind
+-- is offered first. The menu and the Storage overview read the plain tags (readTagSet), so toggling stays exact.
+local function expandTag(set)
+    if not set or not set.Materials then return set end
+    local out, wide = {}, {}
+    for k, v in pairs(set) do out[k] = v end
+    for _, k in ipairs(MAT_KINDS) do if not out[k] then out[k] = true; wide[k] = true end end
+    return out, wide
+end
+
 local function writeTag(c, str)
     local key = containerKey(c)
     if not key then return end
@@ -800,9 +864,10 @@ local function collectStorages(player, boundsOverride)
                                     local holder = obj
                                     pcall(function() local pa = c:getParent(); if pa then holder = pa end end)
                                     syncMoved(c)    -- a box that was picked up and put down elsewhere brings its tag along
+                                    local tag, wide = expandTag(readTagSet(c))
                                     out[#out+1] = {
                                         c = c, obj = holder, ctype = containerType(c),
-                                        tag = readTagSet(c),
+                                        tag = tag, tagWide = wide,
                                     }
                                 end
                             end
@@ -1158,11 +1223,14 @@ local function smartSort(player, opts)
         lst[#lst+1] = cont
     end
 
-    for _, st in ipairs(stores) do        -- tagged first
+    for _, st in ipairs(stores) do        -- tagged first (a box tagged for the kind before an "any material" box)
         if st.tag then
-            for cat in pairs(st.tag) do offer(cat, st.c) end
+            for cat in pairs(st.tag) do if not (st.tagWide and st.tagWide[cat]) then offer(cat, st.c) end end
             if st.magsViaAmmo then offer("Mags", st.c) end
         end
+    end
+    for _, st in ipairs(stores) do
+        if st.tag and st.tagWide then for cat in pairs(st.tagWide) do offer(cat, st.c) end end
     end
     for _, st in ipairs(stores) do        -- cold + affinity
         if st.designated and not st.tag then
@@ -1205,7 +1273,8 @@ local function smartSort(player, opts)
     if #generals > 0 then
         local CATS = {
             "Perishable","Frozen","DryFood","Water","Drinks","Alcohol","Cooking","Gun","Weapon","Ammo","Mags","AmmoVehicle","GunParts",
-            "Explosives","Armor","Medical","Tools","VehicleParts","Materials","Chemicals","Electronics",
+            "Explosives","Armor","Medical","Tools","VehicleParts","Building","Textiles","Smithing","Materials",
+            "Chemicals","Electronics",
             "Light","Gardening","Fishing","Trapping","Camping","Animals","AnimalParts","Books","SkillBooks",
             "Entertainment","Clothing","Accessory","Bags","Furniture","Household","Misc",
         }
@@ -1285,11 +1354,23 @@ local function smartSort(player, opts)
         for _, c in ipairs(rest) do pc[#pc+1] = c end
         return pc
     end
+    -- a box tagged for this exact kind goes before a box that only takes it as "Any material" (st.tagWide)
+    local wideOf = {}
+    for _, st in ipairs(stores) do if st.tagWide then wideOf[st.c] = st.tagWide end end
+    local function specificFirst(cat, list)
+        local a, b = {}, {}
+        for _, c in ipairs(list) do
+            if wideOf[c] and wideOf[c][cat] then b[#b + 1] = c else a[#a + 1] = c end
+        end
+        if #b == 0 then return list end
+        for _, c in ipairs(b) do a[#a + 1] = c end
+        return a
+    end
     local function byPolicy(cat, list)
         -- PRIMARY containers always outrank the rest of their tier (armoury before
         -- basement crate); within each half the normal spread/fill policy applies.
-        if CONSOLIDATE_FIRST[cat] then return primaryFirst(placedFirst(byFillFirst(list))) end
-        return primaryFirst(placedFirst(byFreeDesc(list)))
+        if CONSOLIDATE_FIRST[cat] then return specificFirst(cat, primaryFirst(placedFirst(byFillFirst(list)))) end
+        return specificFirst(cat, primaryFirst(placedFirst(byFreeDesc(list))))
     end
     local isDesig = {}
     for _, st in ipairs(stores) do if st.designated then isDesig[st.c] = true end end
@@ -1327,8 +1408,13 @@ local function smartSort(player, opts)
 
     -- ---- plan moves ----
     local moves = {}
+    local strayNoHome = {}   -- cat -> items in a box TAGGED for other things, with no box of their own to go to
 
     -- (1) containers: only DESIGNATED ones evict mis-filed items; generals are left alone.
+    -- A box you TAGGED always lets go of what its tags don't cover, loot on you or not (offTag; King, 30 Nov 2026:
+    -- "when a container storage i define it after not defining it or wrongly defining it and i press 3 to sort again
+    -- ... the containre just doesnt change"). He always comes home carrying loot, so the carry scope below skipped
+    -- these moves on every press. Fridges, freezers and type-affinity boxes keep the carry scope.
     -- PLACED CANS are exempt: their contents are hand-curated (grenades in the grenade
     -- box classify as Explosives, mags as parts...) -- evicting emptied them every sort.
     for _, st in ipairs(stores) do
@@ -1348,7 +1434,8 @@ local function smartSort(player, opts)
                         -- home shelf nearby (e.g. inside the RV), pull it into your inventory
                         -- so it still leaves the cold instead of being stuck there.
                         if (not dest) and st.cold then dest = player:getInventory() end
-                        if dest and dest ~= st.c then moves[#moves+1] = { item = it, from = st.c, to = dest } end
+                        if dest and dest ~= st.c then moves[#moves+1] = { item = it, from = st.c, to = dest, offTag = st.tag ~= nil }
+                        elseif st.tag then strayNoHome[cat] = (strayNoHome[cat] or 0) + 1 end
                     end
                 end
             end
@@ -1405,7 +1492,12 @@ local function smartSort(player, opts)
     end
     -- manual tags magnet their category (tag a cabinet Guns -> every gun gathers into it)
     for _, st in ipairs(stores) do
-        if st.tag then for cat in pairs(st.tag) do addMagnetHome(cat, st.c) end end
+        if st.tag then for cat in pairs(st.tag) do
+            if not (st.tagWide and st.tagWide[cat]) then addMagnetHome(cat, st.c) end
+        end end
+    end
+    for _, st in ipairs(stores) do
+        if st.tag and st.tagWide then for cat in pairs(st.tagWide) do addMagnetHome(cat, st.c) end end
     end
     -- COLD MAGNET: fridges/freezers pull their food category in from ANYWHERE too -- so
     -- perishables left on a (basement) shelf get gathered into the fridge instead of rotting,
@@ -1704,7 +1796,8 @@ local function smartSort(player, opts)
             -- main-home pull now run on every press, loot on you or not: King's sword never reached the melee
             -- locker and his food never reached the new food store because he always comes home carrying loot.
             -- The rule that stops a deposit reshuffling the base (eviction, sheds, floor and rot passes) stays.
-            if (not mv.carried) and anyCarried and not activeCats[cat] and not mv.promote and not (mv.magnet and not mv.shed) then
+            if (not mv.carried) and anyCarried and not activeCats[cat] and not mv.promote and not (mv.magnet and not mv.shed)
+                and not mv.offTag then
                 -- leave this stored item exactly where it is
             elseif mv.promote then
                 -- (1c) into a main home for its category, or it stays where it is (it is home already). The first
@@ -1745,7 +1838,8 @@ local function smartSort(player, opts)
                 if mv.carried and not destFor[cat] and #generals == 0 then
                     homelessCat[cat] = (homelessCat[cat] or 0) + 1
                 end
-                local dst = placeInto(mv.item, mv.from, spillCands(cat, true))
+                -- an item leaving a tagged box skips the emergency tier: from one wrong box into another is churn
+                local dst = placeInto(mv.item, mv.from, spillCands(cat, not mv.offTag))
                 if dst then
                     moved = moved + 1; byCat[cat] = (byCat[cat] or 0) + 1
                     local stt = stByCont[dst]
@@ -2018,6 +2112,7 @@ local function smartSort(player, opts)
         Gun="guns", Weapon="melee", Ammo="ammo", Mags="gun mags", AmmoVehicle="vehicle ammo", GunParts="gun parts",
         Explosives="explosives", Armor="armour", Medical="meds", Tools="tools", VehicleParts="car parts",
         Materials="materials", Chemicals="chemicals", Electronics="electronics", Light="lights",
+        Building="building materials", Textiles="leather & fabric", Smithing="smithing & pottery",
         Gardening="gardening", Fishing="fishing", Trapping="trapping", Camping="camping",
         Animals="animals", AnimalParts="animal parts", Books="books", SkillBooks="skill books",
         Entertainment="entertainment",
@@ -2165,6 +2260,14 @@ local function smartSort(player, opts)
         local cats = table.concat(noHomeList, ", ")
         HaloTextHelper.addTextWithArrow(player, noHomeN .. " items have NO home -- tag a box for: " .. cats, "[br/]", false, HaloTextHelper.getColorRed())
         player:Say("Nowhere set for " .. cats .. ". Tag a container for it and sort again.")
+    end
+    -- items a tagged box does not take, with nowhere else to go: they stay, and the halo names the box to tag
+    local strayN, strayList = 0, {}
+    for cat, n in pairs(strayNoHome) do strayN = strayN + n; strayList[#strayList + 1] = (LABELS[cat] or cat) end
+    if strayN > 0 and not quiet then
+        table.sort(strayList)
+        HaloTextHelper.addTextWithArrow(player, strayN .. " items don't match their box and have no box of their own -- tag a box for: "
+            .. table.concat(strayList, ", "), "[br/]", false, HaloTextHelper.getColorRed())
     end
     -- one click instead of a walk round the base: offer to tag a box for what had no home of its own, stuck or
     -- overflowed (manual sorts only, never the auto chores)
@@ -2466,9 +2569,12 @@ end
 local TAG_GROUPS = {
     { "Food & drink", { "Perishable", "Frozen", "DryFood", "Cooking", "Water", "Drinks", "Alcohol", "Compost" } },
     { "Weapons", { "Gun", "Weapon", "Ammo", "Mags", "AmmoVehicle", "GunParts", "Explosives", "Armor" } },
-    { "Survival", { "Medical", "Tools", "Materials", "Chemicals", "Electronics", "Light", "VehicleParts" } },
+    { "Medical", { "Medical" } },
+    { "Building & crafting", { "Building", "Textiles", "Smithing", "Chemicals", "Materials" } },
+    { "Tools & tech", { "Tools", "VehicleParts", "Electronics", "Light" } },
     { "Outdoors", { "Gardening", "Fishing", "Trapping", "Camping", "Animals", "AnimalParts" } },
-    { "Goods", { "Clothing", "Accessory", "Bags", "Books", "SkillBooks", "Entertainment", "Household", "Furniture", "Misc" } },
+    { "Clothing & bags", { "Clothing", "Accessory", "Bags" } },
+    { "Home & books", { "Books", "SkillBooks", "Entertainment", "Household", "Furniture", "Misc" } },
 }
 
 local function onClearTag(playerNum, obj)
@@ -2485,7 +2591,8 @@ local PRETTY = {
     Alcohol="Alcohol", Cooking="Cooking", Compost="Compost bin",
     Gun="Guns", Weapon="Melee", Ammo="Ammo", Mags="Gun mags", AmmoVehicle="Vehicle ammo", GunParts="Gun parts", Explosives="Explosives",
     Armor="Armour",
-    Medical="Medical", Tools="Tools", VehicleParts="Car parts", Materials="Materials",
+    Medical="Medical", Tools="Tools", VehicleParts="Car parts", Materials="Any material",
+    Building="Building materials", Textiles="Leather & fabric", Smithing="Smithing & pottery",
     Chemicals="Chemicals", Electronics="Electronics", Light="Lights", Gardening="Gardening",
     Fishing="Fishing", Trapping="Trapping", Camping="Camping", Animals="Animals", AnimalParts="Animal parts",
     Books="Books", SkillBooks="Skill books",
@@ -2497,7 +2604,7 @@ local PRETTY = {
 local function prettyTags(set)
     local names, covered = {}, {}
     for _, g in ipairs(TAG_GROUPS) do
-        local all = true
+        local all = #g[2] > 1
         for _, cat in ipairs(g[2]) do if not set[cat] then all = false; break end end
         if all then
             names[#names+1] = "All " .. g[1]:lower()
@@ -2653,6 +2760,10 @@ local function onFillWorldObjectContextMenu(playerNum, context, worldobjects, te
     -- calls a row's onSelect on click and opens its submenu on hover (ISContextMenu:onMouseUp), so one row does
     -- both and the old "Pick exact categories..." layer is gone. [x] all on, [-] some on, [ ] none.
     for _, group in ipairs(TAG_GROUPS) do
+      if #group[2] == 1 then
+        local cat = group[2][1]
+        root:addOption(((current and current[cat]) and "[x] " or "[ ] ") .. (PRETTY[cat] or cat), playerNum, onToggleTag, ownerC, cat)
+      else
         local on = 0
         for _, cat in ipairs(group[2]) do if current and current[cat] then on = on + 1 end end
         local mark = (on == #group[2]) and "[x] " or (on > 0 and "[-] " or "[ ] ")
@@ -2663,6 +2774,7 @@ local function onFillWorldObjectContextMenu(playerNum, context, worldobjects, te
             local leafMark = (current and current[cat]) and "[x] " or "[ ] "
             gsub:addOption(leafMark .. (PRETTY[cat] or cat), playerNum, onToggleTag, ownerC, cat)
         end
+      end
     end
     if current then root:addOption("-- Clear all --", playerNum, onClearTag, ownerC) end
 end

@@ -440,7 +440,7 @@ local function spreadWorld()
   local a = store("shelfA", 10, 10, "shelves", {cap = 5}); fill(a, "Base.Nails", 3)
   local b = store("shelfB", 12, 10, "shelves", {cap = 20}); fillU(b, "BkB", 9, "Literature")
   local c = store("shelfC", 14, 10, "shelves", {cap = 20}); fillU(c, "BkC", 10, "Literature")
-  fillU(W.inv, "Box", 5, "Material", 2)
+  fillU(W.inv, "NutsBolts", 5, "Material", 2)   -- Building, like the nails on A (30 Nov split)
   return W
 end
 do
@@ -461,7 +461,7 @@ do
   W = spreadWorld(); sortWith(RUN, {carriedOnly = true})
   local A, B, C = W.named.shelfA, W.named.shelfB, W.named.shelfC
   expect("5b freeOf memo: after every move the next item goes to the shelf that is NOW emptiest (A 1, B 2, C 2), no box over its cap",
-    countPre(A, "Box") == 1 and countPre(B, "Box") == 2 and countPre(C, "Box") == 2
+    countPre(A, "NutsBolts") == 1 and countPre(B, "NutsBolts") == 2 and countPre(C, "NutsBolts") == 2
       and weightOf(A) <= 5.001 and weightOf(B) <= 20.001 and weightOf(C) <= 20.001, worldSig())
   if runOrig then
     spreadWorld(); sortWith(RUN); local ps = worldSig()
@@ -475,7 +475,7 @@ do
   if reps == 1 then
     local runMut = loadSorter(mut, "EmpireSortAll_Client.mutant")
     spreadWorld(); sortWith(runMut, {carriedOnly = true})
-    local mB, mC = countPre(WORLD.named.shelfB, "Box"), countPre(WORLD.named.shelfC, "Box")
+    local mB, mC = countPre(WORLD.named.shelfB, "NutsBolts"), countPre(WORLD.named.shelfC, "NutsBolts")
     expect("5b mutation: without freeDirty in placeInto the spread breaks (check is sensitive to the memo)", mB == 4 and mC == 0, "B=" .. mB .. " C=" .. mC)
   else realPrint("SKIP 5b mutation (placeInto line not found in SRC)") end
 end
@@ -735,6 +735,88 @@ do
   expect("12 a hammer you placed with the Place cursor stays on the floor", floorCount("Base.Hammer") == 1 and sqP.wobjs[1] and sqP.wobjs[1]:getItem() == placedHammer, worldSig())
   expect("12 a hammer you just dropped is still filed", count(toolbox, "Base.Hammer") == 1, worldSig())
   expect("12 dropped nails are still picked up", floorCount("Base.Nails") == 0, worldSig())
+end
+
+-- ======================================================================
+-- 13. categories (30 Nov 2026, King: "survival isnt a broad cateogiry that should have medicine and building materials").
+-- Vanilla's one "Material" label is split by item type: building materials, leather & fabric, smithing & pottery.
+-- A box tagged "Materials" before the split still takes all three; a box tagged for one kind is filled first.
+do
+  local function mat(ft) return item(ft, {cat = "Material"}) end
+  local W = newWorld()
+  local bld = store("building", 10, 10, "crate", {tag = "Building"})
+  local tex = store("textiles", 11, 10, "crate", {tag = "Textiles"})
+  local smi = store("smithing", 12, 10, "crate", {tag = "Smithing"})
+  local any = store("anymat", 13, 10, "crate", {tag = "Materials"})
+  for _, ft in ipairs({ "Base.Nails", "Base.SheetMetal", "Base.SheetRope", "Base.ClayBrick", "Base.Log", "Base.DuctTape",
+      "Base.LeatherStrips", "Base.CowHide", "Base.Sheet", "Base.Thread", "Base.FabricRoll_Cotton",
+      "Base.IronIngot", "Base.StoneAxeHead", "Base.ClayBrickUnfired", "Base.CopperOre", "Base.SwordBlade_Broken",
+      "Base.GunPowder" }) do W.inv:addItem(mat(ft)) end
+  W.inv:addItem(item("Base.PaintBlue", {cat = "Paint"}))
+  W.inv:addItem(item("Base.Plank", {cat = "MaterialWeapon", kind = "HandWeapon", extra = {getMaxDamage = 0.8, isRanged = false}}))
+  sortWith(RUN)
+  local function holds(c, list) for _, ft in ipairs(list) do if count(c, ft) ~= 1 then return false end end return true end
+  expect("13 building materials go to the Building box: nails, sheet metal, sheet rope, bricks, logs, tape, paint, planks",
+    holds(bld, { "Base.Nails", "Base.SheetMetal", "Base.SheetRope", "Base.ClayBrick", "Base.Log", "Base.DuctTape",
+      "Base.PaintBlue", "Base.Plank" }) and #bld.list == 8, worldSig())
+  expect("13 leather and fabric go to the Textiles box: strips, a hide, a bed sheet, thread, fabric",
+    holds(tex, { "Base.LeatherStrips", "Base.CowHide", "Base.Sheet", "Base.Thread", "Base.FabricRoll_Cotton" }) and #tex.list == 5, worldSig())
+  expect("13 forge and kiln stock go to the Smithing box: ingot, axe head, unfired brick, ore, broken blade",
+    holds(smi, { "Base.IronIngot", "Base.StoneAxeHead", "Base.ClayBrickUnfired", "Base.CopperOre", "Base.SwordBlade_Broken" })
+      and #smi.list == 5, worldSig())
+  expect("13 the 'Any material' box takes only what fits no kind (gunpowder) while kind boxes have room",
+    #any.list == 1 and count(any, "Base.GunPowder") == 1 and #W.inv.list == 0, worldSig())
+
+  -- a base from before the split: one box tagged Materials holding all of it. Nothing leaves it, new loot joins it.
+  W = newWorld()
+  local old = store("oldmat", 10, 10, "crate", {tag = "Materials"})
+  store("tools", 12, 10, "crate", {tag = "Tools"})
+  old:addItem(mat("Base.Nails")); old:addItem(mat("Base.Thread")); old:addItem(mat("Base.IronIngot"))
+  W.inv:addItem(mat("Base.Screws")); W.inv:addItem(mat("Base.LeatherStrips"))
+  sortWith(RUN)
+  expect("13 a box tagged Materials before the split keeps nails, thread and ingots and takes new screws and leather",
+    #old.list == 5 and count(old, "Base.Nails") == 1 and count(old, "Base.Screws") == 1 and count(old, "Base.LeatherStrips") == 1
+      and #W.inv.list == 0, worldSig())
+end
+
+-- ======================================================================
+-- 14. re-tagging a box (30 Nov 2026, King: "when a container storage i define it after not defining it or wrongly defining
+-- it and i press 3 to sort again the old wrong items ilke the containre just doesnt change"). He always carries loot, and
+-- the carry scope skipped every move out of a box. A box you tagged now lets go of what its tags do not cover.
+do
+  local function retagWorld(withHome)
+    local W = newWorld()
+    local box = store("box", 10, 10, "crate", {tag = "Tools"})     -- was a book shelf, now tagged Tools
+    for i = 1, 3 do box:addItem(item("Base.Book" .. i, {cat = "Literature"})) end
+    fill(box, "Base.Hammer", 1)
+    if withHome then   -- an untagged shelf that already holds a book: the books' home, but no tag pulls them there
+      local sh = store("shelf", 12, 10, "shelves"); sh:addItem(item("Base.BookOld", {cat = "Literature"}))
+    end
+    store("ammobox", 14, 10, "crate", {tag = "Ammo"})
+    W.inv:addItem(item("Base.Bullets9mm", {cat = "Ammo"}))           -- carrying loot: the usual way home
+    return W
+  end
+  local W = retagWorld(true)
+  sortWith(RUN)
+  local box, shelf = W.named.box, W.named.shelf
+  expect("14 carrying loot, Numpad 3 still moves the books out of the box now tagged Tools, onto the shelf of books",
+    countPre(box, "Book") == 0 and countPre(shelf, "Book") == 4 and count(box, "Base.Hammer") == 1 and #W.inv.list == 0, worldSig())
+
+  W = retagWorld(false)
+  sortWith(RUN)
+  box = W.named.box
+  local named = false
+  for _, h in ipairs(W.halos) do if tostring(h):find("don't match their box", 1, true) and tostring(h):find("books", 1, true) then named = true end end
+  expect("14 with no box for books they stay (never pushed into another wrong box) and the halo says to tag a box for books",
+    countPre(box, "Book") == 3 and count(W.named.ammobox, "Base.Book1") == 0 and named, worldSig())
+
+  -- mutation: without offTag the carry scope skips the move again
+  local mut, reps = SRC:gsub("and not mv%.offTag then", "then")
+  if reps == 1 then
+    local runMut = loadSorter(mut, "EmpireSortAll_Client.mutant14")
+    retagWorld(true); sortWith(runMut)
+    expect("14 mutation: without offTag the books stay in the Tools box (the bug King saw)", countPre(WORLD.named.box, "Book") == 3, worldSig())
+  else realPrint("SKIP 14 mutation (offTag gate not found in SRC)") end
 end
 
 realPrint(string.format("%d checks, %d failed", n, fails))

@@ -162,6 +162,13 @@ Nine Workshop items added on 29 Nov 2026. Each was checked on the Steam API: upd
 - **Car parts:** bandit and wild-NPC gunfire no longer damages or deletes car doors, windows and tyres (`51_BanditCarParts.lua`), and Bandits' tyre theft (mechanic bandits taking tyres off hotwired cars) is off in the save. Parts already gone: Numpad 0 > Quick replace fills empty slots from base spares.
 - A Workshop mod does the storage list too (Storage Network Terminal, 3800072114), but it needs a built, powered terminal with Electrical 2, a drawn area of about 12x12 tiles, and you standing within 3 tiles of it. Ours reads the whole base you already painted, so the pack uses ours.
 
+## Storage: clearer categories, and a re-tagged box lets go of the wrong items (30 Nov)
+
+- **"Survival" is gone.** Right-click a box > Empire Storage now shows: Food & drink, Weapons, Medical, Building & crafting, Tools & tech, Outdoors, Clothing & bags, Home & books. Medical is one click on its own row.
+- **Materials is split in three.** Building materials (wood, planks, nails, screws, hinges, glass, bricks, concrete, plaster, paint, sandbags, tarps, rope, wire, tape, glue, sheet metal, welding rods, propane). Leather & fabric (hides, leather, strips, sheets, thread, yarn, fabric, flax). Smithing & pottery (ores, ingots, metal scrap, blades and tool heads, moulds, crucibles, anvils, raw clay and unfired pots, charcoal). They sit under Building & crafting.
+- **Your old Materials boxes keep working.** A box tagged Materials before today now reads "Any material" and still takes all three kinds, so nothing gets moved out of it. If you tag a box for one kind, new loot of that kind goes there first.
+- **Re-tagging a box now works on the next Numpad 3.** Before, when you carried any loot (you always do), the sort skipped moving things out of boxes, so a box you tagged for something new kept its old items. A box you tagged now always lets go of what its tags don't cover. If those items have no box of their own, they stay put and a red halo names the category to tag a box for. They are never pushed into another wrong box.
+
 ## Travel: home is your Empire base, and the error spam is gone (30 Nov)
 
 - **No more built-in "Base" place.** The one at the Riverside police and fire station was the wrong spot, and you couldn't delete it. It's removed from your save. Home now means your painted Empire base: Go Home and Shift+Numpad 1 take you to River Patrol, the place you saved inside it. If you have no saved place inside the base, they take you to the middle of the painted base. Any place can be deleted now.

@@ -24,9 +24,11 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
 - `restock_test.lua` (17_PreTripRestock): which guns, targets, nested bags, favourites, back-off, weight,
   base beat / vehicle boarding / just-left-base paths.
 - `sorter_test.lua` (EmpireSortAll_Client): `carriedOnly`, `sources`, `noCarried`, `itemFilter`, `quiet`,
+  the Materials split (building / leather & fabric / smithing; an old "Materials" box takes all three), a re-tagged box
+  letting go of wrong items while you carry loot (with a mutation of the bug), items with no box staying put with a halo,
   capacity with the `freeOf` memo, category-count cache, no-opts behaviour against the unpatched sorter, and
   `transferVehicle` returning the items that really left the truck (0 when no storage is in range).
-- `storagemenu_test.lua` (EmpireSortAll_Client): the world right-click "Empire Storage" menu, group tags, tags that follow a moved box.
+- `storagemenu_test.lua` (EmpireSortAll_Client): the world right-click "Empire Storage" menu, group tags (Medical its own row, Building & crafting with the three material kinds), tags that follow a moved box.
 - `overview_test.lua` (EmpireSortAll_Client + EmpireSortAll_Overview + Config): the Storage overview rows (order, kind, fill, PRIMARY,
   placed cans), retag buttons, highlight, and the no-home flow end to end (question names the nearest box that is not a fridge or
   PRIMARY, Yes tags it and re-sorts, No is remembered per set, no box gives a halo, auto sorts never ask, the window's own fix button).

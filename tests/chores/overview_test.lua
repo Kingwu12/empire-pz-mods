@@ -215,7 +215,7 @@ local function btn(win, prefix) for _, b in ipairs(win.groupBtns) do if b.title:
 expect("the overview loads on top of the sorter: API, window class, menu entry points",
   S and S.list and S.retag and S.fixNoHome and UI and EmpireSortAll.openOverview and EmpireSortAll.askNoHome)
 
--- The base used below. Player at 11,12. Every box is tagged or cold, so carried Screws/Nails (Materials) have no home:
+-- The base used below. Player at 11,12. Every box is tagged or cold, so carried Screws/Nails (Building materials since the 30 Nov split) have no home:
 --   crate 11,13  tagged Medical, PRIMARY, empty   (nearest, but PRIMARY boxes are never retagged by the fix)
 --   fridge 12,11 empty                            (never: fridges stay food-only)
 --   can 13,12    placed ammo can                  (never: its home is automatic)
@@ -303,19 +303,19 @@ do
   modals = {}
   sort()
   local nh = S.noHome()
-  expect("the sort remembers what had no box of its own (Materials, 5 items), not what did (Tools)",
-    #nh == 1 and nh[1].cat == "Materials" and nh[1].n == 5, #nh > 0 and (nh[1].cat .. "=" .. nh[1].n) or "none")
+  expect("the sort remembers what had no box of its own (Building, 5 items), not what did (Tools)",
+    #nh == 1 and nh[1].cat == "Building" and nh[1].n == 5, #nh > 0 and (nh[1].cat .. "=" .. nh[1].n) or "none")
   expect("the hammer still went to the Tools crate", count(W.tools, "Base.Hammer") == 2)
   local m = modals[1]
   expect("a Yes/No question opens after the sort", #modals == 1 and m.yesno == true, #modals .. " dialogs")
   expect("it names the items and the box: the Books shelves 4 tiles away, and its old tag",
-    m and m.text:find("5 items had no box of their own: Materials", 1, true) and m.text:find("Shelves 4 tiles away (now tagged Books)", 1, true), m and m.text)
+    m and m.text:find("5 items had no box of their own: Building materials", 1, true) and m.text:find("Shelves 4 tiles away (now tagged Books)", 1, true), m and m.text)
   expect("it never offers the fridge or the PRIMARY crate", m and m.target.box.c == W.shelf)
   answer(m, true)
-  expect("Yes: the box is tagged for exactly those categories", tagOf(W.shelf) == "Materials", tagOf(W.shelf))
+  expect("Yes: the box is tagged for exactly those categories", tagOf(W.shelf) == "Building", tagOf(W.shelf))
   expect("Yes: the sort runs again and every screw and nail lands there", count(W.shelf, "Base.Screws") == 3 and count(W.shelf, "Base.Nails") == 2
     and count(WORLD.inv, "Base.Screws") == 0 and count(W.prim, "Base.Screws") == 0)
-  expect("Yes: a halo says what was tagged", hasHalo("Tagged Shelves for Materials"))
+  expect("Yes: a halo says what was tagged", hasHalo("Tagged Shelves for Building materials"))
   expect("the second sort does not ask again, and nothing is homeless now", #modals == 1 and #S.noHome() == 0)
 end
 
@@ -371,10 +371,10 @@ do
   local win = UI.instance
   sort()
   expect("an open window shows the last sort's homeless items and turns the fix on",
-    win.noHomeLabel.name == "Last sort: 3 items had no box of their own: Materials" and win.fixBtn.enable == true, win.noHomeLabel.name)
+    win.noHomeLabel.name == "Last sort: 3 items had no box of their own: Building materials" and win.fixBtn.enable == true, win.noHomeLabel.name)
   click(win.fixBtn)
-  expect("the window's fix tags the Books shelves for Materials and files the nails", tagOf(W.shelf) == "Materials" and count(W.shelf, "Base.Nails") == 3)
-  expect("the window refreshes: fix off, the shelf row reads Materials", win.fixBtn.enable == false and rowOf(win, W.shelf).tagText == "Materials")
+  expect("the window's fix tags the Books shelves for Building materials and files the nails", tagOf(W.shelf) == "Building" and count(W.shelf, "Base.Nails") == 3)
+  expect("the window refreshes: fix off, the shelf row reads Building materials", win.fixBtn.enable == false and rowOf(win, W.shelf).tagText == "Building materials")
   click(win.closeBtn)
 end
 

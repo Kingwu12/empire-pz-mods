@@ -56,7 +56,7 @@ local TAG_TO_CAT = {
     Armor = "clothing", Clothing = "clothing", Accessory = "clothing",
     Medical = "medical",
     Tools = "tools", Light = "tools", Gardening = "tools", Fishing = "tools", Trapping = "tools", Camping = "tools",
-    Materials = "materials", VehicleParts = "vehicle",
+    Materials = "materials", Building = "materials", Textiles = "materials", Smithing = "materials", VehicleParts = "vehicle",
     Books = "literature", SkillBooks = "literature",
     Electronics = "misc", Chemicals = "misc", Household = "misc", Bags = "misc", Entertainment = "misc", Misc = "misc",
     -- no crew match: Compost, Animals, AnimalParts, Furniture
