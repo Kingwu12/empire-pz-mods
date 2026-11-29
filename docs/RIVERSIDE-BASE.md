@@ -102,3 +102,23 @@ truck stayed behind). Mock-tested with a re-centring physics frame; not yet seen
    off Numpad 0 and 7).
 5. Leave the crew's sorter job unassigned: EmpireSortAll already files base storage, and two sorters would move the
    same boxes back and forth.
+
+### Crew plan with the Empire mods (from NPC Crew's code, 29 Nov 2026; not yet seen in the game)
+
+- **Guns:** crew never arm themselves from base boxes. Hand each one a gun and ammo (V > Give). Any B42 firearm with an
+  ammo or magazine type works (no vanilla whitelist), so Guns of Marz guns should too. Shots spend real rounds
+  (`InfiniteAmmo = false`). Topping up from base stock is opt-in per member: a Keep row with "fetch" for that ammo, every
+  90 s, from the crew's category bins only. So draw the crew Ammo zone over the box Empire already tags for ammo.
+  Their spare-gun pick is their own bag only, so they never take the player's guns.
+- **Reloader:** makes only 9mm, .38, .45, .44, .357 and shotgun shells, not Marz calibres: skip it (Ammo Maker covers ammo).
+- **Jobs that fit:** Relax (wanders inside the base area, indoors first, sits in chairs, uses beds and TV: the "lived-in"
+  feel), Guard (patrols between two tiles you pick), Farmer (digs, sows, weeds, waters, harvests: more than
+  `15_AutoFarm`, which only harvests and waters; do not paint an Empire farm zone over crew fields), Fish (the base is on
+  the water), Fetch water / Boil once taps fail. Skip Storekeeper and car unload (Empire sorts and unloads).
+- **Professions with an ingredient crate** (cook and the other trades) take inputs only from the one crate assigned to
+  them. EmpireSortAll's consolidate pass can empty that crate into the tagged homes, so set those up only once the
+  sorter can be told to leave crew crates alone.
+- **Food:** crew eat from any base box with food (the 90 s base scan) and from the farm yield crate. Beacon > Settings >
+  Food rules limits what they may eat.
+- **Frame rate:** each member costs frame time ("a large crew costs frame rate", its sandbox text); `PauseNearPlayer`
+  is not a performance switch. Start with about 5 and add while the frame rate holds. Keep crew logging Off.
