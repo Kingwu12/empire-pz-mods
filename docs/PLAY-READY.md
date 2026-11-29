@@ -16,7 +16,7 @@ If a Workshop item ever needs subscribing again, `.\tools\open-workshop-pages.ps
 |---|---|---|
 | Java mods or Lua? | **Lua only.** | The Indie Stone (21 Oct) support Lua only; Java mods break on updates, need a loader, and the Java NPC mod (Knox Survivors) was the one that froze 1-2 s. Java is faster per operation, but our lag is how often code runs, not the language. |
 | NPCs | **Bandits NPC + NPC Crew** (Lua, no loader). Alternative if it disappoints: Stay With Me. | Best colony features among Lua mods (beacon, zones, sorters, farmer, builder, hunter, loot runs). Cost grows with zombie count, so population is lowered below. |
-| Which pack | **`EmpirePlay`: 178 mods.** Fallback `EmpireB42-22-lean` (35 mods, the performance control). | Your 184-mod pack minus 20 (12 cut, 7 replaced, 1 Knox-only window), plus 7 maintained additions, the two libraries Evolving Traits World needs (Moodle Framework, Unified Carry Weight Framework) and the Louisville Shipping Port with the 4 tile packs its B42 version needs. |
+| Which pack | **`EmpirePlay`: 190 mods.** Fallback `EmpireB42-22-lean` (35 mods, the performance control). | Your 184-mod pack minus 20 (12 cut, 7 replaced, 1 Knox-only window), plus 7 maintained additions, the two libraries Evolving Traits World needs (Moodle Framework, Unified Carry Weight Framework) and the Louisville Shipping Port with the 4 tile packs its B42 version needs. |
 | Zombie population | **Low** (`Sandbox Presets\EmpirePlay.cfg`, a copy of your `empire.cfg` with `Zombies=5`). `empire.cfg` is untouched. | NPC mods cost frame time per zombie. Change it back in the sandbox screen if the run feels empty. |
 | JVM heap | **-Xms2048m -Xmx6144m**, applied. | Steam's update had reset it to stock 3 GB, probably the biggest cause of the old lag. Re-run the script after every game update. |
 | Sorting and chores | **Automatic** (`13_AutoChores`): corpse looting, base sort, park and unload, one 10-minute beat, no per-frame work. Numpad 5 turns it off. | "I love empire building but dont like the sorting and small things." |
@@ -141,6 +141,17 @@ Nine Workshop items added on 29 Nov 2026. Each was checked on the Steam API: upd
 - **The sorter and the battery bank:** the bank is a container that takes only solar batteries (PSR stamps it with `AcceptItemFunction.PSR_Batteries`). Back in Build 41, F9 pulled the working battery out of the old ISA solar box, so `psr_batteries` is now on the sorter's skip list (`EmpireSortAll_Config.lua`, `EXCLUDE_ACCEPTITEM_SUBSTR`, sorter test section 9). F9, Numpad 7 and the auto-sort never touch a battery bank.
 - **Read While Walking** shows SearchModeAPI as required on its Steam page. Its B42 version carries its own copy, so SearchModeAPI (2851764922) got subscribed along with it but is not in the preset.
 - Rejected, with reasons: in the research notes of 29 Nov (LG Extended Plumbing and Plysken Irrigation duplicate Empire plumbing and the farm chore; Building Craft overlaps More Builds; Modern Status overlaps CleanUI; Better Sorting and Proximity Inventory have not been updated since 28 Sep).
+
+## Trolleys, zombies on the minimap, easier guns (29 Nov, later)
+
+| Mod | Mod id | What it gives the empire |
+|---|---|---|
+| [SaucedCarts - Pushable Carts](https://steamcommunity.com/sharedfiles/filedetails/?id=3651954650) | `SaucedCarts` | Push shopping carts and trolleys to haul loot. 103k subscribers, updated 5 Oct, needs 42.15+ |
+| [SaucedTrolleys - Custom Carts](https://steamcommunity.com/sharedfiles/filedetails/?id=3653487630) | `SaucedTrolleys` | More trolley types for SaucedCarts (loads after it). Its `mod.info` is in `common/`, which B42 reads |
+| [Zombies On Map](https://steamcommunity.com/sharedfiles/filedetails/?id=3764035961) | `ZombiesOnMap` | A dot for every loaded zombie on the minimap and the world map |
+
+- **Zombies On Map and lag:** it walks the whole loaded zombie list and draws each one, every frame the minimap or the map is on screen. Cheap in the country, a real cost in a city horde. The zombie button left of the world map's buttons switches the dots off (minimap too). If it stutters in towns, say so: a cheaper Empire version (positions read a few times a second, not every frame) is a small job.
+- **Easier guns:** no Workshop mod makes B42 guns easier to hit with. The B42 ports of Advanced Trajectory (3388409893, 3777026775) and its Realistic Overhaul (3036878362) make shooting physical, which means more aiming, not less; B41 Gun AimOutLine (3387165490) only redraws the aim outline and has not been updated since Dec 2024; B42 Controller Aim Assist (3731886676) is for gamepads. So the pack keeps the Empire **Easy aim** switch (Numpad 0 > Cheats, or right-click > Empire: Cheats): guns hit at least 80% of the time, no movement, panic or weather penalty. It sets the game's own hit-chance numbers (`getCombatConfig()`) and the two firearm sandbox multipliers, and it is off until you turn it on.
 
 ## Adding mods to a save you're already playing
 

@@ -190,3 +190,6 @@ ShelterHold_Beehive,3596827035,ShelterHold: Beehive,2026-11-16,11.1,122000,produ
 AutoTailoring,3388183573,Auto Tailoring,2026-11-04,0.7,254000,qol,ADD,"29 Nov: one button patches holes and trains tailoring from equipped bags; does not touch base stock."
 MiniHealthPanel,2866258937,Mini Health Panel,2026-10-04,1.5,1590000,qol,ADD,"29 Nov: wounds on the HUD."
 SimpleReadWhileWalking41,2845952197,Read While Walking,2026-11-18,0.1,792000,qol,ADD,"29 Nov: read while moving (R key); B42 options in Options > Mods."
+SaucedCarts,3651954650,SaucedCarts - Pushable Carts,2026-10-05,9.0,103391,carry/haul,KEEP,"Added 29 Nov 2026 (King asked for the trolley mod): push shopping carts and trolleys to haul loot. Build 42 (42.15+), script and Lua, no Java. Required by SaucedTrolleys."
+SaucedTrolleys,3653487630,SaucedTrolleys - Custom Carts,,,,carry/haul,KEEP,"Added 29 Nov 2026: extra trolley types for SaucedCarts (needs SaucedCarts before it). mod.info sits in common/, which B42 reads."
+ZombiesOnMap,3764035961,Zombies On Map,2026-07-14,0.7,1500,UI/QoL,KEEP,"Added 29 Nov 2026 (King asked for zombies on the minimap): dots for loaded zombies on the minimap and world map. Draws every loaded zombie each frame the map is shown; the zombie button on the world map turns it off."
