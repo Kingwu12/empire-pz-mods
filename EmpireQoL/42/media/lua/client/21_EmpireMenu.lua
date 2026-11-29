@@ -10,7 +10,7 @@
 --               Loot nearby corpses     Top off magazines
 --               Auto-chores ON/OFF (the 10-minute beat: unload the truck, sort, loot, farm, production)
 --   Base zone   Set the base here (flood-fills the walled area you stand in)     Show / Hide the outline
---   Cheats      Item list     Spawn a vehicle     Check vehicle (weight, power)     Zombies attack my walls ON/OFF
+--   Cheats      Item list     Spawn a vehicle     Delete vehicle     Check vehicle (weight, power)     Zombies attack my walls ON/OFF
 --               Clear this room of furniture (asks first; right-click furniture for pick up / remove one piece)
 --
 -- Pattern: the command-palette / quick-actions panel of mod menus (a short grouped list of verbs with their
@@ -104,6 +104,9 @@ local SECTIONS = {
         { label = "Spawn vehicle   [Numpad 6]",
           ok = function() return EmpireCheats ~= nil and EmpireCheats.openVehicles ~= nil end,
           run = function() EmpireCheats.openVehicles() end },
+        { label = "Delete vehicle (the one beside you; press twice)", keep = true,
+          ok = function() return EmpireCheats ~= nil and EmpireCheats.deleteNearest ~= nil end,
+          run = function(p) EmpireCheats.deleteNearest(p) end },
         { label = "Check vehicle (weight, power)",
           ok = function() return EmpireVehicleCheck ~= nil and EmpireVehicleCheck.checkNearest ~= nil end,
           run = function(p) EmpireVehicleCheck.checkNearest(p) end },

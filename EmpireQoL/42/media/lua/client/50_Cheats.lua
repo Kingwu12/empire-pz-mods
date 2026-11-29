@@ -109,4 +109,44 @@ Events.OnKeyPressed.Add(function(key)
     if key == k4 then pcall(C.openItems) elseif key == k6 then pcall(C.openVehicles) end
 end)
 
+-- Delete a vehicle (29 Nov 2026, King: "i need to delete that tatra its just not running"). The one vanilla
+-- would interact with (the vehicle beside you), never the one you sit in. The first press names it and arms
+-- for 10 s; the second press removes it and everything in it.
+local armed = nil   -- { id = vehicle id, untilMs = timestamp }
+local function vehLabel(veh)
+    local name = "vehicle"
+    pcall(function()
+        local s = veh:getScript():getName()
+        local t = getText("IGUI_VehicleName" .. s)
+        name = (t and t ~= "" and t ~= "IGUI_VehicleName" .. s) and t or s
+    end)
+    return name
+end
+local function nowMs() local t = 0; pcall(function() t = getTimestampMs() end); return t end
+
+function C.deleteNearest(player)
+    player = player or getSpecificPlayer(0)
+    if not player then return false end
+    local inside = nil
+    pcall(function() inside = player:getVehicle() end)
+    if inside then say(player, "Get out first: I won't delete the vehicle you're in.", "bad"); return false end
+    local veh = nil
+    pcall(function() veh = ISVehicleMenu.getVehicleToInteractWith(player) end)
+    if not veh then say(player, "Stand right next to the vehicle you want deleted.", "bad"); return false end
+    local id = nil
+    pcall(function() id = veh:getId() end)
+    local label = vehLabel(veh)
+    if not (armed and armed.id == id and nowMs() <= armed.untilMs) then
+        armed = { id = id, untilMs = nowMs() + 10000 }
+        say(player, "Delete the " .. label .. " and everything in it? Press Delete vehicle again within 10 s.", "bad")
+        return false
+    end
+    armed = nil
+    local ok = false
+    if not (isClient and isClient()) then ok = pcall(function() veh:permanentlyRemove() end) end
+    if not ok then ok = pcall(function() sendClientCommand(player, "vehicle", "remove", { vehicle = id }) end) end
+    say(player, ok and ("Deleted the " .. label .. ".") or ("Could not delete the " .. label .. "."), ok and "ok" or "bad")
+    return ok
+end
+
 print("[EmpireQoL] Cheats loaded: Numpad 4 = item list, Numpad 6 = spawn vehicle, right-click > Empire: Cheats")

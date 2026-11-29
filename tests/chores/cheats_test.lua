@@ -58,4 +58,30 @@ local m2 = ISContextMenu:getNew(); fire("OnFillWorldObjectContextMenu", 0, m2, {
 expect("menu skipped on the test pass", #m2.opts == 0)
 ISItemsListViewer = nil
 expect("missing vanilla UI is handled, no throw", select(1, pcall(EmpireCheats.openItems)) == true and EmpireCheats.openItems() == false)
+-- delete vehicle: armed by the first press, removed by the second, never the one you sit in
+local halos = {}
+HaloTextHelper = {addTextWithArrow = function(_, m) halos[#halos + 1] = m end, getColorWhite = function() end,
+  getColorGreen = function() end, getColorRed = function() end}
+local clock = 1000
+function getTimestampMs() return clock end
+function isClient() return false end
+function getText(k) return k == "IGUI_VehicleNameBase.Tatra" and "Tatra 815" or k end
+local removed = 0
+local TATRA = {getId = function() return 7 end, getScript = function() return {getName = function() return "Base.Tatra" end} end,
+  permanentlyRemove = function() removed = removed + 1 end}
+local nearVeh = TATRA
+ISVehicleMenu = {getVehicleToInteractWith = function() return nearVeh end}
+function P:getVehicle() return self.inVeh end
+expect("delete: first press only asks, names the vehicle", EmpireCheats.deleteNearest(P) == false and removed == 0
+  and halos[#halos]:find("Tatra 815", 1, true) and halos[#halos]:find("again", 1, true))
+clock = 4000
+expect("delete: second press within 10 s removes it", EmpireCheats.deleteNearest(P) == true and removed == 1
+  and halos[#halos]:find("Deleted the Tatra 815", 1, true))
+expect("delete: a third press asks again (not armed)", EmpireCheats.deleteNearest(P) == false and removed == 1)
+clock = 20000
+expect("delete: a press after 10 s asks again", EmpireCheats.deleteNearest(P) == false and removed == 1)
+P.inVeh = TATRA
+expect("delete: refuses the vehicle you sit in", EmpireCheats.deleteNearest(P) == false and removed == 1 and halos[#halos]:find("Get out", 1, true))
+P.inVeh = nil; nearVeh = nil
+expect("delete: no vehicle beside you says so", EmpireCheats.deleteNearest(P) == false and halos[#halos]:find("Stand right next", 1, true))
 print(n .. " checks, " .. fails .. " failed"); if fails > 0 then error("failures") end
