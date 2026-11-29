@@ -165,6 +165,7 @@ Nine Workshop items added on 29 Nov 2026. Each was checked on the Steam API: upd
 ## Cupboards close again, placed items stay put (29 Nov, night)
 
 - **Cupboards, drawers and counters close when you stop using them.** The Workshop mod Open All Containers opens a box while the loot window shows it, but its "Auto close" option ships off (yours was off), so every box it opened stayed open. EmpireQoL now ticks that option at game start and saves it. It also closes a box you walked away from too fast for the mod to notice (the mod only looks at the 5x5 tiles around you, about once a second). Boxes already open in your save close the next time you walk past them. Two-tile wardrobes are closed by the mod itself as you pass.
+- **No error spam placing two-tile furniture.** Tonight's console had 108 errors from the PlaceAnywhere mod while you placed the industrial fridges: when the second half hangs over a tile that does not exist it crashed every frame instead of saying "can't place here". It now just says no, like vanilla.
 - **Items you placed with the Place cursor stay where you put them.** Numpad 3 no longer picks them up off the floor or tables. Items you drop (drag to the floor, right-click > Drop) are still picked up and filed, so "dump it and press 3" works as before. Items dropped out of a car door count as placed.
 
 ## Food store, melee locker, whole-base sort, crew beacon (29 Nov, late)

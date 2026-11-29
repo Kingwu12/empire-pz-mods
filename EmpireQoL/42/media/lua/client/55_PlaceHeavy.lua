@@ -197,6 +197,24 @@ if type(ISMoveableSpriteProps) == "table" and type(ISMoveableSpriteProps.new) ==
     H._wrappedNew = true
 end
 
+-- ---- two-tile pieces over a missing square (29 Nov 2026) ------------------------------------------------------
+-- King's console, 29 Nov: 108 stack traces "attempted index: has of non-table: null" at
+-- PlaceAnywhere_MoveableCursor.lua:49 (Workshop 3613917826) <- ISMoveableSpriteProps:canPlaceMoveable (the grid loop for
+-- a two-tile piece) <- ISMoveableCursor:isValid, while placing the industrial fridges. When the second half of the
+-- piece hangs over a tile that does not exist, vanilla passes a nil square; vanilla's own canPlaceMoveableInternal
+-- checks for it ("if _square and ..."), PlaceAnywhere's replacement calls _square:has() and throws every frame. The
+-- answer is the same as vanilla's (cannot place there); this only stops the error and its hitch.
+-- PERFORMANCE: one nil test per call, only while a place cursor is up.
+if type(ISMoveableSpriteProps) == "table" and type(ISMoveableSpriteProps.canPlaceMoveableInternal) == "function"
+    and not H._wrappedInternal then
+    local origInternal = ISMoveableSpriteProps.canPlaceMoveableInternal
+    ISMoveableSpriteProps.canPlaceMoveableInternal = function(self, character, square, ...)
+        if square == nil then return false end
+        return origInternal(self, character, square, ...)
+    end
+    H._wrappedInternal = true
+end
+
 local function onFill(playerNum, context, items)
     local player = getSpecificPlayer(playerNum)
     if not player then return end

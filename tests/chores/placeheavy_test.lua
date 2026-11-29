@@ -16,6 +16,9 @@ function ISMoveableSpriteProps.new(sprite)
   if sprite == "chair" then return {isMoveable = true} end
   return {isMoveable = false, pickUpTool = "Crowbar"}
 end
+local internalCalls = 0
+-- PlaceAnywhere's replacement (Workshop 3613917826): no nil check, throws on a missing square
+function ISMoveableSpriteProps:canPlaceMoveableInternal(chr, sq, it) internalCalls = internalCalls + 1; return sq:has("IsTable") end
 ISMoveableContextMenu = {openMovableCursor = function(item, p) cursors[#cursors + 1] = {item = item, p = p} end}
 function instanceof(o, cls)
   if type(o) ~= "table" then return false end
@@ -139,6 +142,13 @@ expect("a non-moveable keeps its fields", ISMoveableSpriteProps.new("wall").pick
 EmpirePlaceHeavy.NO_REQUIREMENTS = false
 expect("switched off, vanilla's needs come back", ISMoveableSpriteProps.new("sink").placeTool == "Plumbing")
 EmpirePlaceHeavy.NO_REQUIREMENTS = true
+
+-- 8. a two-tile piece whose second half hangs over a missing square: false, no error (PlaceAnywhere would throw)
+local ok, r = pcall(ISMoveableSpriteProps.canPlaceMoveableInternal, {}, P, nil, {})
+expect("a missing square answers false without an error", ok and r == false and internalCalls == 0)
+local sqT = {has = function(_, k) return k == "IsTable" end}
+ok, r = pcall(ISMoveableSpriteProps.canPlaceMoveableInternal, {}, P, sqT, {})
+expect("a real square still goes to the original check", ok and r == true and internalCalls == 1)
 
 print(string.format("%d checks, %d failed", n, fails))
 if fails > 0 then os.exit(1) end
