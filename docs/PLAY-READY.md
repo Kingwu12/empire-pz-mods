@@ -165,6 +165,7 @@ Nine Workshop items added on 29 Nov 2026. Each was checked on the Steam API: upd
 ## Building works again (29 Nov, late night)
 
 - **Builds no longer fail with everything in your inventory.** The quartermaster did bring the materials into your inventory, but the build also carries a list of boxes it may take from. Right before it paid, Neat Building refreshed its window, and our own hook on that refresh put the far base shelves back on the list. The game saw boxes too far away and cancelled the whole build ("consume failed"), every time, whatever was in your hands. While a build is being paid for, the base shelves now stay off that list, and the list is checked once more just before the game pays. The build window still counts base stock the rest of the time.
+- **The haul fills the trailer too.** "Haul this building" only filled the truck itself. Your Oshkosh tractor holds about 40 on its own, so it said "truck full" with the trailer behind it empty. It now fills the truck's trunk, then the trailer, and the seats last, and says "and its trailer". Back home, the unload (getting out at the dock, or the Empire menu button) empties the trailer too. One limit is the game's own: any single vehicle box holds at most 1000, whatever the mod says.
 
 ## Cupboards close again, placed items stay put (29 Nov, night)
 

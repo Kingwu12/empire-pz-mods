@@ -556,6 +556,16 @@ do
   local keep = trunk.list[1]
   got = SA_PATCHED.transferVehicle(P, veh, 6, {itemFilter = function(it) return it ~= keep end})
   expect("7 itemFilter: the held item stays in the truck, the count says 7", got == 7 and #trunk.list == 1 and trunk.list[1] == keep, tostring(got) .. " " .. worldSig())
+  -- 7b (30 Nov 2026) a trailer hitched behind the truck is unloaded too; minItems counts both
+  newWorld(); store("shelf1", 12, 10, "shelves")
+  local tTrunk = cont("trailer bed", {cap = 500, ctype = "TruckBed"}); fillU(tTrunk, "Load", 6, "Literature")
+  local trailer = obj({getPartCount = 1, getPartByIndex = obj({getItemContainer = tTrunk})})
+  local cab = cont("cab trunk", {cap = 30, ctype = "TruckBed"}); fillU(cab, "Load", 2, "Literature")
+  local tractor = obj({getPartCount = 1, getPartByIndex = obj({getItemContainer = cab}), getVehicleTowing = trailer})
+  got = SA_PATCHED.transferVehicle(P, tractor, 6)
+  expect("7b truck 2 + trailer 6: both unloaded, the count says 8", got == 8 and #cab.list == 0 and #tTrunk.list == 0, tostring(got) .. " " .. worldSig())
+  local hl = SA_PATCHED._hitched(tractor)
+  expect("7b the convoy is the truck then its trailer", #hl == 2 and hl[1] == tractor and hl[2] == trailer)
 end
 
 -- ======================================================================

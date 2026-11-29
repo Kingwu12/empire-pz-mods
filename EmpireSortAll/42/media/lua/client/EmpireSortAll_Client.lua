@@ -2765,17 +2765,41 @@ local function vehicleItemCount(veh, deep)
     for _, c in ipairs(vehicleStorageContainers(veh)) do n = n + itemsIn(c, deep, 0) end
     return n
 end
+-- The vehicle plus whatever is hitched to it (the trailer it pulls, or the truck pulling it), `veh` first.
+-- (30 Nov 2026: the loot haul fills the trailer behind the truck, so the unload at home empties it too.)
+local function hitched(veh)
+    local out, seen = { veh }, { [veh] = true }
+    for _, getter in ipairs({ "getVehicleTowing", "getVehicleTowedBy" }) do
+        local cur = veh
+        for _ = 1, 3 do
+            local nxt = nil
+            pcall(function() nxt = cur[getter](cur) end)
+            if not nxt or seen[nxt] then break end
+            seen[nxt] = true
+            out[#out + 1] = nxt
+            cur = nxt
+        end
+    end
+    return out
+end
+EmpireSortAll._hitched = hitched
 function EmpireSortAll.transferVehicle(player, veh, minItems, opts)
     player = player or getSpecificPlayer(0)
     if not player or player:isDead() or not veh then return 0 end
-    local n = vehicleItemCount(veh, false)
+    local list = hitched(veh)
+    local n = 0
+    for _, v in ipairs(list) do n = n + vehicleItemCount(v, false) end
     if n == 0 or n < (minItems or 1) then return 0 end
-    local before = vehicleItemCount(veh, true)
-    local ok = pcall(onTransferVehicleToBase, player, veh, opts and opts.itemFilter or nil, true)
+    local moved = 0
+    for _, v in ipairs(list) do
+        if vehicleItemCount(v, false) > 0 then
+            local before = vehicleItemCount(v, true)
+            local ok = pcall(onTransferVehicleToBase, player, v, opts and opts.itemFilter or nil, true)
+            if ok then moved = moved + math.max(0, before - vehicleItemCount(v, true)) end
+        end
+    end
     if EmpireSortAll.refreshUI then pcall(EmpireSortAll.refreshUI) end
-    if not ok then return 0 end
-    local moved = before - vehicleItemCount(veh, true)
-    return moved > 0 and moved or 0
+    return moved
 end
 
 -- ============================================================

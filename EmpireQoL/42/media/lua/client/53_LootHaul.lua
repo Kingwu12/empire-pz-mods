@@ -22,6 +22,8 @@
 --
 -- PERFORMANCE: nothing runs per frame or per tick. The right-click rows cost one pass over the vehicle set (a few dozen
 --   objects) and no container scan; the scan runs only when the row or the function is called.
+-- TRAILERS (30 Nov 2026): the haul fills the whole convoy (the trailer the truck pulls, or the truck pulling the trailer
+--   you stand by): every trunk and bed first, truck then trailer, seats last. getVehicleTowing / getVehicleTowedBy.
 -- UNVERIFIED in game: BuildingDef bounds cover all rooms of an L-shaped building (squares are also checked against the
 --   building itself); vehicle part ids differ on modded vehicles (anything unknown that holds items counts as a seat).
 
@@ -313,6 +315,39 @@ local function gatherBuilding(player)
     return pool, pool.nc or 0
 end
 
+-- The vehicles hitched together with `veh`, `veh` first: the trailer it pulls (and one behind that), or the truck
+-- pulling it. (30 Nov 2026, King: "its saying truck full when the back has like 2k more": the KI5 Oshkosh M911B tractor
+-- holds about 40 itself, the trailer behind it is where the room is.)
+local function convoy(veh)
+    local out, seen = { veh }, { [veh] = true }
+    for _, getter in ipairs({ "getVehicleTowing", "getVehicleTowedBy" }) do
+        local cur = veh
+        for _ = 1, 3 do
+            local nxt = nil
+            pcall(function() nxt = cur[getter](cur) end)
+            if not nxt or seen[nxt] then break end
+            seen[nxt] = true
+            out[#out + 1] = nxt
+            cur = nxt
+        end
+    end
+    return out
+end
+
+-- Cargo of the whole convoy: every trunk and truck bed first (truck, then trailer), every seat last.
+local function convoyCargo(veh)
+    local all, list = {}, convoy(veh)
+    for vi, v in ipairs(list) do
+        for _, cp in ipairs(cargoParts(v)) do cp.vi = vi; all[#all + 1] = cp end
+    end
+    table.sort(all, function(a, b)
+        if a.prio ~= b.prio then return a.prio < b.prio end
+        if a.vi ~= b.vi then return a.vi < b.vi end
+        return a.idx < b.idx
+    end)
+    return all, #list
+end
+
 local function haulBuilding(player)
     player = player or getSpecificPlayer(0)
     if not player or player:isDead() then return 0, 0 end
@@ -321,7 +356,7 @@ local function haulBuilding(player)
     end
     local veh = haulVehicle(player, HAUL_REACH)
     if not veh then say(player, "No vehicle within " .. HAUL_REACH .. " tiles to haul into", "bad"); return 0, 0 end
-    local cargo = cargoParts(veh)
+    local cargo, nVeh = convoyCargo(veh)
     if #cargo == 0 then say(player, "The " .. vehName(veh) .. " has no cargo space", "bad"); return 0, 0 end
     local t0 = getTimestampMs and getTimestampMs() or 0
     local pool, nCont = gatherBuilding(player)
@@ -330,7 +365,8 @@ local function haulBuilding(player)
     finish({ cargo })
     local ms = (getTimestampMs and getTimestampMs() or 0) - t0
     local msg = "Hauled " .. moved .. " items from " .. nCont .. " containers into the " .. vehName(veh)
-    if left > 0 then msg = msg .. ", " .. left .. " left behind (truck full)" end
+        .. (nVeh > 1 and " and its trailer" or "")
+    if left > 0 then msg = msg .. ", " .. left .. " left behind (" .. (nVeh > 1 and "truck and trailer" or "truck") .. " full)" end
     say(player, msg, left > 0 and "bad" or "ok")
     print(TAG .. "haul " .. moved .. " moved, " .. left .. " left, " .. nCont .. " containers, " .. ms .. " ms")
     return moved, left
@@ -378,6 +414,7 @@ EmpireQoL_MoveVehicleLoad  = moveVehicleLoad
 EmpireQoL_VehiclesBeside   = vehiclesBeside   -- player -> vehicle A (yours / nearest), vehicle B (nearest other) or nil
 EmpireQoL_HaulVehicle      = haulVehicle      -- player -> the vehicle a haul would fill, or nil
 EmpireLootHaul = { haul = haulBuilding, move = moveVehicleLoad, cargoParts = cargoParts, vehiclesBeside = vehiclesBeside,
+                   convoy = convoy,
                    haulVehicle = haulVehicle, reach = HAUL_REACH }
 
 -- ---------- right-click rows (no container scan until clicked) ----------

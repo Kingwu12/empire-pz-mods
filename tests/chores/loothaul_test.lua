@@ -243,5 +243,27 @@ expect("menu: no vehicles, no rows", #ctxOpts == 0)
 ctxOpts = {}; fire("OnFillWorldObjectContextMenu", 0, ctx, {}, true)
 expect("menu: test pass adds nothing", #ctxOpts == 0)
 
+-- 10. a trailer hitched behind the truck (30 Nov 2026, King: "its saying truck full when the back has like 2k more":
+--     the KI5 Oshkosh M911B tractor holds about 40, the trailer it pulls holds the rest)
+inBase = false
+vehicles = {truck}
+P.veh = nil
+cellSquares = {}; stock(); P.sq = cellSquares["1,1,0"]
+shelf.items = {plank, beans, rotten, shirt, card, bag, held, plank, plank}
+drawer.items = {gun, ammo, axe}
+for _, it in ipairs(shelf.items) do it.container = shelf end for _, it in ipairs(drawer.items) do it.container = drawer end
+trunk.items, seat.items = {}, {}; trunk.cap = 2
+local bed = container("TrailerTrunk", 500, {})
+local trailer = vehicle(8, "M127Trailer", 5, -4, {{"M127TrunkFront", bed}})
+function truck:getVehicleTowing() return trailer end
+function trailer:getVehicleTowedBy() return truck end
+m, l = EmpireQoL_HaulBuilding(P)
+expect("trailer: nothing left behind, the trailer took what the truck could not", m == 7 and l == 0 and #bed.items == 5 and #trunk.items == 2 and trunk:weight() <= 2)
+expect("trailer: the truck's trunk fills first, then the trailer, the seat stays empty", #seat.items == 0 and (gun.container == trunk or ammo.container == trunk))
+expect("trailer: the message names the trailer", lastHalo():find("and its trailer", 1, true) ~= nil)
+expect("trailer: the trailer's weight is updated", trailer.parts[1].amount == bed:weight())
+expect("convoy from the trailer side finds the truck too", #EmpireLootHaul.convoy(trailer) == 2 and EmpireLootHaul.convoy(trailer)[2] == truck)
+truck.getVehicleTowing = nil
+
 realprint(string.format("%d checks, %d failed", n, fails))
 if fails > 0 then os.exit(1) end
