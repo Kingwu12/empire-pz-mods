@@ -404,25 +404,50 @@ Events.OnGameStart.Add(function()
             if p:isLockedByPadlock() and not ch:getInventory():haveThisKeyId(p:getKeyId()) then return true end
             return false
         end
-        local function inReach(ch, list)
-            local out, dropped = ArrayList.new(), 0
+        -- v12 (29 Nov 2026, King: "building still fucked i still can't build the crew station"). v11's console:
+        -- "canPerform = true, containers accessible = false", so some container passed the rules copied above and
+        -- still failed the game's own test. inReach now asks the game itself: BaseCraftingLogic.isContainersAccessible
+        -- on a one-container list, for each container, and drops every one it refuses. The kept list then passes by
+        -- construction. The dropped ones are named in the console (type and what holds it) for the next look.
+        -- The copied rules stay only as the fallback when no logic is at hand.
+        local function describe(c)
+            local t = "?"
+            pcall(function()
+                local o = c:getOutermostContainer() or c
+                local holder = "loose"
+                local pa = o:getParent()
+                if o:getVehiclePart() then holder = "vehicle"
+                elseif pa then holder = tostring(pa:getObjectName() or "object") end
+                t = tostring(c:getType()) .. "@" .. holder
+            end)
+            return t
+        end
+        local function inReach(ch, list, logic)
+            local out, dropped, names = ArrayList.new(), 0, {}
             for i = 0, list:size() - 1 do
                 local c = list:get(i)
                 local ok = true
-                pcall(function()
-                    local o = c:getOutermostContainer() or c
-                    local part = o:getVehiclePart()
-                    if part and part:getVehicle() then
-                        ok = part:getVehicle():canAccessContainer(part:getIndex(), ch) and true or false
-                    elseif not part then
-                        local sq = o:getSquare()
-                        if sq and sq:DistToProper(ch) > 2.5 then ok = false end
-                    end
-                    if ok and lockedAway(o, ch) then ok = false end
-                end)
-                if ok then out:add(c) else dropped = dropped + 1 end
+                if logic then
+                    local one = ArrayList.new()
+                    one:add(c)
+                    ok = false
+                    pcall(function() ok = logic:isContainersAccessible(one) == true end)
+                else
+                    pcall(function()
+                        local o = c:getOutermostContainer() or c
+                        local part = o:getVehiclePart()
+                        if part and part:getVehicle() then
+                            ok = part:getVehicle():canAccessContainer(part:getIndex(), ch) and true or false
+                        elseif not part then
+                            local sq = o:getSquare()
+                            if sq and sq:DistToProper(ch) > 2.5 then ok = false end
+                        end
+                        if ok and lockedAway(o, ch) then ok = false end
+                    end)
+                end
+                if ok then out:add(c) else dropped = dropped + 1; names[#names + 1] = describe(c) end
             end
-            return out, dropped
+            return out, dropped, names
         end
         local bie = _G["ISBuildIsoEntity"]
         if bie and type(bie.create) == "function" then
@@ -439,7 +464,7 @@ Events.OnGameStart.Add(function()
                     local recipe = self.craftRecipe or nil
                     if not recipe then pcall(function() recipe = logic:getRecipe() end) end
                     if recipe then pcall(EmpireQoL_FetchForRecipe, ch, recipe, 1) end
-                    local list, dropped = inReach(ch, ISInventoryPaneContextMenu.getContainers(ch))
+                    local list, dropped, names = inReach(ch, ISInventoryPaneContextMenu.getContainers(ch), logic)
                     logic:setContainers(list)
                     local manual = logic:isManualSelectInputs()
                     if manual then
@@ -460,8 +485,8 @@ Events.OnGameStart.Add(function()
                     end
                     local rn = "?"
                     pcall(function() rn = tostring(recipe and recipe:getName() or "?") end)
-                    print("[EmpireQoL] build QM: consume-time resync v11 '" .. rn .. "' (" .. list:size() .. " containers in reach, "
-                        .. dropped .. " out of reach dropped, inputs " .. ((manual and restoreLogic) and "automatic for the consume" or (manual and "manual (fallback)" or "automatic"))
+                    print("[EmpireQoL] build QM: consume-time resync v12 '" .. rn .. "' (" .. list:size() .. " containers in reach, "
+                        .. dropped .. " refused by the game's reach test dropped" .. (#names > 0 and (" [" .. table.concat(names, ", ") .. "]") or "") .. ", inputs " .. ((manual and restoreLogic) and "automatic for the consume" or (manual and "manual (fallback)" or "automatic"))
                         .. ", in-progress copy " .. (synced and "refreshed" or "NOT refreshed")
                         .. "); canPerform = " .. tostring(ok) .. ", containers accessible = " .. tostring(reach))
                 end)

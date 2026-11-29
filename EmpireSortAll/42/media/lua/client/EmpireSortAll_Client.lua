@@ -115,6 +115,9 @@ local IMPROV_WEAPON_BASE = {
     VehicleMaintenanceWeapon="VehicleParts",
 }
 
+-- the improvised-weapon labels whose hard hitters are real melee weapons (see the HandWeapon branch below)
+local WEAPON_IF_STRONG = { ToolWeapon = true, GardeningWeapon = true, SportsWeapon = true, AnimalPartWeapon = true }
+
 -- ===== drink split (used inside the food branch) =====
 -- Alcohol and soft drinks come off the food shelves into their own homes. Plain water
 -- is mapped to "Water" before the food branch, so it never reaches here.
@@ -242,7 +245,14 @@ local function categoryOfRaw(item)
                 -- is a real weapon, not decor -> send it to the locker. Weak rec gear
                 -- (tennis racket 0.5, dumbbell 1.0) stays in its recreational home, and
                 -- functional tool-weapons (pan->Cooking, shovel->Gardening) are untouched.
-                if home == "Entertainment" then
+                -- (29 Nov 2026, King: "i have this weapon melee place... and also what about fire axes... it should go
+                -- right?") Every tool, garden, sports or bone weapon that hits harder than a hammer (max damage > 1.0)
+                -- is a real melee weapon and goes to the weapon locker: fire axe 2.0, wood axe 3, hand axe 1.5,
+                -- crowbar 1.15, large knife 1.1, sledgehammer 3, pickaxe 2.2, machete 3 (labelled Gardening!),
+                -- shovel 1.9, metal bat 1.1, bone clubs (42.22.2 scripts). Weaker ones (hammer 1.0, wrench 1.0,
+                -- trowel 0.4, rake 0.5) stay with their tools. Building stock (steel bars, pipes, branches),
+                -- instruments, kitchen knives (0.7) and household junk keep their own homes.
+                if WEAPON_IF_STRONG[d] then
                     local sdmg = 0
                     pcall(function() sdmg = item:getMaxDamage() end)
                     if sdmg > 1.0 then result = "Weapon"; return end
@@ -686,7 +696,11 @@ local _ss_cache, _ss_cacheKey, _ss_cacheAt = nil, nil, 0
 local lastNoHome = {}    -- cat -> items that had no home at the end of the last sort (see "NO-HOME" in smartSort)
 local lastNoHomeVehicle = nil   -- the truck that sort unloaded, if it was a truck unload (the fix re-runs the same unload)
 local SS_CACHE_TTL_MS = 20000   -- reuse the scanned container list for up to 20s
-local SS_MAX_SPAN     = 64      -- runaway guard: never sweep a box bigger than this
+-- runaway guard: never sweep a box wider than this. Was 64, which silently cut a base painted over two buildings
+-- (King's, 29 Nov 2026: 67 tiles across) down to the 64 around you, so the far building's boxes were never sorted.
+-- 96 covers that with room for one more building; a sweep that still gets clamped now says so in the console.
+local SS_MAX_SPAN     = 96
+local SS_HALF_SPAN    = 48
 
 -- The base footprint as collectStorages bounds: the painted EmpireZone base, else the registered base rectangle,
 -- reaching down into basements. nil when no base is set. Used by the truck unload (you stand outside by the truck)
@@ -736,8 +750,12 @@ local function collectStorages(player, boundsOverride)
         _clampCx, _clampCy = sq:getX(), sq:getY()
     end
     -- runaway guard: clamp an over-large sweep to a box around the clamp centre
-    if (bx2 - bx1) > SS_MAX_SPAN then bx1, bx2 = _clampCx - 32, _clampCx + 32 end
-    if (by2 - by1) > SS_MAX_SPAN then by1, by2 = _clampCy - 32, _clampCy + 32 end
+    if (bx2 - bx1) > SS_MAX_SPAN or (by2 - by1) > SS_MAX_SPAN then
+        print(string.format("[EmpireSort] base is %d x %d tiles, wider than the %d-tile sweep: sorting the %d around (%d,%d) only",
+            bx2 - bx1 + 1, by2 - by1 + 1, SS_MAX_SPAN, SS_MAX_SPAN, _clampCx, _clampCy))
+    end
+    if (bx2 - bx1) > SS_MAX_SPAN then bx1, bx2 = _clampCx - SS_HALF_SPAN, _clampCx + SS_HALF_SPAN end
+    if (by2 - by1) > SS_MAX_SPAN then by1, by2 = _clampCy - SS_HALF_SPAN, _clampCy + SS_HALF_SPAN end
     -- cache: same scan box within TTL -> reuse the list, skip the whole sweep
     local _sskey = bx1 .. "," .. bx2 .. "," .. by1 .. "," .. by2 .. "," .. bz1 .. "," .. bz2
     if _ss_cache and _ss_cacheKey == _sskey and (getTimestampMs() - _ss_cacheAt) < SS_CACHE_TTL_MS then
@@ -1380,10 +1398,29 @@ local function smartSort(player, opts)
             coldCatOf[st.c] = cat
         end
     end
+    -- (1c) MAIN HOMES PULL (29 Nov 2026, King: "now that i placed all the food storage area with fridge and pressed 3
+    -- to sort nothing is going in there"). Food already in ANY fridge counted as home, so a new basement food store
+    -- never received what sat in the kitchen fridges. Now a home marked PRIMARY (main) also pulls its category out of
+    -- the other, non-main homes for it, while it has room: RimWorld's "Preferred" stockpile over a "Normal" one.
+    -- Main homes never pull from each other (no ping-pong), and a full main home leaves the rest where it is.
+    -- Nothing is marked main unless you mark it (box right-click, the Storage overview, or "Make this room the
+    -- food store"), so a base with no marks sorts exactly as before.
+    -- PERFORMANCE: one PRIMARY read per container (not per item), and only when some main home exists.
+    local primaryHomes = {}    -- cat -> the PRIMARY magnet homes for it
+    local anyPrimary = false
+    for cat, l in pairs(taggedDests) do
+        for _, c in ipairs(l) do
+            if isPrimaryCont(c) then
+                local pl = primaryHomes[cat]; if not pl then pl = {}; primaryHomes[cat] = pl end
+                pl[#pl+1] = c; anyPrimary = true
+            end
+        end
+    end
     for _, st in ipairs(carriedOnly and {} or stores) do
         local items = st.c:getItems()
         local snap = {}
         for i = 0, items:size() - 1 do snap[#snap+1] = items:get(i) end
+        local fromPrimary = anyPrimary and isPrimaryCont(st.c)
         for _, it in ipairs(snap) do
             if not isProtected(it) and not isRottenItem(it) then
                 -- NOTE: rotten food is owned entirely by PASS A (compost routing), so it is
@@ -1398,7 +1435,10 @@ local function smartSort(player, opts)
                 -- category it's already home -- don't drag it toward the "first" tagged box.
                 -- (That was making two same-tag containers ping-pong items every sort.)
                 local alreadyHome = tagTakes(st, cat) or (coldCatOf[st.c] == cat)
-                if dest and dest ~= st.c and not alreadyHome then moves[#moves+1] = { item = it, from = st.c, to = dest, magnet = true } end
+                if dest and dest ~= st.c and not alreadyHome then moves[#moves+1] = { item = it, from = st.c, to = dest, magnet = true }
+                elseif alreadyHome and anyPrimary and not fromPrimary and primaryHomes[cat] then
+                    moves[#moves+1] = { item = it, from = st.c, promote = true }
+                end
             end
         end
     end
@@ -1632,6 +1672,7 @@ local function smartSort(player, opts)
     local stByCont = {}
     for _, st in ipairs(stores) do stByCont[st.c] = st end
     local overflowN = 0   -- deposits that landed in a NON-matching tagged box (emergency)
+    local promoted, promoteFull = 0, {}   -- (1c) items pulled into main homes; categories whose main homes filled
     for _, mv in ipairs(moves) do
         local stillThere = false
         pcall(function() stillThere = mv.from:contains(mv.item) end)
@@ -1640,8 +1681,22 @@ local function smartSort(player, opts)
             -- SCOPE: when carrying loot, only reorganize categories you're depositing. Carried
             -- moves always run; base-internal moves (eviction/magnet) for other categories are
             -- skipped so dumping logs never reshuffles your food/ammo. Empty-handed = full tidy.
-            if (not mv.carried) and anyCarried and not activeCats[cat] then
+            -- (29 Nov 2026) gathering INTO a home you tagged or marked main (magnet, not an over-cap shed) and the
+            -- main-home pull now run on every press, loot on you or not: King's sword never reached the melee
+            -- locker and his food never reached the new food store because he always comes home carrying loot.
+            -- The rule that stops a deposit reshuffling the base (eviction, sheds, floor and rot passes) stays.
+            if (not mv.carried) and anyCarried and not activeCats[cat] and not mv.promote and not (mv.magnet and not mv.shed) then
                 -- leave this stored item exactly where it is
+            elseif mv.promote then
+                -- (1c) into a main home for its category, or it stays where it is (it is home already). The first
+                -- miss marks the category full for this sort so a full food store costs one try, not one per item.
+                if not promoteFull[cat] then
+                    if placeInto(mv.item, mv.from, byPolicy(cat, primaryHomes[cat])) then
+                        moved = moved + 1; byCat[cat] = (byCat[cat] or 0) + 1; promoted = promoted + 1
+                    else
+                        promoteFull[cat] = true
+                    end
+                end
             elseif mv.magnet then
                 -- tag-pull: into a tagged container for this category first.
                 if placeInto(mv.item, mv.from, byPolicy(cat, taggedDests[cat])) then
@@ -2817,6 +2872,62 @@ function Storage.retag(c, what)
     end
     _ss_cache = nil
     return readTagSet(c), isPrimaryCont(c)
+end
+
+-- "Make this room the food store" (29 Nov 2026, King: "i placed all the food storage area with fridge and pressed
+-- 3 to sort nothing is going in there"). Marks main (PRIMARY) every fridge and freezer on your floor of the building
+-- you stand in, and every box there tagged for food or drink. From then on each sort pulls food out of the other
+-- fridges and food shelves into them while they have room ((1c) in smartSort). Boxes there tagged for anything
+-- else (tools, survival gear) are left alone, so a shared basement keeps its other shelves. Outside a building:
+-- the boxes within 8 tiles on your floor. Returns cold, shelves, newly marked (nil when you have no square).
+-- PERFORMANCE: one storage scan, on the click only.
+local FOOD_CATS = { Perishable = true, Frozen = true, DryFood = true, Cooking = true, Water = true, Drinks = true, Alcohol = true }
+function Storage.foodStoreHere(player)
+    player = player or getSpecificPlayer(0)
+    local psq = player and player:getCurrentSquare()
+    if not psq then return nil end
+    local bld, pz = nil, psq:getZ()
+    pcall(function() bld = psq:getBuilding() end)
+    local cold, shelves, marked = 0, 0, 0
+    for _, r in ipairs(Storage.list(player)) do
+        local here = false
+        if r.canTag and r.z == pz then
+            if bld then
+                local sq = holderSquare(r.st)
+                pcall(function() here = sq ~= nil and sq:getBuilding() == bld end)
+            else
+                here = math.abs(r.dx) <= 8 and math.abs(r.dy) <= 8
+            end
+        end
+        if here then
+            local isCold = isFridge(r.st.ctype) or isFreezer(r.st.ctype)
+            local isFood = false
+            if r.tags then for cat in pairs(r.tags) do if FOOD_CATS[cat] then isFood = true end end end
+            if (r.tags and isFood) or (not r.tags and isCold) then
+                if isCold then cold = cold + 1 else shelves = shelves + 1 end
+                if not r.primary then writePrimary(r.c, true); marked = marked + 1 end
+            end
+        end
+    end
+    _ss_cache = nil
+    return cold, shelves, marked
+end
+
+-- the button: mark the food store, say what it found, then sort so the food moves in now
+function EmpireSortAll.makeFoodStore(player)
+    player = player or getSpecificPlayer(0)
+    if not player then return 0 end
+    local cold, shelves, marked = Storage.foodStoreHere(player)
+    print(string.format("[EmpireSort] food store here: %s fridges/freezers, %s food shelves, %s newly marked main",
+        tostring(cold), tostring(shelves), tostring(marked)))
+    if not cold or cold + shelves == 0 then
+        HaloTextHelper.addTextWithArrow(player, "No fridges or food shelves on this floor here", "[br/]", false, HaloTextHelper.getColorRed())
+        return 0
+    end
+    HaloTextHelper.addTextWithArrow(player, "Food store: " .. cold .. " fridges/freezers, " .. shelves .. " food shelves. Sorting food in",
+        "[br/]", false, HaloTextHelper.getColorGreen())
+    EmpireSortAll.run(player)
+    return cold + shelves
 end
 
 -- the categories the last sort could not give a box of their own: { {cat, n, label} ... }, most items first

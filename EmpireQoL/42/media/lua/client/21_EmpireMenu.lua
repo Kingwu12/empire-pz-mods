@@ -6,7 +6,8 @@
 --   Numpad 0   opens / closes the Empire menu          Right-click the ground > "Empire: Menu"
 --
 --   Travel      Travel window (coordinates, saved places)   Go Home (the Base waypoint)
---   Base        Sort the base now     Storage overview (every box: tag, fill, PRIMARY, retag)     Find an item...
+--   Base        Sort the base now     Storage overview (every box: tag, fill, PRIMARY, retag)     Make this room the
+--               food store (its fridges and food shelves become main homes; 29 Nov 2026)     Find an item...
 --               Loot nearby corpses     Top off magazines
 --               Auto-chores ON/OFF (the 10-minute beat: unload the truck, sort, loot, farm, production)
 --   Base zone   Set the base here (flood-fills the walled area you stand in)     Show / Hide the outline
@@ -98,6 +99,9 @@ local SECTIONS = {
         { label = "Storage overview (boxes, tags, fill)",
           ok = function() return EmpireSortAll ~= nil and EmpireSortAll.openOverview ~= nil end,
           run = function(p) EmpireSortAll.openOverview(p) end },
+        { label = "Make this room the food store",
+          ok = function() return EmpireSortAll ~= nil and EmpireSortAll.makeFoodStore ~= nil end,
+          run = function(p) EmpireSortAll.makeFoodStore(p) end },
         { label = "Base storage: take, drop  [Numpad 2]",
           ok = function() return EmpireBaseStorage ~= nil and EmpireBaseStorage.open ~= nil end,
           run = function(p) EmpireBaseStorage.open(p) end },

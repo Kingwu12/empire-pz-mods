@@ -162,6 +162,15 @@ Nine Workshop items added on 29 Nov 2026. Each was checked on the Steam API: upd
 - **Car parts:** bandit and wild-NPC gunfire no longer damages or deletes car doors, windows and tyres (`51_BanditCarParts.lua`), and Bandits' tyre theft (mechanic bandits taking tyres off hotwired cars) is off in the save. Parts already gone: Numpad 0 > Quick replace fills empty slots from base spares.
 - A Workshop mod does the storage list too (Storage Network Terminal, 3800072114), but it needs a built, powered terminal with Electrical 2, a drawn area of about 12x12 tiles, and you standing within 3 tiles of it. Ours reads the whole base you already painted, so the pack uses ours.
 
+## Food store, melee locker, whole-base sort, crew beacon (29 Nov, late)
+
+- **Make this room the food store (Numpad 0 > Base):** stand in the room with your fridges and press it. Every fridge and freezer on that floor of the building, and every box there tagged for food or drink, becomes a main (PRIMARY) home. The sort runs at once, and from then on every Numpad 3 pulls food out of the kitchen fridges and other food shelves into the store while it has room. Boxes there tagged for other things (survival, tools) are left alone.
+- **Main boxes pull their category in.** Any box marked PRIMARY (right-click, the Storage overview, or the food store button) now gathers its category from the other boxes holding it, not only from untagged ones. Two main boxes never trade items, and a full main box leaves the rest where it is.
+- **Gathering runs even when you come home loaded.** Pulling items into boxes you tagged or marked main now happens on every Numpad 3, loot on you or not (before, it waited for an empty-handed press). A deposit still never reshuffles the rest of the base.
+- **Melee weapons go to the weapon locker:** every axe, crowbar, machete, large knife, sledgehammer, pickaxe, shovel, bat and bone club that hits harder than a hammer (fire axe 2.0, machete 3.0, crowbar 1.15). Swords, maces, spears and hunting knives already did. Hammers, wrenches, kitchen knives (0.7) and steel bars or pipes (building stock) keep their own homes.
+- **The sort covers the whole base.** It stopped at 64 tiles across, and your base (two buildings) is 67, so part of the far building was never sorted. The limit is now 96, and if a base is ever wider the console says so.
+- **Crew beacon build (fix 3):** the build now asks the game itself which nearby boxes it may take materials from, and leaves out the ones it refuses (the previous fix used a copy of the rule that missed one). The console names any box it left out.
+
 ## Builds, hauling, trip kit, junk, crew (29 Nov, night)
 
 - **Builds work again (crew beacon, plank barricades, everything in the Build menu).** The build window kept a stale second copy of the materials you picked, and the game took the materials from that copy, so the hammering animation ran and nothing appeared. The build now takes the materials from what is actually within reach at the end of the animation (the quartermaster still brings anything missing from base storage onto you first).

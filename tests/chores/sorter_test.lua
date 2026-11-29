@@ -623,5 +623,92 @@ do
   expect("9 a plain crate is sorted", EmpireSortConfig.isExcludedContainer(cont("crate", nil)) == false)
 end
 
+-- 10. main homes pull (29 Nov 2026, King: "now that i placed all the food storage area with fridge and pressed 3 to
+-- sort nothing is going in there"). Food already in a kitchen fridge counted as home, so the new food store got
+-- nothing. A fridge marked PRIMARY (main) now pulls its food out of the other fridges while it has room.
+do
+  local function primary(x, y, ctype)
+    mdStore.EmpireStoragePrimary = mdStore.EmpireStoragePrimary or {}
+    mdStore.EmpireStoragePrimary[x .. "|" .. y .. "|0|" .. ctype] = true
+  end
+  local function foodWorld(marks, capA)
+    local W = newWorld()
+    local kitchen = store("kitchen", 10, 10, "fridge", {tag = "Perishable"})
+    fillU(kitchen, "Fresh", 3, "Food")
+    local a = store("storeA", 14, 10, "fridge", {cap = capA})
+    local b = store("storeB", 16, 10, "fridge")
+    store("shelf", 12, 14, "shelves")
+    if marks then primary(14, 10, "fridge"); primary(16, 10, "fridge") end
+    return W, kitchen, a, b
+  end
+  local W, kitchen, a, b = foodWorld(false)
+  sortWith(RUN)
+  expect("10 no main marks: food in the kitchen fridge stays put (old behaviour)", countPre(kitchen, "Fresh") == 3, worldSig())
+  W, kitchen, a, b = foodWorld(true)
+  sortWith(RUN)
+  expect("10 main fridges pull the food out of the kitchen fridge", countPre(kitchen, "Fresh") == 0 and countPre(a, "Fresh") + countPre(b, "Fresh") == 3, worldSig())
+  sortWith(RUN)
+  expect("10 sorting again moves nothing between the two main fridges", countPre(a, "Fresh") + countPre(b, "Fresh") == 3 and countPre(kitchen, "Fresh") == 0, worldSig())
+  W, kitchen, a, b = foodWorld(true, 1)
+  WORLD.named.storeB = nil
+  mdStore.EmpireStoragePrimary["16|10|0|fridge"] = nil
+  sortWith(RUN)
+  expect("10 a main fridge with room for one takes one; the rest stay in the kitchen (no churn into other boxes)",
+    countPre(a, "Fresh") == 1 and countPre(kitchen, "Fresh") + countPre(b, "Fresh") == 2 and countPre(WORLD.named.shelf, "Fresh") == 0, worldSig())
+  W, kitchen, a, b = foodWorld(true)
+  fill(W.inv, "Base.Hammer", 1)
+  sortWith(RUN)
+  expect("10 carrying a hammer: the main fridges still pull the food in, and the hammer is filed", countPre(kitchen, "Fresh") == 0 and count(W.inv, "Base.Hammer") == 0, worldSig())
+
+  -- the "Make this room the food store" button: fridges, freezers and food-tagged shelves nearby become main;
+  -- a shelf tagged for tools there and a fridge across the base are left alone; then the sort runs
+  local W3 = newWorld()
+  local f1 = store("f1", 10, 10, "fridge")
+  local z1 = store("z1", 10, 11, "freezer")
+  local dry = store("dry", 12, 10, "shelves", {tag = "DryFood"})
+  local tools = store("tools", 13, 10, "shelves", {tag = "Tools"})
+  local far = store("far", 22, 12, "fridge")
+  fillU(far, "Fresh", 2, "Food")
+  local saved = EmpireSortAll
+  EmpireSortAll = SA_PATCHED
+  local got = SA_PATCHED.makeFoodStore(P)
+  EmpireSortAll = saved
+  local pt = mdStore.EmpireStoragePrimary or {}
+  expect("10 food store button: the fridge, the freezer and the dry-food shelf here become main",
+    pt["10|10|0|fridge"] == true and pt["10|11|0|freezer"] == true and pt["12|10|0|shelves"] == true and got == 3, worldSig())
+  expect("10 food store button: the tools shelf here and the fridge across the base are not marked",
+    pt["13|10|0|shelves"] == nil and pt["22|12|0|fridge"] == nil)
+  expect("10 food store button: it says what it found and the sort pulls the far fridge's food in",
+    hasHalo("Food store: 2 fridges/freezers, 1 food shelves") and countPre(far, "Fresh") == 0 and countPre(f1, "Fresh") == 2, worldSig())
+  local W4 = newWorld()
+  store("toolsOnly", 12, 10, "shelves", {tag = "Tools"})
+  EmpireSortAll = SA_PATCHED
+  local none = SA_PATCHED.makeFoodStore(P)
+  EmpireSortAll = saved
+  expect("10 food store button with no fridge or food shelf here: says so, marks nothing", none == 0 and hasHalo("No fridges or food shelves") and (function() for _ in pairs(mdStore.EmpireStoragePrimary or {}) do return false end return true end)())
+end
+
+-- 11. melee weapons (29 Nov 2026, King: "i have this weapon melee place... i know theres a knife or some sword i put
+-- somewhere but its not going in there... and also what about fire axes... it should go right?")
+do
+  local function melee(ft, label, dmg) return item(ft, {cat = label, kind = "HandWeapon", extra = {getMaxDamage = dmg, isRanged = false}}) end
+  local W = newWorld()
+  local locker = store("locker", 10, 10, "locker", {tag = "Weapon"})
+  local toolbox = store("toolbox", 12, 10, "toolbox", {tag = "Tools"})
+  local kitchen = store("kitchen", 14, 10, "counter", {tag = "Cooking"})
+  local shelf = store("shelf", 16, 10, "shelves")
+  shelf:addItem(melee("Base.Katana", "Weapon", 8))
+  toolbox:addItem(melee("Base.Axe", "ToolWeapon", 2))
+  W.inv:addItem(melee("Base.Machete", "GardeningWeapon", 3))
+  W.inv:addItem(melee("Base.Hammer", "ToolWeapon", 1))
+  W.inv:addItem(melee("Base.KitchenKnife", "CookingWeapon", 0.7))
+  fill(W.inv, "Base.Nails", 2)
+  sortWith(RUN)
+  expect("11 a fire axe (tool-weapon, damage 2) moves from the toolbox to the weapon locker", count(locker, "Base.Axe") == 1 and count(toolbox, "Base.Axe") == 0, worldSig())
+  expect("11 a carried machete (labelled gardening, damage 3) goes to the weapon locker", count(locker, "Base.Machete") == 1, worldSig())
+  expect("11 a katana on a shelf is gathered into the locker even while you carry loot", count(locker, "Base.Katana") == 1 and count(shelf, "Base.Katana") == 0, worldSig())
+  expect("11 a hammer (damage 1.0) stays a tool, a kitchen knife (0.7) goes with cooking", count(toolbox, "Base.Hammer") == 1 and count(kitchen, "Base.KitchenKnife") == 1, worldSig())
+end
+
 realPrint(string.format("%d checks, %d failed", n, fails))
 if fails > 0 then os.exit(1) end

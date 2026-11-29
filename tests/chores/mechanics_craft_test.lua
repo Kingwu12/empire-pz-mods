@@ -117,6 +117,8 @@ local function wc(name, sq, part)
   c.getOutermostContainer = function() return c end
   c.getVehiclePart = function() return part end
   c.getSquare = function() return sq end
+  c.getType = function() return name end
+  c.getParent = function() return nil end
   return c
 end
 local function veh(ok) return { getVehicle = function() return { canAccessContainer = function() return ok end } end, getIndex = function() return 1 end } end
@@ -126,6 +128,24 @@ local trunkC, gloveC = wc("trunk", nil, veh(true)), wc("glovebox", nil, veh(fals
 local bagC = { name = "bag", getOutermostContainer = function() return nearC end }
 ISInventoryPaneContextMenu.getContainers = function() return list({ invC, bagC, nearC, farC, trunkC, gloveC }) end
 local logicConts, canPerform = nil, true
+-- the game's own test (BaseCraftingLogic.isContainersAccessible, read in the 42.22.2 jar): every entry's outermost
+-- container must pass -- vehicle part reachable, else within 2.5 tiles, and no built box locked to you.
+-- gameRefuses holds containers the game refuses for a reason the copied rules can't see (v11's real failure).
+local gameRefuses = {}
+local function gameReach(c)
+  if gameRefuses[c] then return false end
+  local o = c.getOutermostContainer and c:getOutermostContainer() or c
+  local part = o.getVehiclePart and o:getVehiclePart() or nil
+  if part and part:getVehicle() and not part:getVehicle():canAccessContainer(part:getIndex()) then return false end
+  if not part and o.getSquare and o:getSquare() and o:getSquare():DistToProper() > 2.5 then return false end
+  local pa = o.getParent and o:getParent() or nil
+  if pa and pa._t == "IsoThumpable" then
+    if pa:getLockedByCode() > 0 then return false end
+    if pa:isLockedByPadlock() and pa:getKeyId() ~= 55 then return false end
+  end
+  return true
+end
+local accessCalls = 0
 local manualMode = true          -- the build window always sets manual select (ISBuildWidgetIngredientsInputs)
 local canPerformAuto = nil       -- nil: same answer in both modes
 local logic = {
@@ -133,7 +153,11 @@ local logic = {
   getContainers = function() return logicConts end,
   isManualSelectInputs = function() return manualMode end,
   setManualSelectInputs = function(_, v) buildOrder[#buildOrder + 1] = "manual:" .. tostring(v); manualMode = v end,
-  isContainersAccessible = function(_, l) return l == logicConts end,
+  isContainersAccessible = function(_, l)
+    accessCalls = accessCalls + 1
+    for i = 0, l:size() - 1 do if not gameReach(l:get(i)) then return false end end
+    return true
+  end,
   autoPopulateInputs = function() buildOrder[#buildOrder + 1] = "repick" end,
   startCraftAction = function(_, a) buildOrder[#buildOrder + 1] = "sync:" .. tostring(a) end,
   canPerformCurrentRecipe = function()
@@ -161,7 +185,20 @@ expect("containers in reach stay (inventory, bag, near box, open trunk)",
 expect("a box 6 tiles away and a car part you can't reach are dropped", not has(logicConts, farC) and not has(logicConts, gloveC) and logicConts:size() == 4)
 expect("missing materials are fetched for the recipe being built", fetchedFor[1] == "Beacon")
 expect("one telemetry line per build, naming what it did",
-  logged("consume-time resync v11 '?' (4 containers in reach, 2 out of reach dropped, inputs automatic for the consume, in-progress copy refreshed); canPerform = true, containers accessible = true") == 1)
+  logged("consume-time resync v12 '?' (4 containers in reach, 2 refused by the game's reach test dropped [far@loose, glovebox@vehicle], inputs automatic for the consume, in-progress copy refreshed); canPerform = true, containers accessible = true") == 1)
+-- v12 (29 Nov 2026, King: "building still fucked i still can't build the crew station"): v11 kept a container that
+-- passed the copied rules but failed the game's test, so the consume refused. Now the game judges each container.
+local oddC = wc("odd", { DistToProper = function() return 1 end })
+gameRefuses[oddC] = true
+ISInventoryPaneContextMenu.getContainers = function() return list({ invC, nearC, oddC }) end
+buildOrder, lines = {}, {}
+ISBuildIsoEntity.create({ character = builder, buildPanelLogic = logic, craftRecipe = "Beacon" })
+expect("v12: a container the game refuses is dropped even when the copied rules would keep it",
+  has(logicConts, invC) and has(logicConts, nearC) and not has(logicConts, oddC) and logicConts:size() == 2)
+expect("v12: the kept list passes the game's test, and the dropped one is named",
+  logged("1 refused by the game's reach test dropped [odd@loose]") == 1 and logged("containers accessible = true") == 1)
+gameRefuses[oddC] = nil
+ISInventoryPaneContextMenu.getContainers = function() return list({ invC, bagC, nearC, farC, trunkC, gloveC }) end
 -- the live list can't pay but the manual picks might: hand the game back its manual mode (v10 path)
 buildOrder, lines = {}, {}
 canPerformAuto = false
