@@ -1,11 +1,17 @@
 -- Empire QoL :: 18_Waypoints.lua  (28 Nov 2026, B42.22)
 -- King: "we want the teleportation... the base location is good its just super far from anything... when we
--- teleport we want the vehicle together". Base = the Riverside police / fire station compound by the lake.
+-- teleport we want the vehicle together".
+-- HOME IS YOUR EMPIRE BASE (King, 30 Nov 2026: "for the travelling can you not have the defeined base ? its just wrong...
+-- i had to define a river patrol place as base but having a wrong place is fucked"). There is no built-in "Base" place any
+-- more: the one added on 28 Nov (the Riverside police / fire station, 6032,5238) is removed from saves where it was never
+-- moved. Home is worked out from the base you painted (Empire menu, Base zone): a place you saved inside it (one called
+-- "Base" first, else the first in your list), else the painted tile nearest its middle. With nothing painted, a place you
+-- saved called "Base" is home. See W.home.
 --
 -- WHAT IT DOES
 --   Save places ("waypoints") and jump between them in one click, taking your truck along.
 --   Right-click the ground -> "Empire: Travel" -> pick a place, or "Save a waypoint here...".
---   Numpad 1 = one-press round trip: away from the base it takes you HOME (waypoint "Base"); at the base
+--   Numpad 1 = one-press round trip: away from the base it takes you HOME (your Empire base, W.home); at the base
 --   it takes you BACK to where you left from, truck parked on the exact spot you left it.
 --
 -- HOW IT IS BUILT (all verified against the 42.22.2 game jar, read-only):
@@ -66,7 +72,8 @@ local CFG = {
     VEHICLE_REACH  = 14,    -- tiles: YOUR vehicle this close (or the one you sit in) travels with you
     NEAREST_REACH  = 8,     -- tiles: from the menu any vehicle this close can be picked, and named in the entry
     HOME_NAME      = "Base",
-    HOME_RADIUS    = 60,    -- tiles from the Base waypoint that count as "at home" for Numpad 1
+    HOME_RADIUS    = 60,    -- tiles from the home spot that count as "at home" for Numpad 1
+    HOME_MARGIN    = 10,    -- tiles around the painted Empire base that count as "at home" too
     BLOCK_WHEN_CHASED = true,
     VERIFY_TICKS   = 1800,  -- the arrival check gives up after this many ticks (~30 s); a far truck streams in late
     VERIFY_EVERY   = 20,    -- and only does anything on every Nth tick
@@ -78,7 +85,7 @@ local CFG = {
     TRAILER_TOL    = 0.5,   -- tiles: the trailer is in place when its centre is this close to its spot behind the truck
     TRAILER_FAR    = 3,     -- tiles: left further than this from its spot, the halo says where it is
     TRAILER_LOOKS  = 30,    -- looks (20 ticks apart, ~10 s) the trailer gets to load and be ready before it is left parked
-    SEED = { name = "Base", x = 6032, y = 5238, z = 0 },  -- Riverside police / fire station compound (King's map pick)
+    OLD_SEED = { name = "Base", x = 6032, y = 5238 },  -- the built-in Base of 28 Nov: removed on load when never moved
 }
 W.CFG = CFG
 
@@ -735,15 +742,84 @@ function W.delete(player, name)
     return true
 end
 
+-- ---------- home = your Empire base ----------
+
+local function paintedBase()
+    local b = nil
+    pcall(function() if EmpireBases and EmpireBases.getEmpireZoneBase then b = EmpireBases.getEmpireZoneBase() end end)
+    return b
+end
+
+local function inBounds(b, x, y, m)
+    m = m or 0
+    return x >= b.x1 - m and x <= b.x2 + m and y >= b.y1 - m and y <= b.y2 + m
+end
+
+-- the painted base tile nearest the middle of the base, ground floor first (cached until the zones change)
+local midCache = nil
+local function middleTile(b)
+    local ver = EmpireZones and EmpireZones.version
+    if midCache and ver ~= nil and midCache.ver == ver then return midCache.t end
+    local cx, cy = (b.x1 + b.x2) / 2, (b.y1 + b.y2) / 2
+    local best, bd = nil, nil
+    pcall(function()
+        for _, zone in pairs(EmpireZones.all()) do
+            if zone and zone.type == "base" and zone.tiles then
+                for k in pairs(zone.tiles) do
+                    local x, y, z = EmpireZones.parseKey(k)
+                    if x then
+                        local dd = math.abs(z) * 1e9 + (x - cx) ^ 2 + (y - cy) ^ 2
+                        if not bd or dd < bd or (dd == bd and (y < best.y or (y == best.y and x < best.x))) then
+                            best, bd = { x = x, y = y, z = z }, dd
+                        end
+                    end
+                end
+            end
+        end
+    end)
+    if ver ~= nil then midCache = { ver = ver, t = best } end
+    return best
+end
+
+-- Where home is: a waypoint-shaped table (name, x, y, z, hasV) and the painted base bounds (or nil), or nil.
+function W.home()
+    local d = store()
+    local b = paintedBase()
+    if b then
+        local pick = nil
+        for _, w in ipairs(d.list) do
+            if inBounds(b, w.x, w.y) then
+                if lower(w.name) == lower(CFG.HOME_NAME) then pick = w; break end
+                pick = pick or w
+            end
+        end
+        if pick then return pick, b end
+        local t = middleTile(b)
+        if t then return { name = "Empire base", x = t.x + 0.5, y = t.y + 0.5, z = t.z, hasV = false, painted = true }, b end
+    end
+    local _, w = indexOf(d, CFG.HOME_NAME)
+    if w then return w, nil end
+    return nil
+end
+
+-- Is x,y at home: inside the painted base (plus a margin) or near the home spot.
+function W.nearHome(x, y, home, b)
+    if not home then return false end
+    if b and inBounds(b, x, y, CFG.HOME_MARGIN) then return true end
+    return dist(x, y, home.x, home.y) <= CFG.HOME_RADIUS
+end
+
+W.NO_HOME = "No home yet: paint your base (Empire menu, Base zone)"
+
 -- ---------- Numpad 1: home / back ----------
 
 function W.homeOrBack(player)
     local d = store()
-    local _, home = indexOf(d, CFG.HOME_NAME)
-    if not home then say(player, "No \"" .. CFG.HOME_NAME .. "\" waypoint yet", "bad"); return false end
-    if dist(player:getX(), player:getY(), home.x, home.y) <= CFG.HOME_RADIUS then
+    local home, b = W.home()
+    if not home then say(player, W.NO_HOME, "bad"); return false end
+    if W.nearHome(player:getX(), player:getY(), home, b) then
         -- at home: Numpad 1 goes back to where the last trip started, if that was somewhere else
-        if d.back and dist(d.back.x, d.back.y, home.x, home.y) > CFG.HOME_RADIUS then
+        if d.back and not W.nearHome(d.back.x, d.back.y, home, b) then
             return W.back(player, true)
         end
         say(player, "You are home. Right-click > Empire: Travel to pick a destination", nil)
@@ -785,6 +861,15 @@ local function onFill(playerNum, context, worldobjects, test)
     local sub = ISContextMenu:getNew(context)
     context:addSubMenu(opt, sub)
     if W.openUI then sub:addOption("Open the Travel window (Numpad 1)", player, W.openUI) end
+    local home = W.home()
+    if home and home.painted then
+        if veh then
+            sub:addOption("Go home (Empire base) with the " .. rigName(veh, trailer), player, W.travel, home, true)
+            sub:addOption("Go home (Empire base) on foot", player, W.travel, home, false)
+        else
+            sub:addOption("Go home (Empire base)", player, W.travel, home, false)
+        end
+    end
     for _, wp in ipairs(d.list) do
         if veh then
             sub:addOption("Go to " .. wp.name .. " with the " .. rigName(veh, trailer), player, W.travel, wp, true)
@@ -888,12 +973,19 @@ Events.OnGameStart.Add(function()
     pending = nil
     Events.OnTick.Remove(onTick)
     local d = store()
-    if not d.seeded then
-        d.seeded = true
-        if not indexOf(d, CFG.SEED.name) then
-            d.list[#d.list + 1] = { name = CFG.SEED.name, x = CFG.SEED.x, y = CFG.SEED.y, z = CFG.SEED.z, hasV = false }
+    d.seeded = true          -- old saves: the 28 Nov seed never comes back
+    if not d.oldSeedGone then
+        d.oldSeedGone = true
+        local i, w = indexOf(d, CFG.OLD_SEED.name)
+        if w and math.floor(w.x) == CFG.OLD_SEED.x and math.floor(w.y) == CFG.OLD_SEED.y and not w.hasV then
+            table.remove(d.list, i)
+            print(TAG .. "removed the built-in Base waypoint (Riverside station " .. CFG.OLD_SEED.x .. "," .. CFG.OLD_SEED.y
+                .. "): home is your painted Empire base now")
         end
     end
+    local home = W.home()
+    print(TAG .. "home: " .. (home and (tostring(home.name) .. " (" .. math.floor(home.x) .. "," .. math.floor(home.y) .. ")")
+        or "none yet (paint your base)"))
     local names = {}
     for _, w in ipairs(d.list) do names[#names + 1] = w.name end
     print(TAG .. "loaded: " .. #d.list .. " waypoints (" .. table.concat(names, ", ")

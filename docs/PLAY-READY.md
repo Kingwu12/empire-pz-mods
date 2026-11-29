@@ -162,6 +162,11 @@ Nine Workshop items added on 29 Nov 2026. Each was checked on the Steam API: upd
 - **Car parts:** bandit and wild-NPC gunfire no longer damages or deletes car doors, windows and tyres (`51_BanditCarParts.lua`), and Bandits' tyre theft (mechanic bandits taking tyres off hotwired cars) is off in the save. Parts already gone: Numpad 0 > Quick replace fills empty slots from base spares.
 - A Workshop mod does the storage list too (Storage Network Terminal, 3800072114), but it needs a built, powered terminal with Electrical 2, a drawn area of about 12x12 tiles, and you standing within 3 tiles of it. Ours reads the whole base you already painted, so the pack uses ours.
 
+## Travel: home is your Empire base, and the error spam is gone (30 Nov)
+
+- **No more built-in "Base" place.** The one at the Riverside police and fire station was the wrong spot, and you couldn't delete it. It's removed from your save. Home now means your painted Empire base: Go Home and Shift+Numpad 1 take you to River Patrol, the place you saved inside it. If you have no saved place inside the base, they take you to the middle of the painted base. Any place can be deleted now.
+- **The red errors were from two of our mods, not the car.** Every right-click threw one (Unstick read the game's vehicle list the wrong way, so it never found a vehicle near you). The Storage overview threw one on every frame for boxes north of you. Both are fixed. That was 427 errors in your last session.
+
 ## The crew's base area draws itself from your Empire base (30 Nov)
 
 - **You don't draw the crew's base area any more.** NPC Crew does nothing at home until it has one: no eating from base boxes, no ammo refills, no storing loot, no beds. Your save had none. A few seconds after the game loads, EmpireQoL draws it over the Empire base you already painted, up to 75 tiles from the beacon. It goes through the crew mod's own rules, so the crew mod treats it like one you drew.

@@ -33,15 +33,19 @@ local DIRS = { "E", "SE", "S", "SW", "W", "NW", "N", "NE" }   -- screen-up is no
 local function dirText(dx, dy)
     if math.abs(dx) < 1 and math.abs(dy) < 1 then return "here" end
     local a = math.atan2(dy, dx)                   -- 0 = east, pi/2 = south
-    local i = math.floor((a / (math.pi / 4)) + 0.5) % 8
-    return DIRS[i + 1]
+    -- No % here: Kahlua's % on a negative angle gave a negative index, so dirText returned nil and the overview threw
+    -- on every frame (King's console, 30 Nov: 375 stack traces, "__concat not defined for operands: null").
+    local i = math.floor((a / (math.pi / 4)) + 0.5)
+    while i < 0 do i = i + 8 end
+    while i >= 8 do i = i - 8 end
+    return DIRS[i + 1] or "?"
 end
 
 local function whereText(row)
     local d = math.floor((row.dist or 0) + 0.5)
     local floor = "floor " .. tostring(row.z or 0)
     if d < 1 then return "beside you, " .. floor end
-    return d .. (d == 1 and " tile " or " tiles ") .. dirText(row.dx or 0, row.dy or 0) .. ", " .. floor
+    return d .. (d == 1 and " tile " or " tiles ") .. (dirText(row.dx or 0, row.dy or 0) or "?") .. ", " .. floor
 end
 
 local function fillText(row)

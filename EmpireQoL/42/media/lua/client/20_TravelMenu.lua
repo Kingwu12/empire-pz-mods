@@ -56,7 +56,8 @@ end
 
 local function tagsOf(wp)
     local t = {}
-    if wp.name and wp.name:lower() == CFG.HOME_NAME:lower() then t[#t + 1] = "home" end
+    local home = W.home and W.home()
+    if home and home == wp then t[#t + 1] = "home" end
     if wp.hasV then t[#t + 1] = "truck spot" end
     if wp.fromMap or wp.typed then t[#t + 1] = "coordinates only" end
     return table.concat(t, " · ")
@@ -255,19 +256,17 @@ end
 function UI:updateButtons()
     local wp = self:picked()
     local d = W.store()
-    local _, home = nil, nil
-    for _, w in ipairs(d.list) do if w.name:lower() == CFG.HOME_NAME:lower() then home = w end end
+    local home = W.home()
     self.homeBtn:setEnable(home ~= nil)
-    self.homeBtn:setTitle(home and ("Go Home (" .. home.name .. ")") or "Go Home (save a place called Base)")
+    self.homeBtn:setTitle(home and ("Go Home (" .. home.name .. ")") or "Go Home (paint your base first)")
     self.backBtn:setEnable(d.back ~= nil)
     self.goBtn:setEnable(wp ~= nil)
     self.goBtn:setTitle(wp and ("Go to " .. wp.name) or "Go to place")
-    local isHome = wp and wp.name:lower() == CFG.HOME_NAME:lower()
-    self.delBtn:setEnable(wp ~= nil and not isHome)
+    self.delBtn:setEnable(wp ~= nil)
     if self.delConfirm and wp and self.delConfirm == wp.name then
         self.delBtn:setTitle("Really delete " .. wp.name .. "?")
     else
-        self.delBtn:setTitle(isHome and "Base: save over it to move it" or "Delete")
+        self.delBtn:setTitle("Delete")
     end
 end
 
@@ -296,10 +295,9 @@ end
 
 function UI:onHome()
     local p = player0(); if not p then return end
-    local _, home = nil, nil
-    for _, w in ipairs(W.store().list) do if w.name:lower() == CFG.HOME_NAME:lower() then home = w end end
+    local home, b = W.home()
     if not home then return end
-    if math.sqrt((p:getX() - home.x) ^ 2 + (p:getY() - home.y) ^ 2) <= CFG.HOME_RADIUS then
+    if W.nearHome(p:getX(), p:getY(), home, b) then
         W.say(p, "You are already home", nil)
         return
     end
@@ -320,7 +318,7 @@ end
 
 function UI:onDelete()
     local wp = self:picked()
-    if not wp or wp.name:lower() == CFG.HOME_NAME:lower() then return end
+    if not wp then return end
     if self.delConfirm ~= wp.name then
         self.delConfirm = wp.name
         self:updateButtons()

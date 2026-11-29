@@ -178,6 +178,8 @@ local n, fails = 0, 0
 local function expect(name, c) n = n + 1; if c then print("PASS " .. name) else fails = fails + 1; print("FAIL " .. name) end end
 local function ticks(k) for _ = 1, k do fire("OnTick") end end
 local function count(name) return #(handlers[name] or {}) end
+-- no built-in Base any more (30 Nov): these checks use a place King saved called Base, at the old spot
+local function saveBase() local d0 = W.store(); d0.list[#d0.list + 1] = {name = "Base", x = 6032, y = 5238, z = 0, hasV = false} end
 local function reset()
   world.vehicles = {}; world.loaded = true; P.tp = {}; P.vehicle = nil; P.chased = 0; P.x, P.y, P.z = 100, 100, 0
   halos = {}; mdStore.EmpireWaypoints = nil; handlers.OnTick = {}; shiftDown = false; mapInvalid = false
@@ -188,7 +190,7 @@ local function open() W.openUI(P); return UI.instance end
 local function titles(win) local t = {} for _, c in ipairs(win.children) do if c.title then t[#t + 1] = c.title end end return table.concat(t, "|") end
 
 -- 1. Numpad 1 opens and closes the window
-reset(); fire("OnGameStart")
+reset(); fire("OnGameStart"); saveBase()
 fire("OnKeyPressed", 79)
 local win = UI.instance
 expect("Numpad 1 opens the Travel window", win and win:isVisible() and uiManager[win] and #P.tp == 0)
@@ -201,10 +203,10 @@ expect("Shift+Numpad 1 is the one-press trip, no window", #P.tp == 1 and P.tp[1]
 ticks(20); shiftDown = false
 
 -- 2. contents: status, home, seeded Base row
-reset(); fire("OnGameStart"); P.x, P.y = 2636, 10877
+reset(); fire("OnGameStart"); saveBase(); P.x, P.y = 2636, 10877
 win = open()
 expect("status line says where you are", win.hereLabel.name:find("You are at 2636, 10877"))
-expect("one row per saved place, Base seeded", #win.list.items == 1 and win.list.items[1].item.wp.name == "Base")
+expect("one row per saved place", #win.list.items == 1 and win.list.items[1].item.wp.name == "Base")
 expect("distance text on the row", win.list.items[1].item.distText:find("k tiles"))
 expect("Home button is on and names the base", win.homeBtn.enable and win.homeBtn.title:find("Base"))
 expect("Back is off before any trip", win.backBtn.enable == false)
@@ -215,7 +217,7 @@ expect("no truck near: option says so and is disabled", win.truckTick.options[1]
 pickRow(win, 1)
 expect("picking fills X, Y and name", win.xEntry.text == "6032" and win.yEntry.text == "5238" and win.zEntry.text == "" and win.nameEntry.text == "Base")
 expect("Go to place names the pick", win.goBtn.enable and win.goBtn.title == "Go to Base")
-expect("Base cannot be deleted from the window", win.delBtn.enable == false and win.delBtn.title:find("Base"))
+expect("any place can be deleted, Base too (home is the painted base)", win.delBtn.enable == true and win.delBtn.title == "Delete")
 
 -- 4. Go Home on foot closes the window and travels
 click(win.homeBtn)
@@ -224,12 +226,12 @@ ticks(20)
 expect("Back is on after a trip", (function() local w2 = open(); local ok = w2.backBtn.enable; w2:close(); return ok end)())
 
 -- 5. typed coordinates
-reset(); fire("OnGameStart"); win = open()
+reset(); fire("OnGameStart"); saveBase(); win = open()
 win.xEntry:setText("3010"); win.yEntry:setText("4020"); win.zEntry:setText("")
 click(win.goXYBtn)
 expect("Go to coordinates travels there at ground level", #P.tp == 1 and P.tp[1].x == 3010 and P.tp[1].y == 4020 and P.tp[1].z == 0 and not win:isVisible())
 ticks(20)
-reset(); fire("OnGameStart"); win = open()
+reset(); fire("OnGameStart"); saveBase(); win = open()
 win.xEntry:setText(""); win.yEntry:setText("4020")
 click(win.goXYBtn)
 expect("missing X: asks for it, no travel, window stays", #P.tp == 0 and lastHalo():find("Type the X and Y") and win:isVisible())
@@ -243,7 +245,7 @@ expect("height is passed on", #P.tp == 1 and P.tp[1].z == 2)
 ticks(20)
 
 -- 6. save coordinates (and edit by saving over the same name)
-reset(); fire("OnGameStart"); win = open()
+reset(); fire("OnGameStart"); saveBase(); win = open()
 win.xEntry:setText("7000"); win.yEntry:setText("8000"); win.nameEntry:setText("Far farm")
 click(win.saveXYBtn)
 local saved = W.store().list[2]
@@ -259,7 +261,7 @@ expect("blank name refused", #W.store().list == 2 and lastHalo():find("needs a n
 expect("the pick survives a rebuild", win:picked() and win:picked().name == "Far farm")
 
 -- 7. save my spot here keeps the truck spot
-reset(); fire("OnGameStart")
+reset(); fire("OnGameStart"); saveBase()
 local truck = newVehicle(7, "Tatra815", 103, 100); P.x, P.y = 106, 100
 win = open()
 win.nameEntry:setText("Echo Creek")
@@ -281,7 +283,7 @@ W.saveHere(P, "A"); win:refresh(); pickRow(win, 2); click(win.delBtn); pickRow(w
 expect("picking another row disarms the delete", win.delBtn.title ~= "Really delete A?" and #W.store().list == 2)
 
 -- 9. the truck tick box
-reset(); fire("OnGameStart")
+reset(); fire("OnGameStart"); saveBase()
 truck = newVehicle(7, "Tatra815", 100, 100); P.vehicle = truck
 win = open()
 expect("truck near: tick box offers it, ticked by default", win.truckTick.options[1] == "Take the Tatra815 along" and win.truckTick:isSelected(1) and win:wantTruck())
@@ -289,7 +291,7 @@ win:onTruckTick(1, false)
 click(win.homeBtn)
 expect("tick off: Go Home leaves the truck behind", #P.tp == 1 and #truck.moves == 0)
 ticks(20)
-reset(); fire("OnGameStart")
+reset(); fire("OnGameStart"); saveBase()
 truck = newVehicle(7, "Tatra815", 100, 100); P.vehicle = truck
 win = open()
 click(win.homeBtn)
@@ -297,12 +299,12 @@ expect("tick on: Go Home takes the truck", #truck.moves == 1 and #P.tp == 1)
 ticks(20)
 expect("truck came along and the driver is seated", truck.entered and truck.entered.seat == 0 and lastHalo():find("with the Tatra815"))
 -- reopening remembers the choice
-reset(); fire("OnGameStart"); truck = newVehicle(7, "Tatra815", 100, 100); P.vehicle = truck
+reset(); fire("OnGameStart"); saveBase(); truck = newVehicle(7, "Tatra815", 100, 100); P.vehicle = truck
 win = open(); win:onTruckTick(1, false); win:refresh()
 expect("a refresh keeps the tick state", win.truckTick:isSelected(1) == false and win:wantTruck() == false)
 
 -- 9b. a truck towing a trailer (29 Nov 2026: the trailer comes too; it used to say "Detach the trailer")
-reset(); fire("OnGameStart")
+reset(); fire("OnGameStart"); saveBase()
 truck = newVehicle(7, "Tatra815", 100, 100); P.vehicle = truck
 local trailer = newVehicle(8, "TrailerCover", 100, 105)
 truck.towing, trailer.towedBy, truck.attSelf, truck.attOther = trailer, truck, "trailer", "trailer"
@@ -316,7 +318,7 @@ ticks(20)
 expect("arrival: seated, trailer hitched again, halo names it", truck.entered and truck.towing == trailer
   and lastHalo() == "Arrived at Base with the Tatra815 and its trailer")
 -- three hitched in a row: not offered, says why
-reset(); fire("OnGameStart")
+reset(); fire("OnGameStart"); saveBase()
 truck = newVehicle(7, "Tatra815", 100, 100); P.vehicle = truck
 local car = newVehicle(8, "CarNormal", 100, 105); local third = newVehicle(9, "TrailerCover", 100, 110)
 truck.towing, car.towedBy, car.towing, third.towedBy = car, truck, third, car
@@ -326,7 +328,7 @@ expect("chain: tick box says to unhitch one and is disabled", win.truckTick.opti
 win:close()
 
 -- 10. double click goes, Back after a trip
-reset(); fire("OnGameStart"); W.saveAt(P, "Mall", 4000, 4100); win = open()
+reset(); fire("OnGameStart"); saveBase(); W.saveAt(P, "Mall", 4000, 4100); win = open()
 pickRow(win, 2)
 win.list.onmousedblclick(win.list.target, win.list.items[2].item)
 expect("double-click on a row travels there", #P.tp == 1 and P.tp[1].x == 4000 and P.tp[1].y == 4100 and not win:isVisible())
@@ -337,7 +339,7 @@ expect("Back to where I left from returns to the start", #P.tp == 2 and P.tp[2].
 ticks(20)
 
 -- 11. already home, chased
-reset(); fire("OnGameStart"); P.x, P.y = 6040, 5240; win = open()
+reset(); fire("OnGameStart"); saveBase(); P.x, P.y = 6040, 5240; win = open()
 click(win.homeBtn)
 expect("at home: says so, no teleport", #P.tp == 0 and lastHalo():find("already home") and win:isVisible())
 P.x, P.y = 100, 100; P.chased = 2
@@ -345,7 +347,7 @@ click(win.homeBtn)
 expect("chased: travel refused and the window stays open", #P.tp == 0 and lastHalo():find("Zombies") and win:isVisible())
 
 -- 12. typing in a box keeps Numpad 1 from toggling the window
-reset(); fire("OnGameStart"); win = open()
+reset(); fire("OnGameStart"); saveBase(); win = open()
 win.xEntry.focused = true
 fire("OnKeyPressed", 79)
 expect("a focused text box swallows Numpad 1", win:isVisible() and UI.instance == win)
@@ -354,7 +356,7 @@ fire("OnKeyPressed", 79)
 expect("unfocused: Numpad 1 closes it", not win:isVisible())
 
 -- 13. right-click menu entry; opening twice keeps one window
-reset(); fire("OnGameStart")
+reset(); fire("OnGameStart"); saveBase()
 local menu = ISContextMenu:getNew(nil)
 fire("OnFillWorldObjectContextMenu", 0, menu, {}, false)
 local sub = menu.opts[1].sub

@@ -39,7 +39,10 @@ local LEVEL = 3 * 0.8164967
 local vehicles = {}
 function getCell()
   return {getVehicles = function()
-    return {size = function() return #vehicles end, get = function(_, i) return vehicles[i + 1] end}
+    -- a java.util.Set, as in 42.22: iterator and size, no get(i)
+    return {size = function() return #vehicles end,
+            iterator = function() local i = 0; return {hasNext = function() return i < #vehicles end,
+              next = function() i = i + 1; return vehicles[i] end} end}
   end}
 end
 

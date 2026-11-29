@@ -64,14 +64,22 @@ local function dist(ax, ay, bx, by)
     return math.sqrt(dx * dx + dy * dy)
 end
 
+-- IsoCell.getVehicles() is a java.util.Set in 42.22: no get(i). Calling get(i) threw on every right-click (King's console,
+-- 30 Nov: 52 stack traces) and the pick never saw a vehicle. Iterate, as 18_Waypoints and 53_LootHaul do.
 local function eachVehicle(fn)
-    pcall(function()
-        local list = getCell():getVehicles()
-        for i = 0, list:size() - 1 do
-            local v = list:get(i)
-            if v then fn(v) end
-        end
+    local set = nil
+    pcall(function() set = getCell():getVehicles() end)
+    if not set then return end
+    local list = {}
+    local ok = pcall(function()
+        local it = set:iterator()
+        while it:hasNext() do list[#list + 1] = it:next() end
     end)
+    if not ok then
+        list = {}
+        pcall(function() for i = 1, set:size() do list[#list + 1] = set:get(i - 1) end end)
+    end
+    for _, v in ipairs(list) do if v then fn(v) end end
 end
 
 -- ---------- which vehicle ----------

@@ -11,6 +11,11 @@ Events = setmetatable({}, {__index = function(t, name)
   rawset(t, name, e); return e end})
 local function fire(name, ...) for _, h in ipairs({table.unpack(handlers[name] or {})}) do h(...) end end
 local function count(name) return #(handlers[name] or {}) end
+local printed = {}
+local rawprint = print
+print = function(...) local t = {}; for i = 1, select("#", ...) do t[#t + 1] = tostring((select(i, ...))) end
+  printed[#printed + 1] = table.concat(t, " "); rawprint(...) end
+local function logged(pat) for _, l in ipairs(printed) do if l:find(pat, 1, true) then return true end end return false end
 
 Keyboard = {KEY_NUMPAD1 = 79}
 local halos = {}
@@ -149,16 +154,70 @@ local function cargo(trailer)
 end
 local function cargoIntact(c) return c.touched == 0 and #c.items == 3 and c.items[1] == "Base.Plank" and c.items[3] == "Base.Hammer" end
 
--- 1. first run seeds Base
+-- 1. no built-in Base any more (King, 30 Nov: "having a wrong place is fucked"); home = the painted Empire base
+local zones, zver = {}, 1
+EmpireZones = {all = function() return zones end, parseKey = function(k)
+  local x, y, z = k:match("(-?%d+),(-?%d+),(-?%d+)"); return tonumber(x), tonumber(y), tonumber(z) end}
+EmpireZones.version = zver
+local painted = nil
+EmpireBases = {getEmpireZoneBase = function() return painted end}
+local function paint(x1, y1, x2, y2)
+  local t = {}
+  for x = x1, x2 do for y = y1, y2 do t[x .. "," .. y .. ",0"] = true end end
+  zones = {["1"] = {type = "base", tiles = t}}; EmpireZones.version = EmpireZones.version + 1
+  painted = {x1 = x1, y1 = y1, x2 = x2, y2 = y2, z = 0, zmin = 0, zmax = 0}
+end
+local function unpaint() zones = {}; painted = nil; EmpireZones.version = EmpireZones.version + 1 end
+local function saveBase() local d0 = W.store(); d0.list[#d0.list + 1] = {name = "Base", x = 6032, y = 5238, z = 0, hasV = false} end
+local function start() reset(); fire("OnGameStart"); saveBase() end
+
 reset(); fire("OnGameStart")
 local d = W.store()
-expect("seed: Base waypoint at the Riverside compound", #d.list == 1 and d.list[1].name == "Base" and d.list[1].x == 6032 and d.list[1].y == 5238)
-fire("OnGameStart")
-expect("seed only once", #W.store().list == 1)
+expect("a new game has no built-in places", #d.list == 0 and W.home() == nil)
 expect("OnGameStart leaves no tick handler", count("OnTick") == 0)
+-- King's save: the untouched built-in Base plus his own River Patrol inside his painted base
+reset()
+mdStore.EmpireWaypoints = {seeded = true, list = {{name = "Base", x = 6032, y = 5238, z = 0, hasV = false},
+  {name = "River Patrol", x = 6101, y = 5256, z = 0, hasV = false, typed = true}}}
+calls = {}
+fire("OnGameStart")
+d = W.store()
+expect("the built-in Base is removed from his save", #d.list == 1 and d.list[1].name == "River Patrol")
+expect("console says so", logged("removed the built-in Base waypoint (Riverside station 6032,5238)"))
+paint(6073, 5214, 6140, 5266)
+local home, hb = W.home()
+expect("home = River Patrol, the place he saved inside his painted base", home == d.list[1] and hb ~= nil)
+saveBase(); fire("OnGameStart")
+expect("removed once only: a Base he saves there later stays", #W.store().list == 2)
+expect("a Base outside the painted base doesn't take over home", W.home() == W.store().list[1])
+W.store().list[3] = {name = "base", x = 6120, y = 5220, z = 0, hasV = false}
+expect("a place called Base inside the painted base is home first", W.home() == W.store().list[3])
+-- a Base he moved is his, never removed
+reset()
+mdStore.EmpireWaypoints = {seeded = true, list = {{name = "Base", x = 6100, y = 5250, z = 0, hasV = false}}}
+fire("OnGameStart")
+expect("a Base he moved is kept", #W.store().list == 1 and W.store().list[1].x == 6100)
+-- nothing saved inside the painted base: home is its middle tile
+reset(); fire("OnGameStart")
+paint(6073, 5214, 6140, 5266)
+home = W.home()
+expect("no place saved there: home is the painted base's middle", home and home.painted and home.name == "Empire base"
+  and math.floor(home.x) == 6106 and math.floor(home.y) == 5240 and home.z == 0)
+P.x, P.y = 3600, 10925
+fire("OnKeyPressed", 79)
+expect("Numpad 1 goes to the middle of the painted base", #P.tp == 1 and near(P.tp[1].x, 6106.5) and near(P.tp[1].y, 5240.5))
+ticks(20)
+P.x, P.y = 6145, 5216   -- the base's corner, 46 tiles from its middle
+fire("OnKeyPressed", 79)
+expect("anywhere in the painted base counts as home: Numpad 1 goes back", #P.tp == 2 and near(P.tp[2].x, 3600))
+ticks(20)
+unpaint(); reset(); fire("OnGameStart"); halos = {}
+P.x, P.y = 3600, 10925
+fire("OnKeyPressed", 79)
+expect("no painted base, no Base place: Numpad 1 says how to get a home", #P.tp == 0 and lastHalo():find("paint your base"))
 
 -- 2. save: on foot, then with a truck beside you; same name updates in place
-reset(); fire("OnGameStart")
+start()
 expect("save on foot", W.saveHere(P, "Echo Creek") and W.store().list[2].name == "Echo Creek" and W.store().list[2].hasV == false)
 local truck = newVehicle(7, "Tatra815", 103, 100)
 P.x = 106; P.y = 100
@@ -169,7 +228,7 @@ expect("list capped at MAX_WAYPOINTS", #W.store().list == W.CFG.MAX_WAYPOINTS)
 expect("blank name refused", W.saveHere(P, "   ") == false)
 
 -- 3. guards
-reset(); fire("OnGameStart"); P.chased = 2
+start(); P.chased = 2
 expect("chased: travel refused", W.travelTo(P, "Base", false) == false and #P.tp == 0 and lastHalo():find("Zombies"))
 P.chased = 0
 
@@ -182,7 +241,7 @@ expect("on foot arrival message and tick removed", lastHalo():find("Arrived at B
 expect("back remembers the departure spot", W.store().back and W.store().back.x == 100 and W.store().back.hasV == false)
 
 -- 5. travel with the truck you sit in: relative layout (waypoint has no truck spot)
-reset(); fire("OnGameStart")
+start()
 truck = newVehicle(7, "Tatra815", 100, 100); P.vehicle = truck
 world.loaded = false
 expect("seated travel starts", W.travelTo(P, "Base", true))
@@ -200,7 +259,7 @@ expect("unload armed on the truck", armed[1] == truck)
 expect("tick removed when done", count("OnTick") == 0)
 
 -- 6. saved truck spot + player on foot beside it: keeps the same side
-reset(); fire("OnGameStart")
+start()
 W.store().list[#W.store().list + 1] = {name = "Yard", x = 500, y = 500, z = 0, hasV = true, vx = 505, vy = 502, vz = 0}
 truck = newVehicle(9, "Defender", 104, 100)   -- 4 east of the player
 expect("on-foot with truck", W.travelTo(P, "Yard", true))
@@ -211,7 +270,7 @@ ticks(20)
 expect("not seated: not put in the seat", truck.entered == nil and lastHalo():find("Arrived at Yard with"))
 
 -- 7. the truck does not make it across
-reset(); fire("OnGameStart")
+start()
 truck = newVehicle(11, "Tatra815", 100, 100); P.vehicle = truck
 W.travelTo(P, "Base", true)
 for i = #world.vehicles, 1, -1 do table.remove(world.vehicles, i) end   -- not streamed in yet
@@ -231,7 +290,7 @@ expect("late watch: on target, says it arrived, arms the unload, stops", lastHal
   and count("EveryOneMinute") == 0)
 
 -- 7a. a truck that never streams in: the late watch stops after LATE_MINUTES
-reset(); handlers.EveryOneMinute = {}; fire("OnGameStart")
+reset(); handlers.EveryOneMinute = {}; fire("OnGameStart"); saveBase()
 truck = newVehicle(13, "Tatra815", 100, 100); P.vehicle = truck
 W.travelTo(P, "Base", true)
 world.vehicles = {}
@@ -241,7 +300,7 @@ expect("late watch gives up after LATE_MINUTES", count("EveryOneMinute") == 0)
 
 -- 7b. the real engine re-centres its physics frame on the player's jump: the truck lands ~69 tiles off
 --     (28 Nov 2026 first trip). The arrival check measures the error and shifts it onto the target.
-reset(); fire("OnGameStart")
+start()
 truck = newVehicle(40, "Tatra815", 100, 100); P.vehicle = truck
 world.recenter = {49, 49}
 W.travelTo(P, "Base", true)
@@ -254,7 +313,7 @@ expect("second look: truck on target, driver seated, trip done",
   and lastHalo():find("with the Tatra815") and count("OnTick") == 0)
 
 -- 7c. a truck that will not move: after VEHICLE_FIXES corrections it is reported with where it is, not "left behind"
-reset(); fire("OnGameStart")
+start()
 truck = newVehicle(41, "Tatra815", 100, 100); P.vehicle = truck
 world.recenter = {49, 49}; world.stubborn = true
 W.travelTo(P, "Base", true)
@@ -263,7 +322,7 @@ expect("stubborn truck: exactly VEHICLE_FIXES corrections tried", #truck.moves =
 expect("stubborn truck: message says how far it is", lastHalo():find("ended up %d+ tiles away") and count("OnTick") == 0 and truck.entered == nil)
 
 -- 8. the trailer comes too (King, 29 Nov 2026). Until then a towing truck was refused here.
-reset(); fire("OnGameStart")
+start()
 truck = newVehicle(12, "Tatra815", 100, 100); P.vehicle = truck
 local trailer = newVehicle(50, "TrailerCover", 0, 0); hitch(truck, trailer)
 local load = cargo(trailer)
@@ -299,7 +358,7 @@ expect("auto-unload armed for the truck only", #armed == 1 and armed[1] == truck
 expect("trip done, tick removed", count("OnTick") == 0)
 
 -- 8a. a car towed by rope ("trailer" -> "trailerfront"): the names it was hitched with are the ones used again
-reset(); fire("OnGameStart")
+start()
 truck = newVehicle(14, "Tatra815", 100, 100); P.vehicle = truck
 trailer = newVehicle(51, "CarNormal", 0, 0); hitch(truck, trailer, "trailer", "trailerfront")
 W.travelTo(P, "Base", true); ticks(20)
@@ -307,7 +366,7 @@ expect("rope tow: re-hitched trailer -> trailerfront", truck.towing == trailer a
 
 -- 8b. the physics frame re-centres on the jump (28 Nov): truck and trailer both land ~69 tiles off. The truck is
 --     shifted onto its target first, then the trailer onto its spot behind where the truck really is, then hitched.
-reset(); fire("OnGameStart")
+start()
 truck = newVehicle(15, "Tatra815", 100, 100); P.vehicle = truck
 trailer = newVehicle(52, "TrailerCover", 0, 0); hitch(truck, trailer)
 world.recenter = {49, 49}
@@ -321,7 +380,7 @@ ticks(20)
 expect("re-centre: then hitched, halo names the trailer", truck.towing == trailer and lastHalo():find("and its trailer") and count("OnTick") == 0)
 
 -- 8c. not ready (no physics yet): left parked right behind the truck, never hitched while not ready, halo says so
-reset(); fire("OnGameStart")
+start()
 truck = newVehicle(16, "Tatra815", 100, 100); P.vehicle = truck
 trailer = newVehicle(53, "TrailerCover", 0, 0); hitch(truck, trailer); trailer.noPhysics = true
 load = cargo(trailer)
@@ -337,7 +396,7 @@ expect("not ready: halo says it is parked behind the truck and how to hitch it",
 expect("not ready: contents untouched, trip done", cargoIntact(load) and count("OnTick") == 0)
 
 -- 8d. physics comes up a few looks later: hitched then
-reset(); fire("OnGameStart")
+start()
 truck = newVehicle(17, "Tatra815", 100, 100); P.vehicle = truck
 trailer = newVehicle(54, "TrailerCover", 0, 0); hitch(truck, trailer); trailer.noPhysics = true
 W.travelTo(P, "Base", true)
@@ -348,7 +407,7 @@ expect("ready a moment later: hitched on the next look", truck.towing == trailer
 
 -- 8e. the trailer has not streamed in: the late watch takes it over. It comes back under a new runtime id (another
 --     vehicle took its old one) and is found by its database id, put behind the truck and hitched.
-reset(); fire("OnGameStart")
+start()
 truck = newVehicle(18, "Tatra815", 100, 100); P.vehicle = truck
 trailer = newVehicle(55, "TrailerCover", 0, 0); hitch(truck, trailer)
 W.travelTo(P, "Base", true)
@@ -370,7 +429,7 @@ expect("late: hitched, halo, watch stops", truck.towing == trailer and lastHalo(
 
 -- 8h. truck AND trailer stream in late (28 Nov: the truck turned up ~21 tiles off): the late watch shifts the truck,
 --     then puts the trailer behind it and hitches it; contents untouched
-reset(); fire("OnGameStart")
+start()
 truck = newVehicle(21, "Tatra815", 100, 100); P.vehicle = truck
 trailer = newVehicle(59, "TrailerCover", 0, 0); hitch(truck, trailer)
 load = cargo(trailer)
@@ -391,7 +450,7 @@ expect("both late: trailer hitched, contents untouched, watch stops", truck.towi
   and cargoIntact(load) and count("EveryOneMinute") == 0 and #armed == 1 and armed[1] == truck)
 
 -- 8f. the hitch will not let go: nothing moves, no jump
-reset(); fire("OnGameStart")
+start()
 truck = newVehicle(19, "Tatra815", 100, 100); P.vehicle = truck
 trailer = newVehicle(56, "TrailerCover", 0, 0); hitch(truck, trailer); truck.stuckHitch = true
 expect("stuck hitch: trip refused", W.travelTo(P, "Base", true) == false and #P.tp == 0 and #truck.moves == 0 and #trailer.moves == 0
@@ -399,7 +458,7 @@ expect("stuck hitch: trip refused", W.travelTo(P, "Base", true) == false and #P.
 expect("stuck hitch: on foot still works", W.travelTo(P, "Base", false) == true)
 
 -- 8g. three hitched in a row is refused
-reset(); fire("OnGameStart")
+start()
 truck = newVehicle(20, "Tatra815", 100, 100); P.vehicle = truck
 trailer = newVehicle(57, "CarNormal", 0, 0); hitch(truck, trailer)
 local third = newVehicle(58, "TrailerCover", 0, 0); hitch(trailer, third)
@@ -408,7 +467,7 @@ expect("chain: travel with it refused, nothing unhitched", W.travelTo(P, "Base",
   and callIndex("detach") == nil and lastHalo():find("hitched in a row"))
 
 -- 9. which vehicle comes
-reset(); fire("OnGameStart")
+start()
 local wreck = newVehicle(20, "Wreck", 105, 100)
 expect("random nearby vehicle is not picked by default", W.pickVehicle(P, false) == nil)
 expect("menu pick finds the nearest within reach", W.pickVehicle(P, true) == wreck)
@@ -421,7 +480,7 @@ mine.x = 400
 expect("your vehicle out of reach is not", W.pickVehicle(P, false) == nil)
 
 -- 10. Numpad 1
-reset(); fire("OnGameStart")
+start()
 P.x, P.y = 3600, 10925
 fire("OnKeyPressed", 79)
 expect("Numpad 1 away from home goes home", #P.tp == 1 and P.tp[1].x == 6032)
@@ -437,7 +496,7 @@ fire("OnKeyPressed", 12)
 expect("other keys ignored", #P.tp == before)
 
 -- 11. blocked arrival square (a wall, or water) moves you to the nearest free tile
-reset(); fire("OnGameStart")
+start()
 world.water = {["6032,5238"] = true}
 W.travelTo(P, "Base", false)
 ticks(20)
@@ -445,7 +504,7 @@ local last = P.tp[#P.tp]
 expect("blocked arrival: moved to a free neighbour", #P.tp == 2 and (math.floor(last.x) ~= 6032 or math.floor(last.y) ~= 5238))
 
 -- 11b. a square he stood on himself is not second-guessed (28 Nov console: his own Back square read as blocked)
-reset(); fire("OnGameStart")
+start()
 P.x, P.y = 300, 300; W.saveHere(P, "Porch"); P.x, P.y = 100, 100
 world.water = {["300,300"] = true}
 W.travelTo(P, "Porch", false)
@@ -457,7 +516,7 @@ expect("Back: lands on the departure square", #P.tp == 2 and near(P.tp[2].x, 100
 world.water = nil
 
 -- 12. right-click menu
-reset(); fire("OnGameStart")
+start()
 W.saveHere(P, "Mall")
 local menu = ISContextMenu:getNew(nil)
 fire("OnFillWorldObjectContextMenu", 0, menu, {}, false)
@@ -474,7 +533,7 @@ expect("delete removes it", #W.store().list == 1)
 
 
 -- 13. world map right-click (outside debug)
-reset(); fire("OnGameStart")
+start()
 local mapObj = {mapAPI = {uiToWorldX = function(_, x, y) return 3000 + x end, uiToWorldY = function(_, x, y) return 4000 + y end},
   getAbsoluteX = function() return 0 end, getAbsoluteY = function() return 0 end}
 fire("OnGameStart")   -- wrapping is idempotent
