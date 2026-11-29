@@ -176,6 +176,14 @@ Nine Workshop items added on 29 Nov 2026. Each was checked on the Steam API: upd
 - **It keeps Numpad 3's rules.** Tagged boxes come first, then fridges, freezers and type boxes, then untagged shelves (a room that suits the kind first). A tagged box only takes its tags. Fresh food goes to the fridge, and the freezer takes the overflow. Favourites, equipped items, keys, rotten food, compost bins, placed ammo cans and crew crates are never touched. No box goes over its weight limit.
 - **It tells you what it did.** "Reorganizing the base: N items to move", then "Base reorganized: N items moved, X of Y kinds in one box each". A red line says how many stayed put and why: their boxes are full, or no box is tagged for them. A big base moves 200 items a frame, so it takes a few seconds, not one long freeze.
 
+## Travel with the truck: long trips send it ahead (30 Nov)
+
+- **Why the truck lagged behind or turned up later.** On a long trip the game unloads the old area at once but only queues its save, and it reads the new area from the save first. So the truck was saved after the new area had already looked for vehicles, and it only showed up after a reload. Your console had it on every long trip: the truck never loaded, or the trailer didn't. A truck stuck in between also gets dropped into the ground (the game sets its height as if it were in metres), which is likely the sunk truck and "missing" lower parts you saw.
+- **Now a long trip sends the truck ahead first.** You step out, the halo says "Sending the ... ahead", the truck and trailer are saved straight to their spot at the destination and leave the world, you stand still about half a second, then you jump. They load at the destination from that save, you're put back in the driver's seat and the trailer is hitched again.
+- **Short trips** (the place is already loaded around you) move the truck the old way.
+- **Heights fixed.** A saved spot on another floor used to add floors as metres. Now it uses the game's own 2.45 m per floor.
+- If the save call ever fails, nothing leaves the world and the trip falls back to the old move. Every step is in console.txt as `[EmpireWaypoints]` lines.
+
 ## Travel: home is your Empire base, and the error spam is gone (30 Nov)
 
 - **No more built-in "Base" place.** The one at the Riverside police and fire station was the wrong spot, and you couldn't delete it. It's removed from your save. Home now means your painted Empire base: Go Home and Shift+Numpad 1 take you to River Patrol, the place you saved inside it. If you have no saved place inside the base, they take you to the middle of the painted base. Any place can be deleted now.

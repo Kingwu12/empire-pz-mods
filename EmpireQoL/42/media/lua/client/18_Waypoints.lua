@@ -29,6 +29,28 @@
 --   * Every outcome is printed to console.txt as [EmpireWaypoints] lines, so the first real trip settles
 --     what the engine really does. WORST CASE: the truck stays parked where you left it (nothing is deleted).
 --
+-- A LONG TRIP GOES THROUGH THE VEHICLE DATABASE (King, 30 Nov 2026: "the vehicle with teleport lags behidn", and
+-- "parts of the car becomes missing and it stinks into the ground"). His console: on every long trip the truck never
+-- loaded at the destination, or turned up much later. Read in the 42.22.2 jar: a jump past the loaded area unloads
+-- the old area at once (IsoChunkMap.Unload -> BaseVehicle.removeFromWorld) and only QUEUES its save behind the whole
+-- old grid, while the destination chunks are read from the database first (WorldStreamer: nearest load first, oldest
+-- save first). The truck's row is written after the destination already looked for vehicles, so it only appears
+-- after the area unloads and reloads. Meanwhile BaseVehicle.update on a vehicle with no square clamps it into its
+-- chunk and sets its height to 0.2 used as metres (it sinks), and a seated exit() write saves it clamped to the OLD
+-- square under the new key (wrong spot). So when the destination is not loaded, the trip writes the row FIRST:
+--   1. seated: veh:exit(player) and OnExitVehicle, as vanilla's ISExitVehicle does (removeFromWorld does nothing
+--      while you sit in it);
+--   2. truck and trailer each: the physics origin and X/Y/Z set to the destination (asleep: no physics wake-up),
+--      setSquare(nil) so the save is not clamped to the old square, exit(nil) (in single player BaseVehicle.exit
+--      queues VehiclesDB2.updateVehicleAndTrailer, the immediate database write, then returns false for nil),
+--      then removeFromWorld (the engine's own unload step: it leaves the world, the old chunk's save finds it
+--      again). If a write call fails, nothing leaves the world and the trip moves them in the world as before;
+--   3. you stand still STASH_TICKS ticks (the write goes through while nothing else streams), then you jump;
+--   4. the destination loads them from the database where they should be; the arrival check finds them by database
+--      id only (the runtime id changes when a vehicle loads), seats you and hitches the trailer as before.
+-- A short trip (the destination is already loaded) moves them in the world as before. Heights: the physics origin's
+-- Y is metres, a level is 2.44949 m (the jar's constant); levels used to be added as metres.
+--
 -- THE TRAILER COMES TOO (King, 29 Nov 2026: the truck carry refused a truck with a trailer; he wants the trailer
 -- along). Read in the 42.22.2 jar and vanilla Lua:
 --   * Unhitch before the jump with vanilla's own detach: VehicleCommands.detachTrailer runs
@@ -86,6 +108,8 @@ local CFG = {
     TRAILER_FAR    = 3,     -- tiles: left further than this from its spot, the halo says where it is
     TRAILER_LOOKS  = 30,    -- looks (20 ticks apart, ~10 s) the trailer gets to load and be ready before it is left parked
     OLD_SEED = { name = "Base", x = 6032, y = 5238 },  -- the built-in Base of 28 Nov: removed on load when never moved
+    STASH_TICKS    = 40,    -- long trip: ticks you stand still after the vehicle's database write, before the jump
+    LEVEL_M        = 2.44949,   -- metres per level in the physics frame (BaseVehicle.update's constant)
 }
 W.CFG = CFG
 
@@ -247,7 +271,7 @@ end
 -- 28 Nov 2026, first real trip: the truck landed 69 tiles from the target (about 49 on each axis), because the
 -- physics frame re-centres when the player teleports. The arrival check therefore calls this again, from where
 -- the truck actually is once the destination has loaded (closed loop), and every call logs what it saw.
-local function moveVehicle(veh, x, y, z, why)
+local function moveVehicle(veh, x, y, z, why, asleep)
     local ok = false
     pcall(function()
         -- allocTransform is STATIC in the jar (class BaseVehicle); Transform.new() is the public constructor
@@ -260,7 +284,7 @@ local function moveVehicle(veh, x, y, z, why)
         local ox, oy, oz = o:x(), o:y(), o:z()
         local vx, vy, vz = veh:getX(), veh:getY(), veh:getZ()
         local dx, dy, dz = x - vx, y - vy, z - vz
-        o:set(ox + dx, oy + dz, oz + dy)
+        o:set(ox + dx, oy + dz * CFG.LEVEL_M, oz + dy)   -- height is metres: levels x 2.44949
         veh:setWorldTransform(t)
         if pooled then pcall(function() BaseVehicle.releaseTransform(t) end) end
         ok = true
@@ -270,10 +294,30 @@ local function moveVehicle(veh, x, y, z, why)
     -- also write the fields: if the chunk unloads before the next physics update the vehicle database
     -- saves the vehicle where these say it is (the destination), not where it was
     pcall(function() veh:setX(x); veh:setY(y); veh:setZ(z) end)
-    pcall(function() veh:setPhysicsActive(true) end)
+    if not asleep then pcall(function() veh:setPhysicsActive(true) end) end
     return ok
 end
 W.moveVehicle = moveVehicle
+
+-- Long trip, step 2 (see the header). The vehicle already carries its destination. dbWrite queues its database row
+-- (setSquare(nil) first, so the save is not clamped to the old square); when the call fails the square is put back
+-- and nothing else happens. dbRemove then takes it out of the world the way the engine's own unload does.
+local function dbWrite(veh, why)
+    local old = nil
+    pcall(function() old = veh:getSquare() end)
+    pcall(function() veh:setSquare(nil) end)
+    local ok = pcall(function() veh:exit(nil) end)
+    if not ok and old then pcall(function() veh:setSquare(old) end) end
+    print(string.format(TAG .. "db write %s: %s sql=%s at (%.1f,%.1f,%.1f): %s", why, vehName(veh), tostring(sqlId(veh)),
+        veh:getX(), veh:getY(), veh:getZ(), ok and "queued" or "FAILED, square put back"))
+    return ok
+end
+local function dbRemove(veh, why)
+    local a = pcall(function() veh:removeFromWorld() end)
+    local b = pcall(function() veh:removeFromSquare() end)
+    print(TAG .. "out of the world " .. why .. ": " .. vehName(veh) .. " removeFromWorld=" .. tostring(a) .. " removeFromSquare=" .. tostring(b))
+end
+W.dbWrite, W.dbRemove = dbWrite, dbRemove
 
 -- ---------- arrival check (short-lived OnTick) ----------
 
@@ -442,6 +486,18 @@ onTick = function()
     local p = pending
     if not p then Events.OnTick.Remove(onTick); return end
     p.ticks = p.ticks + 1
+    if p.stage == "stash" then
+        -- long trip: the vehicle's database row is being written; then you jump (see the header)
+        if p.ticks < CFG.STASH_TICKS then return end
+        p.stage, p.ticks = nil, 0
+        local okTp = pcall(function() getSpecificPlayer(0):teleportTo(p.ptx, p.pty, p.ptz) end)
+        print(string.format(TAG .. "jump after the database write: player -> (%.0f,%.0f,%.0f) ok=%s", p.ptx, p.pty, p.ptz, tostring(okTp)))
+        if not okTp then
+            return finish(p, string.format("The teleport call failed (see console). The %s was already sent ahead: it is at %d,%d",
+                p.vname, math.floor(p.vtx), math.floor(p.vty)), "bad")
+        end
+        return
+    end
     local timeout = p.ticks >= CFG.VERIFY_TICKS
     if p.ticks % CFG.VERIFY_EVERY ~= 0 and not timeout then return end
     local player = getSpecificPlayer(0)
@@ -461,7 +517,7 @@ onTick = function()
     if not p.vid then
         return finish(p, "Arrived at " .. p.name, "ok")
     end
-    local v = findVehicle(p.vid, p.vsid)
+    local v = findVehicle(p.dbCarry and nil or p.vid, p.vsid)   -- from the database: by its database id only
     if p.truckDone then return trailerLook(p, v, player, timeout) end   -- the truck is in, only the trailer is left
     local d, vx, vy = nil, nil, nil
     if v then pcall(function() vx, vy = v:getX(), v:getY(); d = dist(vx, vy, p.vtx, p.vty) end) end
@@ -479,6 +535,8 @@ onTick = function()
     if v and d and d <= CFG.VEHICLE_TOL then
         p.truckDone = true
         pcall(function() v:setPhysicsActive(true) end)
+        -- loaded from the database it has a new runtime id: keep it "your vehicle" for Numpad 1
+        local nid = vehId(v); if nid then store().mine = nid end
         p.msg = "Arrived at " .. p.name .. " with the " .. p.vname
         p.note = ""
         if p.seated then
@@ -538,7 +596,7 @@ lateCheck = function()
     local l = late
     if not l then Events.EveryOneMinute.Remove(lateCheck); return end
     l.left = l.left - 1
-    local v = findVehicle(l.vid, l.vsid)
+    local v = findVehicle(l.dbCarry and nil or l.vid, l.vsid)
     local d = nil
     if v then pcall(function() d = dist(v:getX(), v:getY(), l.vtx, l.vty) end) end
     local driven = false
@@ -588,7 +646,7 @@ function W.watchLate(p)
     local t = p.trailer
     if t then t.looks, t.fixes = 0, 0 end   -- the watch gets its own looks and shifts for the trailer
     late = { vid = p.vid, vsid = p.vsid, vname = p.vname, vtx = p.vtx, vty = p.vty, vtz = p.vtz, left = CFG.LATE_MINUTES,
-             moved = false, trailer = t, truckDone = p.truckDone == true }
+             moved = false, trailer = t, truckDone = p.truckDone == true, dbCarry = p.dbCarry }
     Events.EveryOneMinute.Add(lateCheck)
 end
 
@@ -642,17 +700,49 @@ function W.travel(player, wp, withVeh)
 
     if late then late = nil; Events.EveryOneMinute.Remove(lateCheck) end   -- a new trip ends the old watch
     pcall(function() ISTimedActionQueue.clear(player) end)
+    -- long trip: the destination is not loaded, so the vehicles go through the database (see the header). Only when
+    -- every vehicle has a database id to be found by afterwards; else the in-world move as before.
+    local dbCarry = false
+    if veh and sqlId(veh) and (not tinfo or tinfo.sid) then
+        local dsq = nil
+        pcall(function() dsq = getCell():getGridSquare(math.floor(vtx), math.floor(vty), math.floor(vtz or 0)) end)
+        dbCarry = dsq == nil
+    end
     local moved, tmoved = nil, nil
-    if veh then moved = moveVehicle(veh, vtx, vty, vtz, "first") end
-    -- same call, same world delta: it keeps its place and heading behind the hitch
-    if tinfo then tmoved = moveVehicle(trailer, vtx + tinfo.dx, vty + tinfo.dy, vtz + tinfo.dz, "trailer first") end
-    local okTp = pcall(function() player:teleportTo(ptx, pty, ptz) end)
-    if not okTp then
-        say(player, "The teleport call failed (see console)", "bad")
-        return false
+    if dbCarry then
+        if seated then
+            -- out of the seat first, as vanilla's ISExitVehicle does
+            pcall(function() veh:exit(player) end)
+            pcall(function() triggerEvent("OnExitVehicle", player) end)
+        end
+        moved = moveVehicle(veh, vtx, vty, vtz, "first, asleep", true)
+        if tinfo then tmoved = moveVehicle(trailer, vtx + tinfo.dx, vty + tinfo.dy, vtz + tinfo.dz, "trailer first, asleep", true) end
+        local wroteT = dbWrite(veh, "truck")
+        local wroteR = wroteT and (not tinfo or dbWrite(trailer, "trailer"))
+        if wroteT and wroteR then
+            dbRemove(veh, "truck")
+            if tinfo then dbRemove(trailer, "trailer"); tinfo.id = nil end
+        else
+            -- the write call failed: nothing left the world, carry on as a short trip (in the world, jump now)
+            dbCarry = false
+            print(TAG .. "database write failed: moving in the world instead")
+            pcall(function() veh:setPhysicsActive(true) end)
+            if tinfo then pcall(function() trailer:setPhysicsActive(true) end) end
+        end
+    end
+    if not dbCarry then
+        if veh and moved == nil then moved = moveVehicle(veh, vtx, vty, vtz, "first") end
+        -- same call, same world delta: it keeps its place and heading behind the hitch
+        if tinfo and tmoved == nil then tmoved = moveVehicle(trailer, vtx + tinfo.dx, vty + tinfo.dy, vtz + tinfo.dz, "trailer first") end
+        local okTp = pcall(function() player:teleportTo(ptx, pty, ptz) end)
+        if not okTp then
+            say(player, "The teleport call failed (see console)", "bad")
+            return false
+        end
     end
 
-    print(string.format(TAG .. "travel to %s: player (%.0f,%.0f,%.0f)%s%s", tostring(wp.name), ptx, pty, ptz,
+    print(string.format(TAG .. "travel to %s%s: player (%.0f,%.0f,%.0f)%s%s", tostring(wp.name),
+        dbCarry and " (long trip: vehicles through the database, jump in " .. CFG.STASH_TICKS .. " ticks)" or "", ptx, pty, ptz,
         veh and string.format(", %s id=%s -> (%.0f,%.0f,%.0f) moved=%s seated=%s", vehName(veh), tostring(vehId(veh)),
             vtx, vty, vtz, tostring(moved), tostring(seated)) or ", on foot",
         tinfo and string.format(", trailer %s id=%s sql=%s offset (%.1f,%.1f) %s/%s moved=%s", tinfo.name, tostring(tinfo.id),
@@ -662,8 +752,9 @@ function W.travel(player, wp, withVeh)
         vid = veh and vehId(veh) or nil, vsid = veh and sqlId(veh) or nil, vname = veh and vehName(veh) or nil,
         vtx = vtx, vty = vty, vtz = vtz, ticks = 0, tries = 0, fixes = 0, landed = false,
         stood = wp.stood == true and veh == nil,   -- he lands on the very square he saved, not one worked out from a truck
-        trailer = tinfo,
+        trailer = tinfo, dbCarry = dbCarry, stage = dbCarry and "stash" or nil,
     }
+    if dbCarry then say(player, "Sending the " .. rigName(veh, tinfo and trailer or nil) .. " ahead...", "ok") end
     Events.OnTick.Add(onTick)
     return true
 end

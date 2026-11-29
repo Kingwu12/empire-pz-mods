@@ -107,6 +107,21 @@ local function newVehicle(id, name, x, y)
     local dx, dy = self:getX() - other:getX(), (self:getY() + HITCH) - (other:getY() - HITCH)
     return dx * dx + dy * dy < 1 end
   function v:enter(seat, ch) self.entered = {seat = seat, ch = ch}; return true end
+  -- the long trip's engine calls (42.22.2 jar): exit(nil) = the database write in single player (returns false);
+  -- exit(player) = out of the seat; removeFromWorld = out of the cell's vehicle list
+  function v:exit(ch)
+    if ch == nil then
+      if self.failWrite then error("exit(nil) threw") end
+      self.db = {x = self.x, y = self.y, z = self.z, squareNil = self.squareNil}; calls[#calls + 1] = "dbwrite " .. self.id
+      return false
+    end
+    ch.vehicle = nil; calls[#calls + 1] = "exitseat"; return true
+  end
+  function v:setSquare(sq) self.squareNil = (sq == nil); calls[#calls + 1] = (sq == nil and "square nil " or "square back ") .. self.id end
+  function v:removeFromWorld()
+    for i, c in ipairs(world.vehicles) do if c == self then table.remove(world.vehicles, i); break end end
+    self.removed = true; calls[#calls + 1] = "remove " .. self.id end
+  function v:removeFromSquare() end
   world.vehicles[#world.vehicles + 1] = v
   return v
 end
@@ -123,6 +138,14 @@ function P:teleportTo(x, y, z) self.tp[#self.tp + 1] = {x = x, y = y, z = z}; se
   if world.recenter and #self.tp == 1 then OFFX = OFFX + world.recenter[1]; OFFY = OFFY + world.recenter[2] end end
 function getSpecificPlayer() return P end
 
+local events = {}
+function triggerEvent(name, a) events[#events + 1] = {name = name, a = a} end
+-- the destination area loads: a vehicle written to the database comes back where its row says, under a new runtime id
+local function streamIn(v, newId)
+  v.phys = nil; v.x, v.y, v.z = v.db.x, v.db.y, v.db.z; v.removed = nil
+  if newId then v.id = newId end
+  world.vehicles[#world.vehicles + 1] = v
+end
 local armed = {}
 EmpireAutoChores = {armUnload = function(v) armed[#armed + 1] = v end}
 
@@ -135,7 +158,7 @@ local function ticks(k) for _ = 1, k do fire("OnTick") end end
 local function reset()
   world.vehicles = {}; world.loaded = true; world.blocked = {}; P.tp = {}; P.vehicle = nil; P.chased = 0
   world.recenter = nil; world.stubborn = nil; OFFX, OFFY = 1000, 2000
-  P.x, P.y, P.z = 100, 100, 0; armed = {}; halos = {}; calls = {}
+  P.x, P.y, P.z = 100, 100, 0; armed = {}; halos = {}; calls = {}; events = {}
   mdStore.EmpireWaypoints = nil; handlers.OnTick = {}; handlers.EveryOneMinute = {}
 end
 -- hitch a trailer behind a truck the way the game leaves them: 5 tiles behind, hitch points together
@@ -240,7 +263,9 @@ ticks(20)
 expect("on foot arrival message and tick removed", lastHalo():find("Arrived at Base") and count("OnTick") == 0)
 expect("back remembers the departure spot", W.store().back and W.store().back.x == 100 and W.store().back.hasV == false)
 
--- 5. travel with the truck you sit in: relative layout (waypoint has no truck spot)
+-- 5. travel with the truck you sit in: relative layout (waypoint has no truck spot). The destination is not loaded:
+--    a LONG trip (King, 30 Nov 2026: "the vehicle with teleport lags behidn"). The truck goes through the database
+--    first (row written, out of the world), you jump STASH_TICKS later, and it loads at the destination from its row.
 start()
 truck = newVehicle(7, "Tatra815", 100, 100); P.vehicle = truck
 world.loaded = false
@@ -248,15 +273,73 @@ expect("seated travel starts", W.travelTo(P, "Base", true))
 local mv = truck.moves[1]
 expect("truck physics-teleported by the world delta (offsets respected)", mv and near(mv.x, 6032) and near(mv.y, 5238) and near(mv.z, 0))
 expect("truck fields also written", near(truck.x, 6032) and near(truck.y, 5238))
-expect("player teleported to the truck spot", P.tp[1].x == 6032 and P.tp[1].y == 5238)
+expect("long trip: out of the seat first (vanilla's exit + OnExitVehicle), then moved, square cleared, row written, out of the world",
+  callIndex("exitseat") and callIndex("exitseat") < callIndex("move 7") and callIndex("move 7") < callIndex("square nil 7")
+  and callIndex("square nil 7") < callIndex("dbwrite 7") and callIndex("dbwrite 7") < callIndex("remove 7")
+  and events[1] and events[1].name == "OnExitVehicle" and events[1].a == P)
+expect("long trip: the row says the destination, written with no square (no clamp to the old one)",
+  truck.db and near(truck.db.x, 6032) and near(truck.db.y, 5238) and truck.db.squareNil == true and truck.removed and #world.vehicles == 0)
+expect("long trip: you have not jumped yet, the halo says the truck is sent ahead", #P.tp == 0 and lastHalo():find("Sending the Tatra815 ahead"))
+ticks(W.CFG.STASH_TICKS - 1)
+expect("long trip: still standing still one tick before the jump", #P.tp == 0)
+ticks(1)
+expect("player teleported to the truck spot after the database write", #P.tp == 1 and P.tp[1].x == 6032 and P.tp[1].y == 5238)
 ticks(60)
 expect("destination not loaded: still waiting, nothing entered", count("OnTick") == 1 and truck.entered == nil)
 world.loaded = true
+streamIn(truck, 99)
+local decoy7 = newVehicle(7, "Wreck", 6034, 5238); decoy7.sqlId = 5555   -- another vehicle now has the old runtime id
 ticks(20)
-expect("loaded + truck found: driver put back in seat 0", truck.entered and truck.entered.seat == 0 and truck.entered.ch == P)
+expect("loaded from its row under a new runtime id: found by database id, driver put back in seat 0",
+  truck.entered and truck.entered.seat == 0 and truck.entered.ch == P and decoy7.entered == nil)
 expect("arrival says it came with the truck", lastHalo():find("with the Tatra815"))
 expect("unload armed on the truck", armed[1] == truck)
 expect("tick removed when done", count("OnTick") == 0)
+expect("Numpad 1 knows it under its new runtime id", W.store().mine == 99)
+
+-- 5a. long trip with a trailer: unhitched, both rows written at their spots (trailer behind), both out of the world;
+--     both load from the database and are hitched again
+start()
+truck = newVehicle(30, "Tatra815", 100, 100); P.vehicle = truck
+local trailer = newVehicle(60, "TrailerCover", 0, 0); hitch(truck, trailer)
+local load = cargo(trailer)
+world.loaded = false
+expect("long trip with a trailer starts", W.travelTo(P, "Base", true))
+expect("long trip: unhitched, then both rows written, then both out of the world",
+  callIndex("detach") < callIndex("dbwrite 30") and callIndex("dbwrite 30") < callIndex("dbwrite 60")
+  and callIndex("dbwrite 60") < callIndex("remove 30") and trailer.removed and #world.vehicles == 0
+  and near(trailer.db.x, 6032) and near(trailer.db.y, 5243))
+ticks(W.CFG.STASH_TICKS)
+world.loaded = true
+streamIn(truck, 101); streamIn(trailer, 102)
+ticks(20)
+expect("long trip: both loaded from the database, seated and hitched again, contents untouched",
+  truck.entered and truck.towing == trailer and trailer.towedBy == truck and lastHalo():find("and its trailer") and cargoIntact(load)
+  and count("OnTick") == 0)
+
+-- 5b. a vehicle with no database id yet (getSqlId -1): it could not be found after a reload, so it moves in the world
+start()
+truck = newVehicle(31, "Tatra815", 100, 100); truck.sqlId = -1; P.vehicle = truck
+world.loaded = false
+W.travelTo(P, "Base", true)
+expect("no database id: in-world move and jump at once, nothing written or removed",
+  #P.tp == 1 and callIndex("dbwrite 31") == nil and callIndex("remove 31") == nil and #truck.moves == 1)
+
+-- 5c. the write call fails: nothing leaves the world, the square is put back, the trip carries on in the world
+start()
+truck = newVehicle(32, "Tatra815", 100, 100); P.vehicle = truck; truck.failWrite = true
+function truck:getSquare() return {old = true} end   -- the square it stands on (the departure area is loaded)
+world.loaded = false
+W.travelTo(P, "Base", true)
+expect("write fails: square put back, not removed, jump at once", callIndex("square back 32") and callIndex("remove 32") == nil
+  and not truck.removed and #P.tp == 1 and world.vehicles[1] == truck)
+
+-- 5d. heights: the physics origin's Y is metres, a level is 2.44949 m (it used to add levels as metres)
+start()
+W.store().list[#W.store().list + 1] = {name = "Roof", x = 300, y = 300, z = 1, hasV = true, vx = 304, vy = 300, vz = 1}
+truck = newVehicle(33, "Tatra815", 104, 100)
+W.travelTo(P, "Roof", true)
+expect("one level up = 2.44949 m up in the physics frame", truck.moves[1] and math.abs(truck.moves[1].z - 2.44949) < 1e-6)
 
 -- 6. saved truck spot + player on foot beside it: keeps the same side
 start()
@@ -324,8 +407,8 @@ expect("stubborn truck: message says how far it is", lastHalo():find("ended up %
 -- 8. the trailer comes too (King, 29 Nov 2026). Until then a towing truck was refused here.
 start()
 truck = newVehicle(12, "Tatra815", 100, 100); P.vehicle = truck
-local trailer = newVehicle(50, "TrailerCover", 0, 0); hitch(truck, trailer)
-local load = cargo(trailer)
+trailer = newVehicle(50, "TrailerCover", 0, 0); hitch(truck, trailer)
+load = cargo(trailer)
 local pv, pwhy, ptr = W.pickVehicle(P, true)
 expect("towing truck: now offered, with its trailer", pv == truck and pwhy == nil and ptr == trailer)
 P.vehicle = nil; P.x, P.y = 101, 106     -- standing beside the trailer: it is the nearest vehicle
