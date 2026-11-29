@@ -37,6 +37,7 @@ EmpireSortConfig.EXCLUDE_CONTAINER_SUBSTR = {
 -- container this way. Matched as lowercase substrings against container:getAcceptItemFunction().
 EmpireSortConfig.EXCLUDE_ACCEPTITEM_SUBSTR = {
     "isa_batteries",   -- ISA solar power box / battery bank (the working-battery container)
+    "psr_batteries",   -- Plysken Solar Revolution battery bank (AcceptItemFunction.PSR_Batteries)
 }
 
 -- ---- 2) ITEMS F9 NEVER RELOCATES -----------------------------------------

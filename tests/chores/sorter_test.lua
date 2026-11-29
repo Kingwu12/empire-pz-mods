@@ -614,5 +614,14 @@ do
     count(WORLD.named.magbox, "Base.9mmClip") == 1 and count(ammo, "Base.9mmClip") == 0 and count(ammo, "Base.Bullets9mm") == 2, worldSig())
 end
 
+-- 9. solar battery banks are never sorted (29 Nov 2026): Plysken Solar Revolution stamps its bank with
+-- AcceptItemFunction.PSR_Batteries, ISA with ISA_Batteries. A plain crate is still sorted.
+do
+  local function cont(t, af) return obj({getType = t, getAcceptItemFunction = af}) end
+  expect("9 PSR battery bank is skipped", EmpireSortConfig.isExcludedContainer(cont("crate", "AcceptItemFunction.PSR_Batteries")) == true)
+  expect("9 ISA battery bank is still skipped", EmpireSortConfig.isExcludedContainer(cont("crate", "AcceptItemFunction.ISA_Batteries")) == true)
+  expect("9 a plain crate is sorted", EmpireSortConfig.isExcludedContainer(cont("crate", nil)) == false)
+end
+
 realPrint(string.format("%d checks, %d failed", n, fails))
 if fails > 0 then os.exit(1) end

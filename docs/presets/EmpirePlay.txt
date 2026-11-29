@@ -180,6 +180,8 @@ mods
     mod = AutoTailoring,
     mod = MiniHealthPanel,
     mod = SimpleReadWhileWalking41,
+    mod = KAMER_WallHealth,
+    mod = KAMER_RepairWall,
     mod = EmpireEatAll,
     mod = EmpireQoL,
     mod = EmpireSortAll,
