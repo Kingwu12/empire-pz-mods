@@ -382,6 +382,28 @@ Events.OnGameStart.Add(function()
         -- fetch anything still missing onto the player, keep only containers in reach, re-pick the
         -- inputs, then re-copy them into the in-progress data with startCraftAction(nil). The game's own
         -- server path makes that same call right before performCurrentRecipe.
+        -- v11 (29 Nov 2026, King: "i just tried to build the crew beacon still doesnt work"). v10's console
+        -- showed "canPerform = true" and then "consume failed" on all three beacon tries. The jar says why:
+        -- in manual-select mode (the build window always sets it), startCraftAction does not copy the
+        -- picked items. It copies BaseCraftingLogic.getMulticraftConsumedItemsFor(input), which keeps only
+        -- items that are both picked AND in the multicraft list. performCurrentRecipe then consumes that
+        -- copy (CraftRecipeData.consumeRecipeInputs uses InputScriptData.inputItems when no item list is
+        -- passed), while canPerformCurrentRecipe tests the fresh picks. So the check passes and the
+        -- consume finds nothing. Fix: for the consume, switch the logic to automatic inputs. Then
+        -- performCurrentRecipe hands CraftRecipeData.perform the live item list of the containers in
+        -- reach (allItems) and skips the stale copy. canPerformCurrentRecipe in that mode reads the same
+        -- list, so the telemetry line now predicts the consume. The player's manual/auto choice is put back
+        -- after the game's create. Also checked now: performCurrentRecipe first runs isContainersAccessible,
+        -- which canPerform never does. Its rules (jar) are: vehicle part reachable, box within 2.5 tiles,
+        -- and no built box locked by code or padlock without its key. inReach applies all three, and the
+        -- telemetry asks the game itself.
+        local function lockedAway(o, ch)
+            local p = o:getParent()
+            if not p or not instanceof(p, "IsoThumpable") then return false end
+            if p:getLockedByCode() ~= 0 then return true end
+            if p:isLockedByPadlock() and not ch:getInventory():haveThisKeyId(p:getKeyId()) then return true end
+            return false
+        end
         local function inReach(ch, list)
             local out, dropped = ArrayList.new(), 0
             for i = 0, list:size() - 1 do
@@ -396,6 +418,7 @@ Events.OnGameStart.Add(function()
                         local sq = o:getSquare()
                         if sq and sq:DistToProper(ch) > 2.5 then ok = false end
                     end
+                    if ok and lockedAway(o, ch) then ok = false end
                 end)
                 if ok then out:add(c) else dropped = dropped + 1 end
             end
@@ -405,6 +428,7 @@ Events.OnGameStart.Add(function()
         if bie and type(bie.create) == "function" then
             local prevCreate = bie.create
             bie.create = function(self, ...)
+                local restoreLogic, restoreManual = nil, nil
                 pcall(function()
                     local ch = self.character
                     local logic = self.buildPanelLogic
@@ -417,15 +441,35 @@ Events.OnGameStart.Add(function()
                     if recipe then pcall(EmpireQoL_FetchForRecipe, ch, recipe, 1) end
                     local list, dropped = inReach(ch, ISInventoryPaneContextMenu.getContainers(ch))
                     logic:setContainers(list)
+                    local manual = logic:isManualSelectInputs()
+                    if manual then
+                        logic:setManualSelectInputs(false)   -- consume from the live list, not the stale copy
+                        restoreLogic, restoreManual = logic, true
+                    end
                     pcall(function() logic:autoPopulateInputs() end)
                     local synced = pcall(function() logic:startCraftAction(nil) end)
-                    local ok = nil
+                    local ok, reach = nil, nil
                     pcall(function() ok = logic:canPerformCurrentRecipe() end)
-                    print("[EmpireQoL] build QM: consume-time resync (" .. list:size() .. " containers in reach, "
-                        .. dropped .. " out of reach dropped, in-progress copy " .. (synced and "refreshed" or "NOT refreshed")
-                        .. "); canPerform = " .. tostring(ok))
+                    pcall(function() reach = logic:isContainersAccessible(logic:getContainers()) end)
+                    if ok == false and manual then
+                        -- the live list can't pay for it either: hand the game back its own manual picks (v10 path)
+                        logic:setManualSelectInputs(true)
+                        restoreLogic = nil
+                        pcall(function() logic:autoPopulateInputs() end)
+                        synced = pcall(function() logic:startCraftAction(nil) end)
+                    end
+                    local rn = "?"
+                    pcall(function() rn = tostring(recipe and recipe:getName() or "?") end)
+                    print("[EmpireQoL] build QM: consume-time resync v11 '" .. rn .. "' (" .. list:size() .. " containers in reach, "
+                        .. dropped .. " out of reach dropped, inputs " .. ((manual and restoreLogic) and "automatic for the consume" or (manual and "manual (fallback)" or "automatic"))
+                        .. ", in-progress copy " .. (synced and "refreshed" or "NOT refreshed")
+                        .. "); canPerform = " .. tostring(ok) .. ", containers accessible = " .. tostring(reach))
                 end)
-                return prevCreate(self, ...)
+                local r1, r2 = prevCreate(self, ...)
+                if restoreLogic then
+                    pcall(function() restoreLogic:setManualSelectInputs(restoreManual) end)
+                end
+                return r1, r2
             end
             print("[EmpireQoL] CraftFromBase: consume-time resync armed (ISBuildIsoEntity.create)")
         end

@@ -65,7 +65,7 @@ ISHandcraftAction = {
 
 ArrayList = { new = function() return list({}) end }
 local buildOrder = {}
-ISBuildIsoEntity = { create = function(self) buildOrder[#buildOrder + 1] = "create"; return "built" end }
+ISBuildIsoEntity = { create = function(self) buildOrder[#buildOrder + 1] = "create"; if probeAtCreate then probeAtCreate() end; return "built" end }
 
 assert(load(SRC, "craftfrombase"))()
 fire("OnGameStart"); fire("OnTick")
@@ -126,13 +126,24 @@ local trunkC, gloveC = wc("trunk", nil, veh(true)), wc("glovebox", nil, veh(fals
 local bagC = { name = "bag", getOutermostContainer = function() return nearC end }
 ISInventoryPaneContextMenu.getContainers = function() return list({ invC, bagC, nearC, farC, trunkC, gloveC }) end
 local logicConts, canPerform = nil, true
+local manualMode = true          -- the build window always sets manual select (ISBuildWidgetIngredientsInputs)
+local canPerformAuto = nil       -- nil: same answer in both modes
 local logic = {
   setContainers = function(_, l) buildOrder[#buildOrder + 1] = "set"; logicConts = l end,
+  getContainers = function() return logicConts end,
+  isManualSelectInputs = function() return manualMode end,
+  setManualSelectInputs = function(_, v) buildOrder[#buildOrder + 1] = "manual:" .. tostring(v); manualMode = v end,
+  isContainersAccessible = function(_, l) return l == logicConts end,
   autoPopulateInputs = function() buildOrder[#buildOrder + 1] = "repick" end,
   startCraftAction = function(_, a) buildOrder[#buildOrder + 1] = "sync:" .. tostring(a) end,
-  canPerformCurrentRecipe = function() return canPerform end,
+  canPerformCurrentRecipe = function()
+    if not manualMode and canPerformAuto ~= nil then return canPerformAuto end
+    return canPerform
+  end,
   getRecipe = function() return "LogicRecipe" end,
 }
+local gameManualAtCreate = nil
+probeAtCreate = function() gameManualAtCreate = manualMode end
 local fetchedFor = {}
 local realFetch = EmpireQoL_FetchForRecipe
 EmpireQoL_FetchForRecipe = function(_, rec) fetchedFor[#fetchedFor + 1] = rec; return 0 end
@@ -141,13 +152,49 @@ local builder = { isBuildCheat = function() return cheatOn end }
 lines = {}
 buildOrder = {}
 local r = ISBuildIsoEntity.create({ character = builder, buildPanelLogic = logic, craftRecipe = "Beacon" })
-expect("consume step runs in order: set reach list, re-pick, re-copy in-progress inputs, then the game's create",
-  table.concat(buildOrder, ",") == "set,repick,sync:nil,create" and r == "built")
+expect("consume step runs in order: reach list, automatic inputs, re-pick, re-copy, the game's create, manual mode back",
+  table.concat(buildOrder, ",") == "set,manual:false,repick,sync:nil,create,manual:true" and r == "built")
+expect("the game consumes in automatic mode (the live item list, not the stale manual copy)", gameManualAtCreate == false)
+expect("the player's manual-select choice is back after the build", manualMode == true)
 expect("containers in reach stay (inventory, bag, near box, open trunk)",
   logicConts and has(logicConts, invC) and has(logicConts, bagC) and has(logicConts, nearC) and has(logicConts, trunkC))
 expect("a box 6 tiles away and a car part you can't reach are dropped", not has(logicConts, farC) and not has(logicConts, gloveC) and logicConts:size() == 4)
 expect("missing materials are fetched for the recipe being built", fetchedFor[1] == "Beacon")
-expect("one telemetry line per build, naming what it did", logged("consume-time resync (4 containers in reach, 2 out of reach dropped, in-progress copy refreshed); canPerform = true") == 1)
+expect("one telemetry line per build, naming what it did",
+  logged("consume-time resync v11 '?' (4 containers in reach, 2 out of reach dropped, inputs automatic for the consume, in-progress copy refreshed); canPerform = true, containers accessible = true") == 1)
+-- the live list can't pay but the manual picks might: hand the game back its manual mode (v10 path)
+buildOrder, lines = {}, {}
+canPerformAuto = false
+ISBuildIsoEntity.create({ character = builder, buildPanelLogic = logic, craftRecipe = "Beacon" })
+expect("automatic inputs can't pay: back to manual before the game's create, nothing flipped after",
+  table.concat(buildOrder, ",") == "set,manual:false,repick,sync:nil,manual:true,repick,sync:nil,create" and gameManualAtCreate == true)
+expect("the fallback says so in its line", logged("inputs manual (fallback)") == 1)
+canPerformAuto = nil
+-- a window left in automatic mode stays automatic, nothing flipped
+manualMode = false
+buildOrder = {}
+ISBuildIsoEntity.create({ character = builder, buildPanelLogic = logic, craftRecipe = "Beacon" })
+expect("automatic window: no mode flips", table.concat(buildOrder, ",") == "set,repick,sync:nil,create" and manualMode == false)
+manualMode = true
+-- a built box locked by code, or by padlock without the key, is out of reach (performCurrentRecipe refuses it)
+local function thump(code, pad, key)
+  return { _t = "IsoThumpable", getLockedByCode = function() return code end, isLockedByPadlock = function() return pad end, getKeyId = function() return key end }
+end
+local codeC, padC, keyedC = wc("code", { DistToProper = function() return 1 end }), wc("pad", { DistToProper = function() return 1 end }), wc("keyed", { DistToProper = function() return 1 end })
+codeC.getParent = function() return thump(1234, false, 0) end
+padC.getParent = function() return thump(0, true, 77) end
+keyedC.getParent = function() return thump(0, true, 55) end
+ISInventoryPaneContextMenu.getContainers = function() return list({ invC, codeC, padC, keyedC }) end
+local realInstanceof = instanceof
+instanceof = function(o, t) if type(o) == "table" and o._t then return o._t == t end; return realInstanceof and realInstanceof(o, t) or false end
+builder.getInventory = function() return { haveThisKeyId = function(_, id) return id == 55 and {} or nil end } end
+cheatOn = false
+buildOrder = {}
+ISBuildIsoEntity.create({ character = builder, buildPanelLogic = logic, craftRecipe = "Beacon" })
+expect("code-locked box and padlocked box without key are dropped; padlock with your key stays",
+  has(logicConts, invC) and has(logicConts, keyedC) and not has(logicConts, codeC) and not has(logicConts, padC))
+instanceof = realInstanceof
+ISInventoryPaneContextMenu.getContainers = function() return list({ invC, bagC, nearC, farC, trunkC, gloveC }) end
 buildOrder, fetchedFor = {}, {}
 ISBuildIsoEntity.create({ character = builder, buildPanelLogic = logic, craftRecipe = false })
 expect("no craftRecipe on the ghost: the logic's recipe is fetched for", fetchedFor[1] == "LogicRecipe")
