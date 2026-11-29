@@ -1,10 +1,16 @@
--- 22_KeyClash: Proximity Inventory's Numpad 1 / Numpad 0 binds collided with Travel and the Empire menu.
+-- 22_KeyClash: Proximity Inventory's Numpad 1 / Numpad 0 binds collided with Travel and the Empire menu, and engine
+-- key bindings from NPC Crew (Show fields = Numpad 0, Show animal zones = Numpad 7) and Authentic Z (Hotbar 17-19 =
+-- Numpad 7-9) collided with the Empire menu, corpse vacuum, top off mags and auto test.
 -- The stand-in below copies the real 42.22 PZAPI.ModOptions shape (create / addTickBox / addKeyBind / getOptions /
 -- getOption, options with getValue/setValue) and registers Proximity's options the way its own file does:
 -- through a LOCAL table, so there is no global ProximityInventory (the first fix depended on one and did nothing).
 local handlers = {}
-Events = setmetatable({}, {__index=function(t,name) local e={Add=function(f) handlers[name]=handlers[name] or {}; table.insert(handlers[name],f) end}; rawset(t,name,e); return e end})
-Keyboard = { KEY_NUMPAD0 = 82, KEY_NUMPAD1 = 79, KEY_NUMPAD2 = 80, KEY_F5 = 63 }
+Events = setmetatable({}, {__index=function(t,name) local e={
+  Add=function(f) handlers[name]=handlers[name] or {}; table.insert(handlers[name],f) end,
+  Remove=function(f) for i, g in ipairs(handlers[name] or {}) do if g == f then table.remove(handlers[name], i); return end end end}
+  rawset(t,name,e); return e end})
+Keyboard = { KEY_NUMPAD0 = 82, KEY_NUMPAD1 = 79, KEY_NUMPAD2 = 80, KEY_NUMPAD3 = 81, KEY_NUMPAD4 = 75, KEY_NUMPAD5 = 76,
+  KEY_NUMPAD6 = 77, KEY_NUMPAD7 = 71, KEY_NUMPAD8 = 72, KEY_NUMPAD9 = 73, KEY_F5 = 63 }
 local saves, dirty = 0, 0
 ISInventoryPage = { dirtyUI = function() dirty = dirty + 1 end }
 local Options = {}
@@ -54,6 +60,45 @@ expect("a non-numpad bind (F5) is kept, only the numpad one moves", EmpireKeyCla
 PI = loadProximity(false, 79, 82)
 PI.toggleEnabledOption.getValue = function() error("broken") end
 expect("a broken option does not throw", select(1, pcall(EmpireKeyClash.fix)) == true)
+
+-- ---- engine key bindings ----
+-- getCore() stand-in: getKey / addKeyBinding over a name -> key map, like Core's keyMaps. keyBinding is the
+-- Options list (vanilla + Authentic Z's "Hotbar 9".."Hotbar 20" rows).
+local keys = {}
+local function setKing()
+  keys = { ["Show fields"] = 82, ["Show animal zones"] = 71, ["Debug Spawn Flashbang Key (hold Shift)"] = 78 }
+  for i = 11, 20 do keys["Hotbar " .. i] = 54 + i end   -- 65..74, as in King's keysB42.ini
+end
+getCore = function() return {
+  getKey = function(self, name) return keys[name] or 0 end,
+  addKeyBinding = function(self, name, key, alt, sh, ct, al) keys[name] = key end } end
+keyBinding = { { value = "[Hotkeys]" } }
+for i = 11, 20 do keyBinding[#keyBinding + 1] = { value = "Hotbar " .. i, key = 54 + i } end
+keyBinding[#keyBinding + 1] = { value = "Zoom in", key = 13 }
+BanditsNPC = {}
+setKing()
+expect("the first-tick pass is waiting after game start", handlers.OnTick and #handlers.OnTick == 1)
+for _, h in ipairs({ table.unpack(handlers.OnTick) }) do h(1) end
+expect("NPC Crew Show fields moves Numpad 0 -> Numpad .", keys["Show fields"] == 83)
+expect("NPC Crew Show animal zones moves Numpad 7 -> Numpad *", keys["Show animal zones"] == 55)
+expect("Hotbar 17/18/19 (Numpad 7/8/9) are unbound", keys["Hotbar 17"] == 0 and keys["Hotbar 18"] == 0 and keys["Hotbar 19"] == 0)
+expect("keys off the Empire numpad are left alone (Hotbar 16 ScrollLock, Hotbar 20 Numpad -)",
+  keys["Hotbar 16"] == 70 and keys["Hotbar 20"] == 74 and keys["Debug Spawn Flashbang Key (hold Shift)"] == 78)
+expect("the pass removes itself: nothing runs per tick after", #handlers.OnTick == 0)
+expect("console says what moved", printed[#printed]:find("Show fields -> Numpad .", 1, true)
+  and printed[#printed]:find("Hotbar 19 unbound", 1, true))
+expect("next start with the new keys: nothing to do", EmpireKeyClash.fixEngine() == 0)
+setKing(); keys["Zoom in"] = 83
+expect("a spare already taken is skipped (Numpad . in use -> Numpad *, then Numpad /)", EmpireKeyClash.fixEngine() == 5
+  and keys["Show fields"] == 55 and keys["Show animal zones"] == 181 and keys["Zoom in"] == 83)
+setKing(); keys["Show animal zones"] = nil
+expect("NPC Crew unbound (0 = its Numpad 7 default) still gets a spare", EmpireKeyClash.fixEngine() == 5
+  and keys["Show animal zones"] == 55)
+setKing(); keys["Show fields"] = nil; keys["Show animal zones"] = nil; BanditsNPC = nil
+expect("without NPC Crew its names are not created", EmpireKeyClash.fixEngine() == 3
+  and keys["Show fields"] == nil and keys["Show animal zones"] == nil)
+getCore = function() error("no core") end
+expect("a broken getCore does not throw", select(1, pcall(EmpireKeyClash.fixEngine)) == true)
 
 realPrint(n .. " checks, " .. fails .. " failed")
 if fails > 0 then error("keyclash: " .. fails .. " failed") end

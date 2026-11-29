@@ -38,4 +38,71 @@ function K.fix()
     return #moved
 end
 
-Events.OnGameStart.Add(function() pcall(K.fix) end)
+-- Engine key bindings (Options > Key Bindings) on the Empire numpad, found in King's keysB42.ini on 29 Nov 2026:
+--   NPC Crew "Show fields" = Numpad 0 (Empire menu) and "Show animal zones" = Numpad 7 (corpse vacuum): each press
+--   also flipped its farm-field or animal-zone overlay. NPC Crew reads an unbound key (0) as "use my default", so
+--   unbinding does nothing there; these get a spare numpad key instead (Numpad . then Numpad *, / and Enter).
+--   Authentic Z Backpacks+ "Hotbar 17/18/19" = Numpad 7/8/9 (corpse vacuum, top off mags, auto test). Its hotbar
+--   compares the pressed key with the binding, so 0 is a plain "no key": these are unbound.
+-- Runs on the first tick after game start, after every mod's own OnGameStart key setup. Nothing per frame after.
+local ENGINE = {
+    { name = "Show fields", spare = true },
+    { name = "Show animal zones", spare = true },
+    { name = "Hotbar 17" }, { name = "Hotbar 18" }, { name = "Hotbar 19" },
+}
+local SPARES = { 83, 55, 181, 156 }   -- lwjgl Numpad . * / Enter
+
+local function keyOf(name)
+    local k = nil
+    pcall(function() k = getCore():getKey(name) end)
+    return k
+end
+
+local SPARE_NAME = { [83] = "Numpad .", [55] = "Numpad *", [181] = "Numpad /", [156] = "Numpad Enter" }
+local function keyName(k) return SPARE_NAME[k] or tostring(k) end
+
+function K.fixEngine()
+    local own = {}
+    pcall(function() for i = 0, 9 do local k = Keyboard["KEY_NUMPAD" .. i]; if k then own[k] = true end end end)
+    local npcCrew = false
+    pcall(function() npcCrew = BanditsNPC ~= nil end)
+    -- keys already in use, so a spare never lands on a second clash
+    local used = {}
+    pcall(function()
+        for _, b in ipairs(keyBinding or {}) do
+            if b.key ~= nil then local k = keyOf(b.value); if k and k ~= 0 then used[k] = true end end
+        end
+    end)
+    for _, e in ipairs(ENGINE) do local k = keyOf(e.name); if k and k ~= 0 then used[k] = true end end
+    local moved = {}
+    for _, e in ipairs(ENGINE) do
+        local k = keyOf(e.name)
+        local clash = (k ~= nil and own[k]) or (e.spare and npcCrew and (k == nil or k == 0))
+        if clash then
+            local to = 0
+            if e.spare then
+                to = nil
+                for _, s in ipairs(SPARES) do if not used[s] then to = s; break end end
+            end
+            if to and pcall(function() getCore():addKeyBinding(e.name, to, 0, false, false, false) end) then
+                if to ~= 0 then used[to] = true end
+                moved[#moved + 1] = e.name .. (to == 0 and " unbound" or (" -> " .. keyName(to)))
+            end
+        end
+    end
+    if #moved > 0 then
+        print("[EmpireQoL] Keys taken off the Empire numpad: " .. table.concat(moved, ", ")
+            .. ". Change them in Options > Key Bindings if you want.")
+    end
+    return #moved
+end
+
+local function onFirstTick()
+    Events.OnTick.Remove(onFirstTick)
+    pcall(K.fixEngine)
+end
+
+Events.OnGameStart.Add(function()
+    pcall(K.fix)
+    Events.OnTick.Add(onFirstTick)
+end)
