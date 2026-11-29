@@ -162,6 +162,13 @@ Nine Workshop items added on 29 Nov 2026. Each was checked on the Steam API: upd
 - **Car parts:** bandit and wild-NPC gunfire no longer damages or deletes car doors, windows and tyres (`51_BanditCarParts.lua`), and Bandits' tyre theft (mechanic bandits taking tyres off hotwired cars) is off in the save. Parts already gone: Numpad 0 > Quick replace fills empty slots from base spares.
 - A Workshop mod does the storage list too (Storage Network Terminal, 3800072114), but it needs a built, powered terminal with Electrical 2, a drawn area of about 12x12 tiles, and you standing within 3 tiles of it. Ours reads the whole base you already painted, so the pack uses ours.
 
+## Crew beacon and crew stations use the base (30 Nov)
+
+- **The beacon upgrade counts what is in your base.** NPC Crew only counted the materials on you. The "Needed to upgrade" list in the beacon window now counts you plus the base shelves (the same boxes the build quartermaster uses), so a line goes green when the base has it.
+- **When the upgrade finishes, the quartermaster brings just what is missing.** It moves the shortfall from the shelves into your inventory and the crew mod pays as usual. A green halo says what came from the base. Cancel the job and nothing moves.
+- **Workstation builds and upgrades work the same way**, since they use the same crew payment.
+- **All or nothing.** If you and the base together are short on any line, nothing moves and the window says what is missing.
+
 ## Haul keeps the seats clear (30 Nov)
 
 - **The haul and "Move the load" never put anything on a seat.** The game counts a seat holding more than a quarter of its room as taken, so a haul that spilled onto the seats locked you out of the driver's seat. Loot now goes into trunks, beds and cargo boxes (a toolbox) only, truck first and then the trailer. "Move the load" still empties the seats of the vehicle you move it out of, which is how you got back in tonight.
