@@ -84,4 +84,53 @@ P.inVeh = TATRA
 expect("delete: refuses the vehicle you sit in", EmpireCheats.deleteNearest(P) == false and removed == 1 and halos[#halos]:find("Get out", 1, true))
 P.inVeh = nil; nearVeh = nil
 expect("delete: no vehicle beside you says so", EmpireCheats.deleteNearest(P) == false and halos[#halos]:find("Stand right next", 1, true))
+
+-- spawn furniture by name (29 Nov 2026): furniture is made from a tile, so it is not in the item list
+local function list(t) return { size = function() return #t end, get = function(_, i) return t[i + 1] end } end
+local TILES = {
+  carpentry_01 = { "carpentry_01_0", "carpentry_01_1", "carpentry_01_2", "carpentry_01_3" },
+  walls_01 = { "walls_01_0" },
+}
+local PROPS = {
+  carpentry_01_0 = { IsMoveAble = "", GroupName = "Wood Top", CustomName = "Workbench" },
+  carpentry_01_1 = { IsMoveAble = "", GroupName = "Wood Top", CustomName = "Workbench" },   -- other facing: listed once
+  carpentry_01_2 = { IsMoveAble = "", CustomName = "Shelves" },
+  carpentry_01_3 = { IsMoveAble = "", GroupName = "Metal", CustomName = "Workbench" },
+  walls_01_0 = { CustomName = "Wall" },                                                      -- not moveable: never listed
+}
+local tileCalls = 0
+function getWorld() return {
+  getAllTilesName = function() return list({ "carpentry_01", "walls_01" }) end,
+  getAllTiles = function(_, set) tileCalls = tileCalls + 1; return list(TILES[set]) end } end
+function getSprite(nm) local pr = PROPS[nm]; if not pr then return nil end
+  return { getProperties = function() return { has = function(_, k) return pr[k] ~= nil end, get = function(_, k) return pr[k] end } end } end
+Translator = { getMoveableDisplayName = function(raw) return raw end }
+local made = {}
+function instanceItem(t) local it = { t = t }; function it:ReadFromWorldSprite(sn) self.sprite = sn end; made[#made + 1] = it; return it end
+local inv = {}
+function P:getInventory() return { AddItem = function(_, it) inv[#inv + 1] = it end } end
+function P:getPlayerNum() return 0 end
+local hits = EmpireCheats.findFurniture("wood workbench")
+expect("furniture: 'wood workbench' finds Wood Top Workbench once (two facings, one row)", #hits == 1 and hits[1].name == "Wood Top Workbench" and hits[1].sprite == "carpentry_01_0")
+expect("furniture: walls and other non-moveable tiles are not listed", #EmpireCheats.findFurniture("wall") == 0)
+expect("furniture: the tile list is built once, not per search", tileCalls == 2)
+expect("furniture: spawning makes a Moveables.Moveable from that tile and puts it in the inventory",
+  EmpireCheats.spawnFurniture(P, hits[1].sprite, hits[1].name) == true and made[#made].t == "Moveables.Moveable"
+  and made[#made].sprite == "carpentry_01_0" and inv[#inv] == made[#made] and halos[#halos]:find("Place", 1, true))
+local box = nil
+ISTextBox = { new = function(self, x, y, w, h, text, def, target, onclick, pn, a1) box = { onclick = onclick, target = target, a1 = a1 }
+  function box:initialise() end function box:addToUIManager() end; return box end }
+local shown = nil
+getMouseX = function() return 0 end; getMouseY = function() return 0 end
+ISContextMenu.get = function() shown = { opts = {} }; function shown:addOption(nm, t, fn) self.opts[#self.opts + 1] = { name = nm, t = t, fn = fn } end; return shown end
+expect("furniture: the Empire menu button opens a name box", EmpireCheats.askFurniture(P) == true and box ~= nil)
+local function answer(text) box.onclick(box.target, { internal = "OK", parent = { entry = { getText = function() return text end } } }, box.a1) end
+local before = #inv
+answer("shelves")
+expect("furniture: one match is added straight away", #inv == before + 1 and inv[#inv].sprite == "carpentry_01_2")
+answer("workbench")
+expect("furniture: several matches show a pick list, and picking one adds it", shown ~= nil and #shown.opts == 2
+  and (function() shown.opts[1].fn(shown.opts[1].t); return inv[#inv].sprite == "carpentry_01_3" end)())
+answer("spaceship")
+expect("furniture: no match says so", halos[#halos]:find("No furniture", 1, true))
 print(n .. " checks, " .. fails .. " failed"); if fails > 0 then error("failures") end

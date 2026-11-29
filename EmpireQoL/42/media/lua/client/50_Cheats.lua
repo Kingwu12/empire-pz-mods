@@ -149,4 +149,114 @@ function C.deleteNearest(player)
     return ok
 end
 
+-- ---- Spawn furniture by name (29 Nov 2026) --------------------------------------------------------------
+-- King: "i saw this wood top workbench literally in game ... when i search it in the list nothing shows up".
+-- Furniture is not an item script. The game makes the pick-up item from the tile you lift
+-- (instanceItem("Moveables.Moveable") + item:ReadFromWorldSprite(sprite), as its own debug menu does), so the
+-- item list never shows tables, workbenches or shelves. This searches every moveable tile by the name you see
+-- when you pick it up (GroupName + CustomName, read the way ISMoveableSpriteProps.new reads them) and puts the
+-- one you choose in your inventory; right-click it there > Place. The list is built on the first search only.
+local furnIndex = nil
+
+local function moveableName(raw)
+    local s = raw
+    pcall(function() local t = Translator.getMoveableDisplayName(raw); if t and t ~= "" then s = t end end)
+    return s
+end
+
+function C.furnitureIndex()
+    if furnIndex then return furnIndex end
+    local list, seen = {}, {}
+    local world = getWorld()
+    local sets = nil
+    pcall(function() sets = world:getAllTilesName() end)
+    if not sets then return list end
+    for i = 0, sets:size() - 1 do
+        pcall(function()
+            local tiles = world:getAllTiles(sets:get(i))
+            for j = 0, tiles:size() - 1 do
+                local sn = tiles:get(j)
+                if type(sn) ~= "string" then sn = sn:getName() end
+                local spr = getSprite(sn)
+                local props = spr and spr:getProperties()
+                if props and props:has("IsMoveAble") and props:has("CustomName") then
+                    local raw = (props:has("GroupName") and (props:get("GroupName") .. " ") or "") .. props:get("CustomName")
+                    if not seen[raw] then
+                        seen[raw] = true
+                        local nm = moveableName(raw)
+                        list[#list + 1] = { name = nm, key = (nm .. " " .. raw):lower(), sprite = sn }
+                    end
+                end
+            end
+        end)
+    end
+    table.sort(list, function(a, b) return a.name < b.name end)
+    furnIndex = list
+    print("[EmpireCheats] furniture list built: " .. #list .. " pieces")
+    return list
+end
+
+-- every word of the query must appear in the name ("wood workbench" finds "Wood Top Workbench")
+function C.findFurniture(query, max)
+    local words = {}
+    for w in tostring(query or ""):lower():gmatch("%S+") do words[#words + 1] = w end
+    local out = {}
+    if #words == 0 then return out end
+    for _, e in ipairs(C.furnitureIndex()) do
+        local hit = true
+        for _, w in ipairs(words) do
+            if not e.key:find(w, 1, true) then hit = false; break end
+        end
+        if hit then
+            out[#out + 1] = e
+            if #out >= (max or 30) then break end
+        end
+    end
+    return out
+end
+
+function C.spawnFurniture(player, sprite, label)
+    player = player or getSpecificPlayer(0)
+    if not (player and sprite) then return false end
+    local item = nil
+    local ok = pcall(function()
+        item = instanceItem("Moveables.Moveable")
+        item:ReadFromWorldSprite(sprite)
+    end)
+    if not (ok and item) then say(player, "Could not make " .. tostring(label or sprite) .. ".", "bad"); return false end
+    player:getInventory():AddItem(item)
+    say(player, "Added " .. tostring(label or sprite) .. ". Right-click it in your inventory > Place.", "ok")
+    return true
+end
+
+local function onFurnitureName(target, button, playerNum)
+    if button.internal ~= "OK" then return end
+    local p = getSpecificPlayer(playerNum or 0)
+    local q = nil
+    pcall(function() q = button.parent.entry:getText() end)
+    if not (p and q) then return end
+    local hits = C.findFurniture(q, 30)
+    if #hits == 0 then
+        say(p, "No furniture called \"" .. q .. "\". Try one word, like workbench.", "bad")
+        return
+    end
+    if #hits == 1 then C.spawnFurniture(p, hits[1].sprite, hits[1].name); return end
+    local menu = ISContextMenu.get(playerNum or 0, getMouseX(), getMouseY())
+    for _, h in ipairs(hits) do
+        menu:addOption(h.name, p, function(pl) C.spawnFurniture(pl, h.sprite, h.name) end)
+    end
+end
+
+function C.askFurniture(player)
+    player = player or getSpecificPlayer(0)
+    if not player then return false end
+    local pn = 0
+    pcall(function() pn = player:getPlayerNum() end)
+    local modal = ISTextBox:new(0, 0, 320, 180, "Furniture name (e.g. workbench, wood top, shelf):",
+        "", nil, onFurnitureName, pn, pn)
+    modal:initialise()
+    modal:addToUIManager()
+    return true
+end
+
 print("[EmpireQoL] Cheats loaded: Numpad 4 = item list, Numpad 6 = spawn vehicle, right-click > Empire: Cheats")
