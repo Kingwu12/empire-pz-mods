@@ -87,3 +87,18 @@ truck stayed behind). Mock-tested with a re-centring physics frame; not yet seen
    metal shelves for the rest. The truck beds (Tatra 815 bed 850) are the transport, not the storage.
 4. Crew (NPC Crew, up to 12): they work only while loaded near you (about 76 tiles), so they pause while you are
    away on a trip and resume when you return. They do not follow a teleport.
+
+## Getting crew (NPC Crew 3800132623, read from its Workshop page and files on 29 Nov 2026)
+
+1. Build a **Crew Beacon**: right-click > Build > Furniture > Crew Beacon. Hammer (kept), 3 planks, 4 nails, 1 electric
+   wire, 2 electronics scrap; no skill (`entity_tcbeacon.txt`). Upgrade it in place later (right-click it). The save has
+   `OneBeaconPerPlayer = true`, so place the one beacon central to the base buildings.
+2. Survivors arrive near a broadcasting beacon and also wander in on their own: sandbox `BanditsNPC.WildSpawn` is
+   2 = **Rare** in King's save (1 Off, 2 Rare, 3 Occasional, 4 Often), spawning pauses while 3 loose survivors are near
+   (`WildSpawnCap`). `NoHostileBandits = true`.
+3. Recruit: look at one, **V** (Talk to NPC; V also opens the vehicle radial near a car), talk, ask them to join.
+4. **F8** beacon window (Areas: the crew base, at most `BaseAreaRadius` 45 tiles from the beacon; Storage; Production),
+   **F6** crew overview. Their fields overlay is on Numpad . and animal zones on Numpad * (`22_KeyClash.lua` moved them
+   off Numpad 0 and 7).
+5. Leave the crew's sorter job unassigned: EmpireSortAll already files base storage, and two sorters would move the
+   same boxes back and forth.
