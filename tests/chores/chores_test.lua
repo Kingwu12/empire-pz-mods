@@ -54,6 +54,7 @@ function getTimestampMs() clock = clock + (_G.sortCost and 0 or 0); return clock
 function instanceof(o, cls)
   if cls == "InventoryContainer" then return o and o.isBag == true end
   if cls == "IsoDeadBody" then return o and o.isCorpse == true end
+  if cls == "Moveable" then return o and o.isMoveable == true end
   return o and o.isPlayer == true
 end
 P.isPlayer = true; function P:isLocalPlayer() return true end
@@ -255,6 +256,14 @@ P.nInv = P.nInv + 6; base = {name="Main"}; reset(); fire("EveryTenMinutes")
 expect("home from a trip with 6 new items: sorted once", calls.sort == 1 and S.away == false)
 local filt = calls.lastOpts and calls.lastOpts.itemFilter
 expect("the auto sort passes the held-items filter", type(filt) == "function")
+do  -- 29 Nov 2026: picked-up furniture stays out of the auto sort and the truck unload
+  local chair = mkItem(901); chair.isMoveable = true
+  local shelfItem = mkItem(902); function shelfItem:getFullType() return "Moveables.furniture_shelving_01_19" end
+  local can = mkItem(903); function can:getFullType() return "Base.TinnedBeans" end
+  expect("furniture (a Moveable) is left out of the auto sort", filt and filt(chair) == false)
+  expect("furniture by type (Moveables.*) is left out too", filt and filt(shelfItem) == false)
+  expect("an ordinary item still auto-sorts", filt and filt(can) == true)
+end
 base = nil; fire("EveryTenMinutes"); base = {name="Main"}; P.nInv = P.nInv + 10; S.lastSortBeat = -99; reset(); fire("EveryTenMinutes")
 expect("a step out to the gate and back is not a trip: no sort", calls.sort == 0)
 -- auto-loot at home still files (corpses at the fence are loot)

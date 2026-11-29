@@ -65,5 +65,27 @@ BanditUtils.VehicleParts = { [16] = { name = "DoorRearLeft", dmg = 10 } }
 fire("OnGameStart")
 expect("a refilled table is emptied again at game start", isEmpty(BanditUtils.VehicleParts))
 
+-- 6. tyre theft off: Bandits' vehicle sabotage switch is turned off and saved, once -------------------
+local setCalls = {}
+local opt = { setValue = function(_, v) setCalls[#setCalls + 1] = "setValue:" .. tostring(v) end }
+function getSandboxOptions()
+  return { getOptionByName = function(_, name) setCalls[#setCalls + 1] = name; return opt end,
+           set = function(_, name, v) setCalls[#setCalls + 1] = "set:" .. name .. "=" .. tostring(v) end,
+           toLua = function() setCalls[#setCalls + 1] = "toLua" end }
+end
+SandboxVars = { Bandits = { General_SabotageVehicles = true } }
+lines = {}
+fire("OnGameStart")
+expect("tyre theft switch turned off", SandboxVars.Bandits.General_SabotageVehicles == false)
+expect("saved the way the sandbox panel saves it", table.concat(setCalls, ",") ==
+  "Bandits.General_SabotageVehicles,setValue:false,set:Bandits.General_SabotageVehicles=false,toLua")
+expect("one line says so", #lines == 1 and lines[1]:find("tyre theft", 1, true) ~= nil)
+setCalls, lines = {}, {}
+fire("OnGameStart")
+expect("next game start: already off, nothing touched", #setCalls == 0 and #lines == 0)
+SandboxVars = {}
+fire("OnGameStart")
+expect("no Bandits sandbox: nothing happens", #setCalls == 0)
+
 realprint(string.format("%d checks, %d failed", n, fails))
 if fails > 0 then os.exit(1) end

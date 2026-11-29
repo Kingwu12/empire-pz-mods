@@ -30,3 +30,24 @@ end
 
 apply()
 Events.OnGameStart.Add(apply)
+
+-- Tyre theft off (29 Nov 2026, King: "yeah turn off the tyre theft too"). Bandits' mechanic bandits take the tyres off
+-- hotwired cars (ZPBandit.lua:71, ZAVehicleAction). Its onComplete drops the tyre on the ground and only then asks the
+-- server to empty the slot, so blocking the server step would duplicate the tyre: the switch itself is turned off,
+-- the way the game's sandbox panel saves it (same calls as 50_Cheats' walls switch), so it stays off in the save.
+-- Known gap in Bandits: a bandit that is both electrician and mechanic, with Generator cutoff on, still runs it
+-- (its own check is commented out at ZPBandit.lua:95).
+local SABOTAGE = "Bandits.General_SabotageVehicles"
+local function tyreTheftOff()
+    if not (SandboxVars and SandboxVars.Bandits) then return end
+    if SandboxVars.Bandits.General_SabotageVehicles == false then return end
+    pcall(function()
+        local so = getSandboxOptions()
+        so:getOptionByName(SABOTAGE):setValue(false)
+        so:set(SABOTAGE, false)
+        so:toLua()
+    end)
+    SandboxVars.Bandits.General_SabotageVehicles = false
+    print("[EmpireQoL] BanditCarParts: Bandits tyre theft (vehicle sabotage) turned off")
+end
+Events.OnGameStart.Add(tyreTheftOff)

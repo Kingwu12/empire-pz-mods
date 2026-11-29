@@ -121,8 +121,21 @@ function EmpireAutoChores.isHeld(it)
 end
 EmpireAutoChores.heldCount = function() return heldN end
 local function releaseHolds() held, heldN = {}, 0 end
--- the auto sort's itemFilter: everything may move except held items
-local function notHeld(it) return not EmpireAutoChores.isHeld(it) end
+-- Picked-up furniture is never auto-sorted or unloaded from the truck (29 Nov 2026, King: "theres things like special
+-- furnitures i want to move out and place first before sorting it into wherethe fuck it is"). It stays on you or in the
+-- truck until you place it. A manual Sort still files it. Detected the way vanilla does (ISMoveableSpriteProps).
+local function isFurniture(it)
+    local f = false
+    pcall(function()
+        if instanceof(it, "Moveable") then f = true; return end
+        local ft = it:getFullType()
+        if ft and ft:sub(1, 10) == "Moveables." then f = true end
+    end)
+    return f
+end
+EmpireAutoChores.isFurniture = isFurniture
+-- the auto sort's itemFilter: everything may move except held items and furniture
+local function notHeld(it) return not EmpireAutoChores.isHeld(it) and not isFurniture(it) end
 
 -- Number of items on the player: the body inventory plus everything inside worn bags / rigs
 -- (they are items of the body inventory), nested up to 3 deep. A cheap "did loot arrive"
