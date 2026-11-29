@@ -43,6 +43,8 @@ run mechcraft   $Q/44_CraftFromBase.lua tests/chores/mechanics_craft_test.lua $Q
 run furniture $Q/43_FurnitureClear.lua tests/chores/furniture_test.lua
 run deleteitem $Q/37_DeleteItem.lua tests/chores/deleteitem_test.lua
 run placeheavy $Q/55_PlaceHeavy.lua tests/chores/placeheavy_test.lua
+run crewcrates $S/EmpireSortAll_Config.lua tests/chores/crewcrates_test.lua
+run crewqol    $Q/54_CrewQoL.lua tests/chores/crewqol_test.lua $S/EmpireSortAll_Config.lua
 run finditem   $Q/19_FindItem.lua tests/chores/finditem_test.lua
 run zone       EmpireZones/42/media/lua/shared/EmpireZones_Core.lua tests/chores/zone_test.lua "$(cat $Q/29_BaseRegistry.lua)"
 run zonepaint  EmpireZones/42/media/lua/client/EmpireZones_Paint.lua tests/chores/zonepaint_test.lua EmpireZones/42/media/lua/shared/EmpireZones_Core.lua

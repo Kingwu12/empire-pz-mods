@@ -70,12 +70,146 @@ EmpireSortConfig.ARMOUR_BULLET_MIN  = 0.1   -- ANY ballistic rating = armour
 EmpireSortConfig.ARMOUR_BITE_MIN    = 50    -- or very high bite defense
 EmpireSortConfig.ARMOUR_SCRATCH_MIN = 50    -- or very high scratch defense
 
+-- ---- 5) NPC CREW JOB CRATES (King, 29 Nov 2026) ---------------------------
+-- King runs the NPC Crew mod (built on Bandits) and EmpireSortAll is the base's only sorter. Some crew crates
+-- hold a JOB: a delivery/order crate (site.storage.orders), a crafter's ingredient crate (brain.prodCrate, or the
+-- bench's own box she works from), the manure crate (storage.dungCrate) and every crate set to "Never touch this
+-- crate" (storage.manual[key] == false). F9, the base index and everything that asks isExcludedContainer leave
+-- those alone. The intake, fish and yield crates and the category bins stay normal storage (the sorter may file
+-- into and out of them). Roles listed here are the ones skipped.
+-- PERFORMANCE: the claimed crates are read from NPC Crew's saved data at most once per CREW_CLAIMS_TTL_MS (or
+-- after crewClaimsChanged()), into a table by tile; each container then costs a table lookup. Only a container
+-- standing on a claimed tile asks NPC Crew which of the tile's crates it is (St.AddressOf).
+-- NPC Crew not installed or its API missing: nothing is excluded, nothing is printed.
+EmpireSortConfig.CREW_SKIP_ROLES = { order = true, supply = true, dung = true, never = true }
+EmpireSortConfig.CREW_CLAIMS_TTL_MS = 10000
+
 -- ============================================================
 -- Helpers the sorter calls. Defensive (pcall everything) so a weird modded item
 -- can never crash a sort.
 -- ============================================================
 
 local function lc(s) return tostring(s or ""):lower() end
+
+-- ---- crew claims: tiles[x][y][z][idx] = role, rebuilt at most every CREW_CLAIMS_TTL_MS ----
+local crew = { tiles = {}, n = 0, builtAt = nil, dirty = true, builds = 0, lastSummary = nil }
+EmpireSortConfig._crew = crew   -- read by the mock test
+
+local KEY_PAT = "^(%-?%d+):(%-?%d+):(%-?%d+):(%d+)$"   -- NPC Crew's St.BinKey "x:y:z:idx"
+
+local function addClaim(tiles, counts, key, role)
+    if type(key) ~= "string" then return end
+    local x, y, z, i = key:match(KEY_PAT)
+    if not x then return end
+    x, y, z, i = tonumber(x), tonumber(y), tonumber(z), tonumber(i)
+    local tx = tiles[x]; if not tx then tx = {}; tiles[x] = tx end
+    local ty = tx[y]; if not ty then ty = {}; tx[y] = ty end
+    local tz = ty[z]; if not tz then tz = {}; ty[z] = tz end
+    if tz[i] == nil then counts.n = counts.n + 1 end
+    tz[i] = role
+    counts[role] = (counts[role] or 0) + 1
+end
+
+-- Every skipped crate of every crew base, from NPC Crew's own data (the same fields its St.ClaimedBins reads,
+-- without its zone-bin rescan). Supply last, so a crafter's crate wins like it does in NPC Crew.
+local function buildCrewClaims()
+    local tiles, counts = {}, { n = 0 }
+    local B = BanditsNPC
+    local R = B.BeaconRegistry
+    if not (type(R) == "table" and type(R.Sites) == "function") then return tiles, counts end
+    local special = {}   -- fish/yield/dung keys of all bases: St.ImplicitSupplyKey never claims those
+    local sites = R.Sites()
+    if type(sites) == "table" then
+        for _, site in pairs(sites) do
+            local s = type(site) == "table" and site.storage or nil
+            if type(s) == "table" then
+                if type(s.orders) == "table" then
+                    for k in pairs(s.orders) do addClaim(tiles, counts, k, "order") end
+                end
+                if type(s.manual) == "table" then
+                    for k, v in pairs(s.manual) do
+                        if v == false then addClaim(tiles, counts, k, "never") end
+                    end
+                end
+                if type(s.fishCrate) == "string" then special[s.fishCrate] = "fish" end
+                if type(s.yieldCrate) == "string" then special[s.yieldCrate] = "yield" end
+                if type(s.dungCrate) == "string" then
+                    special[s.dungCrate] = "dung"
+                    addClaim(tiles, counts, s.dungCrate, "dung")
+                end
+            end
+        end
+    end
+    local cache = type(BanditZombie) == "table" and BanditZombie.CacheLightB or nil
+    if type(cache) == "table" then
+        local St = B.Storage
+        local implicit = (type(St) == "table" and type(St.ImplicitSupplyKey) == "function") and St.ImplicitSupplyKey or nil
+        for _, e in pairs(cache) do
+            local b = type(e) == "table" and e.brain or nil
+            if type(b) == "table" then
+                if type(b.prodCrate) == "string" then
+                    addClaim(tiles, counts, b.prodCrate, "supply")
+                elseif implicit then
+                    local k = implicit(b, special)
+                    if type(k) == "string" then addClaim(tiles, counts, k, "supply") end
+                end
+            end
+        end
+    end
+    return tiles, counts
+end
+
+local function nowMs()
+    if type(getTimestampMs) == "function" then return getTimestampMs() end
+    return 0
+end
+
+local function refreshCrewClaims()
+    local now = nowMs()
+    local age = crew.builtAt and (now - crew.builtAt) or nil
+    if not crew.dirty and age ~= nil and age >= 0 and age < EmpireSortConfig.CREW_CLAIMS_TTL_MS then return end
+    crew.dirty = false
+    crew.builtAt = now
+    crew.builds = crew.builds + 1
+    local ok, tiles, counts = pcall(buildCrewClaims)
+    if not ok or type(tiles) ~= "table" then tiles, counts = {}, { n = 0 } end
+    crew.tiles, crew.n = tiles, counts.n
+    local summary = string.format("%d (order %d, supply %d, manure %d, never touch %d)", counts.n,
+        counts.order or 0, counts.supply or 0, counts.dung or 0, counts.never or 0)
+    if summary ~= crew.lastSummary and (counts.n > 0 or crew.lastSummary ~= nil) then
+        print("[EmpireSortAll] NPC Crew job crates left alone: " .. summary)
+    end
+    crew.lastSummary = summary
+end
+
+-- Call after changing NPC Crew crates (EmpireQoL 54_CrewQoL does): the next lookup re-reads them.
+function EmpireSortConfig.crewClaimsChanged()
+    crew.dirty = true
+end
+
+-- The NPC Crew job role of a container ("order", "supply", "dung", "never") or nil.
+function EmpireSortConfig.crewRoleOf(cont)
+    if not cont or type(BanditsNPC) ~= "table" then return nil end
+    refreshCrewClaims()
+    if crew.n == 0 then return nil end
+    local x, y, z
+    pcall(function()
+        local pa = cont:getParent()
+        local sq = pa and pa:getSquare()
+        if sq then x, y, z = sq:getX(), sq:getY(), sq:getZ() end
+    end)
+    if not x then return nil end
+    local tx = crew.tiles[x]
+    local ty = tx and tx[y]
+    local tz = ty and ty[z]
+    if not tz then return nil end
+    local St = BanditsNPC.Storage
+    if not (type(St) == "table" and type(St.AddressOf) == "function") then return nil end
+    local a = St.AddressOf(cont)   -- which of the tile's crates this is (fridge + freezer are two)
+    local role = a and tz[a.idx] or nil
+    if role and EmpireSortConfig.CREW_SKIP_ROLES[role] then return role end
+    return nil
+end
 
 function EmpireSortConfig.isExcludedContainer(cont)
     if not cont then return false end
@@ -106,6 +240,8 @@ function EmpireSortConfig.isExcludedContainer(cont)
         isNode = node ~= nil and node.recipe ~= nil
     end)
     if isNode then return true end
+    -- (d) NPC Crew job crates: order, ingredient (supply), manure and "Never touch" (section 5 above)
+    if EmpireSortConfig.crewRoleOf(cont) then return true end
     return false
 end
 
@@ -150,4 +286,4 @@ function EmpireSortConfig.fulltypeBucket(item)
     return nil
 end
 
-print("[EmpireSortAll] Config loaded (exclusions + modded-item recognition + armour detection).")
+print("[EmpireSortAll] Config loaded (exclusions + NPC Crew job crates + modded-item recognition + armour detection).")
