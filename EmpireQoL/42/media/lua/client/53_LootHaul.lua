@@ -13,9 +13,11 @@
 --   Diablo-style "stash to chest" button and Stardew's "Add to existing stacks" (value-first, say what did not fit).
 --   Ours is the same one click, but across a whole building and into a vehicle.
 -- Same capacity rule as vanilla's ISTransferAction: ItemContainer:hasRoomFor(player, item) (weight) plus isItemAllowed.
--- Cargo = every vehicle part with an item container except the glove box, gas tank, engine and battery. Trunk / truck bed
---   fill first, seats last. After the moves each touched part gets setContainerContentAmount(getCapacityWeight()) like
---   vanilla's transfer does, so the vehicle's weight follows.
+-- Cargo = every vehicle part with an item container except the glove box, gas tank, engine, battery and the SEATS. Trunk /
+--   truck bed fill first, other cargo boxes (a toolbox) next. Seats are never filled (30 Nov 2026: a seat holding more
+--   than a quarter of its capacity cannot be sat in, so a full haul locked King out of his truck); moving a load OUT of a
+--   vehicle does empty its seats. After the moves each touched part gets setContainerContentAmount(getCapacityWeight())
+--   like vanilla's transfer does, so the vehicle's weight follows.
 -- Skipped: Clothing/Accessory/Appearance/Junk display categories, bags (InventoryContainer), rotten food, furniture and
 --   items the auto-chores hold, corpses (they are not object containers), containers EmpireSortConfig excludes, anything in
 --   a container the player wears or holds. Moving a vehicle's load moves everything (the glove box stays).
@@ -23,7 +25,7 @@
 -- PERFORMANCE: nothing runs per frame or per tick. The right-click rows cost one pass over the vehicle set (a few dozen
 --   objects) and no container scan; the scan runs only when the row or the function is called.
 -- TRAILERS (30 Nov 2026): the haul fills the whole convoy (the trailer the truck pulls, or the truck pulling the trailer
---   you stand by): every trunk and bed first, truck then trailer, seats last. getVehicleTowing / getVehicleTowedBy.
+--   you stand by): every trunk and bed first, truck then trailer, never a seat. getVehicleTowing / getVehicleTowedBy.
 -- UNVERIFIED in game: BuildingDef bounds cover all rooms of an L-shaped building (squares are also checked against the
 --   building itself); vehicle part ids differ on modded vehicles (anything unknown that holds items counts as a seat).
 
@@ -122,10 +124,29 @@ local function vehiclesBeside(player)
     return a, otherVehicle(player, a)
 end
 
--- Cargo containers of a vehicle, trunk and truck bed first, seats last: { {part=, cont=, prio=} ... }
-local function cargoParts(veh)
+-- The part ids of a vehicle's seats: the game's own seat containers (getPartForSeatContainer for every seat), plus any
+-- part id with "seat" in it (modded vehicles).
+-- (30 Nov 2026, King: "so it made the seats full now i can't even get in the truck". The game treats a seat holding
+-- more than a quarter of its capacity as taken (BaseVehicle.isSeatOccupied -> isSeatHoldingItems: contents x 4 >
+-- capacity), so nobody can sit there, the driver's seat included.)
+local function seatIds(veh)
+    local set = {}
+    pcall(function()
+        local n = veh:getMaxPassengers() or 0
+        for s = 0, n - 1 do
+            local p = veh:getPartForSeatContainer(s)
+            if p then set[string.lower(tostring(p:getId() or ""))] = true end
+        end
+    end)
+    return set
+end
+
+-- Cargo containers of a vehicle, trunk and truck bed first: { {part=, cont=, prio=, seat=} ... }. Seats only with
+-- withSeats (a load being moved OUT of the vehicle); nothing is ever put into a seat.
+local function cargoParts(veh, withSeats)
     local out = {}
     if not veh then return out end
+    local seats = seatIds(veh)
     pcall(function()
         local n = veh:getPartCount() or 0
         for i = 0, n - 1 do
@@ -136,9 +157,10 @@ local function cargoParts(veh)
                 local id = string.lower(tostring(part:getId() or ""))
                 local skip = false
                 for _, bad in ipairs(NO_CARGO) do if id:find(bad, 1, true) then skip = true end end
-                if not skip then
-                    local prio = (id:find("trunk", 1, true) or id:find("truckbed", 1, true)) and 1 or 2
-                    out[#out + 1] = { part = part, cont = c, prio = prio, idx = i }
+                local isSeat = seats[id] == true or id:find("seat", 1, true) ~= nil
+                if not skip and (withSeats or not isSeat) then
+                    local prio = (id:find("trunk", 1, true) or id:find("truckbed", 1, true)) and 1 or (isSeat and 3 or 2)
+                    out[#out + 1] = { part = part, cont = c, prio = prio, idx = i, seat = isSeat }
                 end
             end
         end
@@ -228,18 +250,19 @@ local function finish(cargoLists)
     pcall(function() if ISInventoryPage and ISInventoryPage.dirtyUI then ISInventoryPage.dirtyUI() end end)
 end
 
--- Moves the pooled items, value first, into cargo. Returns moved, left.
+-- Moves the pooled items, value first, into cargo. Returns moved, left (all not moved), capped (not moved only because
+-- of the per-click cap, so the next click takes them).
 local function moveAll(player, pool, cargo)
     sortPool(pool)
-    local moved, left = 0, 0
+    local moved, left, capped = 0, 0, 0
     for _, e in ipairs(pool) do
-        if moved >= MAX_ITEMS then left = left + 1
+        if moved >= MAX_ITEMS then capped = capped + 1
         else
             local cp = place(player, e.c, e.it, cargo)
             if cp then cp.touched = true; moved = moved + 1 else left = left + 1 end
         end
     end
-    return moved, left
+    return moved, left + capped, capped
 end
 
 -- ---------- 1. haul a building ----------
@@ -334,7 +357,7 @@ local function convoy(veh)
     return out
 end
 
--- Cargo of the whole convoy: every trunk and truck bed first (truck, then trailer), every seat last.
+-- Cargo of the whole convoy: every trunk and truck bed first (truck, then trailer), then other cargo boxes; no seats.
 local function convoyCargo(veh)
     local all, list = {}, convoy(veh)
     for vi, v in ipairs(list) do
@@ -361,12 +384,17 @@ local function haulBuilding(player)
     local t0 = getTimestampMs and getTimestampMs() or 0
     local pool, nCont = gatherBuilding(player)
     if #pool == 0 then say(player, "Nothing worth taking here (" .. nCont .. " containers)", "ok"); return 0, 0 end
-    local moved, left = moveAll(player, pool, cargo)
+    local moved, left, capped = moveAll(player, pool, cargo)
     finish({ cargo })
     local ms = (getTimestampMs and getTimestampMs() or 0) - t0
     local msg = "Hauled " .. moved .. " items from " .. nCont .. " containers into the " .. vehName(veh)
         .. (nVeh > 1 and " and its trailer" or "")
-    if left > 0 then msg = msg .. ", " .. left .. " left behind (" .. (nVeh > 1 and "truck and trailer" or "truck") .. " full)" end
+    local full = left - capped
+    if full > 0 then
+        msg = msg .. ", " .. full .. " left behind (" .. (nVeh > 1 and "truck and trailer" or "truck")
+            .. " full, seats kept clear)"
+    end
+    if capped > 0 then msg = msg .. ", " .. capped .. " more on the next click" end
     say(player, msg, left > 0 and "bad" or "ok")
     print(TAG .. "haul " .. moved .. " moved, " .. left .. " left, " .. nCont .. " containers, " .. ms .. " ms")
     return moved, left
@@ -378,7 +406,7 @@ local function moveVehicleLoad(player, from, to)
     player = player or getSpecificPlayer(0)
     if not player or player:isDead() then return 0, 0 end
     if not from or not to or from == to then say(player, "Need two different vehicles", "bad"); return 0, 0 end
-    local src, dst = cargoParts(from), cargoParts(to)
+    local src, dst = cargoParts(from, true), cargoParts(to)   -- empties the seats of `from`, never fills those of `to`
     if #dst == 0 then say(player, "The " .. vehName(to) .. " has no cargo space", "bad"); return 0, 0 end
     local pool = {}
     for _, cp in ipairs(src) do

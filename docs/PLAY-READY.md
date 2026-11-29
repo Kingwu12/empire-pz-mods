@@ -162,6 +162,11 @@ Nine Workshop items added on 29 Nov 2026. Each was checked on the Steam API: upd
 - **Car parts:** bandit and wild-NPC gunfire no longer damages or deletes car doors, windows and tyres (`51_BanditCarParts.lua`), and Bandits' tyre theft (mechanic bandits taking tyres off hotwired cars) is off in the save. Parts already gone: Numpad 0 > Quick replace fills empty slots from base spares.
 - A Workshop mod does the storage list too (Storage Network Terminal, 3800072114), but it needs a built, powered terminal with Electrical 2, a drawn area of about 12x12 tiles, and you standing within 3 tiles of it. Ours reads the whole base you already painted, so the pack uses ours.
 
+## Haul keeps the seats clear (30 Nov)
+
+- **The haul and "Move the load" never put anything on a seat.** The game counts a seat holding more than a quarter of its room as taken, so a haul that spilled onto the seats locked you out of the driver's seat. Loot now goes into trunks, beds and cargo boxes (a toolbox) only, truck first and then the trailer. "Move the load" still empties the seats of the vehicle you move it out of, which is how you got back in tonight.
+- **"Full" means full.** The haul takes 600 items per click. Tonight it said "9 left behind (truck and trailer full)" when it had only hit that limit. It now says "9 more on the next click".
+
 ## Building works again (29 Nov, late night)
 
 - **Builds no longer fail with everything in your inventory.** The quartermaster did bring the materials into your inventory, but the build also carries a list of boxes it may take from. Right before it paid, Neat Building refreshed its window, and our own hook on that refresh put the far base shelves back on the list. The game saw boxes too far away and cancelled the whole build ("consume failed"), every time, whatever was in your hands. While a build is being paid for, the base shelves now stay off that list, and the list is checked once more just before the game pays. The build window still counts base stock the rest of the time.

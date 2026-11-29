@@ -144,17 +144,17 @@ vehicles = {truck}
 m, l = EmpireQoL_HaulBuilding(P)
 local names = {}
 for _, c in ipairs({trunk, seat}) do for _, it in ipairs(c.items) do names[#names + 1] = it.ty end end
-expect("hauled: gun, ammo, beans first (tiers 1-2), then the tools; trunk 6 + seat 2 = 8 weight", m > 0 and trunk:weight() <= 6 and seat:weight() <= 2)
+expect("hauled: gun, ammo, beans first (tiers 1-2), then the tools; trunk 6, the seat stays empty", m > 0 and trunk:weight() <= 6 and #seat.items == 0)
 expect("ammo and gun are in the truck", gun.container ~= shelf and gun.container ~= drawer and ammo.container ~= drawer)
-expect("beans in the truck (tier 2 before tools)", beans.container == trunk or beans.container == seat)
-expect("trunk fills before the seat", #trunk.items > 0 and (#seat.items == 0 or trunk:weight() >= 5))
+expect("beans in the truck (tier 2 before tools)", beans.container == trunk)
+expect("the trunk fills, the seat never does (a seat with load cannot be sat in)", #trunk.items > 0 and #seat.items == 0)
 expect("glove box and gas tank stay empty", #glove.items == 0 and #tank.items == 0)
 expect("rotten food, clothing, junk, bags, held items stay put", rotten.container == shelf and shirt.container == shelf and card.container == shelf
   and bag.container == shelf and held.container == shelf)
 expect("powerbox and a worn bag are not touched", #power.items == 1 and #wornBag.items == 1)
-expect("the truck was full: some left behind, halo says so", l > 0 and lastHalo():find("left behind", 1, true))
+expect("the truck was full: some left behind, halo says so and that the seats were kept clear", l > 0 and lastHalo():find("left behind", 1, true) and lastHalo():find("seats kept clear", 1, true))
 expect("part weights updated", trunk.cap and truck.parts[4].amount == trunk:weight())
-expect("every moved item is in exactly one place", (#trunk.items + #seat.items) == m)
+expect("every moved item is in the trunk", #trunk.items == m)
 
 -- 3. a roomy truck takes everything wanted, two floors
 shelf.items = {plank, beans, rotten, shirt, card, bag, held, plank, plank}
@@ -264,6 +264,41 @@ expect("trailer: the message names the trailer", lastHalo():find("and its traile
 expect("trailer: the trailer's weight is updated", trailer.parts[1].amount == bed:weight())
 expect("convoy from the trailer side finds the truck too", #EmpireLootHaul.convoy(trailer) == 2 and EmpireLootHaul.convoy(trailer)[2] == truck)
 truck.getVehicleTowing = nil
+
+-- 11. seats are never filled (30 Nov 2026, King: "so it made the seats full now i can't even get in the truck": the game
+--     counts a seat holding over a quarter of its capacity as taken). A seat with an odd part id is found through the
+--     game's own seat list; a toolbox still takes cargo; moving a load out empties the seats.
+cellSquares = {}; stock(); P.sq = cellSquares["1,1,0"]
+shelf.items = {plank, beans, rotten, shirt, card, bag, held, plank, plank}
+drawer.items = {gun, ammo, axe}
+for _, it in ipairs(shelf.items) do it.container = shelf end for _, it in ipairs(drawer.items) do it.container = drawer end
+local cab, bench, front, tbox = container("Cab", 1, {}), container("Bench", 100, {}), container("Front", 100, {}), container("Toolbox", 3, {})
+local tractor = vehicle(11, "82oshkoshM911B", 5, 1, {{"M911Trunk", cab}, {"M911Bench", bench}, {"SeatFrontLeft", front}, {"M911Toolbox", tbox}})
+function tractor:getMaxPassengers() return 2 end
+function tractor:getPartForSeatContainer(s) return s == 0 and self.parts[3] or self.parts[2] end
+vehicles = {tractor}
+m, l = EmpireQoL_HaulBuilding(P)
+expect("seats: gun in the trunk, ammo and beans in the toolbox, axe and planks left", m == 3 and l == 4 and gun.container == cab
+  and ammo.container == tbox and beans.container == tbox)
+expect("seats: both seats empty, the odd-named one too", #bench.items == 0 and #front.items == 0)
+expect("seats: the message says the seats were kept clear", lastHalo():find("4 left behind", 1, true) and lastHalo():find("seats kept clear", 1, true))
+local saw = item("Saw", "Tool", 1)
+front:addItem(saw)                                     -- a seat loaded by the old haul
+trunk.items, seat.items = {}, {}; trunk.cap = 500
+m, l = EmpireQoL_MoveVehicleLoad(P, tractor, truck)
+expect("move out: the seat is emptied along with the rest", m == 4 and l == 0 and #front.items == 0 and saw.container == trunk)
+expect("move in: the other vehicle's seat is not filled", #seat.items == 0 and #trunk.items == 4)
+
+-- 12. the per-click cap is not "full": the rest comes on the next click
+local crate = container("crate", 1000, {})
+for i = 1, 605 do crate:addItem(item("Nail", "Material", 0.01)) end
+cellSquares = {}; P.sq = square(1, 1, 0, building, {crate})
+vehicles = {truck}; trunk.items = {}
+m, l = EmpireQoL_HaulBuilding(P)
+expect("cap: 600 moved, 5 waiting", m == 600 and l == 5 and #crate.items == 5)
+expect("cap: says next click, not full", lastHalo():find("5 more on the next click", 1, true) and not lastHalo():find("full", 1, true))
+m, l = EmpireQoL_HaulBuilding(P)
+expect("cap: the next click takes the rest", m == 5 and l == 0 and #crate.items == 0)
 
 realprint(string.format("%d checks, %d failed", n, fails))
 if fails > 0 then os.exit(1) end
