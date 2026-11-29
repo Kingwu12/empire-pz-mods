@@ -42,7 +42,7 @@ local top = menu.opts[1]
 expect("right-click has Empire: Cheats submenu", top and top.name == "Empire: Cheats" and #top.sub.opts >= 2)
 top.sub.opts[1].fn(top.sub.opts[1].target); top.sub.opts[2].fn(top.sub.opts[2].target)
 expect("menu entries open both windows", opened.items == 2 and opened.veh == 3)
-expect("walls switch shown with 3 entries", #top.sub.opts == 3 and top.sub.opts[3].name:find("attack my walls: ON"))
+expect("walls switch and easy aim switch shown (4 entries)", #top.sub.opts == 4 and top.sub.opts[3].name:find("attack my walls: ON") and top.sub.opts[4].name:find("Easy aim: OFF", 1, true))
 top.sub.opts[3].fn(top.sub.opts[3].target)
 expect("toggle turns walls off, mirrors vanilla set + toLua", SO.val == false and SO.sets[1] == "ZombieLore.ThumpOnConstruction=false" and SO.lua == 1)
 local m3 = ISContextMenu:getNew(); fire("OnFillWorldObjectContextMenu", 0, m3, {}, false)
@@ -51,7 +51,7 @@ m3.opts[1].sub.opts[3].fn(P)
 expect("toggle back on", SO.val == true and SO.lua == 2)
 SO.fail = true
 local m4 = ISContextMenu:getNew(); fire("OnFillWorldObjectContextMenu", 0, m4, {}, false)
-expect("no walls entry when the option cannot be read", #m4.opts[1].sub.opts == 2)
+expect("no walls entry when the option cannot be read", #m4.opts[1].sub.opts == 3 and not m4.opts[1].sub.opts[3].name:find("walls"))
 expect("toggle with unreadable option does not throw", select(1, pcall(EmpireCheats.toggleThump, P)) == true)
 SO.fail = false
 local m2 = ISContextMenu:getNew(); fire("OnFillWorldObjectContextMenu", 0, m2, {}, true)
@@ -133,4 +133,37 @@ expect("furniture: several matches show a pick list, and picking one adds it", s
   and (function() shown.opts[1].fn(shown.opts[1].t); return inv[#inv].sprite == "carpentry_01_3" end)())
 answer("spaceship")
 expect("furniture: no match says so", halos[#halos]:find("No furniture", 1, true))
+-- ---- easy aim ----
+local CFG = { vals = {} }
+local function ckey(name, def) return { name = name, getDefaultValue = function() return def end } end
+CombatConfigKey = { MINIMUM_TO_HIT_CHANCE = ckey("MIN", 5.0), MOVING_TO_HIT_PENALTY = ckey("MOV", 5.0),
+  RUNNING_TO_HIT_PENALTY = ckey("RUN", 15.0) }
+function getCombatConfig() return { get = function(_, k) return CFG.vals[k.name] or k.getDefaultValue() end,
+  set = function(_, k, v) CFG.vals[k.name] = v end } end
+local MD = {}
+ModData = { getOrCreate = function(name) MD[name] = MD[name] or {}; return MD[name] end }
+local SB = { FirearmMoodleMultiplier = 1.0, FirearmWeatherMultiplier = 1.0, lua = 0 }
+function getSandboxOptions() return {
+  getOptionByName = function(_, n) if SB[n] == nil then error("no option " .. n) end
+    return { setValue = function(_, v) SB[n] = v end } end,
+  set = function() end, toLua = function() SB.lua = SB.lua + 1 end } end
+expect("easy aim starts off", EmpireCheats.easyAimOn() == false)
+expect("turning it on reports success", EmpireCheats.toggleEasyAim(P) == true)
+expect("hit floor 80, walking penalty 0, running 5", CFG.vals.MIN == 80 and CFG.vals.MOV == 0 and CFG.vals.RUN == 5)
+expect("moodle and weather penalties off in Sandbox, SandboxVars refreshed",
+  SB.FirearmMoodleMultiplier == 0 and SB.FirearmWeatherMultiplier == 0 and SB.lua == 1)
+expect("the switch is kept in the save", MD.EmpireCheats.easyAim == true and EmpireCheats.easyAimOn() == true)
+CFG.vals = {}   -- a new session: combat values back to defaults in memory
+fire("OnGameStart")
+expect("game start applies it again", CFG.vals.MIN == 80 and CFG.vals.MOV == 0)
+expect("turning it off restores every default", EmpireCheats.toggleEasyAim(P) == true and CFG.vals.MIN == 5
+  and CFG.vals.MOV == 5 and CFG.vals.RUN == 15 and SB.FirearmMoodleMultiplier == 1 and SB.FirearmWeatherMultiplier == 1)
+CFG.vals = {}; fire("OnGameStart")
+expect("off: nothing set at start", CFG.vals.MIN == nil)
+local saved = getCombatConfig
+getCombatConfig = function() error("no combat config") end
+expect("no combat config in this build: says so, no throw", select(1, pcall(EmpireCheats.setEasyAim, P, true)) == true
+  and EmpireCheats.setEasyAim(P, true) == false)
+getCombatConfig = saved
+
 print(n .. " checks, " .. fails .. " failed"); if fails > 0 then error("failures") end

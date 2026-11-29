@@ -158,6 +158,12 @@ local SECTIONS = {
           end, keep = true,
           ok = function() return EmpireCheats ~= nil and EmpireCheats.thumpOn ~= nil and EmpireCheats.thumpOn() ~= nil end,
           run = function(p) EmpireCheats.toggleThump(p) end },
+        { label = function()
+              local on = EmpireCheats and EmpireCheats.easyAimOn and EmpireCheats.easyAimOn()
+              return on and "Easy aim: ON (click: normal shooting)" or "Easy aim: OFF (click: guns hit 80%+)"
+          end, keep = true,
+          ok = function() return EmpireCheats ~= nil and EmpireCheats.toggleEasyAim ~= nil end,
+          run = function(p) EmpireCheats.toggleEasyAim(p) end },
         { label = "Clear this room of furniture",
           ok = function() return EmpireFurniture ~= nil and EmpireFurniture.askClear ~= nil end,
           run = function(p) EmpireFurniture.askClear(p, p:getSquare()) end },

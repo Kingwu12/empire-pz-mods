@@ -98,6 +98,10 @@ Events.OnFillWorldObjectContextMenu.Add(function(playerNum, context, worldobject
         sub:addOption(cur and "Zombies attack my walls: ON (click: leave them alone)"
                           or "Zombies leave my walls alone: ON (click: attack again)", p, C.toggleThump)
     end
+    if C.toggleEasyAim then
+        sub:addOption(C.easyAimOn() and "Easy aim: ON (click: normal shooting)"
+                                      or "Easy aim: OFF (click: guns hit 80%+)", p, C.toggleEasyAim)
+    end
 end)
 
 Events.OnKeyPressed.Add(function(key)
@@ -258,5 +262,77 @@ function C.askFurniture(player)
     modal:addToUIManager()
     return true
 end
+
+-- ---- Easy aim (29 Nov 2026) -------------------------------------------------------------------------------
+-- King: "im tired for the new b42 type shooting where i actually have to aim". 42.22 has no auto-aim setting. A
+-- shot at the zombie you point at lands with chance = clamp(gun + Aiming skill - distance, aim time, walking,
+-- pain, moodles, weather, MINIMUM_TO_HIT_CHANCE 5, MAXIMUM_TO_HIT_CHANCE 100) (CombatManager.calculateHitChanceData
+-- in the 42.22.2 jar). Sandbox "Firearms Use Damage Chance" does not help: it only decides whether a failed roll
+-- is a clean miss or a hit that does no damage. Easy aim raises the floor to 80 % and drops the walking penalties,
+-- through the Lua global getCombatConfig() (the game's own debug Combat Config values), and turns the moodle and
+-- weather penalties off in Sandbox. Combat values live in memory only, so the switch is kept in the save's ModData
+-- and applied again at every game start. Off puts every value back to the game default.
+local EASY = { MINIMUM_TO_HIT_CHANCE = 80, MOVING_TO_HIT_PENALTY = 0, RUNNING_TO_HIT_PENALTY = 5 }
+local EASY_SANDBOX = { FirearmMoodleMultiplier = 0.0, FirearmWeatherMultiplier = 0.0 }
+local NORMAL_SANDBOX = { FirearmMoodleMultiplier = 1.0, FirearmWeatherMultiplier = 1.0 }
+
+local function cheatData()
+    local d = nil
+    pcall(function() d = ModData.getOrCreate("EmpireCheats") end)
+    return d
+end
+
+function C.easyAimOn()
+    local d = cheatData()
+    return d ~= nil and d.easyAim == true
+end
+
+-- returns true when the hit-chance floor is where the switch says it should be
+local function applyEasyAim(on)
+    local cfg, okAll = nil, true
+    pcall(function() cfg = getCombatConfig() end)
+    for name, v in pairs(EASY) do
+        local ok = pcall(function()
+            local key = CombatConfigKey[name]
+            cfg:set(key, on and v or key:getDefaultValue())
+        end)
+        okAll = okAll and ok
+    end
+    pcall(function()
+        local so = getSandboxOptions()
+        for name, v in pairs(on and EASY_SANDBOX or NORMAL_SANDBOX) do
+            so:getOptionByName(name):setValue(v)
+            so:set(name, v)
+        end
+        so:toLua()
+    end)
+    local floor = nil
+    pcall(function() floor = cfg:get(CombatConfigKey.MINIMUM_TO_HIT_CHANCE) end)
+    local want = on and EASY.MINIMUM_TO_HIT_CHANCE or 5
+    pcall(function() if not on then want = CombatConfigKey.MINIMUM_TO_HIT_CHANCE:getDefaultValue() end end)
+    return okAll and floor ~= nil and math.abs(floor - want) < 0.01
+end
+
+function C.setEasyAim(player, on)
+    local d = cheatData()
+    if d then d.easyAim = on and true or false end
+    local ok = applyEasyAim(on)
+    if ok then
+        say(player, on and "Easy aim ON: guns hit at least 80% of the time, no panic or weather penalty"
+                        or "Easy aim OFF: normal Build 42 shooting", "ok")
+    else
+        say(player, "Could not change the gun settings in this build (see console)", "bad")
+    end
+    return ok
+end
+
+function C.toggleEasyAim(player) return C.setEasyAim(player, not C.easyAimOn()) end
+
+Events.OnGameStart.Add(function()
+    if C.easyAimOn() then
+        local ok = applyEasyAim(true)
+        print("[EmpireCheats] easy aim " .. (ok and "applied" or "could not be applied") .. " for this session")
+    end
+end)
 
 print("[EmpireQoL] Cheats loaded: Numpad 4 = item list, Numpad 6 = spawn vehicle, right-click > Empire: Cheats")
