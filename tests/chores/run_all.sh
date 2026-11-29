@@ -46,6 +46,7 @@ run deleteitem $Q/37_DeleteItem.lua tests/chores/deleteitem_test.lua
 run placeheavy $Q/55_PlaceHeavy.lua tests/chores/placeheavy_test.lua
 run containerclose $Q/56_ContainerClose.lua tests/chores/containerclose_test.lua
 run beaconbase $Q/57_BeaconFromBase.lua tests/chores/beaconbase_test.lua
+run crewarea   $Q/58_CrewBaseArea.lua tests/chores/crewarea_test.lua
 run crewcrates $S/EmpireSortAll_Config.lua tests/chores/crewcrates_test.lua
 run crewqol    $Q/54_CrewQoL.lua tests/chores/crewqol_test.lua $S/EmpireSortAll_Config.lua
 run finditem   $Q/19_FindItem.lua tests/chores/finditem_test.lua

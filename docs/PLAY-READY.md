@@ -162,6 +162,13 @@ Nine Workshop items added on 29 Nov 2026. Each was checked on the Steam API: upd
 - **Car parts:** bandit and wild-NPC gunfire no longer damages or deletes car doors, windows and tyres (`51_BanditCarParts.lua`), and Bandits' tyre theft (mechanic bandits taking tyres off hotwired cars) is off in the save. Parts already gone: Numpad 0 > Quick replace fills empty slots from base spares.
 - A Workshop mod does the storage list too (Storage Network Terminal, 3800072114), but it needs a built, powered terminal with Electrical 2, a drawn area of about 12x12 tiles, and you standing within 3 tiles of it. Ours reads the whole base you already painted, so the pack uses ours.
 
+## The crew's base area reaches 75 tiles (30 Nov)
+
+- **NPC Crew only works what you draw around its beacon.** Its base area must sit within a set distance of the beacon. Your game had it at 45 tiles, the default. Your Empire base reaches 49 tiles east of the beacon, so its east end was out of reach. EmpireQoL now raises it to 75, the most the crew mod allows, and saves it with the game.
+- **Farm fields, forest, fishing and animal zones already reach 75 tiles** from the beacon. River Patrol is 30 tiles away, well inside.
+- **75 is a real ceiling.** The game only keeps about 75 tiles around you loaded. Past that the crew can't work while you are at the beacon, whatever the setting.
+- **Draw the areas from the beacon.** As of your last save the crew had no base area or fields drawn, so it had nowhere to work yet.
+
 ## Unstick frees the trailer too (30 Nov)
 
 - **Unstick now finds the vehicle you are standing at, trailer included.** It used the game's own "vehicle near you" pick, which only looks 4 tiles from a vehicle's centre and takes the first one it finds. Beside a hitched trailer that was the truck, and the bed of a long trailer reaches about 6 tiles from its centre. It now measures to the body, so the end of the trailer counts.
