@@ -17,7 +17,7 @@
 -- WHAT IT DOES: right-click furniture anywhere you can reach in the loot window (a box, the truck, the floor, a bag)
 -- -> "Place it (ignore weight)". It moves the piece straight into your inventory without the weight test (the engine's
 -- ItemContainer.AddItem has none; only the transfer action checks) and opens the normal place cursor, the same one
--- vanilla's "Place Object" opens. Skill and tool needs for placing stay as vanilla has them. Several selected (a
+-- vanilla's "Place Object" opens. No skill or tool is needed (section below). Several selected (a
 -- stack of fridges) all come along, so the cursor can place them one after another. Two-tile pieces bring their other
 -- half from the same box. Changed your mind? Right-click it in your inventory -> "Put it back" returns it to the box
 -- or floor it came from (this session only).
@@ -167,6 +167,36 @@ function H.putBack(player, list)
     return n
 end
 
+-- ---- NO SKILL, NO TOOLS to move furniture (29 Nov 2026) ------------------------------------------------------
+-- King: "ok so it ignore weight to place but then for some reason some things require skills like carpentry and items
+-- can we just make it all gone?"
+-- Every skill and tool need for picking up and placing furniture comes from three fields each piece reads from its
+-- tile in ISMoveableSpriteProps.new: pickUpTool, placeTool (the tool definition also names the skill) and pickUpLevel.
+-- With them cleared, vanilla's own checks pass: hasRequiredSkill finds no tool definition and returns true,
+-- canPlaceMoveableInternal / canPickUpMoveable take "no tool needed", walkToAndEquip walks over without equipping, and
+-- the info panel shows no red skill or tool line. canBreak (a lift with low skill can break the piece) goes too.
+-- Overriding hasTool to return true instead would crash walkToAndEquip (it calls tool:getType() on the result).
+-- Scrapping and repairing keep their own tools and skills (separate fields). Weight is untouched here (see above).
+-- PERFORMANCE: a few field reads per new() call, nothing else.
+H.NO_REQUIREMENTS = true
+
+function H.strip(s)
+    if type(s) == "table" and s.isMoveable and (s.pickUpTool or s.placeTool or (s.pickUpLevel or 0) > 0) then
+        s.pickUpTool, s.placeTool, s.pickUpLevel, s.canBreak = nil, nil, 0, false
+    end
+    return s
+end
+
+if type(ISMoveableSpriteProps) == "table" and type(ISMoveableSpriteProps.new) == "function" and not H._wrappedNew then
+    local origNew = ISMoveableSpriteProps.new
+    ISMoveableSpriteProps.new = function(...)
+        local s = origNew(...)
+        if H.NO_REQUIREMENTS then H.strip(s) end
+        return s
+    end
+    H._wrappedNew = true
+end
+
 local function onFill(playerNum, context, items)
     local player = getSpecificPlayer(playerNum)
     if not player then return end
@@ -192,4 +222,4 @@ end
 
 Events.OnFillInventoryObjectContextMenu.Add(onFill)
 
-print("[EmpireQoL] Place heavy furniture loaded: right-click furniture in a box, truck or floor -> Place it (ignore weight)")
+print("[EmpireQoL] Place heavy furniture loaded: right-click furniture in a box, truck or floor -> Place it (ignore weight); moving furniture needs no skill or tools: " .. tostring(EmpirePlaceHeavy._wrappedNew == true))

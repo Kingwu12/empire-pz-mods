@@ -9,6 +9,13 @@ Events = setmetatable({}, {__index = function(t, name)
 local halos = {}
 HaloTextHelper = {addTextWithArrow = function(_, m) halos[#halos + 1] = m end, getColorGreen = function() return 1 end}
 local cursors = {}
+-- vanilla's furniture rules constructor (ISMoveableSpriteProps.new reads these from the tile)
+ISMoveableSpriteProps = {}
+function ISMoveableSpriteProps.new(sprite)
+  if sprite == "sink" then return {isMoveable = true, pickUpTool = "Plumbing", placeTool = "Plumbing", pickUpLevel = 3, canBreak = true, material = "Metal"} end
+  if sprite == "chair" then return {isMoveable = true} end
+  return {isMoveable = false, pickUpTool = "Crowbar"}
+end
 ISMoveableContextMenu = {openMovableCursor = function(item, p) cursors[#cursors + 1] = {item = item, p = p} end}
 function instanceof(o, cls)
   if type(o) ~= "table" then return false end
@@ -120,6 +127,18 @@ expect("the floor fridge is in the inventory with no world item", inv:has(onFloo
 o = menu({onFloor})
 click(o[1])
 expect("Put it back drops it on the same square", sqCalls[#sqCalls] == "drop" and not inv:has(onFloor))
+
+-- 7. no skill, no tools: the constructor clears the tool, skill level and break chance; scrap fields stay
+local sink = ISMoveableSpriteProps.new("sink")
+expect("a sink needs no pick-up or place tool", sink.pickUpTool == nil and sink.placeTool == nil)
+expect("and no skill level, and cannot break on lift", sink.pickUpLevel == 0 and sink.canBreak == false)
+expect("its scrap material is untouched", sink.material == "Metal")
+local chair = ISMoveableSpriteProps.new("chair")
+expect("a piece with no needs is left as it was", chair.isMoveable == true and chair.pickUpTool == nil and chair.canBreak == nil)
+expect("a non-moveable keeps its fields", ISMoveableSpriteProps.new("wall").pickUpTool == "Crowbar")
+EmpirePlaceHeavy.NO_REQUIREMENTS = false
+expect("switched off, vanilla's needs come back", ISMoveableSpriteProps.new("sink").placeTool == "Plumbing")
+EmpirePlaceHeavy.NO_REQUIREMENTS = true
 
 print(string.format("%d checks, %d failed", n, fails))
 if fails > 0 then os.exit(1) end
