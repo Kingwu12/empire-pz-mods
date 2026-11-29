@@ -26,8 +26,12 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
 - `sorter_test.lua` (EmpireSortAll_Client): `carriedOnly`, `sources`, `noCarried`, `itemFilter`, `quiet`,
   the Materials split (building / leather & fabric / smithing; an old "Materials" box takes all three), a re-tagged box
   letting go of wrong items while you carry loot (with a mutation of the bug), items with no box staying put with a halo,
-  capacity with the `freeOf` memo, category-count cache, no-opts behaviour against the unpatched sorter, and
-  `transferVehicle` returning the items that really left the truck (0 when no storage is in range).
+  capacity with the `freeOf` memo, category-count cache, no-opts behaviour against the unpatched sorter,
+  `transferVehicle` returning the items that really left the truck (0 when no storage is in range), and
+  "Reorganize the whole base" (`EmpireSortAll.reorganize`): two full shelves of mixed copies end one kind per box by
+  setting a copy down on a free shelf (with a mutation without it), nothing lost when no room, tagged homes before the
+  shelf holding most, cold boxes and the freezer fallback, favourites and rot kept, no-tag halo, splitting a kind too
+  big for one box without going over cap, 200 moves a tick, and a second press refused while it runs.
 - `storagemenu_test.lua` (EmpireSortAll_Client): the world right-click "Empire Storage" menu, group tags (Medical its own row, Building & crafting with the three material kinds), tags that follow a moved box.
 - `overview_test.lua` (EmpireSortAll_Client + EmpireSortAll_Overview + Config): the Storage overview rows (order, kind, fill, PRIMARY,
   placed cans), retag buttons, highlight, and the no-home flow end to end (question names the nearest box that is not a fridge or

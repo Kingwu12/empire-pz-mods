@@ -2815,6 +2815,396 @@ local function onFillInventoryObjectContextMenu(player, context, items)
 end
 Events.OnFillInventoryObjectContextMenu.Add(onFillInventoryObjectContextMenu)
 
+-- ============================================================
+-- REORGANIZE THE BASE (King, 30 Nov 2026: "in the menu we could have a big sort like reorganize everything and same
+-- itesm together... beacuse right now lets say just pressing 3 doesnt put all the same itesm together")
+-- ============================================================
+-- Why Numpad 3 leaves copies apart: its consolidate only merges a kind INTO the box that already holds most of it,
+-- and when that box is full the rest stay where they are ("Home piles FULL"); deposits also spread across every box
+-- of a category, emptiest first. Neither ever moves other things out to make room.
+-- This is the deliberate, heavier pass, done the way the big "sort everything" buttons work (Terraria's quick stack to
+-- nearby chests puts an item where that item already is; Stardew Valley's chest Organize button; the Valheim Quick
+-- Stack - Store - Sort mod's area sort): plan the whole base first, then move.
+--   PLAN  every item in the base's boxes is laid out again: each kind goes WHOLE into one home box when one has room
+--         (the box already holding most of that kind first, so a tidy base barely moves), else it fills its homes in
+--         order. Homes per category, in order: boxes tagged for it (PRIMARY first), boxes tagged "Any material",
+--         fridges / freezers / type boxes, the other cold box (a freezer takes fridge food when the fridge is full,
+--         as Numpad 3 does), then untagged boxes (a room that suits the category first). Categories
+--         are laid out in the storage menu's order, so untagged boxes fill category by category, not mixed.
+--   KEEPS what Numpad 3 keeps: favourites, equipped, keys, rotten food (the composter's), compost bins, placed cans,
+--         NPC Crew job crates and every box F9 skips. Cold boxes only take their food. Capacity is the real
+--         (trait-adjusted) cap. A kind with no room anywhere stays where it is.
+--   MOVE  in slices of REORG_PER_TICK moves a tick (no long freeze on a big base), in passes: a move into a box that
+--         is still full waits for that box to empty. When a whole pass gets nothing through (two full boxes swapping
+--         kinds), one waiting copy is set down in any box with room, the way you would put it on a free shelf, and
+--         carried on from there. Up to REORG_PASSES passes.
+-- One reorganize at a time; it says when it starts and what it did.
+local REORG_PER_TICK, REORG_PASSES = 200, 40
+local reorgJob = nil
+
+local function reorgCatOrder()
+    local order, seen = {}, {}
+    for _, g in ipairs(TAG_GROUPS) do
+        for _, cat in ipairs(g[2]) do if not seen[cat] then seen[cat] = true; order[#order + 1] = cat end end
+    end
+    return order, seen
+end
+
+local function planReorganize(player, stores)
+    _catCache = {}
+    local usable = {}
+    for _, st in ipairs(stores) do
+        st.cold, st.freezer = false, false
+        if isComposter(st.ctype) or (st.tag and st.tag.Compost) or st.placedAmmo then
+            st.skip = true
+        elseif st.tag then
+            st.designated, st.homeCats = true, st.tag
+        elseif isFreezer(st.ctype) then
+            st.designated, st.homeCats, st.cold, st.freezer = true, { Frozen = true }, true, true
+        elseif isFridge(st.ctype) then
+            st.designated, st.homeCats, st.cold = true, { Perishable = true }, true
+        else
+            local aff = affinityOf(st.ctype)
+            if aff then st.designated, st.homeCats = true, { [aff] = true }
+            else st.designated, st.homeCats = false, nil; st.roomCats = roomCatsOf(st.c) end
+        end
+        if not st.skip then
+            st.cap = capOf(st.c, player)
+            if st.cap and st.cap > 0 then usable[#usable + 1] = st end
+        end
+    end
+    magsFollowAmmo(usable)
+
+    -- what moves and what stays: kinds by category, and the weight each box keeps no matter what
+    local kinds, fixedW, nItems = {}, {}, 0
+    for _, st in ipairs(usable) do
+        fixedW[st] = 0
+        local items = nil
+        pcall(function() items = st.c:getItems() end)
+        if items then
+            for i = 0, items:size() - 1 do
+                local it = items:get(i)
+                local w = 0; pcall(function() w = it:getActualWeight() end); w = safeNum(w, 0)
+                local ft = nil; pcall(function() ft = it:getFullType() end)
+                if (not ft) or isProtected(it) or isRottenItem(it)
+                    or (EmpireSortConfig and EmpireSortConfig.isNeverMove and EmpireSortConfig.isNeverMove(it)) then
+                    fixedW[st] = fixedW[st] + w
+                else
+                    local k = kinds[ft]
+                    if not k then k = { ft = ft, cat = categoryOf(it), items = {}, w = 0, held = {} }; kinds[ft] = k end
+                    k.items[#k.items + 1] = { it = it, from = st, w = w }
+                    k.w = k.w + w
+                    k.held[st] = (k.held[st] or 0) + 1
+                    nItems = nItems + 1
+                end
+            end
+        end
+    end
+
+    local load = {}
+    for _, st in ipairs(usable) do load[st] = fixedW[st] end
+    local function room(st) return st.cap - load[st] end
+
+    -- homes for a category, as tiers in order (see the header). A kind only drops to a later tier when no box
+    -- of an earlier tier has room, so the box already holding most of it wins only inside its own tier
+    -- (apples in a bedroom shelf still go to the fridge).
+    local homesCache = {}
+    local function homesFor(cat)
+        if homesCache[cat] then return homesCache[cat] end
+        local tagged, wide, designated, coldBack, general, generalRoom = {}, {}, {}, {}, {}, {}
+        local primary = {}
+        for _, st in ipairs(usable) do
+            if st.tag then
+                if tagTakes(st, cat) then
+                    if st.tagWide and st.tagWide[cat] then wide[#wide + 1] = st
+                    elseif isPrimaryCont(st.c) then primary[#primary + 1] = st
+                    else tagged[#tagged + 1] = st end
+                end
+            elseif st.designated then
+                if st.homeCats and st.homeCats[cat] then designated[#designated + 1] = st
+                -- the sorter's cold fallback: a freezer takes fridge food and a fridge frozen food, before any shelf
+                elseif st.cold and cat == (st.freezer and "Perishable" or "Frozen") then coldBack[#coldBack + 1] = st end
+            else
+                if st.roomCats and st.roomCats[cat] then generalRoom[#generalRoom + 1] = st else general[#general + 1] = st end
+            end
+        end
+        for _, st in ipairs(tagged) do primary[#primary + 1] = st end
+        for _, st in ipairs(general) do generalRoom[#generalRoom + 1] = st end
+        local tiers = {}
+        for _, l in ipairs({ primary, wide, designated, coldBack, generalRoom }) do if #l > 0 then tiers[#tiers + 1] = l end end
+        homesCache[cat] = tiers
+        return tiers
+    end
+
+    local allowedMemo = {}
+    local function allows(st, k)
+        local m = allowedMemo[st]
+        if not m then m = {}; allowedMemo[st] = m end
+        local v = m[k.ft]
+        if v == nil then
+            v = true
+            pcall(function() v = st.c:isItemAllowed(k.items[1].it) and true or false end)
+            m[k.ft] = v
+        end
+        return v
+    end
+
+    -- lay out: categories in menu order, kinds heaviest first within a category (fewer split kinds)
+    local order, known = reorgCatOrder()
+    local byCat = {}
+    for _, k in pairs(kinds) do
+        local l = byCat[k.cat]; if not l then l = {}; byCat[k.cat] = l end
+        l[#l + 1] = k
+    end
+    local extra = {}
+    for cat in pairs(byCat) do if not known[cat] then extra[#extra + 1] = cat end end
+    table.sort(extra)
+    for _, cat in ipairs(extra) do order[#order + 1] = cat end
+
+    local moves, stay, split, homeless = {}, 0, 0, 0
+    for _, cat in ipairs(order) do
+        local list = byCat[cat]
+        if list then
+            table.sort(list, function(a, b) if a.w ~= b.w then return a.w > b.w end return a.ft < b.ft end)
+            local tiers = homesFor(cat)
+            for _, k in ipairs(list) do
+              if #tiers == 0 then
+                -- every box is tagged and none takes this category: it stays where it is
+                for _, e in ipairs(k.items) do load[e.from] = load[e.from] + e.w end
+                homeless = homeless + #k.items
+              else
+                -- whole kind into one box: the first tier with room; inside it, the box already holding most of it
+                local target = nil
+                for _, tier in ipairs(tiers) do
+                    local best, bestN, first = nil, 0, nil
+                    for _, st in ipairs(tier) do
+                        if allows(st, k) and room(st) >= k.w - 0.001 then
+                            first = first or st
+                            local n = k.held[st] or 0
+                            if n > bestN then best, bestN = st, n end
+                        end
+                    end
+                    target = best or first
+                    if target then break end
+                end
+                if target then
+                    load[target] = load[target] + k.w
+                    for _, e in ipairs(k.items) do
+                        if e.from ~= target then moves[#moves + 1] = { it = e.it, from = e.from, to = target, w = e.w } end
+                    end
+                else
+                    -- no single box has room: fill its homes in tier order (holders first inside a tier, so copies
+                    -- already in place stay), item by item; what fits nowhere stays where it is
+                    local dests = {}
+                    for _, tier in ipairs(tiers) do
+                        local t = {}
+                        for i, st in ipairs(tier) do if allows(st, k) then t[#t + 1] = { st = st, n = k.held[st] or 0, i = i } end end
+                        table.sort(t, function(x, y) if x.n ~= y.n then return x.n > y.n end return x.i < y.i end)
+                        for _, d in ipairs(t) do dests[#dests + 1] = d.st end
+                    end
+                    local left = {}
+                    for _, e in ipairs(k.items) do left[#left + 1] = e end
+                    local used = 0
+                    for _, st in ipairs(dests) do
+                        if #left == 0 then break end
+                        -- copies already in this box first (they don't move), then the rest
+                        table.sort(left, function(x, y)
+                            local xa, ya = x.from == st and 0 or 1, y.from == st and 0 or 1
+                            if xa ~= ya then return xa < ya end
+                            return x.w < y.w
+                        end)
+                        local rest, took = {}, false
+                        for _, e in ipairs(left) do
+                            if room(st) >= e.w - 0.001 then
+                                load[st] = load[st] + e.w
+                                took = true
+                                if e.from ~= st then moves[#moves + 1] = { it = e.it, from = e.from, to = st, w = e.w } end
+                            else
+                                rest[#rest + 1] = e
+                            end
+                        end
+                        if took then used = used + 1 end
+                        left = rest
+                    end
+                    for _, e in ipairs(left) do
+                        load[e.from] = load[e.from] + e.w   -- it stays, and keeps its weight where it is
+                        stay = stay + 1
+                    end
+                    if used > 1 or #left > 0 then split = split + 1 end
+                end
+              end
+            end
+        end
+    end
+    local nKinds = 0; for _ in pairs(kinds) do nKinds = nKinds + 1 end
+    return { moves = moves, items = nItems, kinds = nKinds, stay = stay, split = split, homeless = homeless,
+             boxes = #usable, stores = usable }
+end
+
+-- same fit test as the sorter: allowed, vanilla room, and never past the effective (trait-adjusted) cap
+local function reorgFits(job, st, it, w)
+    local fits = false
+    pcall(function()
+        local ok = st.c:isItemAllowed(it)
+        if ok and job.player then
+            local r = true; pcall(function() r = st.c:hasRoomFor(job.player, it) end)
+            ok = r ~= false
+        end
+        if ok then
+            local cur = 0; pcall(function() cur = st.c:getCapacityWeight() end)
+            ok = safeNum(cur, 0) + w <= st.cap + 0.001
+        end
+        fits = ok
+    end)
+    return fits
+end
+
+-- a pass got nothing through: every waiting move waits on a full box. Set one waiting copy down in a box with
+-- room (an untagged shelf first) so the box it came out of can take its own kind; the move carries on from there.
+local function reorgPark(job)
+    for _, m in ipairs(job.waiting) do
+        local there = false
+        pcall(function() there = m.from.c:contains(m.it) end)
+        if there then
+            for round = 1, 2 do
+                for _, st in ipairs(job.plan.stores) do
+                    if st ~= m.to and st ~= m.from and ((round == 1) == (not st.designated))
+                        and reorgFits(job, st, m.it, m.w) then
+                        if pcall(function() st.c:addItem(m.it); m.from.c:Remove(m.it) end) then
+                            job.touched[st.c] = true; job.touched[m.from.c] = true
+                            job.parked = job.parked + 1
+                            m.from = st
+                            return true
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return false
+end
+
+local function reorgMove(job, m)
+    local there = false
+    pcall(function() there = m.from.c:contains(m.it) end)
+    if not there then return "gone" end
+    if not reorgFits(job, m.to, m.it, m.w) then return "wait" end
+    local ok = pcall(function() m.to.c:addItem(m.it); m.from.c:Remove(m.it) end)
+    if not ok then return "wait" end
+    job.touched[m.to.c] = true; job.touched[m.from.c] = true
+    return "moved"
+end
+
+-- one slice of moves; returns true when the job is finished
+local function reorgStep(job, budget)
+    local n = 0
+    while n < budget do
+        local m = job.list[job.i]
+        if not m then
+            -- end of a pass: try the waiting moves again; when the pass got nothing through, set one copy down first
+            if #job.waiting == 0 or job.pass >= REORG_PASSES then return true end
+            if job.passMoved == 0 and not reorgPark(job) then return true end
+            job.list, job.waiting, job.i, job.passMoved, job.pass = job.waiting, {}, 1, 0, job.pass + 1
+        else
+            job.i = job.i + 1
+            local r = reorgMove(job, m)
+            if r == "moved" then job.moved = job.moved + 1; job.passMoved = job.passMoved + 1
+            elseif r == "wait" then job.waiting[#job.waiting + 1] = m end
+            n = n + 1
+        end
+    end
+    return false
+end
+
+local function reorgFinish(job)
+    reorgJob = nil
+    for c in pairs(job.touched) do
+        pcall(function() c:setDrawDirty(true) end)
+        pcall(function()
+            local par = c:getParent()
+            if par and ItemPicker and ItemPicker.updateOverlaySprite then ItemPicker.updateOverlaySprite(par) end
+        end)
+    end
+    _ss_cache = nil
+    if EmpireBaseCache and EmpireBaseCache.invalidate then pcall(EmpireBaseCache.invalidate) end
+    local stuck = #job.waiting + (job.list[job.i] and (#job.list - job.i + 1) or 0)
+    job.stuck = stuck
+    print(string.format("[EmpireSortAll] reorganize: boxes=%d kinds=%d items=%d planned=%d moved=%d stuck=%d keptPut=%d noHome=%d split=%d parked=%d passes=%d ticks=%d",
+        job.plan.boxes, job.plan.kinds, job.plan.items, #job.plan.moves, job.moved, stuck, job.plan.stay, job.plan.homeless,
+        job.plan.split, job.parked, job.pass, job.ticks))
+    local p = job.player
+    if p then
+        local msg = "Base reorganized: " .. job.moved .. " items moved, " .. (job.plan.kinds - job.plan.split) .. " of "
+            .. job.plan.kinds .. " kinds in one box each"
+        pcall(function() HaloTextHelper.addTextWithArrow(p, msg, "[br/]", false, HaloTextHelper.getColorGreen()) end)
+        if stuck + job.plan.stay > 0 then
+            pcall(function() HaloTextHelper.addTextWithArrow(p, (stuck + job.plan.stay) .. " items stayed put: their boxes are full",
+                "[br/]", false, HaloTextHelper.getColorRed()) end)
+        end
+        if job.plan.homeless > 0 then
+            pcall(function() HaloTextHelper.addTextWithArrow(p, job.plan.homeless .. " items stayed put: no box is tagged for them",
+                "[br/]", false, HaloTextHelper.getColorRed()) end)
+        end
+    end
+    if EmpireSortAll and EmpireSortAll.overviewRefresh then pcall(EmpireSortAll.overviewRefresh) end
+    if EmpireSortAll and EmpireSortAll.refreshUI then pcall(EmpireSortAll.refreshUI) end
+end
+
+local function reorgTick()
+    local job = reorgJob
+    if not job then Events.OnTick.Remove(reorgTick); return end
+    job.ticks = job.ticks + 1
+    local done = false
+    local ok = pcall(function() done = reorgStep(job, REORG_PER_TICK) end)
+    if done or not ok then
+        Events.OnTick.Remove(reorgTick)
+        reorgFinish(job)
+    end
+end
+
+-- opts.now: do every move in this call (tests, tiny bases). Returns the job (nil when nothing to do or busy).
+local function reorganizeBase(player, opts)
+    opts = opts or {}
+    player = player or getSpecificPlayer(0)
+    if not player then return nil end
+    if reorgJob then
+        pcall(function() HaloTextHelper.addTextWithArrow(player, "Still reorganizing, give it a second", "[br/]", false, HaloTextHelper.getColorRed()) end)
+        return nil
+    end
+    _ss_cache = nil
+    local stores = collectStorages(player, baseBounds())
+    if #stores == 0 then
+        pcall(function() HaloTextHelper.addTextWithArrow(player, "No storage nearby to reorganize", "[br/]", false, HaloTextHelper.getColorRed()) end)
+        return nil
+    end
+    local plan = planReorganize(player, stores)
+    local job = { player = player, plan = plan, list = plan.moves, waiting = {}, i = 1, pass = 1, passMoved = 0,
+                  moved = 0, ticks = 0, touched = {}, parked = 0, stuck = 0 }
+    if #plan.moves == 0 then
+        print(string.format("[EmpireSortAll] reorganize: boxes=%d kinds=%d items=%d: nothing to move (keptPut=%d noHome=%d)",
+            plan.boxes, plan.kinds, plan.items, plan.stay, plan.homeless))
+        if plan.stay + plan.homeless == 0 then
+            pcall(function() HaloTextHelper.addTextWithArrow(player, "Base already in order: every kind is where it belongs", "[br/]", false, HaloTextHelper.getColorGreen()) end)
+        end
+        if plan.stay > 0 then
+            pcall(function() HaloTextHelper.addTextWithArrow(player, plan.stay .. " items stayed put: their boxes are full", "[br/]", false, HaloTextHelper.getColorRed()) end)
+        end
+        if plan.homeless > 0 then
+            pcall(function() HaloTextHelper.addTextWithArrow(player, plan.homeless .. " items stayed put: no box is tagged for them", "[br/]", false, HaloTextHelper.getColorRed()) end)
+        end
+        return job
+    end
+    reorgJob = job
+    pcall(function() HaloTextHelper.addTextWithArrow(player, "Reorganizing the base: " .. #plan.moves .. " items to move", "[br/]", false, HaloTextHelper.getColorGreen()) end)
+    if opts.now then
+        while not reorgStep(job, 100000) do end
+        reorgFinish(job)
+    else
+        Events.OnTick.Add(reorgTick)
+    end
+    return job
+end
+
 -- ---- Numpad3 = Smart Sort (files + consolidates in one press) ----
 -- (Numpad4's separate consolidate was removed as a duplicate.)
 local function onKeyPressed(key)
@@ -2837,6 +3227,10 @@ Events.OnKeyPressed.Add(onKeyPressed)
 EmpireSortAll = EmpireSortAll or {}
 -- opts (all optional, see smartSort): carriedOnly, sources, noCarried, itemFilter, quiet. With carriedOnly the
 -- base-wide consolidate pass is skipped too. No opts = the old behaviour exactly.
+-- The menu's "Reorganize the base": every kind laid out again, same items together (see REORGANIZE THE BASE).
+function EmpireSortAll.reorganize(player, opts) return reorganizeBase(player, opts) end
+EmpireSortAll.reorganizing = function() return reorgJob ~= nil end
+
 function EmpireSortAll.run(player, opts)
     player = player or getSpecificPlayer(0)
     if not player or player:isDead() then return false end

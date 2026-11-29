@@ -96,6 +96,10 @@ local SECTIONS = {
         { label = "Sort the base   [Numpad 3]",
           ok = function() return EmpireSortAll ~= nil and EmpireSortAll.run ~= nil end,
           run = function(p) EmpireSortAll.run(p) end },
+        -- the heavy pass: every kind laid out again, same items together (King, 30 Nov 2026)
+        { label = "Reorganize the whole base",
+          ok = function() return EmpireSortAll ~= nil and EmpireSortAll.reorganize ~= nil end,
+          run = function(p) EmpireSortAll.reorganize(p) end },
         { label = "Storage overview (boxes, tags, fill)",
           ok = function() return EmpireSortAll ~= nil and EmpireSortAll.openOverview ~= nil end,
           run = function(p) EmpireSortAll.openOverview(p) end },

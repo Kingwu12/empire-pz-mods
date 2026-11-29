@@ -819,5 +819,126 @@ do
   else realPrint("SKIP 14 mutation (offTag gate not found in SRC)") end
 end
 
+-- ======================================================================
+-- 15. "Reorganize the whole base" (30 Nov 2026, King: "in the menu we could have a big sort like reorganize everything
+-- and same itesm together... beacuse right now lets say just pressing 3 doesnt put all the same itesm together").
+-- Numpad 3 only merges a kind into the box that already holds most of it, so two full shelves of mixed copies never
+-- change. Reorganize plans the whole base and moves things out of the way, so each kind ends up in one box.
+do
+  local REORG = SA_PATCHED.reorganize
+  local function lit(ft) return item(ft, {cat = "Literature"}) end
+  local function swapWorld(spare)
+    local W = newWorld()
+    local a = store("shelfA", 10, 10, "shelves", {cap = 6})
+    local b = store("shelfB", 12, 10, "shelves", {cap = 6})
+    for _ = 1, 3 do a:addItem(lit("Base.Book")); b:addItem(lit("Base.Book")) end
+    fill(a, "Base.Nails", 3); fill(b, "Base.Nails", 3)
+    if spare then store("shelfC", 14, 10, "shelves", {cap = 6}) end
+    return W
+  end
+  -- Numpad 3 first: both shelves are full, so nothing merges (King's complaint)
+  local W = swapWorld(true)
+  sortWith(RUN)
+  expect("15 Numpad 3 leaves books and nails split over two full shelves (why King asked)",
+    count(W.named.shelfA, "Base.Book") == 3 and count(W.named.shelfB, "Base.Book") == 3, worldSig())
+
+  W = swapWorld(true)
+  local job = REORG(P, {now = true})
+  local a, b, c = W.named.shelfA, W.named.shelfB, W.named.shelfC
+  local function oneBox(ft) local n = 0; for _, x in ipairs({a, b, c}) do if count(x, ft) > 0 then n = n + 1 end end return n end
+  expect("15 reorganize puts all 6 books in one box and all 6 nails in one box, though both shelves were full",
+    oneBox("Base.Book") == 1 and oneBox("Base.Nails") == 1 and #a.list + #b.list + #c.list == 12, worldSig())
+  expect("15 two full shelves swapping kinds get there by setting one copy down on the free shelf (no deadlock)",
+    job and job.parked >= 1 and job.stuck == 0 and #c.list == 0, worldSig())
+  expect("15 it says what it did", hasHalo("Reorganizing the base: 6 items to move") and hasHalo("Base reorganized: 6 items moved, 2 of 2 kinds in one box each"),
+    table.concat(W.halos, " | "))
+  W.halos = {}
+  job = REORG(P, {now = true})
+  expect("15 a second reorganize moves nothing and says the base is in order",
+    job and #job.plan.moves == 0 and hasHalo("Base already in order"), table.concat(W.halos, " | "))
+
+  -- no free room anywhere: nothing is lost, the waiting copies stay where they were and it says so
+  W = swapWorld(false)
+  job = REORG(P, {now = true})
+  a, b = W.named.shelfA, W.named.shelfB
+  expect("15 with no free shelf to set a copy down, nothing moves or is lost and the halo says the boxes are full",
+    #a.list == 6 and #b.list == 6 and job.stuck == 6 and hasHalo("6 items stayed put: their boxes are full"), table.concat(W.halos, " | "))
+
+  -- mutation: without parking the swap deadlocks even with a free shelf
+  local mut, reps = SRC:gsub("if job%.passMoved == 0 and not reorgPark%(job%) then return true end", "if job.passMoved == 0 then return true end")
+  if reps == 1 then
+    loadSorter(mut, "EmpireSortAll_Client.mutant15")
+    local mREORG = EmpireSortAll.reorganize
+    swapWorld(true); local mj = mREORG(P, {now = true})
+    expect("15 mutation: without setting a copy down the two full shelves stay mixed", mj and mj.stuck == 6 and mj.moved == 0, worldSig())
+  else realPrint("SKIP 15 mutation (parking line not found in SRC)") end
+
+  -- the rules Numpad 3 keeps: tagged homes first (even over the shelf holding most), tags refuse other kinds,
+  -- favourites and rotten food stay, a kind with no tagged home when every box is tagged stays put
+  W = newWorld()
+  local tb = store("toolbox", 10, 10, "crate", {tag = "Tools"})
+  local sh = store("shelf", 12, 10, "shelves")
+  fill(tb, "Base.Hammer", 1); fill(sh, "Base.Hammer", 2)
+  fill(tb, "Base.Book", 2, {cat = "Literature"})
+  local fav = fill(sh, "Base.Screws", 1, {fav = true})[1]
+  fill(sh, "Base.Apple", 1, {rotten = true})
+  fill(sh, "Base.Book", 1, {cat = "Literature"})
+  job = REORG(P, {now = true})
+  expect("15 hammers go to the Tools-tagged box though the shelf held more of them; books leave the toolbox",
+    count(tb, "Base.Hammer") == 3 and count(sh, "Base.Hammer") == 0 and count(tb, "Base.Book") == 0 and count(sh, "Base.Book") == 3, worldSig())
+  expect("15 a favourite and a rotten apple are never moved", sh:contains(fav) and count(sh, "Base.Apple") == 1, worldSig())
+
+  W = newWorld()
+  local t1 = store("tools", 10, 10, "crate", {tag = "Tools"})
+  local t2 = store("ammo", 12, 10, "crate", {tag = "Ammo"})
+  fill(t1, "Base.Book", 2, {cat = "Literature"}); fill(t2, "Base.Book", 1, {cat = "Literature"})
+  job = REORG(P, {now = true})
+  expect("15 every box tagged and none for books: the books stay where they are and the halo says to tag a box",
+    count(t1, "Base.Book") == 2 and count(t2, "Base.Book") == 1 and job.plan.homeless == 3 and hasHalo("no box is tagged for them"),
+    table.concat(W.halos, " | "))
+
+  -- cold boxes: fresh food goes to the fridge even when a shelf held more of it; a hammer in the fridge leaves it;
+  -- when the fridge is full the freezer takes the overflow before any shelf (Numpad 3's cold fallback)
+  W = newWorld()
+  local fridge = store("fridge", 10, 10, "fridge", {cap = 3})
+  local freezer = store("freezer", 12, 10, "freezer", {cap = 10})
+  local shelf = store("shelf", 14, 10, "shelves")
+  fill(fridge, "Base.Apple", 1); fill(fridge, "Base.Hammer", 1); fill(shelf, "Base.Apple", 2)
+  fill(shelf, "Base.Cheese", 2, {cat = "Food"})
+  job = REORG(P, {now = true})
+  expect("15 apples go to the fridge from the shelf, the hammer leaves the fridge, cheese overflows to the freezer not the shelf",
+    count(fridge, "Base.Apple") == 3 and count(shelf, "Base.Hammer") == 1 and count(freezer, "Base.Cheese") == 2
+      and count(shelf, "Base.Apple") == 0, worldSig())
+
+  -- the real button runs in slices of 200 moves a tick; a second press while it runs is refused
+  W = newWorld()
+  local big1 = store("big1", 10, 10, "shelves", {cap = 2000})
+  local big2 = store("big2", 12, 10, "shelves", {cap = 2000})
+  fill(big1, "Base.Nails", 300); fill(big2, "Base.Nails", 450)
+  local ticks = {}
+  Events.OnTick.Add = function(f) ticks[#ticks + 1] = f end
+  Events.OnTick.Remove = function(f) for i, g in ipairs(ticks) do if g == f then table.remove(ticks, i) end end end
+  job = REORG(P)
+  local busy = REORG(P)
+  local nTicks = 0
+  while #ticks > 0 and nTicks < 20 do ticks[1](); nTicks = nTicks + 1 end
+  expect("15 the button works in slices: 300 moves over 2 ticks, a second press meanwhile is refused",
+    job and busy == nil and hasHalo("Still reorganizing") and nTicks == 2 and count(big2, "Base.Nails") == 750 and #big1.list == 0,
+    "ticks=" .. nTicks .. " " .. worldSig())
+  Events.OnTick.Add = function() end
+
+  -- too many of one kind for any one box: fill the box already holding it first, then the next, nothing over cap
+  W = newWorld()
+  local s1 = store("s1", 10, 10, "shelves", {cap = 4})
+  local s2 = store("s2", 12, 10, "shelves", {cap = 4})
+  local s3 = store("s3", 14, 10, "shelves", {cap = 4})
+  fill(s2, "Base.Nails", 3); fill(s3, "Base.Nails", 2); fill(s1, "Base.Book", 1, {cat = "Literature"}); fill(s3, "Base.Book", 1, {cat = "Literature"})
+  job = REORG(P, {now = true})
+  expect("15 a kind too big for one box fills the box that held most first, then the next; no box over its cap",
+    count(s2, "Base.Nails") == 4 and count(s2, "Base.Nails") + count(s1, "Base.Nails") + count(s3, "Base.Nails") == 5
+      and weightOf(s1) <= 4 and weightOf(s2) <= 4 and weightOf(s3) <= 4
+      and (count(s1, "Base.Book") == 2 or count(s3, "Base.Book") == 2), worldSig())
+end
+
 realPrint(string.format("%d checks, %d failed", n, fails))
 if fails > 0 then os.exit(1) end

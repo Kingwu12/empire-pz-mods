@@ -169,6 +169,13 @@ Nine Workshop items added on 29 Nov 2026. Each was checked on the Steam API: upd
 - **Your old Materials boxes keep working.** A box tagged Materials before today now reads "Any material" and still takes all three kinds, so nothing gets moved out of it. If you tag a box for one kind, new loot of that kind goes there first.
 - **Re-tagging a box now works on the next Numpad 3.** Before, when you carried any loot (you always do), the sort skipped moving things out of boxes, so a box you tagged for something new kept its old items. A box you tagged now always lets go of what its tags don't cover. If those items have no box of their own, they stay put and a red halo names the category to tag a box for. They are never pushed into another wrong box.
 
+## Reorganize the whole base: every kind in one box (30 Nov)
+
+- **Empire menu (Numpad 0) > Base > "Reorganize the whole base".** Numpad 3 only adds copies to the box that already holds the most of them. When that box is full, the rest stay where they are, and it never moves anything else out to make room. That's why same items stayed scattered.
+- **Reorganize lays the whole base out again.** Each kind goes into one box when any box has room for all of it, preferring the box that already holds most of it, so a tidy base barely moves. A kind too big for one box fills its homes one after another. It moves other things out of the way to do it. When two full boxes need to swap, one item goes onto a free shelf and on from there.
+- **It keeps Numpad 3's rules.** Tagged boxes come first, then fridges, freezers and type boxes, then untagged shelves (a room that suits the kind first). A tagged box only takes its tags. Fresh food goes to the fridge, and the freezer takes the overflow. Favourites, equipped items, keys, rotten food, compost bins, placed ammo cans and crew crates are never touched. No box goes over its weight limit.
+- **It tells you what it did.** "Reorganizing the base: N items to move", then "Base reorganized: N items moved, X of Y kinds in one box each". A red line says how many stayed put and why: their boxes are full, or no box is tagged for them. A big base moves 200 items a frame, so it takes a few seconds, not one long freeze.
+
 ## Travel: home is your Empire base, and the error spam is gone (30 Nov)
 
 - **No more built-in "Base" place.** The one at the Riverside police and fire station was the wrong spot, and you couldn't delete it. It's removed from your save. Home now means your painted Empire base: Go Home and Shift+Numpad 1 take you to River Patrol, the place you saved inside it. If you have no saved place inside the base, they take you to the middle of the painted base. Any place can be deleted now.
