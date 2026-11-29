@@ -1,0 +1,412 @@
+-- Empire QoL - Loot haul (30 Nov 2026)
+-- King: looting containers one by one is his worst remaining chore.
+--
+-- Two instant moves, no per-item timed actions:
+--   1. HAUL THIS BUILDING: away from your base, with your truck parked within HAUL_REACH tiles, take every worthwhile item
+--      out of the containers of the building you stand in (every loaded floor of it; outside, containers within OUT_RANGE
+--      tiles) into the truck's cargo, value first (guns/ammo/mags/parts, meds/food, tools/melee, the rest). Back home the
+--      existing truck unload (EmpireSortAll.transferVehicle) files it.  Right-click world menu row + EmpireQoL_HaulBuilding.
+--   2. MOVE THE LOAD: everything in one vehicle's cargo into the other vehicle's, until it is full.  Right-click a vehicle:
+--      "Empire: Move the load into the <other>" + EmpireQoL_MoveVehicleLoad(player, from, to).
+--
+-- DESIGN (references, internal only): Project Zomboid's own "Loot All / Transfer All" buttons (one click, whole box), the
+--   Diablo-style "stash to chest" button and Stardew's "Add to existing stacks" (value-first, say what did not fit).
+--   Ours is the same one click, but across a whole building and into a vehicle.
+-- Same capacity rule as vanilla's ISTransferAction: ItemContainer:hasRoomFor(player, item) (weight) plus isItemAllowed.
+-- Cargo = every vehicle part with an item container except the glove box, gas tank, engine and battery. Trunk / truck bed
+--   fill first, seats last. After the moves each touched part gets setContainerContentAmount(getCapacityWeight()) like
+--   vanilla's transfer does, so the vehicle's weight follows.
+-- Skipped: Clothing/Accessory/Appearance/Junk display categories, bags (InventoryContainer), rotten food, furniture and
+--   items the auto-chores hold, corpses (they are not object containers), containers EmpireSortConfig excludes, anything in
+--   a container the player wears or holds. Moving a vehicle's load moves everything (the glove box stays).
+--
+-- PERFORMANCE: nothing runs per frame or per tick. The right-click rows cost one pass over the vehicle set (a few dozen
+--   objects) and no container scan; the scan runs only when the row or the function is called.
+-- UNVERIFIED in game: BuildingDef bounds cover all rooms of an L-shaped building (squares are also checked against the
+--   building itself); vehicle part ids differ on modded vehicles (anything unknown that holds items counts as a seat).
+
+local TAG = "[EmpireLootHaul] "
+local HAUL_REACH = 12   -- tiles: the vehicle must be this close to the player
+local OUT_RANGE  = 8    -- tiles: outside a building, containers this close are hauled
+local MAX_ITEMS  = 600  -- safety cap per click
+
+local SKIP_DISP = { Clothing = true, Accessory = true, Appearance = true, Junk = true }
+local NO_CARGO  = { "gastank", "engine", "battery", "glovebox" }
+
+-- ---------- small helpers ----------
+local function say(player, msg, kind)
+    if player then
+        pcall(function()
+            local c = HaloTextHelper.getColorWhite()
+            if kind == "ok" then c = HaloTextHelper.getColorGreen()
+            elseif kind == "bad" then c = HaloTextHelper.getColorRed() end
+            HaloTextHelper.addTextWithArrow(player, msg, "[br/]", false, c)
+        end)
+    end
+    print(TAG .. msg)
+end
+
+local function dist(ax, ay, bx, by)
+    local dx, dy = ax - bx, ay - by
+    return math.sqrt(dx * dx + dy * dy)
+end
+
+local function eachVehicle(fn)
+    local set = nil
+    pcall(function() set = getCell():getVehicles() end)
+    if not set then return end
+    -- IsoCell.getVehicles() is a java.util.Set in 42.22 (iterator, no get(i))
+    local ok = pcall(function()
+        local it = set:iterator()
+        while it:hasNext() do fn(it:next()) end
+    end)
+    if not ok then
+        pcall(function() for i = 1, set:size() do fn(set:get(i - 1)) end end)
+    end
+end
+
+local function vehId(v)
+    local id = nil
+    pcall(function() id = v:getId() end)
+    return id
+end
+
+local function vehName(v)
+    local n = "vehicle"
+    pcall(function() n = (tostring(v:getScriptName() or n):gsub("^Base%.", "")) end)
+    return n
+end
+
+-- ---------- vehicles ----------
+
+-- Your vehicle (the last one you drove, remembered by 18_Waypoints) within `reach`, else the nearest one. The one you
+-- sit in always wins.
+local function haulVehicle(player, reach)
+    reach = reach or HAUL_REACH
+    local v = nil
+    pcall(function() v = player:getVehicle() end)
+    if v then return v end
+    local px, py = player:getX(), player:getY()
+    local mine = nil
+    pcall(function() mine = ModData.getOrCreate("EmpireWaypoints").mine end)
+    local best, bd = nil, reach
+    local nearest, nd = nil, reach
+    eachVehicle(function(c)
+        local d = dist(c:getX(), c:getY(), px, py)
+        if mine and vehId(c) == mine and d <= reach then best, bd = c, d end
+        if d <= nd then nearest, nd = c, d end
+    end)
+    return best or nearest
+end
+
+-- The other vehicle within reach of `veh` (and of the player): the nearest one that is not `veh`.
+local function otherVehicle(player, veh)
+    local px, py = player:getX(), player:getY()
+    local vx, vy = veh:getX(), veh:getY()
+    local best, bd = nil, HAUL_REACH
+    eachVehicle(function(c)
+        if c ~= veh then
+            local d = dist(c:getX(), c:getY(), vx, vy)
+            if d <= bd and dist(c:getX(), c:getY(), px, py) <= HAUL_REACH + 6 then best, bd = c, d end
+        end
+    end)
+    return best
+end
+
+-- Two vehicles beside the player: the first is the one he sits in / drove last / is nearest, the second the nearest other.
+local function vehiclesBeside(player)
+    local a = haulVehicle(player, HAUL_REACH)
+    if not a then return nil, nil end
+    return a, otherVehicle(player, a)
+end
+
+-- Cargo containers of a vehicle, trunk and truck bed first, seats last: { {part=, cont=, prio=} ... }
+local function cargoParts(veh)
+    local out = {}
+    if not veh then return out end
+    pcall(function()
+        local n = veh:getPartCount() or 0
+        for i = 0, n - 1 do
+            local part = veh:getPartByIndex(i)
+            local c = nil
+            if part then c = part:getItemContainer() end
+            if c then
+                local id = string.lower(tostring(part:getId() or ""))
+                local skip = false
+                for _, bad in ipairs(NO_CARGO) do if id:find(bad, 1, true) then skip = true end end
+                if not skip then
+                    local prio = (id:find("trunk", 1, true) or id:find("truckbed", 1, true)) and 1 or 2
+                    out[#out + 1] = { part = part, cont = c, prio = prio, idx = i }
+                end
+            end
+        end
+    end)
+    table.sort(out, function(a, b)
+        if a.prio ~= b.prio then return a.prio < b.prio end
+        return a.idx < b.idx
+    end)
+    return out
+end
+
+-- ---------- items ----------
+
+local function wanted(it)
+    local keep = true
+    pcall(function()
+        if instanceof(it, "InventoryContainer") then keep = false; return end
+        if instanceof(it, "Clothing") then keep = false; return end
+        local disp = it:getDisplayCategory()
+        if disp and SKIP_DISP[disp] then keep = false; return end
+        if instanceof(it, "Food") and it:isRotten() then keep = false; return end
+        if EmpireAutoChores then
+            if EmpireAutoChores.isFurniture and EmpireAutoChores.isFurniture(it) then keep = false; return end
+            if EmpireAutoChores.isHeld and EmpireAutoChores.isHeld(it) then keep = false; return end
+        end
+    end)
+    return keep
+end
+
+-- lower = first (same tiers as 12_Vacuum)
+local function tierOf(it)
+    local t = 99
+    pcall(function()
+        local disp = it:getDisplayCategory() or ""
+        local typ  = it:getType() or ""
+        if instanceof(it, "Ammo") or disp == "Ammo" then t = 1; return end
+        if typ:find("Magazine") or typ:find("Clip") then t = 1; return end
+        if instanceof(it, "WeaponPart") then t = 1; return end
+        if instanceof(it, "HandWeapon") and it:isRanged() then t = 1; return end
+        if disp == "FirstAid" then t = 2; return end
+        if instanceof(it, "Food") then t = 2; return end
+        if it.isWaterSource and it:isWaterSource() then t = 2; return end
+        if instanceof(it, "HandWeapon") then t = 3; return end
+        if disp == "Tool" or disp == "ToolWeapon" then t = 3; return end
+        if disp == "Electronics" or disp == "Communications" then t = 3; return end
+    end)
+    return t
+end
+
+local function sortPool(pool)
+    for i, e in ipairs(pool) do e.n = i end
+    table.sort(pool, function(a, b)
+        if a.tier ~= b.tier then return a.tier < b.tier end
+        return a.n < b.n
+    end)
+end
+
+-- Put `it` (currently in `src`) into the first cargo container with room. Returns the part it went into, or nil.
+local function place(player, src, it, cargo)
+    for _, cp in ipairs(cargo) do
+        local c = cp.cont
+        local fits = false
+        pcall(function() fits = c:hasRoomFor(player, it) and c:isItemAllowed(it) end)
+        if fits then
+            local ok = pcall(function() src:Remove(it); c:addItem(it) end)
+            if ok then
+                local landed = false
+                pcall(function() landed = (it:getContainer() == c) end)
+                if landed then return cp end
+                pcall(function() src:addItem(it) end)   -- the add did not take: put it back
+            else
+                pcall(function() if not it:getContainer() then src:addItem(it) end end)
+            end
+        end
+    end
+    return nil
+end
+
+local function finish(cargoLists)
+    for _, cargo in ipairs(cargoLists) do
+        for _, cp in ipairs(cargo) do
+            if cp.touched then
+                pcall(function() cp.part:setContainerContentAmount(cp.cont:getCapacityWeight()) end)
+            end
+        end
+    end
+    pcall(function() if ISInventoryPage and ISInventoryPage.dirtyUI then ISInventoryPage.dirtyUI() end end)
+end
+
+-- Moves the pooled items, value first, into cargo. Returns moved, left.
+local function moveAll(player, pool, cargo)
+    sortPool(pool)
+    local moved, left = 0, 0
+    for _, e in ipairs(pool) do
+        if moved >= MAX_ITEMS then left = left + 1
+        else
+            local cp = place(player, e.c, e.it, cargo)
+            if cp then cp.touched = true; moved = moved + 1 else left = left + 1 end
+        end
+    end
+    return moved, left
+end
+
+-- ---------- 1. haul a building ----------
+
+local function playerBuilding(player)
+    local b = nil
+    pcall(function()
+        local sq = player:getCurrentSquare()
+        if sq then b = sq:getBuilding() end
+    end)
+    return b
+end
+
+-- every worthwhile item of every usable container on the square set -> pool
+local function addSquareContainers(pool, seen, sq, player, excl)
+    local objs = sq:getObjects()
+    for i = 0, objs:size() - 1 do
+        local obj = objs:get(i)
+        local nc = 0
+        pcall(function() nc = obj:getContainerCount() end)
+        for ci = 0, nc - 1 do
+            local c = obj:getContainerByIndex(ci)
+            if c and not seen[c] then
+                seen[c] = true
+                local skip = false
+                pcall(function()
+                    if excl and excl(c) then skip = true end
+                    if not skip and c:isInCharacterInventory(player) then skip = true end
+                end)
+                if not skip then
+                    pool.nc = (pool.nc or 0) + 1
+                    local items = nil
+                    pcall(function() items = c:getItems() end)
+                    if items then
+                        for k = 0, items:size() - 1 do
+                            local it = items:get(k)
+                            if wanted(it) then pool[#pool + 1] = { it = it, c = c, tier = tierOf(it) } end
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
+
+local function gatherBuilding(player)
+    local pool, seen, nCont = {}, {}, 0
+    local cell = getCell()
+    local psq = player:getCurrentSquare()
+    if not cell or not psq then return pool, 0 end
+    local excl = EmpireSortConfig and EmpireSortConfig.isExcludedContainer
+    local b = playerBuilding(player)
+    local x1, y1, x2, y2, z1, z2
+    if b then
+        local def = b:getDef()
+        x1, y1, x2, y2 = def:getX(), def:getY(), def:getX2(), def:getY2()
+        z1, z2 = def:getMinLevel(), def:getMaxLevel()
+    else
+        local px, py, pz = math.floor(player:getX()), math.floor(player:getY()), psq:getZ()
+        x1, y1, x2, y2, z1, z2 = px - OUT_RANGE, py - OUT_RANGE, px + OUT_RANGE, py + OUT_RANGE, pz, pz
+    end
+    for z = z1, z2 do
+        for x = x1, x2 do
+            for y = y1, y2 do
+                local sq = cell:getGridSquare(x, y, z)
+                -- inside: only squares of this very building (the def box can overlap a neighbour)
+                if sq and (not b or sq:getBuilding() == b) then
+                    addSquareContainers(pool, seen, sq, player, excl)
+                end
+            end
+        end
+    end
+    return pool, pool.nc or 0
+end
+
+local function haulBuilding(player)
+    player = player or getSpecificPlayer(0)
+    if not player or player:isDead() then return 0, 0 end
+    if EmpireBases and EmpireBases.activeBase and EmpireBases.activeBase(player) ~= nil then
+        say(player, "You are in your base - use the sort, not the haul", "bad"); return 0, 0
+    end
+    local veh = haulVehicle(player, HAUL_REACH)
+    if not veh then say(player, "No vehicle within " .. HAUL_REACH .. " tiles to haul into", "bad"); return 0, 0 end
+    local cargo = cargoParts(veh)
+    if #cargo == 0 then say(player, "The " .. vehName(veh) .. " has no cargo space", "bad"); return 0, 0 end
+    local t0 = getTimestampMs and getTimestampMs() or 0
+    local pool, nCont = gatherBuilding(player)
+    if #pool == 0 then say(player, "Nothing worth taking here (" .. nCont .. " containers)", "ok"); return 0, 0 end
+    local moved, left = moveAll(player, pool, cargo)
+    finish({ cargo })
+    local ms = (getTimestampMs and getTimestampMs() or 0) - t0
+    local msg = "Hauled " .. moved .. " items from " .. nCont .. " containers into the " .. vehName(veh)
+    if left > 0 then msg = msg .. ", " .. left .. " left behind (truck full)" end
+    say(player, msg, left > 0 and "bad" or "ok")
+    print(TAG .. "haul " .. moved .. " moved, " .. left .. " left, " .. nCont .. " containers, " .. ms .. " ms")
+    return moved, left
+end
+
+-- ---------- 2. move a vehicle's load into another ----------
+
+local function moveVehicleLoad(player, from, to)
+    player = player or getSpecificPlayer(0)
+    if not player or player:isDead() then return 0, 0 end
+    if not from or not to or from == to then say(player, "Need two different vehicles", "bad"); return 0, 0 end
+    local src, dst = cargoParts(from), cargoParts(to)
+    if #dst == 0 then say(player, "The " .. vehName(to) .. " has no cargo space", "bad"); return 0, 0 end
+    local pool = {}
+    for _, cp in ipairs(src) do
+        local items = nil
+        pcall(function() items = cp.cont:getItems() end)
+        if items then
+            for k = 0, items:size() - 1 do
+                local it = items:get(k)
+                pool[#pool + 1] = { it = it, c = cp.cont, tier = tierOf(it), sp = cp }
+            end
+        end
+    end
+    if #pool == 0 then say(player, "The " .. vehName(from) .. " has no load to move", "ok"); return 0, 0 end
+    local moved, left = 0, 0
+    sortPool(pool)
+    for _, e in ipairs(pool) do
+        if moved >= MAX_ITEMS then left = left + 1
+        else
+            local cp = place(player, e.c, e.it, dst)
+            if cp then cp.touched = true; e.sp.touched = true; moved = moved + 1 else left = left + 1 end
+        end
+    end
+    finish({ src, dst })
+    local msg = "Moved " .. moved .. " items from the " .. vehName(from) .. " into the " .. vehName(to)
+    if left > 0 then msg = msg .. ", " .. left .. " stay (full)" end
+    say(player, msg, left > 0 and "bad" or "ok")
+    return moved, left
+end
+
+-- ---------- public entries (the Empire menu calls these) ----------
+EmpireQoL_HaulBuilding     = haulBuilding
+EmpireQoL_MoveVehicleLoad  = moveVehicleLoad
+EmpireQoL_VehiclesBeside   = vehiclesBeside   -- player -> vehicle A (yours / nearest), vehicle B (nearest other) or nil
+EmpireQoL_HaulVehicle      = haulVehicle      -- player -> the vehicle a haul would fill, or nil
+EmpireLootHaul = { haul = haulBuilding, move = moveVehicleLoad, cargoParts = cargoParts, vehiclesBeside = vehiclesBeside,
+                   haulVehicle = haulVehicle, reach = HAUL_REACH }
+
+-- ---------- right-click rows (no container scan until clicked) ----------
+Events.OnFillWorldObjectContextMenu.Add(function(playerNum, context, worldobjects, test)
+    if test then return end
+    pcall(function()
+        local player = getSpecificPlayer(playerNum)
+        if not player or player:isDead() then return end
+        -- vehicle row: the one the right-click is on, and the nearest other
+        local iv = nil
+        if ISVehicleMenu and ISVehicleMenu.getVehicleToInteractWith then
+            pcall(function() iv = ISVehicleMenu.getVehicleToInteractWith(player) end)
+        end
+        if iv then
+            local other = otherVehicle(player, iv)
+            if other then
+                context:addOption("Empire: Move the load into the " .. vehName(other), player, moveVehicleLoad, iv, other)
+            end
+        end
+        -- building row: only away from a base, with a vehicle in reach
+        local inBase = EmpireBases and EmpireBases.activeBase and EmpireBases.activeBase(player) ~= nil
+        if not inBase then
+            local veh = haulVehicle(player, HAUL_REACH)
+            if veh then
+                context:addOption("Empire: Haul this building into the " .. vehName(veh), player, haulBuilding)
+            end
+        end
+    end)
+end)
+
+print("[EmpireQoL] LootHaul loaded: right-click > Empire: Haul this building into the truck / Move the load into the other vehicle (reach "
+    .. HAUL_REACH .. " tiles).")

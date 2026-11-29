@@ -13,9 +13,13 @@ local function obj(p, kind)
   return setmetatable(o, {__index = function(_, k) return function(self, ...) local v = p[k]; if type(v) == "function" then return v(self, ...) end; return v end end})
 end
 function instanceof(o, cls) return o ~= nil and type(o) == "table" and rawget(o, "kind") == cls end
+local nextId = 0
 local function item(ft, opts)
   opts = opts or {}
-  return obj({getFullType = ft, getType = ft:gsub("^.-%.", ""), isFavorite = opts.fav or false, getCurrentAmmoCount = opts.ammo or 0})
+  local t = {getFullType = ft, getType = ft:gsub("^.-%.", ""), isFavorite = opts.fav or false, getCurrentAmmoCount = opts.ammo or 0}
+  nextId = nextId + 1; t.getID = nextId; t.getName = opts.name or ft
+  for k, v in pairs(opts.p or {}) do t[k] = v end
+  return obj(t, opts.kind)
 end
 -- container with real add/remove; `parentLoaded` false = the object's square is not loaded
 local function cont(name, parentLoaded)
@@ -62,6 +66,7 @@ local lookups = 0
 local function index(ft) local out = {}; for _, c in ipairs(baseConts) do if c:count(ft) > 0 then out[#out + 1] = c end end return out end
 local peekNil = false
 EmpireBaseCache = {
+  get = function() return {base = "Main", byType = {}, containers = baseConts} end,
   invalidate = function() end,
   containersFor = function(ft) lookups = lookups + 1; return index(ft) end,
   peek = function()
@@ -87,7 +92,7 @@ local function reset()
   baseConts[1] = cont("shelf"); baseConts[2] = cont("crate"); for i = #baseConts, 3, -1 do baseConts[i] = nil end
   lookups = 0; topCalls = {}; topQueued = 0; halos = {}; peekNil = false
   A.state.backoff = {}; A.state.lastTopOff = -99; A.state.last = nil
-  A.cfg.ENABLED = true; A.cfg.MAX_MOVE = 150
+  A.cfg.ENABLED = true; A.cfg.MAX_MOVE = 150; A.cfg.KIT_ENABLED = false
   S.on = true; S.off.restock = false; S.beat = 100
 end
 local lefts = 0
@@ -203,6 +208,75 @@ fire("OnEnterVehicle", P); expect("master switch off -> boarding does nothing", 
 reset(); P.primary = gun(B9, R9); baseConts[1]:fill(B9, 4, {ammo = 15}):fill(R9, 100)
 local other = {isLocalPlayer = function() return false end}
 fire("OnEnterVehicle", other); expect("someone else boarding -> nothing", #main.list == 0)
+
+
+-- 14 trip kit (water, food, bandages, painkillers)
+local function water(name, amt, opts)
+  opts = opts or {}
+  local fc = obj({isEmpty = amt <= 0, getPrimaryFluid = obj({getFluidTypeString = opts.fluid or "Water"}), isTaintedStatusKnown = opts.known or false,
+    getCapacity = opts.cap or 1, getAmount = amt})
+  return {ft = "Base.WaterBottleFull", opts = {name = name, p = {getFluidContainer = fc}}}
+end
+local function addWater(c, name, amt, o) local w = water(name, amt, o); c.list[#c.list + 1] = item(w.ft, w.opts) end
+local function food(c, name, off, age, o)
+  o = o or {}
+  local p = {getHungChange = o.hung or -0.3, getOffAgeMax = off, getAge = age or 0, isRotten = o.rotten or false}
+  c.list[#c.list + 1] = item("Base." .. name, {name = name, kind = "Food", p = p})
+end
+local function kitReset() reset(); A.cfg.KIT_ENABLED = true end
+local function names(it) return it.p.getName end
+
+kitReset()
+addWater(baseConts[1], "Half", 0.4); addWater(baseConts[1], "Full", 1.0); addWater(baseConts[2], "Dirty", 1.0, {fluid = "TaintedWater"})
+addWater(baseConts[2], "Bucket", 9, {cap = 10}); addWater(baseConts[2], "Dregs", 0.1)
+food(baseConts[1], "Apple", 3, 0); food(baseConts[1], "Beans", 100000, 0); food(baseConts[1], "Rice", 0, 0)
+food(baseConts[1], "Rotten", 5, 6, {rotten = true}); food(baseConts[1], "Crumb", 5, 0, {hung = -0.01}); food(baseConts[2], "Fresh", 20, 1)
+baseConts[1]:fill("Base.Bandage", 1); baseConts[2]:fill("Base.AlcoholBandage", 3); baseConts[2]:fill("Base.Pills", 2)
+local fav = item("Base.Pills", {fav = true}); baseConts[1].list[#baseConts[1].list + 1] = fav
+run(true)
+local got = {}
+for _, it in ipairs(main.list) do got[names(it)] = true end
+expect("kit: exactly one water, the fullest drinkable one", got.Full and not got.Half and not got.Dirty and not got.Bucket and not got.Dregs)
+expect("kit: food = the never-spoiling ones first (Beans, Rice), not Apple/Fresh/rotten/crumb", got.Beans and got.Rice and not got.Apple and not got.Fresh and not got.Rotten and not got.Crumb)
+expect("kit: bandage first, then a sterilized one tops it up to 2", main:count("Base.Bandage") == 1 and main:count("Base.AlcoholBandage") == 1)
+expect("kit: one painkillers, never the favourite", main:count("Base.Pills") == 1 and fav.p.isFavorite and baseConts[1]:count("Base.Pills") == 1)
+expect("kit: moved not spawned (base lost them)", baseConts[2]:count("Base.AlcoholBandage") == 2 and baseConts[2]:count("Base.Pills") == 1)
+expect("kit: every item taken is held against the auto-sort", (function()
+  for _, it in ipairs(main.list) do if not EmpireAutoChores.isHeld(it) then return false end end return #main.list == 6 end)())
+expect("kit: one halo naming kit items, state.last records them", halos[1] and halos[1]:find("6 kit items") ~= nil and #A.state.last.kit == 6)
+local nb = #main.list
+S.beat = 101; run(true)
+expect("kit: already carrying the kit -> nothing more", #main.list == nb)
+
+-- fresh food when nothing never-spoils; skips what he carries; edge + vehicle paths
+kitReset(); food(baseConts[1], "Apple", 3, 0); food(baseConts[1], "Fresh", 20, 1); food(baseConts[1], "Stale", 3, 2.5)
+main:addItem(item("Base.Bandage")); main:addItem(item("Base.Bandage")); main:addItem(item("Base.Pills"))
+local carried = item("Base.WaterBottleFull", {name = "Mine", p = {getFluidContainer = obj({isEmpty = false, getPrimaryFluid = obj({getFluidTypeString = "Water"}), isTaintedStatusKnown = false, getCapacity = 1, getAmount = 0.8})}})
+main:addItem(carried); addWater(baseConts[1], "Spare", 1.0)
+run(true)
+got = {}
+for _, it in ipairs(main.list) do got[names(it)] = true end
+expect("kit: no never-spoil food -> the freshest (most days left) first", got.Fresh and got.Apple and not got.Stale)
+expect("kit: carried water/bandages/painkillers are skipped", not got.Spare and main:count("Base.Bandage") == 2 and main:count("Base.Pills") == 1)
+
+kitReset(); addWater(baseConts[1], "W", 1.0); baseConts[1]:fill("Base.Bandage", 2); lefts = 0
+run(false, true)
+expect("kit: the just-left-base catch-up tops up the kit too", got and main:count("Base.Bandage") == 2 and #main.list == 3)
+kitReset(); addWater(baseConts[1], "W", 1.0); baseConts[1]:fill("Base.Pills", 1)
+fire("OnEnterVehicle", P)
+expect("kit: boarding in the base tops up the kit (no gun needed)", main:count("Base.Pills") == 1 and #main.list == 2)
+
+-- weight cap, favourites, off switch, backoff
+kitReset(); addWater(baseConts[1], "W", 1.0); baseConts[1]:fill("Base.Bandage", 2); P.weight = 19
+run(true); expect("kit: over 90% of carry weight -> nothing", #main.list == 0)
+kitReset(); A.cfg.KIT_ENABLED = false; addWater(baseConts[1], "W", 1.0); baseConts[1]:fill("Base.Bandage", 2)
+run(true); expect("kit: KIT_ENABLED = false -> nothing", #main.list == 0)
+kitReset(); baseConts[1]:fill("Base.Bandage", 2, {fav = true}); run(true)
+expect("kit: favourite bandages never taken", #main.list == 0)
+lookups = 0; S.beat = 101; run(true)
+expect("kit: slots with nothing in the base back off (no lookups next beat)", lookups == 0)
+S.beat = 107; run(true)
+expect("kit: backoff over -> looked for again", lookups > 0)
 
 -- 13 a restock that throws never escapes the vehicle handler
 reset(); P.primary = gun(B9, R9); EmpireBaseCache.containersFor = function() error("boom") end

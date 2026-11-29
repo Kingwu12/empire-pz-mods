@@ -129,6 +129,14 @@ local SECTIONS = {
         { label = "Unload it into the base",
           ok = function() return EmpireSortAll ~= nil and EmpireSortAll.transferVehicle ~= nil end,
           run = function(p) local v = besideVeh(p); if v then EmpireSortAll.transferVehicle(p, v) end end },
+        { label = "Haul the building into it", ok = function() return has("EmpireQoL_HaulBuilding") end,
+          run = function(p) EmpireQoL_HaulBuilding(p) end },
+        { label = "Move load to the other car", ok = function() return has("EmpireQoL_MoveVehicleLoad") and has("EmpireQoL_VehiclesBeside") end,
+          run = function(p)
+              local a, b = EmpireQoL_VehiclesBeside(p)
+              if a and b then EmpireQoL_MoveVehicleLoad(p, a, b)
+              else HaloTextHelper.addTextWithArrow(p, "Park two vehicles next to you first", "[br/]", false, HaloTextHelper.getColorRed()) end
+          end },
         { label = "FIX it (replace + repair from base)", ok = function() return has("EmpireQoL_FixVehicle") end,
           run = onVeh("EmpireQoL_FixVehicle") },
         { label = "Quick repair from base", ok = function() return has("EmpireQoL_QuickRepair") end,

@@ -24,7 +24,7 @@ function getPlayerLoot() return nil end
 function getPlayerInventory() return nil end
 function ZombRandFloat(a, b) return (a + b) / 2 end
 local TEXT = {IGUI_ContainerTitle_crate = "Crate", IGUI_ContainerTitle_shelves = "Shelves", IGUI_ContainerTitle_fridge = "Fridge",
-  IGUI_ItemCat_Food = "Food", IGUI_ItemCat_Material = "Material", IGUI_ItemCat_Tool = "Tool"}
+  IGUI_ItemCat_Food = "Food", IGUI_ItemCat_Material = "Material", IGUI_ItemCat_Tool = "Tool", IGUI_ItemCat_Junk = "Junk"}
 function getTextOrNull(k) return TEXT[k] end
 local box
 ISTextBox = {new = function(_, x, y, w, h, text, def, target, cb) box = {cb = cb, target = target, entry = {}}
@@ -42,6 +42,7 @@ function Item:isRotten() return self.rotten == true end
 function Item:isFresh() return self.fresh == true end
 function Item:getConditionMax() return self.cmax or 0 end
 function Item:getCondition() return self.cond or 0 end
+function Item:isFavorite() return self.fav == true end
 local nextId = 0
 local function item(ft, name, o) o = o or {}; o.ft = ft; o.name = name; nextId = nextId + 1; o.id = nextId; return setmetatable(o, Item) end
 local function container(ctype, x, y, items)
@@ -313,6 +314,45 @@ inBase = false
 click(win.refreshBtn)
 expect("refresh outside the base: says so, list empty", win.status.name:find("Stand inside your base", 1, true) and #win.list.items == 0
   and win.takeBtn.enable == false)
+
+-- 13. Delete (press twice, worst first) and Clear out all junk ----------------------------------------------------------
+reset()
+local can = function(o) return item("Base.TinCanEmpty", "Empty Tin Can", o or {cat = "Junk"}) end
+crate:addItem(can()); crate:addItem(can()); shelves:addItem(can()); shelves:addItem(can({cat = "Junk", fav = true}))
+local bagFull = item("Base.Bag_Junk", "Junk Bag", {cat = "Junk", cls = "InventoryContainer"})
+bagFull.getInventory = function() return {getItems = function() return list({plank()}) end} end
+crate:addItem(bagFull)
+S.open(P); win = UI.instance
+expect("junk button counts the junk", win.junkBtn.enable and win.junkBtn.title == "Clear out all junk (5)")
+pick(win, "Axe"); win.qty:setText("1"); win:updateButtons()
+expect("Delete names how many and worst first", win.delBtn.title == "Delete 1 (worst first)")
+halos = {}
+click(win.delBtn)
+expect("first press only asks, nothing deleted", win.data.byFt["Base.Axe"].count == 2 and lastHalo().msg:find("Press again", 1, true)
+  and win.delBtn.title == "Press again: delete 1")
+click(win.delBtn)
+expect("second press deletes the worst axe (3/10), the 9/10 stays", #crate.items == 7 and win.data.byFt["Base.Axe"].count == 1
+  and (function() for _, it in ipairs(crate.items) do if it.ft == "Base.Axe" then return it.cond == 9 end end end)())
+expect("delete tells the cache and says so", invalidated >= 1 and lastHalo().msg == "Deleted 1 Axe" and lines[#lines]:find("deleted 1/1 Base.Axe", 1, true))
+pick(win, "Apple"); win.qty:setText("1"); click(win.delBtn)
+NOW = NOW + 5000
+click(win.delBtn)
+expect("a second press after 4 s only asks again", win.data.byFt["Base.Apple"].count == 3 and lastHalo().msg:find("Press again", 1, true))
+click(win.delBtn)
+expect("deleting one apple takes the rotten one", #fridge.items == 2 and not fridge.items[1].rotten and not fridge.items[2].rotten)
+pick(win, "Apple"); click(win.delBtn); pick(win, "Plank")
+expect("picking another row disarms Delete", win.delBtn.title == "Delete 1 (worst first)" and win.armed == nil)
+click(win.junkBtn)
+expect("Clear out junk asks first and names what goes", win.data.byFt["Base.TinCanEmpty"].count == 4
+  and lastHalo().msg:find("Delete 5 junk items (Empty Tin Can, Junk Bag)", 1, true))
+click(win.junkBtn)
+local cans, bags = 0, 0
+for _, c in ipairs({crate, shelves}) do for _, it in ipairs(c.items) do
+  if it.ft == "Base.TinCanEmpty" then cans = cans + 1 end; if it.ft == "Base.Bag_Junk" then bags = bags + 1 end end end
+expect("junk gone except the favourite can and the bag with something inside", cans == 1 and bags == 1)
+expect("planks, food and tools untouched", win.data.byFt["Base.Plank"].count == 5 and win.data.byFt["Base.Apple"].count == 2)
+expect("junk halo and console line", lastHalo().msg == "Cleared out 3 junk items (1 kinds)" and lines[#lines]:find("cleared out 3 junk items", 1, true))
+expect("furniture is never junk", not win.data.byFt["Moveables.furniture_bedding_01_1"].junk)
 
 realprint(string.format("%d checks, %d failed", n, fails))
 if fails > 0 then os.exit(1) end

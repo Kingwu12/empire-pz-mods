@@ -23,14 +23,40 @@
 --   * Every outcome is printed to console.txt as [EmpireWaypoints] lines, so the first real trip settles
 --     what the engine really does. WORST CASE: the truck stays parked where you left it (nothing is deleted).
 --
+-- THE TRAILER COMES TOO (King, 29 Nov 2026: the truck carry refused a truck with a trailer; he wants the trailer
+-- along). Read in the 42.22.2 jar and vanilla Lua:
+--   * Unhitch before the jump with vanilla's own detach: VehicleCommands.detachTrailer runs
+--     vehicle:breakConstraint(player, true, false). We call that directly, because sendClientCommand is a queued
+--     packet even in single player (SinglePlayerClient.sendClientCommand) and the jump cannot wait a frame: a
+--     one-sided move would snap the tow. If it is still hitched afterwards, nothing moves and the halo says so.
+--   * The trailer is moved in the SAME call as the truck, by the same world delta, so it keeps its exact place
+--     and heading behind the tow hitch (they were hitched, so the hitch points meet). Its contents are in its own
+--     parts' containers and are never touched; the auto-unload is armed for the truck only.
+--   * On arrival, once the truck is on target (and you are back in the seat), the trailer is found by its
+--     database id (getSqlId: the id the engine itself uses to re-find a towed partner after a reload; the short
+--     runtime id can change when a vehicle streams back in), shifted again onto its spot behind where the truck
+--     really is (same closed loop as the truck, up to 3 times), and re-hitched with vanilla's attach:
+--     VehicleCommands.attachTrailer runs vehicleA:addPointConstraint(player, vehicleB, attachmentA, attachmentB),
+--     with the attachment names the rig had (getTowAttachmentSelf / Other: "trailer", "trailerfront").
+--   * Safety gate before the hitch: vehicleA:canAttachTrailer(trailer, a, b), the check vanilla's attach menu
+--     uses (both have physics, neither is already hitched, hitch points under 1 tile apart, upright, facing
+--     roughly the same way), and the trailer must stand on a loaded square. Not ready within ~10 s (30 looks):
+--     it stays parked right behind the truck and the halo says to hitch it from the vehicle menu (V). A trailer
+--     that has not streamed in goes to the late watch with the truck. It is never deleted or dropped.
+--
 -- PERFORMANCE: no per-frame work at rest. The only handlers are the right-click menu (runs when you open it),
 -- one key, OnEnterVehicle (remembers which vehicle is yours) and OnGameStart. During a trip a short OnTick
--- (<= 15 s, every 20th tick does anything) runs and removes itself.
+-- (<= 30 s, every 20th tick does anything) runs and removes itself; a trailer adds one more cell walk per look.
 --
--- SAFETY: blocked while a zombie is chasing or very close. Queued timed actions are cleared. A trailer or
--- tow must be detached first (a one-sided move would snap the tow constraint). The arrival square is checked
--- once the area loads: water, a wall or a tree and you are moved to the nearest free tile.
--- Waypoints live in the world's ModData ("EmpireWaypoints"), so they survive a death and a new character.
+-- SAFETY: blocked while a zombie is chasing or very close. Queued timed actions are cleared. A trailer is
+-- unhitched before the jump and hitched again after it (above); three vehicles hitched in a row are refused.
+-- The arrival square is checked once the area loads: water, a wall or a tree and you are moved to the nearest
+-- free tile. Waypoints live in the world's ModData ("EmpireWaypoints"), so they survive a death and a new character.
+--
+-- UNVERIFIED until the first real trip with a trailer: that the trailer streams in with the truck (it is moved
+-- the same way), and that a hitch made right after the arrival holds (canAttachTrailer gates it; the engine then
+-- eases the hitch in over 2 s itself, checkTrailerAttachTime). At a saved truck spot with a wall right behind
+-- it the trailer can clip the wall (it keeps the layout it had when you left): the Empire menu's Unstick helps.
 
 EmpireWaypoints = EmpireWaypoints or {}
 local W = EmpireWaypoints
@@ -49,6 +75,9 @@ local CFG = {
     LATE_MINUTES   = 20,    -- game minutes the late watch keeps looking for a vehicle that never streamed in
     VEHICLE_FIXES  = 3,     -- times the vehicle is shifted onto its target again when it landed off (see onTick)
     SAFE_RADIUS    = 10,    -- tiles searched for a free square when the arrival square is blocked
+    TRAILER_TOL    = 0.5,   -- tiles: the trailer is in place when its centre is this close to its spot behind the truck
+    TRAILER_FAR    = 3,     -- tiles: left further than this from its spot, the halo says where it is
+    TRAILER_LOOKS  = 30,    -- looks (20 ticks apart, ~10 s) the trailer gets to load and be ready before it is left parked
     SEED = { name = "Base", x = 6032, y = 5238, z = 0 },  -- Riverside police / fire station compound (King's map pick)
 }
 W.CFG = CFG
@@ -125,14 +154,39 @@ local function vehName(v)
 end
 W.vehicleName = vehName
 
-local function isTowing(v)
-    local t = false
-    pcall(function() t = (v:getVehicleTowing() ~= nil) or (v:getVehicleTowedBy() ~= nil) end)
-    return t
+-- the vehicle database id (stays the same when a vehicle streams back in; -1 = not saved yet)
+local function sqlId(v)
+    local s = nil
+    pcall(function() s = v:getSqlId() end)
+    if s == -1 then s = nil end
+    return s
+end
+
+-- The rig around a picked vehicle: the truck that drives and the trailer it pulls (nil when it pulls nothing).
+-- Picking the trailer itself gives the truck pulling it. Three hitched in a row: nil, nil, "chain".
+local function rigOf(v)
+    local towing, towedBy = nil, nil
+    pcall(function() towing = v:getVehicleTowing() end)
+    pcall(function() towedBy = v:getVehicleTowedBy() end)
+    if towedBy then
+        if towing then return nil, nil, "chain" end
+        local up = nil
+        pcall(function() up = towedBy:getVehicleTowedBy() end)
+        if up then return nil, nil, "chain" end
+        return towedBy, v
+    end
+    if towing then
+        local further = nil
+        pcall(function() further = towing:getVehicleTowing() end)
+        if further then return nil, nil, "chain" end
+        return v, towing
+    end
+    return v, nil
 end
 
 -- Which vehicle comes along. The one you sit in; else YOUR vehicle (the last one you drove) if it is within
 -- VEHICLE_REACH; else, only when `anyNearby`, the nearest vehicle within NEAREST_REACH (menu picks).
+-- Returns truck, nil, trailer (trailer nil when it tows nothing), or nil, why.
 local function pickVehicle(player, anyNearby)
     local v = nil
     pcall(function() v = player:getVehicle() end)
@@ -153,10 +207,17 @@ local function pickVehicle(player, anyNearby)
         end
     end
     if not v then return nil end
-    if isTowing(v) then return nil, "trailer" end
-    return v
+    local truck, trailer, why = rigOf(v)
+    if not truck then return nil, why end
+    return truck, nil, trailer
 end
 W.pickVehicle = pickVehicle
+
+-- "Tatra815" or "Tatra815 and its trailer", for menu rows and halos
+local function rigName(truck, trailer)
+    return vehName(truck) .. (trailer and " and its trailer" or "")
+end
+W.rigName = rigName
 
 local function canTravel(player)
     if not player or player:isDead() then return false, "You can't travel right now" end
@@ -253,10 +314,121 @@ local function safeLanding(player, p)
     print(TAG .. "arrival square blocked and no free square within " .. CFG.SAFE_RADIUS)
 end
 
-local function findVehicle(id)
-    local found = nil
-    eachVehicle(function(c) if vehId(c) == id then found = c end end)
-    return found
+-- by the database id first (it survives a vehicle streaming back in), else by the runtime id as before
+local function findVehicle(id, sid)
+    local found, byId = nil, nil
+    eachVehicle(function(c)
+        local cs = sid and sqlId(c) or nil
+        if sid and cs == sid then found = c
+        elseif vehId(c) == id and not cs then byId = c end   -- a known, different database id is another vehicle
+    end)
+    return found or byId
+end
+
+-- ---------- the trailer: unhitch before the jump, hitch again behind the truck after it ----------
+
+local function towAttachments(truck)
+    local a, b = nil, nil
+    pcall(function() a = truck:getTowAttachmentSelf(); b = truck:getTowAttachmentOther() end)
+    return a or "trailer", b or "trailer"
+end
+
+-- vanilla's detach (VehicleCommands.detachTrailer), called directly so it happens before the jump in this call
+local function detachTrailer(player, truck)
+    pcall(function() truck:breakConstraint(player, true, false) end)
+    local still = true
+    pcall(function() still = truck:getVehicleTowing() ~= nil end)
+    print(TAG .. "unhitch trailer from " .. vehName(truck) .. ": " .. (still and "STILL HITCHED, trip refused" or "ok"))
+    return not still
+end
+
+-- distance between the truck's tow hitch and the trailer's hitch point (console only; nil when unknown)
+local function hitchGap(truck, tr, a, b)
+    if not Vector3f then return nil end
+    local g = nil
+    pcall(function()
+        local h = truck:getTowingWorldPos(a, Vector3f.new())
+        local k = tr:getTowedByWorldPos(b, Vector3f.new())
+        if h and k then g = dist(h:x(), h:y(), k:x(), k:y()) end
+    end)
+    return g
+end
+
+local function gapText(g) return g and string.format("%.2f", g) or "?" end
+
+-- One look at the trailer. t = {id, sid, name, dx, dy, dz (its offset from the truck at departure), a, b, fixes, looks}.
+-- Returns "wait" (look again), "attached", "parked" (left unhitched behind the truck) or "missing" (not loaded).
+local function trailerStep(t, truck, player, final)
+    t.looks = t.looks + 1
+    local tx, ty, tz = nil, nil, nil
+    pcall(function() tx, ty, tz = truck:getX() + t.dx, truck:getY() + t.dy, truck:getZ() + t.dz end)
+    if not tx then return final and "missing" or "wait" end
+    t.tx, t.ty = tx, ty
+    local tr = findVehicle(t.id, t.sid)
+    if not tr then
+        if final or t.looks >= CFG.TRAILER_LOOKS then
+            print(TAG .. "trailer " .. t.name .. " not in the loaded world after " .. t.looks .. " looks")
+            return "missing"
+        end
+        return "wait"
+    end
+    local gx, gy = tr:getX(), tr:getY()
+    local gap = dist(gx, gy, tx, ty)
+    t.gap, t.gx, t.gy = gap, gx, gy
+    if gap > CFG.TRAILER_TOL and t.fixes < CFG.VEHICLE_FIXES and not final then
+        -- it landed off its spot (the physics frame re-centred, or the truck was shifted after it): put it back behind
+        t.fixes = t.fixes + 1
+        local moved = moveVehicle(tr, tx, ty, tz, "trailer fix " .. t.fixes)
+        print(string.format(TAG .. "trailer fix %d: %s was %.1f tiles from its spot behind the %s; shifted onto (%.1f,%.1f) moved=%s",
+            t.fixes, t.name, gap, vehName(truck), tx, ty, tostring(moved)))
+        return "wait"
+    end
+    local sq, can = nil, false
+    pcall(function() sq = tr:getSquare() end)
+    if sq then pcall(function() can = truck:canAttachTrailer(tr, t.a, t.b) end) end
+    if can then
+        pcall(function() truck:addPointConstraint(player, tr, t.a, t.b) end)
+        local now = nil
+        pcall(function() now = truck:getVehicleTowing() end)
+        if now and (vehId(now) == vehId(tr)) then
+            print(string.format(TAG .. "trailer %s hitched to %s again (%s/%s), %.2f tiles from its spot, hitch gap %s, look %d",
+                t.name, vehName(truck), tostring(t.a), tostring(t.b), gap, gapText(hitchGap(truck, tr, t.a, t.b)), t.looks))
+            return "attached"
+        end
+        print(TAG .. "trailer: addPointConstraint did not hitch " .. t.name .. " (look " .. t.looks .. ")")
+    end
+    if final or t.looks >= CFG.TRAILER_LOOKS then
+        print(string.format(TAG .. "trailer %s left parked, not hitched: square=%s canAttach=%s, %.2f tiles from its spot, hitch gap %s",
+            t.name, tostring(sq ~= nil), tostring(can), gap, gapText(hitchGap(truck, tr, t.a, t.b))))
+        return "parked"
+    end
+    return "wait"
+end
+
+local function parkedText(t, truckName)
+    if t.gap and t.gap > CFG.TRAILER_FAR and t.gx then
+        return string.format("The trailer ended up %d tiles from its spot behind the %s (%d,%d), not hitched: tow it over yourself",
+            math.floor(t.gap + 0.5), truckName, math.floor(t.gx), math.floor(t.gy))
+    end
+    return "The trailer is parked right behind the " .. truckName .. ", not hitched (it was not ready): hitch it from the vehicle menu (V)"
+end
+
+-- the trailer part of the arrival check, once the truck is done (p.msg / p.note hold the truck's halo)
+local function trailerLook(p, v, player, final)
+    local t = p.trailer
+    if not v then
+        print(TAG .. "trailer: the " .. p.vname .. " left the loaded world before the trailer was hitched")
+        return finish(p, p.msg .. p.note .. ". The trailer is not hitched: it should be right behind the truck", "bad")
+    end
+    local st = trailerStep(t, v, player, final)
+    if st == "wait" then return end
+    if st == "attached" then return finish(p, p.msg .. " and its trailer" .. p.note, "ok") end
+    if st == "missing" then
+        W.watchLate(p)
+        return finish(p, p.msg .. p.note .. string.format(". The trailer has not loaded yet: it should appear behind the %s near %d,%d. Watching for it.",
+            p.vname, math.floor(t.tx or p.vtx), math.floor(t.ty or p.vty)), "bad")
+    end
+    return finish(p, p.msg .. p.note .. ". " .. parkedText(t, p.vname), "bad")
 end
 
 onTick = function()
@@ -282,7 +454,8 @@ onTick = function()
     if not p.vid then
         return finish(p, "Arrived at " .. p.name, "ok")
     end
-    local v = findVehicle(p.vid)
+    local v = findVehicle(p.vid, p.vsid)
+    if p.truckDone then return trailerLook(p, v, player, timeout) end   -- the truck is in, only the trailer is left
     local d, vx, vy = nil, nil, nil
     if v then pcall(function() vx, vy = v:getX(), v:getY(); d = dist(vx, vy, p.vtx, p.vty) end) end
     -- 28 Nov: the truck had not streamed in yet when four looks 20 ticks apart (80 ticks) gave up on it.
@@ -297,19 +470,23 @@ onTick = function()
             or " not in the loaded world")
         .. " fixes=" .. tostring(p.fixes) .. " ticks=" .. p.ticks)
     if v and d and d <= CFG.VEHICLE_TOL then
+        p.truckDone = true
         pcall(function() v:setPhysicsActive(true) end)
-        local msg = "Arrived at " .. p.name .. " with the " .. p.vname
+        p.msg = "Arrived at " .. p.name .. " with the " .. p.vname
+        p.note = ""
         if p.seated then
             local entered = false
             pcall(function() entered = v:enter(0, player) end)
-            if not entered then msg = msg .. " (take the driver's seat)" end
+            if not entered then p.note = " (take the driver's seat)" end
             -- vehicle:enter() fires no OnEnterVehicle (vanilla fires it from ISEnterVehicle), so tell the vehicle check
             if entered and EmpireVehicleCheck and EmpireVehicleCheck.onSeat then pcall(EmpireVehicleCheck.onSeat, player) end
         end
+        -- the truck only: what is in the trailer stays in the trailer
         pcall(function()
             if EmpireAutoChores and EmpireAutoChores.armUnload then EmpireAutoChores.armUnload(v) end
         end)
-        return finish(p, msg, "ok")
+        if p.trailer then return trailerLook(p, v, player, timeout) end
+        return finish(p, p.msg .. p.note, "ok")
     end
     if v and d and p.fixes < CFG.VEHICLE_FIXES and not timeout then
         -- it is here but not where it should be: shift it by the error we can now measure, then look again
@@ -325,9 +502,13 @@ onTick = function()
         if v and d then
             msg = string.format("Arrived at %s, but the %s ended up %d tiles away (%d,%d). Walk over to it, or try the trip again.",
                 p.name, p.vname, math.floor(d + 0.5), math.floor(vx), math.floor(vy))
+            if p.trailer then
+                msg = msg .. " Its trailer is unhitched near it."
+                print(TAG .. "trailer " .. p.trailer.name .. " left unhitched: the truck never reached its target")
+            end
         else
-            msg = string.format("Arrived at %s. The %s has not loaded yet: it should appear near %d,%d. Watching for it.",
-                p.name, p.vname, math.floor(p.vtx), math.floor(p.vty))
+            msg = string.format("Arrived at %s. The %s has not loaded yet: it should appear near %d,%d%s. Watching for it.",
+                p.name, p.vname, math.floor(p.vtx), math.floor(p.vty), p.trailer and " (its trailer right behind it)" or "")
             W.watchLate(p)
         end
         return finish(p, msg, "bad")
@@ -337,41 +518,70 @@ end
 -- ---------- late watch: a vehicle that streamed in after the arrival check gave up ----------
 
 -- Once a game minute for LATE_MINUTES: when the vehicle is loaded, shift it onto its target once (unless someone
--- is driving it), then report where it is and arm the auto-unload. One cheap cell walk a game minute, no OnTick.
-local function lateCheck()
+-- is driving it), then report where it is and arm the auto-unload. A trailer that came along is then put behind
+-- it and hitched (or left parked there) the same way as in the arrival check. One cheap cell walk a game minute
+-- (two with a trailer), no OnTick.
+local lateCheck   -- forward
+local function stopLate()
+    late = nil
+    Events.EveryOneMinute.Remove(lateCheck)
+end
+
+lateCheck = function()
     local l = late
     if not l then Events.EveryOneMinute.Remove(lateCheck); return end
     l.left = l.left - 1
-    local v = findVehicle(l.vid)
+    local v = findVehicle(l.vid, l.vsid)
     local d = nil
     if v then pcall(function() d = dist(v:getX(), v:getY(), l.vtx, l.vty) end) end
-    if v and d then
-        local driven = false
-        pcall(function() driven = v:getDriver() ~= nil end)
+    local driven = false
+    if v then pcall(function() driven = v:getDriver() ~= nil end) end
+    if v and d and not l.truckDone then
         if d > CFG.VEHICLE_TOL and not driven and not l.moved then
             l.moved = true
             print(string.format(TAG .. "late: %s streamed in %.1f tiles off target, shifting it", l.vname, d))
             moveVehicle(v, l.vtx, l.vty, l.vtz, "late")
             return   -- look again next minute
         end
-        late = nil
-        Events.EveryOneMinute.Remove(lateCheck)
+        l.truckDone = true
         pcall(function() if EmpireAutoChores and EmpireAutoChores.armUnload then EmpireAutoChores.armUnload(v) end end)
         if d <= CFG.VEHICLE_TOL then say(getSpecificPlayer(0), "The " .. l.vname .. " has arrived", "ok")
         else say(getSpecificPlayer(0), string.format("The %s turned up %d tiles away", l.vname, math.floor(d + 0.5)), "bad") end
         print(string.format(TAG .. "late: %s loaded, %.1f tiles from target", l.vname, d))
-        return
+        if not l.trailer then return stopLate() end
+        -- the trailer usually streams in with it: carry on below in the same minute
+    end
+    if l.truckDone and l.trailer and v and not driven then
+        local st = trailerStep(l.trailer, v, getSpecificPlayer(0), l.left <= 0)
+        if st == "attached" then
+            stopLate()
+            return say(getSpecificPlayer(0), "The trailer is hitched to the " .. l.vname .. " again", "ok")
+        end
+        if st == "parked" then
+            stopLate()
+            return say(getSpecificPlayer(0), parkedText(l.trailer, l.vname), "bad")
+        end
+        -- "wait" / "missing": look again next minute
     end
     if l.left <= 0 then
-        late = nil
-        Events.EveryOneMinute.Remove(lateCheck)
-        print(TAG .. "late: " .. l.vname .. " never streamed in within " .. CFG.LATE_MINUTES .. " game minutes")
+        stopLate()
+        if l.truckDone and l.trailer then
+            local t = l.trailer
+            say(getSpecificPlayer(0), string.format("The trailer has not turned up behind the %s yet: look near %d,%d",
+                l.vname, math.floor(t.tx or l.vtx), math.floor(t.ty or l.vty)), "bad")
+            print(TAG .. "late: trailer " .. t.name .. " not hitched within " .. CFG.LATE_MINUTES .. " game minutes")
+        else
+            print(TAG .. "late: " .. l.vname .. " never streamed in within " .. CFG.LATE_MINUTES .. " game minutes")
+        end
     end
 end
 
 function W.watchLate(p)
     Events.EveryOneMinute.Remove(lateCheck)
-    late = { vid = p.vid, vname = p.vname, vtx = p.vtx, vty = p.vty, vtz = p.vtz, left = CFG.LATE_MINUTES, moved = false }
+    local t = p.trailer
+    if t then t.looks, t.fixes = 0, 0 end   -- the watch gets its own looks and shifts for the trailer
+    late = { vid = p.vid, vsid = p.vsid, vname = p.vname, vtx = p.vtx, vty = p.vty, vtz = p.vtz, left = CFG.LATE_MINUTES,
+             moved = false, trailer = t, truckDone = p.truckDone == true }
     Events.EveryOneMinute.Add(lateCheck)
 end
 
@@ -385,10 +595,10 @@ function W.travel(player, wp, withVeh)
 
     local seated = false
     pcall(function() seated = player:getVehicle() ~= nil end)
-    local veh, vwhy = nil, nil
-    if withVeh then veh, vwhy = pickVehicle(player, true) end
-    if withVeh and vwhy == "trailer" then
-        say(player, "Detach the trailer first (or travel on foot): a one-sided move would snap the tow", "bad")
+    local veh, vwhy, trailer = nil, nil, nil
+    if withVeh then veh, vwhy, trailer = pickVehicle(player, true) end
+    if withVeh and vwhy == "chain" then
+        say(player, "Three vehicles are hitched in a row: unhitch one first (or travel on foot)", "bad")
         return false
     end
 
@@ -406,28 +616,46 @@ function W.travel(player, wp, withVeh)
         if seated then ptx, pty, ptz = vtx, vty, vtz end       -- you are put back in the seat on arrival
     end
 
+    -- the trailer comes too: unhitch it first (a one-sided jump would snap the tow). If it stays hitched, nothing moves.
+    local tinfo = nil
+    if veh and trailer then
+        local t0x, t0y, t0z = trailer:getX(), trailer:getY(), trailer:getZ()
+        local a, b = towAttachments(veh)
+        if not detachTrailer(player, veh) then
+            say(player, "The trailer would not unhitch, so nothing moved: unhitch it yourself, or travel on foot", "bad")
+            return false
+        end
+        tinfo = { id = vehId(trailer), sid = sqlId(trailer), name = vehName(trailer),
+                  dx = t0x - v0x, dy = t0y - v0y, dz = t0z - v0z, a = a, b = b, fixes = 0, looks = 0 }
+    end
+
     -- remember where this trip started so "Back" / Numpad 1 returns you (and the truck) to the same spot
     local d = store()
     d.back = { name = "Back", x = p0x, y = p0y, z = p0z, hasV = veh ~= nil, vx = v0x, vy = v0y, vz = v0z, stood = true }
 
     if late then late = nil; Events.EveryOneMinute.Remove(lateCheck) end   -- a new trip ends the old watch
     pcall(function() ISTimedActionQueue.clear(player) end)
-    local moved = nil
+    local moved, tmoved = nil, nil
     if veh then moved = moveVehicle(veh, vtx, vty, vtz, "first") end
+    -- same call, same world delta: it keeps its place and heading behind the hitch
+    if tinfo then tmoved = moveVehicle(trailer, vtx + tinfo.dx, vty + tinfo.dy, vtz + tinfo.dz, "trailer first") end
     local okTp = pcall(function() player:teleportTo(ptx, pty, ptz) end)
     if not okTp then
         say(player, "The teleport call failed (see console)", "bad")
         return false
     end
 
-    print(string.format(TAG .. "travel to %s: player (%.0f,%.0f,%.0f)%s", tostring(wp.name), ptx, pty, ptz,
+    print(string.format(TAG .. "travel to %s: player (%.0f,%.0f,%.0f)%s%s", tostring(wp.name), ptx, pty, ptz,
         veh and string.format(", %s id=%s -> (%.0f,%.0f,%.0f) moved=%s seated=%s", vehName(veh), tostring(vehId(veh)),
-            vtx, vty, vtz, tostring(moved), tostring(seated)) or ", on foot"))
+            vtx, vty, vtz, tostring(moved), tostring(seated)) or ", on foot",
+        tinfo and string.format(", trailer %s id=%s sql=%s offset (%.1f,%.1f) %s/%s moved=%s", tinfo.name, tostring(tinfo.id),
+            tostring(tinfo.sid), tinfo.dx, tinfo.dy, tostring(tinfo.a), tostring(tinfo.b), tostring(tmoved)) or ""))
     pending = {
         name = tostring(wp.name), ptx = ptx, pty = pty, ptz = ptz, seated = seated and veh ~= nil,
-        vid = veh and vehId(veh) or nil, vname = veh and vehName(veh) or nil,
+        vid = veh and vehId(veh) or nil, vsid = veh and sqlId(veh) or nil, vname = veh and vehName(veh) or nil,
         vtx = vtx, vty = vty, vtz = vtz, ticks = 0, tries = 0, fixes = 0, landed = false,
         stood = wp.stood == true and veh == nil,   -- he lands on the very square he saved, not one worked out from a truck
+        trailer = tinfo,
     }
     Events.OnTick.Add(onTick)
     return true
@@ -552,14 +780,14 @@ local function onFill(playerNum, context, worldobjects, test)
     local player = getSpecificPlayer(playerNum)
     if not player or player:isDead() then return end
     local d = store()
-    local veh = pickVehicle(player, true)
+    local veh, _, trailer = pickVehicle(player, true)
     local opt = context:addOption("Empire: Travel")
     local sub = ISContextMenu:getNew(context)
     context:addSubMenu(opt, sub)
     if W.openUI then sub:addOption("Open the Travel window (Numpad 1)", player, W.openUI) end
     for _, wp in ipairs(d.list) do
         if veh then
-            sub:addOption("Go to " .. wp.name .. " with the " .. vehName(veh), player, W.travel, wp, true)
+            sub:addOption("Go to " .. wp.name .. " with the " .. rigName(veh, trailer), player, W.travel, wp, true)
             sub:addOption("Go to " .. wp.name .. " on foot", player, W.travel, wp, false)
         else
             sub:addOption("Go to " .. wp.name, player, W.travel, wp, false)
@@ -604,9 +832,9 @@ local function wrapWorldMap()
         if not (wx and valid) then return r end
         local ok = pcall(function()
             local context = ISContextMenu.get(0, x + self:getAbsoluteX(), y + self:getAbsoluteY())
-            local veh = pickVehicle(player, false)
+            local veh, _, trailer = pickVehicle(player, false)
             if veh then
-                context:addOption("Empire: Travel here with the " .. vehName(veh), player, W.travelXY, wx, wy, true)
+                context:addOption("Empire: Travel here with the " .. rigName(veh, trailer), player, W.travelXY, wx, wy, true)
             end
             context:addOption("Empire: Travel here" .. (veh and " on foot" or ""), player, W.travelXY, wx, wy, false)
             context:addOption("Empire: Save a waypoint here...", player, promptSave, wx, wy)
@@ -669,5 +897,5 @@ Events.OnGameStart.Add(function()
     local names = {}
     for _, w in ipairs(d.list) do names[#names + 1] = w.name end
     print(TAG .. "loaded: " .. #d.list .. " waypoints (" .. table.concat(names, ", ")
-        .. "); Numpad 1 = Travel window, Shift+Numpad 1 = home/back, right-click > Empire: Travel")
+        .. "); Numpad 1 = Travel window, Shift+Numpad 1 = home/back, right-click > Empire: Travel; a hitched trailer comes along")
 end)

@@ -26,6 +26,12 @@
 --   * furniture: take it and right-click it > Place, or drop it and pick it up where you want it. The auto-sort never
 --     files furniture you carry in (13_AutoChores.isFurniture).
 --
+-- CLEARING OUT (29 Nov 2026, evening): [Delete N] removes N of the picked row from the base for good, worst first
+-- (rotten food, then the most worn), and [Clear out all junk] removes every item the game files as Junk (empty cans,
+-- scraps, toys...). Both need a second press within 4 seconds; the first press says what will go. Favourites,
+-- furniture and bags with something inside are never deleted. Pattern: Diablo IV's "mark as junk, then salvage all
+-- junk" and Path of Exile's destroy-item confirmation (a destructive button always asks once, and says what it hits).
+--
 -- MOVING AN ITEM: box:Remove(item) first, then inventory:addItem(item) or square:AddWorldInventoryItem(item, ...).
 -- That order matters: ItemContainer.Remove clears the item's container field (game jar), so removing after adding
 -- would leave the item in the inventory list with no container. If the add fails the item goes back into its box.
@@ -170,6 +176,9 @@ local function describe(r)
     r.name = name
     r.lname = name:lower()
     r.kind = kindOf(r.sample)
+    local cat = nil
+    pcall(function() cat = r.sample:getDisplayCategory() end)
+    r.junk = (cat == "Junk") and r.kind ~= FURNITURE
     local ty = r.ft:match("%.(.+)$") or r.ft
     r.hay = r.lname .. " " .. ty:lower()
     table.sort(r.where, function(a, b) return a.d < b.d end)
@@ -313,6 +322,69 @@ function S.move(player, r, n, toFloor)
     return moved
 end
 
+-- never deleted: favourites, and bags that still hold something
+local function keepSafe(it)
+    local keep = false
+    pcall(function()
+        if it:isFavorite() then keep = true; return end
+        if instanceof(it, "InventoryContainer") then
+            local inv = it:getInventory()
+            if inv and inv:getItems():size() > 0 then keep = true end
+        end
+    end)
+    return keep
+end
+
+-- Delete up to n of row r from the base boxes for good, worst first. Returns how many went.
+function S.delete(player, r, n)
+    if not r or not n or n <= 0 then return 0 end
+    local cands = {}
+    for _, w in ipairs(r.where) do
+        pcall(function()
+            local items = w.c:getItems()
+            for k = 0, items:size() - 1 do
+                local it = items:get(k)
+                if it and it:getFullType() == r.ft and not keepSafe(it) then cands[#cands + 1] = { it = it, c = w.c, i = #cands + 1 } end
+            end
+        end)
+    end
+    rank(cands)
+    local gone = 0
+    for k = #cands, 1, -1 do                      -- rank puts the best first, so delete from the end
+        if gone >= n then break end
+        local e = cands[k]
+        if pcall(function() e.c:Remove(e.it) end) then gone = gone + 1 end
+    end
+    if gone > 0 then
+        pcall(function() EmpireBaseCache.invalidate() end)
+        S.recount(r)
+    end
+    print(string.format("%sdeleted %d/%d %s", TAG, gone, n, r.ft))
+    return gone
+end
+
+-- The rows the game files as Junk, most first, and how many of their items may go.
+function S.junkRows(data)
+    local rows, total = {}, 0
+    for _, r in ipairs(data and data.rows or {}) do
+        if r.junk and r.count > 0 then rows[#rows + 1] = r; total = total + r.count end
+    end
+    table.sort(rows, function(a, b) return a.count > b.count end)
+    return rows, total
+end
+
+function S.deleteJunk(player, data)
+    local rows = S.junkRows(data)
+    local gone, kinds = 0, 0
+    for _, r in ipairs(rows) do
+        local before = r.count
+        local g = S.delete(player, r, before)
+        if g > 0 then gone = gone + g; kinds = kinds + 1 end
+    end
+    print(string.format("%scleared out %d junk items of %d kinds", TAG, gone, kinds))
+    return gone, kinds
+end
+
 function S.inBase(player)
     local b = nil
     pcall(function() b = EmpireBases and EmpireBases.activeBase and EmpireBases.activeBase(player) end)
@@ -359,6 +431,7 @@ function UI:createChildren()
     local lw = 70
     label(self, x, y, "How many", 0.75, 0.75, 0.75)
     self.qty = entry(self, x + lw, y, 60, "1", true)
+    self.qty.onTextChange = function() win:updateButtons() end
     local bx = x + lw + 60 + PAD
     local half = math.floor((x + w - bx - PAD) / 2)
     self.takeBtn = button(self, bx, y, half, "Take to my inventory", UI.onTake)
@@ -369,6 +442,13 @@ function UI:createChildren()
     self.takeAllBtn = button(self, x, y, third, "Take all", UI.onTakeAll)
     self.dropAllBtn = button(self, x + third + PAD, y, third, "Drop all", UI.onDropAll)
     self.lightBtn = button(self, x + (third + PAD) * 2, y, w - (third + PAD) * 2, "Light the boxes", UI.onLight)
+    y = y + BTN_H + 4
+
+    local halfW = math.floor((w - PAD) / 2)
+    self.delBtn = button(self, x, y, halfW, "Delete", UI.onDelete)
+    self.delBtn:enableCancelColor()
+    self.junkBtn = button(self, x + halfW + PAD, y, w - halfW - PAD, "Clear out all junk", UI.onJunk)
+    self.junkBtn:enableCancelColor()
     y = y + BTN_H + PAD
 
     self.closeBtn = button(self, x, y, w, "Close", UI.close)
@@ -499,6 +579,22 @@ function UI:updateButtons()
     self.takeAllBtn:setTitle(on and ("Take all " .. r.count) or "Take all")
     self.dropAllBtn:setTitle(on and ("Drop all " .. r.count) or "Drop all")
     self.sortBtn:setTitle(self.sortMost and "Sort: most first" or "Sort: A-Z")
+    local a = self.armed
+    if a and (a.what ~= "row" or a.r ~= r) and a.what ~= "junk" then self.armed = nil; a = nil end
+    local n = on and math.min(self:qtyWanted(), r.count) or 0
+    self.delBtn:setEnable(on)
+    if a and a.what == "row" then
+        self.delBtn:setTitle("Press again: delete " .. a.n)
+    else
+        self.delBtn:setTitle(on and ("Delete " .. n .. " (worst first)") or "Delete")
+    end
+    local _, junk = S.junkRows(self.data)
+    self.junkBtn:setEnable(junk > 0)
+    if a and a.what == "junk" then
+        self.junkBtn:setTitle("Press again: delete " .. a.n .. " junk")
+    else
+        self.junkBtn:setTitle(junk > 0 and ("Clear out all junk (" .. junk .. ")") or "No junk in the boxes")
+    end
 end
 
 function UI:qtyWanted()
@@ -545,6 +641,54 @@ function UI:onDrop() self:doMove(self:qtyWanted(), true) end
 function UI:onDouble(row) self:doMove(self:qtyWanted(), false) end
 function UI:onTakeAll() local r = self:picked(); if r then self:doMove(r.count, false) end end
 function UI:onDropAll() local r = self:picked(); if r then self:doMove(r.count, true) end end
+
+-- destructive buttons need a second press within ARM_MS; the first press says exactly what will go
+local ARM_MS = 4000
+local function armedFor(self, what, r)
+    local a = self.armed
+    return a and a.what == what and a.r == r and (getTimestampMs() - a.at) <= ARM_MS
+end
+
+function UI:onDelete()
+    local p, r = player0(), self:picked()
+    if not (p and r) then return end
+    local n = math.min(self:qtyWanted(), r.count)
+    if not armedFor(self, "row", r) or self.armed.n ~= n then
+        self.armed = { what = "row", r = r, n = n, at = getTimestampMs() }
+        halo(p, "Delete " .. n .. " " .. r.name .. " for good (worst first)? Press again", false)
+        self:updateButtons()
+        return
+    end
+    self.armed = nil
+    local name = r.name
+    local gone = S.delete(p, r, n)
+    if gone > 0 then
+        halo(p, "Deleted " .. gone .. " " .. name, true)
+    else
+        halo(p, "Nothing deleted: favourites and full bags stay", false)
+    end
+    self:applyFilter()
+end
+
+function UI:onJunk()
+    local p = player0()
+    if not (p and self.data) then return end
+    local rows, total = S.junkRows(self.data)
+    if total == 0 then return end
+    if not armedFor(self, "junk", nil) then
+        local names = {}
+        for i = 1, math.min(3, #rows) do names[#names + 1] = rows[i].name end
+        self.armed = { what = "junk", n = total, at = getTimestampMs() }
+        halo(p, "Delete " .. total .. " junk items (" .. table.concat(names, ", ") .. (#rows > 3 and ", ..." or "")
+            .. ") for good? Press again", false)
+        self:updateButtons()
+        return
+    end
+    self.armed = nil
+    local gone, kinds = S.deleteJunk(p, self.data)
+    halo(p, "Cleared out " .. gone .. " junk items (" .. kinds .. " kinds)", gone > 0)
+    self:applyFilter()
+end
 
 function UI:onLight()
     local p, r = player0(), self:picked()

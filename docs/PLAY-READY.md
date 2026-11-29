@@ -162,6 +162,16 @@ Nine Workshop items added on 29 Nov 2026. Each was checked on the Steam API: upd
 - **Car parts:** bandit and wild-NPC gunfire no longer damages or deletes car doors, windows and tyres (`51_BanditCarParts.lua`), and Bandits' tyre theft (mechanic bandits taking tyres off hotwired cars) is off in the save. Parts already gone: Numpad 0 > Quick replace fills empty slots from base spares.
 - A Workshop mod does the storage list too (Storage Network Terminal, 3800072114), but it needs a built, powered terminal with Electrical 2, a drawn area of about 12x12 tiles, and you standing within 3 tiles of it. Ours reads the whole base you already painted, so the pack uses ours.
 
+## Builds, hauling, trip kit, junk, crew (29 Nov, night)
+
+- **Builds work again (crew beacon, plank barricades, everything in the Build menu).** The build window kept a stale second copy of the materials you picked, and the game took the materials from that copy, so the hammering animation ran and nothing appeared. The build now takes the materials from what is actually within reach at the end of the animation (the quartermaster still brings anything missing from base storage onto you first).
+- **Haul a building into the truck (away from base):** park within 12 tiles, stand in the house, right-click the ground > *Empire: Haul this building into the <truck>* (or Numpad 0 > Vehicle > Haul the building into it). Every worthwhile item from every room and floor goes straight into the trunk or bed, best first (guns, ammo, meds, food, tools); seats last; never the glove box. Clothing, junk, bags and rotten food stay. If the truck fills, the message says how many stayed behind. Back home the truck unload files it all.
+- **Move one vehicle's load into another:** right-click a vehicle > *Empire: Move the load into the <other>* (or Numpad 0 > Vehicle > Move load to the other car).
+- **Trip kit:** when you leave the base (or get into a car there), the survivor also packs 1 bottle of drinking water, 2 food that won't spoil, 2 bandages and painkillers from base storage, unless he already carries them. Never favourites, rotten food or dirty water; never past 90% of what he can carry; the auto-sort leaves the kit on him.
+- **Junk clear-out (Base storage window):** *Delete N (worst first)* removes the picked row for good, rotten and most worn first; *Clear out all junk (N)* removes everything the game files as Junk (empty cans, scraps, toys). Both ask once: the first press says what will go, a second press within 4 seconds does it. Favourites, furniture and bags with something inside are never deleted.
+- **Car-entry lag:** if getting into a car hitches, the console now names the slow handler (`[EmpireEventTimer]` lines), so the next fix can go straight at it.
+- **The trailer travels with you:** hitch it, open Travel (Numpad 1) and leave *Take the <truck> and its trailer along* ticked. On arrival you are back in the driver's seat with the trailer hitched behind, everything still inside it. If the game was not ready to hitch it, it is parked right behind the truck and a message says so: press V beside the truck and attach it.
+
 ## Adding mods to a save you're already playing
 
 The game keeps each save's own mod list in `Zomboid\Saves\<mode>\<save>\mods.txt`. Picking a preset only changes new games. With the game closed:

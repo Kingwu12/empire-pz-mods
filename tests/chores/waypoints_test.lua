@@ -59,9 +59,16 @@ function getCell() return {
       next = function() i = i + 1; return world.vehicles[i] end} end} end,
   getGridSquare = function(_, x, y, z) return sqFor(x, y, z) end} end
 
+-- call order across vehicles and the player (detach, move <id>, attach, teleport)
+local calls = {}
+local function callIndex(what) for i, c in ipairs(calls) do if c == what then return i end end return nil end
+Vector3f = {new = function() return vec(0, 0, 0) end}
+local HITCH = 2.5   -- the tow hitch sits 2.5 tiles behind the truck's centre and 2.5 in front of the trailer's: hitched = 5 apart
+
 local function newVehicle(id, name, x, y)
-  local v = {id = id, name = name, x = x, y = y, z = 0, moves = {}, entered = nil, towing = false}
+  local v = {id = id, sqlId = id + 1000, name = name, x = x, y = y, z = 0, moves = {}, entered = nil, towing = nil, towedBy = nil}
   function v:getId() return self.id end
+  function v:getSqlId() return self.sqlId end
   function v:getScriptName() return "Base." .. self.name end
   -- once the physics body has been written (setWorldTransform) the engine owns the position: world = origin + the
   -- CURRENT physics offset, and plain setX/setY writes no longer matter (as in the real game)
@@ -72,10 +79,28 @@ local function newVehicle(id, name, x, y)
   function v:getWorldTransform(t) t.origin:set(self:getX() - OFFX, self.z, self:getY() - OFFY); return t end
   function v:setWorldTransform(t) local o = t.origin
     if not (world.stubborn and #self.moves >= 1) then self.phys = {x = o:x(), y = o:z()}; self.z = o:y() end
-    self.moves[#self.moves + 1] = {x = o:x() + OFFX, y = o:z() + OFFY, z = o:y()} end
+    self.moves[#self.moves + 1] = {x = o:x() + OFFX, y = o:z() + OFFY, z = o:y()}; calls[#calls + 1] = "move " .. self.id end
   function v:setPhysicsActive() end
-  function v:getVehicleTowing() return self.towing and {} or nil end
-  function v:getVehicleTowedBy() return nil end
+  function v:getVehicleTowing() return self.towing end
+  function v:getVehicleTowedBy() return self.towedBy end
+  function v:getTowAttachmentSelf() return self.attSelf end
+  function v:getTowAttachmentOther() return self.attOther end
+  function v:getSquare() return sqFor(self:getX(), self:getY(), 0) end
+  -- vanilla VehicleCommands.detachTrailer: vehicle:breakConstraint(player, true, false)
+  function v:breakConstraint(ch, forget, remote) calls[#calls + 1] = "detach"; self.breakArgs = {ch = ch, forget = forget, remote = remote}
+    if self.stuckHitch then return end
+    if self.towing then self.towing.towedBy = nil; self.towing = nil end
+    if self.towedBy then self.towedBy.towing = nil; self.towedBy = nil end end
+  -- vanilla VehicleCommands.attachTrailer: vehicleA:addPointConstraint(player, vehicleB, attachmentA, attachmentB)
+  function v:addPointConstraint(ch, other, a, b) calls[#calls + 1] = "attach"; self.attachArgs = {ch = ch, other = other, a = a, b = b}
+    self.towing, other.towedBy, self.attSelf, self.attOther = other, self, a, b end
+  function v:getTowingWorldPos(a, out) return out:set(self:getX(), self:getY() + HITCH, 0) end
+  function v:getTowedByWorldPos(b, out) return out:set(self:getX(), self:getY() - HITCH, 0) end
+  -- the jar's check: both have physics, neither hitched, hitch points under 1 tile apart
+  function v:canAttachTrailer(other, a, b) self.canAsked = (self.canAsked or 0) + 1
+    if self.noPhysics or other.noPhysics or self.towing or other.towedBy then return false end
+    local dx, dy = self:getX() - other:getX(), (self:getY() + HITCH) - (other:getY() - HITCH)
+    return dx * dx + dy * dy < 1 end
   function v:enter(seat, ch) self.entered = {seat = seat, ch = ch}; return true end
   world.vehicles[#world.vehicles + 1] = v
   return v
@@ -88,6 +113,7 @@ function P:getVehicle() return self.vehicle end
 function P:getPlayerNum() return 0 end
 function P:getStats() local s = self; return {getNumChasingZombies = function() return s.chased end, getNumVeryCloseZombies = function() return 0 end} end
 function P:teleportTo(x, y, z) self.tp[#self.tp + 1] = {x = x, y = y, z = z}; self.x, self.y, self.z = x, y, z; self.vehicle = nil
+  calls[#calls + 1] = "teleport"
   -- the real engine re-centres its physics frame when the player jumps: every physics body then reads shifted
   if world.recenter and #self.tp == 1 then OFFX = OFFX + world.recenter[1]; OFFY = OFFY + world.recenter[2] end end
 function getSpecificPlayer() return P end
@@ -104,9 +130,24 @@ local function ticks(k) for _ = 1, k do fire("OnTick") end end
 local function reset()
   world.vehicles = {}; world.loaded = true; world.blocked = {}; P.tp = {}; P.vehicle = nil; P.chased = 0
   world.recenter = nil; world.stubborn = nil; OFFX, OFFY = 1000, 2000
-  P.x, P.y, P.z = 100, 100, 0; armed = {}; halos = {}
-  mdStore.EmpireWaypoints = nil; handlers.OnTick = {}
+  P.x, P.y, P.z = 100, 100, 0; armed = {}; halos = {}; calls = {}
+  mdStore.EmpireWaypoints = nil; handlers.OnTick = {}; handlers.EveryOneMinute = {}
 end
+-- hitch a trailer behind a truck the way the game leaves them: 5 tiles behind, hitch points together
+local function hitch(truck, trailer, a, b)
+  trailer.x, trailer.y = truck.x, truck.y + 2 * HITCH
+  truck.towing, trailer.towedBy, truck.attSelf, truck.attOther = trailer, truck, a or "trailer", b or "trailer"
+end
+-- a trailer's load: the engine code must never touch it
+local function cargo(trailer)
+  local c = {items = {"Base.Plank", "Base.Nails", "Base.Hammer"}, touched = 0}
+  function c:getItems() self.touched = self.touched + 1; return self.items end
+  function c:Remove() self.touched = self.touched + 1 end
+  function c:AddItem() self.touched = self.touched + 1 end
+  trailer.container = c
+  return c
+end
+local function cargoIntact(c) return c.touched == 0 and #c.items == 3 and c.items[1] == "Base.Plank" and c.items[3] == "Base.Hammer" end
 
 -- 1. first run seeds Base
 reset(); fire("OnGameStart")
@@ -221,11 +262,150 @@ ticks(20 * 12)
 expect("stubborn truck: exactly VEHICLE_FIXES corrections tried", #truck.moves == 1 + W.CFG.VEHICLE_FIXES)
 expect("stubborn truck: message says how far it is", lastHalo():find("ended up %d+ tiles away") and count("OnTick") == 0 and truck.entered == nil)
 
--- 8. trailer refuses
+-- 8. the trailer comes too (King, 29 Nov 2026). Until then a towing truck was refused here.
 reset(); fire("OnGameStart")
-truck = newVehicle(12, "Tatra815", 100, 100); truck.towing = true; P.vehicle = truck
-expect("towing: travel with the vehicle refused", W.travelTo(P, "Base", true) == false and #P.tp == 0 and lastHalo():find("trailer"))
-expect("towing: on foot still works", W.travelTo(P, "Base", false) == true)
+truck = newVehicle(12, "Tatra815", 100, 100); P.vehicle = truck
+local trailer = newVehicle(50, "TrailerCover", 0, 0); hitch(truck, trailer)
+local load = cargo(trailer)
+local pv, pwhy, ptr = W.pickVehicle(P, true)
+expect("towing truck: now offered, with its trailer", pv == truck and pwhy == nil and ptr == trailer)
+P.vehicle = nil; P.x, P.y = 101, 106     -- standing beside the trailer: it is the nearest vehicle
+pv, pwhy, ptr = W.pickVehicle(P, true)
+expect("standing by the trailer: the truck pulling it is the one that comes", pv == truck and ptr == trailer)
+P.x, P.y = 100, 100; P.vehicle = truck
+local tmenu = ISContextMenu:getNew(nil)
+fire("OnFillWorldObjectContextMenu", 0, tmenu, {}, false)
+local trow = nil
+for _, o in ipairs(tmenu.opts[1].sub.opts) do if o.name:find("Go to Base with") then trow = o.name end end
+expect("menu row names the trailer", trow == "Go to Base with the Tatra815 and its trailer")
+expect("towing truck: the trip starts", W.travelTo(P, "Base", true) == true)
+local iD, iT, iR, iP = callIndex("detach"), callIndex("move 12"), callIndex("move 50"), callIndex("teleport")
+expect("unhitched first (vanilla's breakConstraint(player, true, false)), then truck and trailer moved, then the jump",
+  iD and iT and iR and iP and iD < iT and iT < iR and iR < iP
+  and truck.breakArgs.ch == P and truck.breakArgs.forget == true and truck.breakArgs.remote == false)
+expect("not hitched during the jump", truck.towing == nil and trailer.towedBy == nil)
+expect("truck to the base, trailer to its spot behind it (same layout)",
+  near(truck.moves[1].x, 6032) and near(truck.moves[1].y, 5238) and near(trailer.moves[1].x, 6032) and near(trailer.moves[1].y, 5243))
+ticks(20)
+expect("arrival: driver back in the seat", truck.entered and truck.entered.seat == 0 and truck.entered.ch == P)
+expect("arrival: hitched again with vanilla's addPointConstraint and the rig's own attachment names",
+  truck.towing == trailer and trailer.towedBy == truck and truck.attachArgs.ch == P and truck.attachArgs.other == trailer
+  and truck.attachArgs.a == "trailer" and truck.attachArgs.b == "trailer")
+expect("hitched at the tow hitch: trailer centre 5 tiles behind the truck, no extra shift",
+  near(trailer:getX(), truck:getX()) and near(trailer:getY(), truck:getY() + 5) and #trailer.moves == 1)
+expect("halo: arrived with the truck and its trailer", lastHalo() == "Arrived at Base with the Tatra815 and its trailer")
+expect("trailer contents untouched (no container call, same three items)", cargoIntact(load))
+expect("auto-unload armed for the truck only", #armed == 1 and armed[1] == truck)
+expect("trip done, tick removed", count("OnTick") == 0)
+
+-- 8a. a car towed by rope ("trailer" -> "trailerfront"): the names it was hitched with are the ones used again
+reset(); fire("OnGameStart")
+truck = newVehicle(14, "Tatra815", 100, 100); P.vehicle = truck
+trailer = newVehicle(51, "CarNormal", 0, 0); hitch(truck, trailer, "trailer", "trailerfront")
+W.travelTo(P, "Base", true); ticks(20)
+expect("rope tow: re-hitched trailer -> trailerfront", truck.towing == trailer and truck.attachArgs.a == "trailer" and truck.attachArgs.b == "trailerfront")
+
+-- 8b. the physics frame re-centres on the jump (28 Nov): truck and trailer both land ~69 tiles off. The truck is
+--     shifted onto its target first, then the trailer onto its spot behind where the truck really is, then hitched.
+reset(); fire("OnGameStart")
+truck = newVehicle(15, "Tatra815", 100, 100); P.vehicle = truck
+trailer = newVehicle(52, "TrailerCover", 0, 0); hitch(truck, trailer)
+world.recenter = {49, 49}
+W.travelTo(P, "Base", true)
+ticks(20)
+expect("re-centre: truck shifted first, trailer not hitched yet", #truck.moves == 2 and #trailer.moves == 1 and truck.towing == nil)
+ticks(20)
+expect("re-centre: then the trailer is shifted behind the truck", #trailer.moves == 2 and near(trailer:getY(), truck:getY() + 5)
+  and near(trailer:getX(), truck:getX()) and count("OnTick") == 1)
+ticks(20)
+expect("re-centre: then hitched, halo names the trailer", truck.towing == trailer and lastHalo():find("and its trailer") and count("OnTick") == 0)
+
+-- 8c. not ready (no physics yet): left parked right behind the truck, never hitched while not ready, halo says so
+reset(); fire("OnGameStart")
+truck = newVehicle(16, "Tatra815", 100, 100); P.vehicle = truck
+trailer = newVehicle(53, "TrailerCover", 0, 0); hitch(truck, trailer); trailer.noPhysics = true
+load = cargo(trailer)
+W.travelTo(P, "Base", true)
+ticks(20 * 5)
+expect("not ready: still waiting for it, driver already seated", count("OnTick") == 1 and truck.entered and truck.towing == nil)
+ticks(20 * W.CFG.TRAILER_LOOKS)
+expect("not ready: left parked, not hitched, no attach attempted", truck.towing == nil and callIndex("attach") == nil and truck.canAsked > 1)
+expect("not ready: it is right behind the truck, still in the world", near(trailer:getY(), truck:getY() + 5)
+  and near(trailer:getX(), truck:getX()) and world.vehicles[2] == trailer)
+expect("not ready: halo says it is parked behind the truck and how to hitch it",
+  lastHalo():find("with the Tatra815%. The trailer is parked right behind the Tatra815, not hitched") and lastHalo():find("vehicle menu"))
+expect("not ready: contents untouched, trip done", cargoIntact(load) and count("OnTick") == 0)
+
+-- 8d. physics comes up a few looks later: hitched then
+reset(); fire("OnGameStart")
+truck = newVehicle(17, "Tatra815", 100, 100); P.vehicle = truck
+trailer = newVehicle(54, "TrailerCover", 0, 0); hitch(truck, trailer); trailer.noPhysics = true
+W.travelTo(P, "Base", true)
+ticks(20 * 3)
+trailer.noPhysics = nil
+ticks(20)
+expect("ready a moment later: hitched on the next look", truck.towing == trailer and lastHalo():find("and its trailer") and count("OnTick") == 0)
+
+-- 8e. the trailer has not streamed in: the late watch takes it over. It comes back under a new runtime id (another
+--     vehicle took its old one) and is found by its database id, put behind the truck and hitched.
+reset(); fire("OnGameStart")
+truck = newVehicle(18, "Tatra815", 100, 100); P.vehicle = truck
+trailer = newVehicle(55, "TrailerCover", 0, 0); hitch(truck, trailer)
+W.travelTo(P, "Base", true)
+table.remove(world.vehicles, 2)                -- not loaded
+ticks(20 * W.CFG.TRAILER_LOOKS)
+expect("trailer not loaded: trip ends, says where it should appear, late watch on",
+  lastHalo():find("The trailer has not loaded yet: it should appear behind the Tatra815 near 6032,5243") and count("OnTick") == 0
+  and count("EveryOneMinute") == 1 and truck.entered)
+local decoy = newVehicle(55, "Wreck", 6040, 5260); decoy.sqlId = 4242   -- another vehicle now has the old runtime id
+fire("EveryOneMinute")
+expect("late: still not loaded, the decoy with its old runtime id is left alone", #decoy.moves == 0 and count("EveryOneMinute") == 1)
+trailer.id = 77; trailer.phys = {x = 6040 - OFFX, y = 5243 - OFFY}; world.vehicles[#world.vehicles + 1] = trailer
+fire("EveryOneMinute")
+expect("late: found by its database id 8 tiles off, shifted behind the truck", #trailer.moves == 2 and near(trailer:getX(), 6032)
+  and near(trailer:getY(), 5243) and #decoy.moves == 0)
+fire("EveryOneMinute")
+expect("late: hitched, halo, watch stops", truck.towing == trailer and lastHalo():find("hitched to the Tatra815 again")
+  and count("EveryOneMinute") == 0)
+
+-- 8h. truck AND trailer stream in late (28 Nov: the truck turned up ~21 tiles off): the late watch shifts the truck,
+--     then puts the trailer behind it and hitches it; contents untouched
+reset(); fire("OnGameStart")
+truck = newVehicle(21, "Tatra815", 100, 100); P.vehicle = truck
+trailer = newVehicle(59, "TrailerCover", 0, 0); hitch(truck, trailer)
+load = cargo(trailer)
+W.travelTo(P, "Base", true)
+world.vehicles = {}
+ticks(W.CFG.VERIFY_TICKS)
+expect("both late: the halo says the truck (and its trailer) should appear, watch on",
+  lastHalo():find("has not loaded yet: it should appear near 6032,5238 %(its trailer right behind it%)") and count("EveryOneMinute") == 1)
+truck.phys = {x = 6053 - OFFX, y = 5238 - OFFY}; trailer.phys = {x = 6053 - OFFX, y = 5243 - OFFY}
+world.vehicles = {truck, trailer}
+fire("EveryOneMinute")
+expect("both late: truck shifted onto its target first", #truck.moves == 2 and near(truck:getX(), 6032) and #trailer.moves == 1)
+fire("EveryOneMinute")
+expect("both late: truck reported, trailer shifted behind it", lastHalo():find("has arrived") and #trailer.moves == 2
+  and near(trailer:getX(), 6032) and near(trailer:getY(), 5243) and count("EveryOneMinute") == 1)
+fire("EveryOneMinute")
+expect("both late: trailer hitched, contents untouched, watch stops", truck.towing == trailer and lastHalo():find("hitched to the Tatra815 again")
+  and cargoIntact(load) and count("EveryOneMinute") == 0 and #armed == 1 and armed[1] == truck)
+
+-- 8f. the hitch will not let go: nothing moves, no jump
+reset(); fire("OnGameStart")
+truck = newVehicle(19, "Tatra815", 100, 100); P.vehicle = truck
+trailer = newVehicle(56, "TrailerCover", 0, 0); hitch(truck, trailer); truck.stuckHitch = true
+expect("stuck hitch: trip refused", W.travelTo(P, "Base", true) == false and #P.tp == 0 and #truck.moves == 0 and #trailer.moves == 0
+  and lastHalo():find("would not unhitch") and W.store().back == nil)
+expect("stuck hitch: on foot still works", W.travelTo(P, "Base", false) == true)
+
+-- 8g. three hitched in a row is refused
+reset(); fire("OnGameStart")
+truck = newVehicle(20, "Tatra815", 100, 100); P.vehicle = truck
+trailer = newVehicle(57, "CarNormal", 0, 0); hitch(truck, trailer)
+local third = newVehicle(58, "TrailerCover", 0, 0); hitch(trailer, third)
+expect("chain: not offered", select(2, W.pickVehicle(P, true)) == "chain")
+expect("chain: travel with it refused, nothing unhitched", W.travelTo(P, "Base", true) == false and #P.tp == 0
+  and callIndex("detach") == nil and lastHalo():find("hitched in a row"))
 
 -- 9. which vehicle comes
 reset(); fire("OnGameStart")

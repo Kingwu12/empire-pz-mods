@@ -9,7 +9,8 @@
 -- WHAT THE WINDOW HAS (pattern: the waypoint screens of map mods, e.g. Xaero's World Map / TomTom: a list of
 -- places with their coordinates and distance, picking one fills an edit form with its X / Y / Z and name, and
 -- saving under the same name updates it; plus one big Home button, which is what you press 90% of the time):
---   * a status line with where you are, and one tick box "Take the <truck> along" (only when a truck qualifies)
+--   * a status line with where you are, and one tick box "Take the <truck> along" (only when a truck qualifies;
+--     "Take the <truck> and its trailer along" when it tows one, 29 Nov 2026: the trailer comes too)
 --   * [Go Home] and [Back to where I left from]
 --   * the saved places: name, coordinates, distance, "truck spot" tag. Click selects, double-click goes.
 --     Selecting fills the form below. [Go to place] [Delete] (Delete asks once more; Base can't be deleted)
@@ -215,16 +216,16 @@ function UI:refresh()
             (p:getZ() and p:getZ() ~= 0) and (", floor " .. math.floor(p:getZ())) or ""))
     end
 
-    -- the truck that would come along
-    local veh, why = nil, nil
-    if p then veh, why = W.pickVehicle(p, true) end
+    -- the truck that would come along (and the trailer it tows: 18_Waypoints unhitches it and hitches it again)
+    local veh, why, trailer = nil, nil, nil
+    if p then veh, why, trailer = W.pickVehicle(p, true) end
     self.truck = veh
     local had = self.takeTruck
     local text, usable = "No truck near you (drive it or park it within 8 tiles)", false
     if veh then
-        text, usable = "Take the " .. W.vehicleName(veh) .. " along", true
-    elseif why == "trailer" then
-        text = "Detach the trailer to take the truck along"
+        text, usable = "Take the " .. W.vehicleName(veh) .. (trailer and " and its trailer" or "") .. " along", true
+    elseif why == "chain" then
+        text = "Three vehicles hitched in a row: unhitch one first"
     end
     self.truckTick:clearOptions()
     self.truckTick:addOption(text)

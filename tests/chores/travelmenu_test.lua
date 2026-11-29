@@ -51,9 +51,11 @@ function getCell() return {
     return {isFree = function() return true end, hasFloor = function() return true end, HasTree = function() return false end,
             hasWater = function() return false end, getProperties = function() return {has = function() return false end} end}
   end} end
+local HITCH = 2.5   -- tow hitch 2.5 tiles behind the truck's centre and 2.5 in front of the trailer's
 local function newVehicle(id, name, x, y)
-  local v = {id = id, name = name, x = x, y = y, z = 0, moves = {}, entered = nil}
+  local v = {id = id, sqlId = id + 1000, name = name, x = x, y = y, z = 0, moves = {}, entered = nil}
   function v:getId() return self.id end
+  function v:getSqlId() return self.sqlId end
   function v:getScriptName() return "Base." .. self.name end
   function v:getX() if self.phys then return self.phys.x + OFFX end return self.x end
   function v:getY() if self.phys then return self.phys.y + OFFY end return self.y end
@@ -62,7 +64,17 @@ local function newVehicle(id, name, x, y)
   function v:getWorldTransform(t) t.origin:set(self:getX() - OFFX, self.z, self:getY() - OFFY); return t end
   function v:setWorldTransform(t) local o = t.origin; self.phys = {x = o:x(), y = o:z()}; self.z = o:y(); self.moves[#self.moves + 1] = true end
   function v:setPhysicsActive() end
-  function v:getVehicleTowing() return nil end function v:getVehicleTowedBy() return nil end
+  function v:getVehicleTowing() return self.towing end function v:getVehicleTowedBy() return self.towedBy end
+  function v:getTowAttachmentSelf() return self.attSelf end function v:getTowAttachmentOther() return self.attOther end
+  function v:getSquare() return world.loaded and {} or nil end
+  function v:breakConstraint(ch, forget, remote)
+    if self.towing then self.towing.towedBy = nil; self.towing = nil end
+    if self.towedBy then self.towedBy.towing = nil; self.towedBy = nil end end
+  function v:addPointConstraint(ch, other, a, b) self.towing, other.towedBy, self.attSelf, self.attOther = other, self, a, b end
+  function v:canAttachTrailer(other, a, b)
+    if self.towing or other.towedBy then return false end
+    local dx, dy = self:getX() - other:getX(), (self:getY() + HITCH) - (other:getY() - HITCH)
+    return dx * dx + dy * dy < 1 end
   function v:enter(seat, ch) self.entered = {seat = seat, ch = ch}; return true end
   world.vehicles[#world.vehicles + 1] = v
   return v
@@ -161,6 +173,7 @@ assert(load(SRC2, "travelmenu"))()
 local W = EmpireWaypoints
 local UI = EmpireTravelUI
 
+local WIN_W_INNER = 480
 local n, fails = 0, 0
 local function expect(name, c) n = n + 1; if c then print("PASS " .. name) else fails = fails + 1; print("FAIL " .. name) end end
 local function ticks(k) for _ = 1, k do fire("OnTick") end end
@@ -287,6 +300,30 @@ expect("truck came along and the driver is seated", truck.entered and truck.ente
 reset(); fire("OnGameStart"); truck = newVehicle(7, "Tatra815", 100, 100); P.vehicle = truck
 win = open(); win:onTruckTick(1, false); win:refresh()
 expect("a refresh keeps the tick state", win.truckTick:isSelected(1) == false and win:wantTruck() == false)
+
+-- 9b. a truck towing a trailer (29 Nov 2026: the trailer comes too; it used to say "Detach the trailer")
+reset(); fire("OnGameStart")
+truck = newVehicle(7, "Tatra815", 100, 100); P.vehicle = truck
+local trailer = newVehicle(8, "TrailerCover", 100, 105)
+truck.towing, trailer.towedBy, truck.attSelf, truck.attOther = trailer, truck, "trailer", "trailer"
+win = open()
+expect("towing truck: tick box offers the truck and its trailer, ticked", win.truckTick.options[1] == "Take the Tatra815 and its trailer along"
+  and win.truckTick:isSelected(1) and not win.truckTick.disabled[win.truckTick.options[1]] and win:wantTruck())
+expect("label fits the tick box", #win.truckTick.options[1] * 7 + 12 + 20 <= WIN_W_INNER)
+click(win.homeBtn)
+expect("Go Home takes both", #truck.moves == 1 and #trailer.moves == 1 and #P.tp == 1 and not win:isVisible())
+ticks(20)
+expect("arrival: seated, trailer hitched again, halo names it", truck.entered and truck.towing == trailer
+  and lastHalo() == "Arrived at Base with the Tatra815 and its trailer")
+-- three hitched in a row: not offered, says why
+reset(); fire("OnGameStart")
+truck = newVehicle(7, "Tatra815", 100, 100); P.vehicle = truck
+local car = newVehicle(8, "CarNormal", 100, 105); local third = newVehicle(9, "TrailerCover", 100, 110)
+truck.towing, car.towedBy, car.towing, third.towedBy = car, truck, third, car
+win = open()
+expect("chain: tick box says to unhitch one and is disabled", win.truckTick.options[1]:find("unhitch one") and win.truckTick.disabled[win.truckTick.options[1]]
+  and win:wantTruck() == false)
+win:close()
 
 -- 10. double click goes, Back after a trip
 reset(); fire("OnGameStart"); W.saveAt(P, "Mall", 4000, 4100); win = open()

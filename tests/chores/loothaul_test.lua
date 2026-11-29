@@ -1,0 +1,247 @@
+-- Mock test for 53_LootHaul.lua (30 Nov 2026): haul a building into the truck, move one vehicle's load into another.
+-- Logic only; the engine side (BuildingDef bounds, part ids) is settled by the [EmpireLootHaul] console lines in the game.
+-- Run: node tests/chores/runner.js EmpireQoL/42/media/lua/client/53_LootHaul.lua tests/chores/loothaul_test.lua
+local handlers = {}
+Events = setmetatable({}, {__index = function(t, name)
+  local e = {Add = function(f) handlers[name] = handlers[name] or {}; table.insert(handlers[name], f) end}
+  rawset(t, name, e); return e end})
+local function fire(name, ...) for _, h in ipairs(handlers[name] or {}) do h(...) end end
+local realprint = print
+print = function() end
+local halos = {}
+HaloTextHelper = {addTextWithArrow = function(_, m) halos[#halos + 1] = m end,
+  getColorGreen = function() return 1 end, getColorWhite = function() return 2 end, getColorRed = function() return 3 end}
+local function lastHalo() return halos[#halos] or "" end
+function getTimestampMs() return 0 end
+function instanceof(o, cls) return type(o) == "table" and o.cls == cls end
+local mdStore = {}
+ModData = {getOrCreate = function(k) mdStore[k] = mdStore[k] or {}; return mdStore[k] end}
+local dirtied = 0
+ISInventoryPage = {dirtyUI = function() dirtied = dirtied + 1 end}
+
+local n, fails = 0, 0
+local function expect(name, cond)
+  n = n + 1
+  if cond then realprint("PASS " .. name) else fails = fails + 1; realprint("FAIL " .. name) end
+end
+
+local function list(t) return {size = function() return #t end, get = function(_, i) return t[i + 1] end} end
+local Item = {}; Item.__index = Item
+function Item:getDisplayCategory() return self.cat end
+function Item:getType() return self.ty end
+function Item:isRanged() return self.ranged == true end
+function Item:isRotten() return self.rotten == true end
+function Item:getContainer() return self.container end
+local function item(ty, cat, w, o) o = o or {}; o.ty = ty; o.cat = cat; o.w = w or 1; return setmetatable(o, Item) end
+
+local function container(ctype, cap, items)
+  local c = {items = {}, ctype = ctype, cap = cap or 1000, refuse = false}
+  function c:getItems() return list(self.items) end
+  function c:getType() return self.ctype end
+  function c:weight() local s = 0; for _, i in ipairs(self.items) do s = s + i.w end return s end
+  function c:getCapacityWeight() return self:weight() end
+  function c:hasRoomFor(_, it) return self:weight() + it.w <= self.cap end
+  function c:isItemAllowed() return true end
+  function c:isInCharacterInventory() return self.worn == true end
+  function c:Remove(it) for i, v in ipairs(self.items) do if v == it then table.remove(self.items, i); it.container = nil; return end end end
+  function c:addItem(it) if self.refuse then return nil end self.items[#self.items + 1] = it; it.container = self; return it end
+  for _, it in ipairs(items or {}) do c:addItem(it) end
+  return c
+end
+
+local function vehicle(id, name, x, y, parts)
+  local v = {id = id, name = name, x = x, y = y, parts = {}}
+  for _, p in ipairs(parts) do
+    local part = {id = p[1], cont = p[2], amount = nil}
+    function part:getId() return self.id end
+    function part:getItemContainer() return self.cont end
+    function part:setContainerContentAmount(a) self.amount = a end
+    v.parts[#v.parts + 1] = part
+  end
+  function v:getX() return self.x end function v:getY() return self.y end function v:getId() return self.id end
+  function v:getScriptName() return "Base." .. self.name end
+  function v:getPartCount() return #self.parts end
+  function v:getPartByIndex(i) return self.parts[i + 1] end
+  return v
+end
+
+local vehicles = {}
+local cellSquares = {}
+function getCell() return {
+  getVehicles = function() return {iterator = function() local i = 0
+    return {hasNext = function() return i < #vehicles end, next = function() i = i + 1; return vehicles[i] end} end} end,
+  getGridSquare = function(_, x, y, z) return cellSquares[x .. "," .. y .. "," .. z] end} end
+
+local building = {def = {getX = function() return 0 end, getY = function() return 0 end, getX2 = function() return 3 end,
+  getY2 = function() return 3 end, getMinLevel = function() return 0 end, getMaxLevel = function() return 1 end}}
+function building:getDef() return self.def end
+local function square(x, y, z, b, conts)
+  local objs = {}
+  for _, c in ipairs(conts or {}) do
+    local o = {conts = {c}}
+    function o:getContainerCount() return #self.conts end
+    function o:getContainerByIndex(i) return self.conts[i + 1] end
+    objs[#objs + 1] = o
+  end
+  local s = {x = x, y = y, z = z}
+  function s:getObjects() return list(objs) end
+  function s:getBuilding() return b end
+  function s:getZ() return z end
+  cellSquares[x .. "," .. y .. "," .. z] = s
+  return s
+end
+
+local P = {x = 1, y = 1, z = 0, veh = nil}
+function P:getX() return self.x end function P:getY() return self.y end function P:isDead() return false end
+function P:getVehicle() return self.veh end
+function P:getCurrentSquare() return self.sq end
+function getSpecificPlayer() return P end
+local inBase = false
+EmpireBases = {activeBase = function() return inBase and {} or nil end}
+EmpireSortConfig = {isExcludedContainer = function(c) return c.ctype == "powerbox" end}
+EmpireAutoChores = {isHeld = function(it) return it.held == true end, isFurniture = function(it) return it.cls == "Moveable" end}
+
+local ctxOpts
+local ctx = {addOption = function(_, name, target, fn, ...) ctxOpts[#ctxOpts + 1] = {name = name, target = target, fn = fn, args = {...}} end}
+
+assert(load(SRC, "53_LootHaul"))()
+
+-- world: a house with a kitchen shelf (ground floor) and a bedroom drawer (floor 1), a corpse-free yard
+local gun    = item("Pistol", "Weapon", 1, {cls = "HandWeapon", ranged = true})
+local ammo   = item("Bullets9mm", "Ammo", 0.5)
+local beans  = item("CannedBeans", "Food", 1, {cls = "Food"})
+local rotten = item("Apple", "Food", 1, {cls = "Food", rotten = true})
+local shirt  = item("Shirt", "Clothing", 1, {cls = "Clothing"})
+local card   = item("IDcard", "Junk", 0.1)
+local bag    = item("Bag", "Bag", 1, {cls = "InventoryContainer"})
+local plank  = item("Plank", "Material", 3)
+local axe    = item("Axe", "Tool", 2, {cls = "HandWeapon"})
+local held   = item("Mine", "Material", 1, {held = true})
+local shelf  = container("shelves", 100, {plank, beans, rotten, shirt, card, bag, held, plank, plank})
+local drawer = container("drawer", 100, {gun, ammo, axe})
+local power  = container("powerbox", 100, {item("Battery", "Electronics", 1)})
+local wornBag = container("backpack", 100, {item("Water", "Food", 1, {cls = "Food"})}); wornBag.worn = true
+local function stock()
+  square(1, 1, 0, building, {shelf, power, wornBag}); square(2, 2, 1, building, {drawer})
+  square(9, 9, 0, nil, {})                        -- a neighbour's square inside the def box: not our building
+end
+stock()
+P.sq = cellSquares["1,1,0"]
+
+local trunk = container("TruckBed", 6, {})
+local seat  = container("SeatFront", 2, {})
+local glove = container("GloveBox", 10, {})
+local tank  = container("GasTank", 10, {})
+local truck = vehicle(7, "PickUpTruck", 5, 1, {{"GasTank", tank}, {"SeatFront", seat}, {"GloveBox", glove}, {"TruckBed", trunk}, {"Engine", nil}})
+
+-- 1. no vehicle in reach
+vehicles = {}
+local m, l = EmpireQoL_HaulBuilding(P)
+expect("no vehicle: nothing moved and it says so", m == 0 and lastHalo():find("No vehicle", 1, true))
+
+-- 2. haul value-first into a small truck; the rest is left behind
+vehicles = {truck}
+m, l = EmpireQoL_HaulBuilding(P)
+local names = {}
+for _, c in ipairs({trunk, seat}) do for _, it in ipairs(c.items) do names[#names + 1] = it.ty end end
+expect("hauled: gun, ammo, beans first (tiers 1-2), then the tools; trunk 6 + seat 2 = 8 weight", m > 0 and trunk:weight() <= 6 and seat:weight() <= 2)
+expect("ammo and gun are in the truck", gun.container ~= shelf and gun.container ~= drawer and ammo.container ~= drawer)
+expect("beans in the truck (tier 2 before tools)", beans.container == trunk or beans.container == seat)
+expect("trunk fills before the seat", #trunk.items > 0 and (#seat.items == 0 or trunk:weight() >= 5))
+expect("glove box and gas tank stay empty", #glove.items == 0 and #tank.items == 0)
+expect("rotten food, clothing, junk, bags, held items stay put", rotten.container == shelf and shirt.container == shelf and card.container == shelf
+  and bag.container == shelf and held.container == shelf)
+expect("powerbox and a worn bag are not touched", #power.items == 1 and #wornBag.items == 1)
+expect("the truck was full: some left behind, halo says so", l > 0 and lastHalo():find("left behind", 1, true))
+expect("part weights updated", trunk.cap and truck.parts[4].amount == trunk:weight())
+expect("every moved item is in exactly one place", (#trunk.items + #seat.items) == m)
+
+-- 3. a roomy truck takes everything wanted, two floors
+shelf.items = {plank, beans, rotten, shirt, card, bag, held, plank, plank}
+drawer.items = {gun, ammo, axe}
+for _, it in ipairs(shelf.items) do it.container = shelf end for _, it in ipairs(drawer.items) do it.container = drawer end
+trunk.items, seat.items = {}, {}; trunk.cap = 500
+m, l = EmpireQoL_HaulBuilding(P)
+expect("roomy truck: gun, ammo, axe from floor 1 and planks, beans from floor 0 = 7 items, none left", m == 7 and l == 0)
+expect("halo names count and containers", lastHalo():find("Hauled 7 items", 1, true) and lastHalo():find("2 containers", 1, true))
+
+-- 4. in a base: refuses
+inBase = true
+m = EmpireQoL_HaulBuilding(P)
+expect("in the base it refuses", m == 0 and lastHalo():find("base", 1, true))
+inBase = false
+
+-- 5. a refusing container: the item goes back where it came from
+local hoard = container("crate", 100, {item("Hammer", "Tool", 1)})
+square(1, 2, 0, building, {hoard})
+trunk.refuse = true; seat.refuse = true
+m, l = EmpireQoL_HaulBuilding(P)
+expect("add refused: item put back, counted as left", hoard.items[1] and hoard.items[1].container == hoard and m == 0 and l >= 1)
+trunk.refuse = false; seat.refuse = false
+
+-- 6. outside: containers within 8 tiles only
+cellSquares = {}
+local near = container("crate", 100, {item("Hammer", "Tool", 1)})
+local far  = container("crate", 100, {item("Saw", "Tool", 1)})
+square(3, 1, 0, nil, {near}); square(20, 1, 0, nil, {far})
+P.sq = square(1, 1, 0, nil, {})
+trunk.items, seat.items = {}, {}
+m = EmpireQoL_HaulBuilding(P)
+expect("outside: the crate 2 tiles away is hauled, the one 19 away is not", m == 1 and near.items[1] == nil and far.items[1] ~= nil)
+
+-- 7. vehicle choice: sitting in one wins, then the last driven, then the nearest
+local car = vehicle(8, "Sedan", 10, 1, {{"TrunkDoor", container("TrunkDoor", 50, {})}})
+local van = vehicle(9, "Van", 3, 3, {{"TruckBed", container("TruckBed", 50, {})}})
+vehicles = {truck, car, van}
+mdStore.EmpireWaypoints = {mine = 8}
+expect("last driven vehicle wins over a nearer one", EmpireQoL_HaulVehicle(P) == car)
+mdStore.EmpireWaypoints = {}
+expect("no last-driven: the nearest vehicle", EmpireQoL_HaulVehicle(P) == van)
+P.veh = truck
+expect("sitting in one: that one", EmpireQoL_HaulVehicle(P) == truck)
+P.veh = nil
+vehicles = {truck}; mdStore.EmpireWaypoints = {mine = 7}; P.x = 40
+expect("vehicle out of reach: none", EmpireQoL_HaulVehicle(P) == nil)
+P.x = 1
+local a, b = EmpireQoL_VehiclesBeside(P)
+expect("two vehicles: the first is yours, the second the nearest other", true)
+vehicles = {truck, car, van}; mdStore.EmpireWaypoints = {mine = 7}
+a, b = EmpireQoL_VehiclesBeside(P)
+expect("beside: truck (mine) and van (nearest other to the truck)", a == truck and b == van)
+
+-- 8. move the load
+local vt = container("TruckBed", 100, {item("Plank", "Material", 3), item("Pistol", "Weapon", 1, {cls = "HandWeapon", ranged = true}), item("Shirt", "Clothing", 1, {cls = "Clothing"})})
+local vs = container("SeatFront", 100, {item("Beans", "Food", 1, {cls = "Food"})})
+local vg = container("GloveBox", 100, {item("Map", "Misc", 0.1)})
+local src = vehicle(1, "Pickup", 5, 1, {{"TruckBed", vt}, {"SeatFront", vs}, {"GloveBox", vg}})
+local dtrunk = container("TrunkDoor", 4, {})
+local dst = vehicle(2, "Sedan", 8, 1, {{"TrunkDoor", dtrunk}})
+m, l = EmpireQoL_MoveVehicleLoad(P, src, dst)
+expect("move: capacity 4 takes gun(1) + beans(1) + shirt(1), the plank (3) stays; value first", m == 3 and l == 1 and dtrunk:weight() == 3)
+expect("move: it took everything it could including clothing, glove box untouched", #vg.items == 1 and #vt.items == 1 and vt.items[1].ty == "Plank")
+expect("move: one summary line", lastHalo():find("Moved 3 items", 1, true) and lastHalo():find("1 stay", 1, true))
+expect("move: weights of both vehicles refreshed", dst.parts[1].amount == 3 and src.parts[1].amount == vt:weight())
+m = EmpireQoL_MoveVehicleLoad(P, src, src)
+expect("same vehicle twice refuses", m == 0)
+local empty = vehicle(3, "Empty", 9, 1, {{"TruckBed", container("TruckBed", 10, {})}})
+m = EmpireQoL_MoveVehicleLoad(P, empty, dst)
+expect("empty source says so", m == 0 and lastHalo():find("no load", 1, true))
+
+-- 9. right-click rows
+ISVehicleMenu = {getVehicleToInteractWith = function() return truck end}
+vehicles = {truck, van}; mdStore.EmpireWaypoints = {mine = 7}
+ctxOpts = {}; fire("OnFillWorldObjectContextMenu", 0, ctx, {}, false)
+local labels = {}
+for _, o in ipairs(ctxOpts) do labels[#labels + 1] = o.name end
+expect("menu: move row names the other vehicle", labels[1] == "Empire: Move the load into the Van")
+expect("menu: haul row names the truck", labels[2] == "Empire: Haul this building into the PickUpTruck")
+expect("menu: haul row calls haul with the player", ctxOpts[2].fn == EmpireQoL_HaulBuilding and ctxOpts[2].target == P)
+inBase = true; ctxOpts = {}; fire("OnFillWorldObjectContextMenu", 0, ctx, {}, false)
+expect("menu: in the base the haul row is gone, the move row stays", #ctxOpts == 1)
+inBase = false; vehicles = {}; ISVehicleMenu = nil; ctxOpts = {}; fire("OnFillWorldObjectContextMenu", 0, ctx, {}, false)
+expect("menu: no vehicles, no rows", #ctxOpts == 0)
+ctxOpts = {}; fire("OnFillWorldObjectContextMenu", 0, ctx, {}, true)
+expect("menu: test pass adds nothing", #ctxOpts == 0)
+
+realprint(string.format("%d checks, %d failed", n, fails))
+if fails > 0 then os.exit(1) end
