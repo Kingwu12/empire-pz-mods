@@ -10,7 +10,8 @@
 --               Loot nearby corpses     Top off magazines
 --               Auto-chores ON/OFF (the 10-minute beat: unload the truck, sort, loot, farm, production)
 --   Base zone   Set the base here (flood-fills the walled area you stand in)     Show / Hide the outline
---   Cheats      Item list     Spawn a vehicle     Delete vehicle     Check vehicle (weight, power)     Zombies attack my walls ON/OFF
+--   Vehicle     Unload it into the base   FIX it   Quick repair   Quick replace   Unstick   Check   Delete (press twice)
+--   Cheats      Item list     Spawn a vehicle     Zombies attack my walls ON/OFF
 --               Clear this room of furniture (asks first; right-click furniture for pick up / remove one piece)
 --
 -- Pattern: the command-palette / quick-actions panel of mod menus (a short grouped list of verbs with their
@@ -57,11 +58,35 @@ end
 
 -- ---------- what the buttons are ----------
 -- label: string or function -> string. run(player). keep: stay open afterwards. ok(): false greys it out.
+-- the vehicle you sit in, else the one beside you (vanilla's interact pick); says so when there is none
+local function besideVeh(p)
+    local veh = nil
+    pcall(function() veh = p:getVehicle() end)
+    if not veh then pcall(function() veh = ISVehicleMenu.getVehicleToInteractWith(p) end) end
+    if not veh then pcall(function() p:Say("No vehicle beside me.") end) end
+    return veh
+end
+-- run on the next tick, outside the button click (quick repair reuses vanilla's context-menu singleton)
+local function nextTick(fn)
+    local once
+    once = function() Events.OnTick.Remove(once); pcall(fn) end
+    Events.OnTick.Add(once)
+end
+local function onVeh(fnName)
+    return function(p)
+        local v = besideVeh(p)
+        if v then nextTick(function() _G[fnName](p, v) end) end
+    end
+end
+
 local SECTIONS = {
     { title = "Travel", items = {
         { label = "Travel window   [Numpad 1]",
           ok = function() return EmpireWaypoints ~= nil and EmpireWaypoints.openUI ~= nil end,
           run = function(p) EmpireWaypoints.openUI(p) end },
+        { label = "Save a waypoint here...",
+          ok = function() return EmpireWaypoints ~= nil and EmpireWaypoints.askSaveHere ~= nil end,
+          run = function(p) EmpireWaypoints.askSaveHere(p) end },
         { label = "Home / Back   [Shift+Numpad 1]",
           ok = function() return EmpireWaypoints ~= nil end,
           run = function(p) EmpireWaypoints.homeOrBack(p) end },
@@ -97,6 +122,25 @@ local SECTIONS = {
           ok = function() return EmpireZonesPaint ~= nil and EmpireZonesPaint.hide ~= nil end,
           run = function() EmpireZonesPaint.hide(0) end },
     } },
+    { title = "Vehicle (the one you sit in or stand beside)", items = {
+        { label = "Unload it into the base",
+          ok = function() return EmpireSortAll ~= nil and EmpireSortAll.transferVehicle ~= nil end,
+          run = function(p) local v = besideVeh(p); if v then EmpireSortAll.transferVehicle(p, v) end end },
+        { label = "FIX it (replace + repair from base)", ok = function() return has("EmpireQoL_FixVehicle") end,
+          run = onVeh("EmpireQoL_FixVehicle") },
+        { label = "Quick repair from base", ok = function() return has("EmpireQoL_QuickRepair") end,
+          run = onVeh("EmpireQoL_QuickRepair") },
+        { label = "Quick replace from base spares", ok = function() return has("EmpireQoL_QuickReplace") end,
+          run = onVeh("EmpireQoL_QuickReplace") },
+        { label = "Unstick it (lift + upright)", ok = function() return has("EmpireQoL_Unstick") end,
+          run = function(p) EmpireQoL_Unstick(p) end },
+        { label = "Check it (weight, power)",
+          ok = function() return EmpireVehicleCheck ~= nil and EmpireVehicleCheck.checkNearest ~= nil end,
+          run = function(p) EmpireVehicleCheck.checkNearest(p) end },
+        { label = "Delete it (press twice)", keep = true,
+          ok = function() return EmpireCheats ~= nil and EmpireCheats.deleteNearest ~= nil end,
+          run = function(p) EmpireCheats.deleteNearest(p) end },
+    } },
     { title = "Cheats", items = {
         { label = "Item list   [Numpad 4]",
           ok = function() return EmpireCheats ~= nil and EmpireCheats.openItems ~= nil end,
@@ -104,12 +148,6 @@ local SECTIONS = {
         { label = "Spawn vehicle   [Numpad 6]",
           ok = function() return EmpireCheats ~= nil and EmpireCheats.openVehicles ~= nil end,
           run = function() EmpireCheats.openVehicles() end },
-        { label = "Delete vehicle (the one beside you; press twice)", keep = true,
-          ok = function() return EmpireCheats ~= nil and EmpireCheats.deleteNearest ~= nil end,
-          run = function(p) EmpireCheats.deleteNearest(p) end },
-        { label = "Check vehicle (weight, power)",
-          ok = function() return EmpireVehicleCheck ~= nil and EmpireVehicleCheck.checkNearest ~= nil end,
-          run = function(p) EmpireVehicleCheck.checkNearest(p) end },
         { label = function()
               local cur = EmpireCheats and EmpireCheats.thumpOn and EmpireCheats.thumpOn()
               if cur == nil then return "Zombies and my walls" end
@@ -256,6 +294,36 @@ Events.OnKeyPressed.Add(function(key)
     if key ~= k0 then return end
     local p = player0()
     if p then pcall(M.toggle, p) end
+end)
+
+-- Right-click rows this menu now holds (King, 29 Nov 2026: "instead of having all that empire things inside the
+-- right click menu... just have and organize most into that empire menu"). The features still add them, so each
+-- works without this menu; this handler is added at game start, after theirs, and takes them back out. Rows that
+-- act on what you clicked stay: a box's storage tags, production, furniture pieces, a sink, a safe, the zone
+-- tools on a clicked tile, NPCs, and the map's travel-here.
+M.MOVED = { "Empire: Cheats", "Empire: Travel", "Empire: Check vehicle", "Empire: Unstick vehicle",
+    "Empire: Quick repair from base", "Empire: FIX vehicle", "Empire: Quick replace from base spares",
+    "Empire: Transfer loot to base" }
+function M.pruneContext(context)
+    local drop = {}
+    pcall(function()
+        for _, o in pairs(context.options or {}) do
+            local name = type(o) == "table" and o.name
+            if type(name) == "string" then
+                for _, pre in ipairs(M.MOVED) do
+                    if name:sub(1, #pre) == pre then drop[#drop + 1] = name; break end
+                end
+            end
+        end
+    end)
+    for _, name in ipairs(drop) do pcall(function() context:removeOptionByName(name) end) end
+    return #drop
+end
+Events.OnGameStart.Add(function()
+    Events.OnFillWorldObjectContextMenu.Add(function(playerNum, context, worldobjects, test)
+        if test then return end
+        M.pruneContext(context)
+    end)
 end)
 
 Events.OnFillWorldObjectContextMenu.Add(function(playerNum, context, worldobjects, test)

@@ -544,6 +544,8 @@ local function promptSave(player, x, y)
     modal:initialise()
     modal:addToUIManager()
 end
+-- Empire menu (Numpad 0): "Save a waypoint here..." asks for the name like the right-click row
+function W.askSaveHere(player) promptSave(player or getSpecificPlayer(0)) end
 
 local function onFill(playerNum, context, worldobjects, test)
     if test then return end

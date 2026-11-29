@@ -64,4 +64,22 @@ local function onFillWorldObjectContextMenu(playerNum, context, worldobjects, te
 end
 Events.OnFillWorldObjectContextMenu.Add(onFillWorldObjectContextMenu)
 
+-- Empire menu (Numpad 0) entry: the vehicle beside you, same range rule as the right-click. true = done.
+function EmpireQoL_Unstick(player)
+    player = player or getSpecificPlayer(0)
+    if not player then return false end
+    local veh = nil
+    pcall(function() veh = ISVehicleMenu.getVehicleToInteractWith(player) end)
+    local dist = math.huge
+    pcall(function()
+        local dxx, dyy = veh:getX() - player:getX(), veh:getY() - player:getY()
+        dist = math.sqrt(dxx * dxx + dyy * dyy)
+    end)
+    if not veh or dist > PLAYER_RANGE then
+        pcall(function() player:Say("Stand next to the stuck vehicle first.") end)
+        return false
+    end
+    return pcall(unstick, player, veh)
+end
+
 print("[EmpireQoL] Vehicle Unstick v2 loaded (vanilla physics-cycle technique; no debug reflection).")

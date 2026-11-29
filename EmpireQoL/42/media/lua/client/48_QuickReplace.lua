@@ -270,6 +270,10 @@ local function fixVehicle(playerObj, vehicle)
     Events.OnTick.Add(watcher)
 end
 
+-- Empire menu (Numpad 0) entries, same calls as the right-click rows below
+EmpireQoL_FixVehicle = fixVehicle
+EmpireQoL_QuickReplace = quickReplace
+
 Events.OnFillWorldObjectContextMenu.Add(function(playerNum, context, worldobjects, test)
     if test then return end
     pcall(function()

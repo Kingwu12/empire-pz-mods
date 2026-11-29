@@ -52,7 +52,7 @@ expect("Numpad 0 opens the menu", win and win:isVisible() and uiManager[win])
 expect("menu is centred and sized by its content", win.x > 300 and win.height > 300 and win.height < 800)
 local allOff = true
 for _, b in ipairs(win.buttons) do if b.enable then allOff = false end end
-expect("with no feature installed every button is greyed out", allOff and #win.buttons == 17)
+expect("with no feature installed every button is greyed out", allOff and #win.buttons == 23)
 fire("OnKeyPressed", 82)
 expect("Numpad 0 again closes it", not win:isVisible() and not uiManager[win] and UI.instance == nil)
 fire("OnKeyPressed", 12)
@@ -130,5 +130,21 @@ expect("opening twice leaves exactly one window", UI.instance ~= w1 and not w1:i
 fire("OnFillWorldObjectContextMenu", 0, menu, {}, true)
 expect("skipped on the test pass", #menu.opts == 1)
 expect("no per-frame handlers", #(handlers.OnTick or {}) == 0)
+
+-- right-click rows the menu now holds are taken back out; rows that act on what was clicked stay (29 Nov 2026)
+do
+  local ctx = {options = {}, removed = {}}
+  for i, nm in ipairs({"Empire: Cheats", "Empire: Check vehicle (weight, engine power)", "Empire: Transfer loot to base",
+      "Empire Storage (All weapons)", "Empire Zones", "Empire: Menu (Numpad 0)", "Walk to"}) do ctx.options[i] = {name = nm} end
+  function ctx:removeOptionByName(nm) self.removed[#self.removed + 1] = nm end
+  local n = EmpireMenu.pruneContext(ctx)
+  local r = table.concat(ctx.removed, "|")
+  expect("prune: the moved rows go (cheats, vehicle check, transfer)", n == 3 and r:find("Empire: Cheats", 1, true)
+    and r:find("Check vehicle", 1, true) and r:find("Transfer loot", 1, true), r)
+  expect("prune: storage tags, zones, the menu entry and vanilla rows stay", not r:find("Storage", 1, true) and not r:find("Zones", 1, true)
+    and not r:find("Menu", 1, true) and not r:find("Walk", 1, true), r)
+  expect("prune: a context without removeOptionByName does not throw", select(1, pcall(EmpireMenu.pruneContext, {options = {{name = "Empire: Cheats"}}})) == true)
+  expect("menu: the vehicle actions sit in their own section", btn(win, "Unload it into the base") and btn(win, "FIX it") and btn(win, "Delete it"))
+end
 
 print(n .. " checks, " .. fails .. " failed"); if fails > 0 then error("failures") end
