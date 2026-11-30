@@ -111,6 +111,9 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   a timed action, not from your hands, belt, worn or favourites), an ejected mag goes to the pouch holding that kind, a kept bag
   inside a plain backpack, a bag you moved it to on purpose makes it forget, full or refusing bags, the bag off you, the 2 s
   throttle, a failed add loses nothing, MP off, and the auto sort skipping what is waiting (mutations: grace, busy, forget, mag type).
+  Since 30 Nov night also: a transfer you make yourself into your inventory (no other kind of action queued after it) keeps the
+  item out, a mag too and several at once; a transfer queued for a craft still returns; dragging into a kept bag marks nothing;
+  put back by hand it is remembered again; an unreadable queue counts as the game's move; the transfer hook goes in once.
 - `keyclash_test.lua` (22_KeyClash): Proximity Inventory and engine keys moved off the Empire numpad, and (30 Nov) NPC Crew's
   "Open the crew window" moved off F6 when it shares a key with a game binding (Fast Forward x3 on King's mouse side button).
 - `unstick_test.lua` (41_VehicleUnstick): picks the nearest body (a long trailer's bed counts), frees the whole rig (unhitch,

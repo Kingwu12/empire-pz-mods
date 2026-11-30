@@ -18,8 +18,12 @@
 --         worn, on the belt / hotbar or a favourite, and its bag is still on you and has room. Moved the way the
 --         quartermaster moves items (44_CraftFromBase: Remove, then addItem; put back if the add fails). One halo a look.
 --   SORT  the arrival auto sort (13_AutoChores) skips an item that is waiting to go back: EmpireHomeBags.waiting(it).
--- To take something out for good, drag it straight to where it goes (a base box, the floor, another bag), or stop keeping
--- the bag. Something dragged into the main inventory goes back after about 4 s.
+--   HAND  what YOU take out stays out (30 Nov 2026, King: "if i manually take things out it takes it back into it... so now
+--         i can't take the mag out if i want another gun"). A transfer into your main inventory that you made yourself
+--         (dragging, Grab, the loot window: an ISInventoryTransferAction with no other kind of action queued after it)
+--         marks the item as taken by hand: it forgets its bag, a magazine too. When the game moves an item out for you (a
+--         craft, building, eating, equipping or reloading queues its own action after the transfer) the item still goes
+--         back. Put it back in a kept bag yourself and it is remembered again.
 -- Not verified in the engine: hasModData / getModData on a bag item, ISTimedActionQueue.isPlayerDoingAction on 42.22,
 -- isItemAllowed on a mag pouch, the halo wording on screen.
 EmpireHomeBags = EmpireHomeBags or {}
@@ -34,6 +38,7 @@ local loose = {}            -- item id -> looks in a row it sat loose while you 
 local bags = {}             -- bag item id -> { item, cont } as of the last look
 local noRoomSaid = {}       -- item id -> true once "no room" was printed
 local lastLook = -1e12
+local byHand = {}           -- item id -> true: you took it out yourself, it stays where you put it
 
 local function idOf(it) local id = nil; pcall(function() id = it:getID() end); return id end
 local function isBag(it) local b = false; pcall(function() b = instanceof(it, "InventoryContainer") end); return b == true end
@@ -84,6 +89,7 @@ local function walk(cont, depth, bagId, isKept)
         local id = idOf(it)
         if id ~= nil then
             if isKept then
+                byHand[id] = nil   -- back in a kept bag: it has a home again
                 remember(id, bagId)
                 if isMagazine(it) then local ft = fullType(it); if ft then magHome[ft] = bagId end end
             else
@@ -103,6 +109,7 @@ end
 
 local function homeOf(it)
     local id = idOf(it)
+    if id ~= nil and byHand[id] then return nil end
     local b = id and home[id]
     if b and bags[b] then return b end
     if isMagazine(it) then
@@ -216,6 +223,68 @@ end
 
 H.memory = function() return homeN end
 
+-- You took it out yourself: it stays out (and is not counted as waiting for the auto sort).
+function H.takenByHand(it)
+    local id = idOf(it)
+    if id == nil then return end
+    byHand[id] = true
+    forget(id)
+    loose[id] = nil
+end
+
+-- Did the player make this transfer, or did the game queue it for something else? Another kind of action queued after
+-- it (craft, build, eat, equip, reload, insert magazine) means the game moved the item for that action.
+local function madeByHand(action)
+    local chr = action and action.character
+    if not chr then return false end
+    local q = nil
+    pcall(function() q = ISTimedActionQueue.getTimedActionQueue(chr).queue end)
+    if type(q) ~= "table" then return false end
+    local after = false
+    for _, a in ipairs(q) do
+        if a == action then after = true
+        elseif after and getmetatable(a) ~= ISInventoryTransferAction and a.Type ~= "ISInventoryTransferAction" then
+            return false
+        end
+    end
+    return after
+end
+
+-- Wrap the game's transfer once: items that land in your main inventory by your own hand are marked.
+function H.hookTransfer()
+    if not ISInventoryTransferAction or ISInventoryTransferAction.empireHomeBagsHooked then return false end
+    local orig = ISInventoryTransferAction.perform
+    if type(orig) ~= "function" then return false end
+    ISInventoryTransferAction.empireHomeBagsHooked = true
+    ISInventoryTransferAction.perform = function(self, ...)
+        local items, hand = nil, false
+        pcall(function()
+            local main = self.character:getInventory()
+            if self.destContainer == main and madeByHand(self) then
+                hand = true
+                items = {}
+                local first = self.queueList and self.queueList[1]
+                if first and type(first.items) == "table" then
+                    for _, it in ipairs(first.items) do items[#items + 1] = it end
+                elseif self.item then
+                    items[1] = self.item
+                end
+            end
+        end)
+        local r = { orig(self, ...) }
+        if hand and items then
+            for _, it in ipairs(items) do
+                pcall(function()
+                    if it:getContainer() == self.character:getInventory() then H.takenByHand(it) end
+                end)
+            end
+        end
+        local unp = table.unpack or unpack
+        return unp(r)
+    end
+    return true
+end
+
 local function onTick()
     if not CFG.ON then return end
     local t = 0
@@ -234,3 +303,5 @@ local function onTick()
     pcall(H.look, p)
 end
 Events.OnTick.Add(onTick)
+H.hookTransfer()
+if Events.OnGameStart then Events.OnGameStart.Add(H.hookTransfer) end

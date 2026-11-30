@@ -88,6 +88,18 @@ local clip1 = magPouch.inv:addItem(mag("Base.9mmClip"))
 local wrench = box.inv:addItem(item("Base.Wrench", "Wrench"))
 local loot = backpack.inv:addItem(item("Base.Screwdriver", "Screwdriver"))
 
+-- the game's transfer action and action queue (30 Nov 2026: what you take out by hand stays out)
+local actionQueue = {}
+ISTimedActionQueue.getTimedActionQueue = function() return { queue = actionQueue } end
+ISInventoryTransferAction = { Type = "ISInventoryTransferAction" }
+ISInventoryTransferAction.__index = ISInventoryTransferAction
+function ISInventoryTransferAction:perform() self.srcContainer:Remove(self.item); self.destContainer:addItem(self.item) end
+local function transfer(it, from, to)
+  return setmetatable({ character = P, item = it, srcContainer = from, destContainer = to, queueList = { { items = { it } } } },
+    ISInventoryTransferAction)
+end
+local craftAction = { Type = "ISCraftAction" }
+
 assert(load(SRC, "homebags"))()
 local H = EmpireHomeBags
 local function tick() nowMs = nowMs + 2500; for _, h in ipairs(handlers.OnTick or {}) do h() end end
@@ -201,6 +213,34 @@ tick(); tick(); tick()
 expect("multiplayer: nothing moves", main:has(hammer))
 mp = false
 tick(); tick()
+
+-- what you take out yourself stays out (King: "so now i can't take the mag out if i want another gun")
+expect("the transfer hook is in once", ISInventoryTransferAction.empireHomeBagsHooked == true and H.hookTransfer() == false)
+local a1 = transfer(clip1, magPouch.inv, main); actionQueue = { a1 }
+a1:perform(); actionQueue = {}
+tick(); tick(); tick()
+expect("a mag you drag out of the pouch yourself stays in your inventory", main:has(clip1) and H.waiting(clip1) == false)
+local a2 = transfer(hammer, toolBag.inv, main); local a3 = transfer(saw, toolBag.inv, main); actionQueue = { a2, a3 }
+a2:perform(); table.remove(actionQueue, 1); a3:perform(); actionQueue = {}
+tick(); tick(); tick()
+expect("two items dragged out in one go both stay out", main:has(hammer) and main:has(saw))
+local a4 = transfer(wrench, box.inv, main); actionQueue = { a4, craftAction }
+a4:perform(); actionQueue = {}
+tick(); tick()
+expect("a transfer the game queued for a craft still goes back after", box.inv:has(wrench))
+local a5 = transfer(loot, backpack.inv, toolBag.inv); actionQueue = { a5 }
+a5:perform(); actionQueue = {}; tick()
+expect("dragging into a kept bag (not your main inventory) marks nothing: it lives there now", toolBag.inv:has(loot) and H.waiting(loot) == false)
+move(hammer, toolBag.inv); tick()
+move(hammer, main); tick(); tick()
+expect("put back in its bag by hand, it is remembered again: the next game move out goes back", toolBag.inv:has(hammer))
+local errQ = ISTimedActionQueue.getTimedActionQueue
+ISTimedActionQueue.getTimedActionQueue = function() error("no queue") end
+local a6 = transfer(saw, main, toolBag.inv); a6:perform(); tick()
+local a7 = transfer(saw, toolBag.inv, main); a7:perform()
+ISTimedActionQueue.getTimedActionQueue = errQ
+tick(); tick()
+expect("no readable action queue: the item is treated as moved by the game (goes back), no error", toolBag.inv:has(saw))
 
 -- the auto sort hook in 13_AutoChores
 expect("13_AutoChores asks EmpireHomeBags.waiting in the sort filter",
