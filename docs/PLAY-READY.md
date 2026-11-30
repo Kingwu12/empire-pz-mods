@@ -222,6 +222,15 @@ Your calls: the crew's base should be the base you defined, it should reach some
 - **Your bed is yours.** The bed you sleep in becomes yours and the crew keeps off it. Sleep in another bed and that one is yours instead. Right-click a bed: "Empire: My bed (crew keep off)" marks it, "Empire: Let the crew use this bed" shares it. A crew member you gave your bed in the crew's window loses it and takes a free bed, so put enough beds in the crew quarters.
 - **Not seen in play yet.** The `[EmpireCrewBase]`, `[EmpireCrewFarm]` and `[EmpireKingsBed]` lines in console.txt say what happened each time.
 
+## Fast-forward works next to your crew (30 Nov, night)
+
+Your call: fast-forward kept stopping at base, "even though it's my crew".
+
+- **Your crew no longer costs you fast-forward.** NPC Crew already puts the speed back when only your own crew is close, but it refused whenever anything else stood within 10 tiles, on your floor or the one above or below, and said "Not safe to fast-forward - something is close." A zombie at the fence or in the basement was enough.
+- **Now it stops only for what the game itself would stop for:** something that is not your crew within 7 tiles on your own floor. That is never looser than the game without a crew.
+- **Still stops it:** zombies within 7 tiles on your floor, a survivor who has not joined your crew ("Fast-forward stops near survivors who are not in your crew"), a hostile bandit within 30 tiles, being in a car or aiming.
+- **Not seen in play yet.** The console shows one `[EmpireFastFwd]` line at load.
+
 ## Rotten food waits for the compost bin, never the floor (30 Nov, night)
 
 Your call: rotten food should go straight to the compost bin, not onto the floor beside the fridge.

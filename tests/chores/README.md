@@ -89,6 +89,9 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   in reach: one line), moved when full or gone, King's crate (set, moved, cleared) never touched, a gone-removed crate
   replaced, an unloaded crate left, boxes with crew jobs skipped and NPC Crew's refusal respected; single player only,
   the start countdown and the 10-minute timer (nothing per frame), automatic mode and the toggle, no NPC Crew.
+- `crewfastfwd_test.lua` (68_CrewFastForward): NPC Crew's fast-forward danger box becomes the game's own (7 tiles, same
+  floor) whether NPC Crew loads before or after us (at once, or at game start), NPC Crew's other settings untouched, a
+  smaller box kept, one console line, and no error without NPC Crew. Not checked: NPC Crew's real scan with the new box.
 - `crewammo_test.lua` (60_CrewAmmo): Guns of Marz boxes and cartons go into NPC Crew's own box tables in place (only when
   the items exist, no crates, vanilla rows untouched), and the at-base top-up from boxed ammo: the fewest boxes that cover
   the shortfall, her Keep row as the target, a carton opened into 12 boxes in its crate, the cooldown, and the skips
