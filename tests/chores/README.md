@@ -115,6 +115,10 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   Since 30 Nov night also: a transfer you make yourself into your inventory (no other kind of action queued after it) keeps the
   item out, a mag too and several at once; a transfer queued for a craft still returns; dragging into a kept bag marks nothing;
   put back by hand it is remembered again; an unreadable queue counts as the game's move; the transfer hook goes in once.
+- `kat1_test.lua` (70_Kat1Suspension): KI5 General Fixes' MAN KAT1 anti-sinking patch runs at world load though its
+  sandbox option is off in the save, whichever file hears the event first, patched once and never stacked, one console
+  line with the suspension before and after; nothing without KI5 General Fixes or without the KAT1, a failing patch
+  reported. The KI5GF mock follows its ki5gf_kat1_suspension.lua. Not checked: the truck's real physics.
 - `keyclash_test.lua` (22_KeyClash): Proximity Inventory and engine keys moved off the Empire numpad, and (30 Nov) NPC Crew's
   "Open the crew window" moved off F6 when it shares a key with a game binding (Fast Forward x3 on King's mouse side button).
 - `unstick_test.lua` (41_VehicleUnstick): picks the nearest body (a long trailer's bed counts), frees the whole rig (unhitch,

@@ -222,6 +222,16 @@ Your calls: the crew's base should be the base you defined, it should reach some
 - **Your bed is yours.** The bed you sleep in becomes yours and the crew keeps off it. Sleep in another bed and that one is yours instead. Right-click a bed: "Empire: My bed (crew keep off)" marks it, "Empire: Let the crew use this bed" shares it. A crew member you gave your bed in the crew's window loses it and takes a free bed, so put enough beds in the crew quarters.
 - **Not seen in play yet.** The `[EmpireCrewBase]`, `[EmpireCrewFarm]` and `[EmpireKingsBed]` lines in console.txt say what happened each time.
 
+## The KAT1 stops sinking into the ground (30 Nov, night)
+
+You said Unstick lifts the truck and it sticks straight back into the ground. Your log shows it was the MAN KAT1: after each lift it dropped back below the ground (height 0.00, then -0.13 twice) and in gear it made 0 km/h at 2070 rpm.
+
+- **The truck itself sinks.** KI5's KAT1 ships with only 14 cm of suspension travel for its weight, so loaded, the wheels bottom out and the body drops through the ground with no travel left to climb out. Unstick lifts it and the same springs put it straight back.
+- **The cure was already in your pack, switched off.** KI5 General Fixes has a setting that gives the KAT1 longer, stiffer suspension so it climbs back out instead of staying sunk. It is off by default and off in your save. Our pack now turns it on each time the save loads. Nothing else about the truck changes.
+- It takes effect when you next load the save. Then a KAT1 already sunk should rise onto its wheels by itself; if it doesn't, Unstick it once.
+- One console line on load says the KAT1's suspension before and after (`[EmpireKat1]`).
+- Not checked in the real game: that the truck now sits on its wheels and drives when loaded. The mod's author says the numbers make it usable, not perfect: its wheel size and spacing are still KI5's.
+
 ## Getting back in the truck after a trip (30 Nov, night)
 
 You said you could not get in the truck after a trip. Your log shows the same thing after both trips home (18:53 and 19:43): each time you tried to get in, the truck knocked you back. No zombie was involved, and it never happened before the first trip. The game only lets a vehicle knock you back while it is moving, so the truck was still shoving after it landed. The trip set the truck's centre on the waypoint's saved truck spot but kept the heading it had where you left, and nothing checked its outline, so a long Tatra could land across the station wall or the compound fence.
