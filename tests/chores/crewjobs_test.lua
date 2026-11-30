@@ -252,6 +252,17 @@ expect("cook: the stove becomes her cooking station", cara.workstation and cara.
   and stove.md and stove.md.npcWorkstation == "cooking")
 expect("cook: three tier-1 lines, one per product, no unmakeable item", planNames(cara) == "Vegetable Stew=4,Fried Fish=8,Boiled Eggs=12")
 
+-- 2b. (30 Nov 2026) her own stove lies outside the crew area: say where and how to fix it, never "another base"
+reset()
+S = site(100, 100)
+put(300, 300, 0, obj({cls = "IsoStove"}))
+local lucy = npc("Lucy", {trade = "Cook", site = S, prog = "NPCRelax", ws = {x = 300, y = 300, z = 0}})
+EmpireQoL_CrewAutoJobs(P)
+local why = lastLine("Lucy") or ""
+expect("cook: her stove outside the crew area is named with its tile and the fix", prog(lucy) == "NPCRelax"
+  and why:find("her cooking station at 300,300,0 is outside the crew's base area", 1, true) ~= nil
+  and why:find("Add this building / area to the base", 1, true) ~= nil and why:find("another base", 1, true) == nil)
+
 -- 3. base jobs go to the best skill for each
 reset()
 S = site(100, 100, only({"storage", "bins", "fields", "crops", "animals", "fishZone"}))

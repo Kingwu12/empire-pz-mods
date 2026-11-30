@@ -550,7 +550,13 @@ local function giveTrade(a, ctx, m)
     local own = nil
     if type(b.workstation) == "table" and isFn(P, "StationAtSpot") then pcall(function() own = P.StationAtSpot(b, st) end) end
     if own then
-        if not inBase(a, ctx.site, b.workstation) then return nil, "her " .. label .. " is at another base" end
+        if not inBase(a, ctx.site, b.workstation) then
+            -- 30 Nov 2026: this used to say "at another base", which was wrong whenever the station simply lies outside
+            -- the crew area (the crew area follows the Empire base and its yard since 59_CrewAutoBase). Say where and how.
+            local w = b.workstation
+            return nil, "her " .. label .. " at " .. tileKey(w.x, w.y, w.z or 0) .. " is outside the crew's base area"
+                .. " (stand there: Empire menu > Add this building / area to the base)"
+        end
         where = "her own " .. label
     else
         local bench, any = pickBench(a, ctx, st, m.z)
