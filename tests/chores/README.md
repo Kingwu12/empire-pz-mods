@@ -55,6 +55,14 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   live boxes only, the halo past the reach, and no live check inside the base.
 - `mechanics_craft_test.lua` (44_CraftFromBase + 46_M998PartCompat): build/craft container sources, the consume step, the
   M998 bridge, and (30 Nov) the reach: outside within 40 tiles the base boxes plus the crate beside you (with a mutation).
+- `craftbatch_test.lua` (44_CraftFromBase with Neat Crafting's batch, 30 Nov): the Craft click fetches 20 earbuds and ONE
+  screwdriver (none when one is in a bag; a kept pot something is poured from still counts per craft), the chosen copy and
+  kind first (nothing extra when one is on you); from the click until Neat ends the batch every window sees only what is
+  in reach (Neat's first step and later refreshes), then the base comes back with one line; clicks Neat refuses fetch
+  nothing; Neat starting nothing or throwing leaves no hold; a batch stuck 5 min with nothing queued is let go, a moving
+  one is not; the consume-time switch to automatic only when a chosen item is really off you and a quartermaster craft
+  was recent (the 28 Nov ammo box). Mutations: no hold, keep counted per craft, the old rescue. Not checked: Neat's real
+  walk and the game's re-pick after the list narrows.
 - `finditem_test.lua` (19_FindItem): finds in a fridge's freezer and inside a bag in a crate; a find with no result stops
   re-tinting inventory windows; Numpad 2.
 - `deleteitem_test.lua` (37_DeleteItem): deleting a spare never strips the worn item of the same kind; floor items leave the world.

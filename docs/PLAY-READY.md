@@ -232,6 +232,18 @@ You asked why survivors sometimes show "away" ("Out of range - waiting where you
 - **What to do:** walk to where she was posted and wait about 10 seconds, or press "Bring here / unstick" on her card in the crew roster.
 - **To find the real cause:** our pack now writes one console line each time a crew member goes away or comes back (`[EmpireCrewAway]`): where her post is, how far you are, whether that spot is loaded, and whether you're in the base. It changes nothing in the game. I'll read these lines after you next play.
 
+## Crafting from base storage no longer walks off or gives up (30 Nov, late night)
+
+You said: "im crafting but then it just nothing happens", and a batch of 20 earbuds "takes 50 screw drivers into my inventory and makes my character walk somewhere". Both came from our pack working against Neat Crafting.
+
+- **Why the craft gave up:** Neat Crafting moves each input into your inventory with the game's own move, and that move walks you to the box it sits in. Our pack showed Neat every shelf in the base, so Neat picked shelf copies and walked off to them. If the walk stopped (no path, another floor, a key press, or the game sped up past 2x), Neat dropped the whole craft a moment later. Your console shows exactly that: "Recovering abandoned batch".
+- **Why 50 screwdrivers:** our fetch counted a kept tool once per craft in the batch.
+- **Now:** when you press Craft, the quartermaster brings the materials from base storage into your inventory at once, with no walking: one screwdriver (or saw, or any tool the recipe keeps) per batch, and none if you already carry one. Until the batch ends, the craft window only sees what you carry and the boxes right beside you, so Neat has nothing to walk to. When the batch ends, base storage shows in the window again.
+- The items you picked in the window are the ones fetched, and extra copies come in the kind you picked.
+- The extra screwdrivers from earlier are still on you. Press **Numpad 3** at base and they go back on the shelves.
+- Console lines: `craft QM: Neat batch of N '<recipe>', M item(s) fetched` when you press Craft, and `Neat batch ended` when it is done.
+- Not checked in the real game: that the craft no longer walks, and that a batch of 20 finishes. Building through Neat Building is unchanged.
+
 ## One battery bank powers the whole base (30 Nov, late night)
 
 You asked: "can you not just make the power bank power everything we defined as base?" Now it does. While any battery bank standing on a tile you painted as base is switched on and has charge, every tile painted as base gets power, on every floor you painted, however far it is from the bank. When no bank on the base is running, those tiles go back to normal.

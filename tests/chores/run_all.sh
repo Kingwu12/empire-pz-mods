@@ -41,6 +41,7 @@ run mechrepair  $Q/47_QuickRepair.lua tests/chores/mechanics_repair_test.lua
 run mechreplace $Q/48_QuickReplace.lua tests/chores/mechanics_replace_test.lua
 run mechparts   $Q/45_MechanicFromBase.lua tests/chores/mechanics_parts_test.lua
 run mechcraft   $Q/44_CraftFromBase.lua tests/chores/mechanics_craft_test.lua $Q/46_M998PartCompat.lua
+run craftbatch  $Q/44_CraftFromBase.lua tests/chores/craftbatch_test.lua
 run furniture $Q/43_FurnitureClear.lua tests/chores/furniture_test.lua
 run deleteitem $Q/37_DeleteItem.lua tests/chores/deleteitem_test.lua
 run placeheavy $Q/55_PlaceHeavy.lua tests/chores/placeheavy_test.lua

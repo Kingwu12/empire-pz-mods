@@ -137,8 +137,47 @@ local _lastNote = 0
 -- v13 (29 Nov 2026): true while a build is being paid for (ISBuildIsoEntity.create below). The base shelves must stay
 -- out of the build's container list then, or the game refuses the whole build as "container too far".
 local _consumeHold = false
+
+-- NEAT BATCH HOLD (30 Nov 2026, King: "im crafting but then it just nothing happens", and "when i try to do 20 earbuds
+-- at once it takes 50 screw drivers into my inventory and makes my character walk somewhere").
+-- Neat Crafting moves every input that is not in your main inventory there with the game's own transfer, and that
+-- transfer WALKS to the box (luautils.haveToBeTransfered -> walkToContainer: clears the queue, queues a walk). Every
+-- step of a Neat batch (quantity 1 included) refreshes its window through HandCraftPanel:updateContainers, and our shim
+-- put the base shelves back into it, so Neat picked shelf copies and walked off to them. A walk that stops (no path,
+-- another floor, a key, game speed above 2) drops the queue without telling Neat, and Neat gives the batch up 90 frames
+-- later ("Recovering abandoned batch"): nothing made. Now the quartermaster fetches on the click, and from then until
+-- the batch ends every window sees only what is in reach (what you carry, the boxes beside you): nothing to walk to.
+-- The batch ends when Neat clears craftTimes and progressiveCraftBatch (every end path does, before its refresh).
+-- A batch whose count has not moved for STALE_MS with nothing queued is let go (a window closed mid-batch).
+local _ncBatch, _ncStarting, _ncCount, _ncCountAt = nil, false, nil, 0
+local NC_STALE_MS = 300000
+local function ncQueueBusy(p)
+    local busy = false
+    pcall(function()
+        local q = ISTimedActionQueue.getTimedActionQueue(p.player)
+        busy = q ~= nil and q.queue ~= nil and q.queue[1] ~= nil
+    end)
+    return busy
+end
+local function ncBatchLive()
+    if _ncStarting then return true end
+    local p = _ncBatch
+    if not p then return false end
+    if p.craftTimes or p.progressiveCraftBatch then
+        local now = getTimestampMs()
+        if p.craftTimes ~= _ncCount then _ncCount, _ncCountAt = p.craftTimes, now end
+        if (now - _ncCountAt) < NC_STALE_MS or ncQueueBusy(p) then return true end
+        print("[EmpireQoL] craft QM: Neat batch idle for " .. math.floor(NC_STALE_MS / 60000) .. " min with nothing queued: base storage back in the craft window")
+    else
+        print("[EmpireQoL] craft QM: Neat batch ended: base storage back in the craft window")
+    end
+    _ncBatch, _ncCount = nil, nil
+    return false
+end
+
 local function augment(list, live)
     if _consumeHold then return list end
+    if ncBatchLive() then return list end
     local extra = nil
     if live then extra = EmpireQoL_BaseContainers(nil) else extra = EmpireQoL_BaseContainersCached(nil) end
     if not list or not extra then return list end
@@ -164,13 +203,34 @@ end
 -- player's inventory. Instant move, same pattern as the mechanics quartermaster.
 -- Exported: one quartermaster for every window. Pulls the recipe's tools + input
 -- materials (x times, for batch crafts) from base storage into the player's inventory.
-function EmpireQoL_FetchForRecipe(playerObj, recipe, times)
+-- 30 Nov 2026: a tool the recipe keeps (screwdriver, saw: mode:keep) serves every craft of a batch, so it is fetched
+-- once, and only when you carry none (20 earbuds fetched 20+ screwdrivers before). picked = the items the craft window
+-- had chosen (its picker or the game's own pick): one of those on a base shelf is fetched itself, and more copies come
+-- in the types chosen first, so Neat's "same type as you picked" lock finds them on you.
+function EmpireQoL_FetchForRecipe(playerObj, recipe, times, picked)
     if not playerObj or not recipe then return end
     times = times or 1
     local inv = playerObj:getInventory()
     local src = EmpireQoL_BaseContainers(playerObj)
     if not src or #src == 0 then return end
     local fetched = {}
+    local srcSet = {}
+    for _, c in ipairs(src) do srcSet[c] = true end
+    local pickedTypes, pickedOnShelf = {}, {}
+    if type(picked) == "table" then
+        for _, it in ipairs(picked) do
+            pcall(function()
+                local ft = it:getFullType()
+                if not ft then return end
+                pickedTypes[ft] = true
+                local c = it:getContainer()
+                if c and srcSet[c] then
+                    pickedOnShelf[ft] = pickedOnShelf[ft] or {}
+                    table.insert(pickedOnShelf[ft], it)
+                end
+            end)
+        end
+    end
 
     local function usesOf(it)
         local u = 1
@@ -194,6 +254,15 @@ function EmpireQoL_FetchForRecipe(playerObj, recipe, times)
         end)
         return n
     end
+    local function take(c, got, ft)
+        local ok = pcall(function() c:Remove(got); inv:addItem(got) end)
+        if not ok then return 0 end
+        if EmpireAutoChores and EmpireAutoChores.hold then pcall(EmpireAutoChores.hold, got) end   -- taken from base: the auto sort leaves it on you
+        local nm = ft
+        pcall(function() nm = got:getDisplayName() end)
+        fetched[#fetched + 1] = nm
+        return usesOf(got)
+    end
     local function pullOne(ft)
         for _, c in ipairs(src) do
             local got = nil
@@ -205,14 +274,22 @@ function EmpireQoL_FetchForRecipe(playerObj, recipe, times)
                 end
             end)
             if got then
-                local ok = pcall(function() c:Remove(got); inv:addItem(got) end)
-                if ok then
-                    if EmpireAutoChores and EmpireAutoChores.hold then pcall(EmpireAutoChores.hold, got) end   -- taken from base: the auto sort leaves it on you
-                    local nm = ft
-                    pcall(function() nm = got:getDisplayName() end)
-                    fetched[#fetched + 1] = nm
-                    return usesOf(got)
-                end
+                local u = take(c, got, ft)
+                if u > 0 then return u end
+            end
+        end
+        return 0
+    end
+    -- the very item the window chose, while it still sits on a base shelf
+    local function pullPicked(ft)
+        local l = pickedOnShelf[ft]
+        while l and #l > 0 do
+            local it = table.remove(l, 1)
+            local c = nil
+            pcall(function() c = it:getContainer() end)
+            if c and srcSet[c] then
+                local u = take(c, it, ft)
+                if u > 0 then return u end
             end
         end
         return 0
@@ -226,7 +303,14 @@ function EmpireQoL_FetchForRecipe(playerObj, recipe, times)
         pcall(function() need = inputScript:getIntAmount() end)
         if (not need) or need < 1 then pcall(function() need = inputScript:getAmount() end) end
         if (not need) or need < 1 then need = 1 end
-        need = need * times
+        -- a kept tool serves every repetition (Neat's own test: keep, nothing poured from it, nothing made into it)
+        local pureKeep = false
+        pcall(function()
+            pureKeep = inputScript:isKeep() == true
+            if pureKeep and inputScript:hasConsumeFromItem() then pureKeep = false end
+            if pureKeep and inputScript:hasCreateToItem() then pureKeep = false end
+        end)
+        if not pureKeep then need = need * times end
         local have = 0
         local types = {}
         for m = 0, possible:size() - 1 do
@@ -234,12 +318,21 @@ function EmpireQoL_FetchForRecipe(playerObj, recipe, times)
             pcall(function() ft = possible:get(m):getFullName() end)
             if ft then types[#types + 1] = ft; have = have + haveCount(ft) end
         end
+        local ordered = {}
+        for _, ft in ipairs(types) do if pickedTypes[ft] then ordered[#ordered + 1] = ft end end
+        for _, ft in ipairs(types) do if not pickedTypes[ft] then ordered[#ordered + 1] = ft end end
         local missing = need - have
         while missing > 0 do
             local pulled = 0
-            for _, ft in ipairs(types) do
-                pulled = pullOne(ft)
+            for _, ft in ipairs(ordered) do
+                pulled = pullPicked(ft)
                 if pulled > 0 then break end
+            end
+            if pulled <= 0 then
+                for _, ft in ipairs(ordered) do
+                    pulled = pullOne(ft)
+                    if pulled > 0 then break end
+                end
             end
             if pulled <= 0 then break end
             missing = missing - pulled
@@ -362,30 +455,57 @@ Events.OnGameStart.Add(function()
         if ncap and type(ncap.startHandcraft) == "function" then
             local prevSH = ncap.startHandcraft
             ncap.startHandcraft = function(self, force, craftTimes, ...)
+                -- Neat turns the click down itself while a craft runs or the last batch is still putting things
+                -- back: fetch nothing then (30 Nov 2026).
+                local refused = true
                 pcall(function()
-                    local rec = self.logic and self.logic:getRecipe()
+                    refused = (not self.logic) or self.logic:isCraftActionInProgress() == true
+                    if not refused and NC_VanillaInputTransfer and NC_VanillaInputTransfer.isReturningInputs
+                        and NC_VanillaInputTransfer.isReturningInputs(self.player) then refused = true end
+                end)
+                if refused then return prevSH(self, force, craftTimes, ...) end
+                local rec, fetchedN = nil, 0
+                pcall(function()
+                    rec = self.logic:getRecipe()
                     if rec then
-                        local n = EmpireQoL_FetchForRecipe(self.player, rec, craftTimes or 1)
-                        if n and n > 0 then
+                        local picked = {}
+                        pcall(function()
+                            local all = self.logic:getRecipeData():getAllInputItems()
+                            for i = 0, all:size() - 1 do picked[#picked + 1] = all:get(i) end
+                        end)
+                        fetchedN = EmpireQoL_FetchForRecipe(self.player, rec, craftTimes or 1, picked) or 0
+                        if fetchedN > 0 then
                             _qmStamp = getTimestampMs()
                             _qmRecipeName = nil
                             pcall(function() _qmRecipeName = rec:getName() end)
                         end
                     end
                 end)
-                -- re-resolve selection onto the freshly-carried items (see build note)
+                -- From here until the batch ends the windows see only what is in reach (see NEAT BATCH HOLD), and
+                -- the selection is picked again from it: the copies now on you, nothing for Neat to walk to.
+                _ncBatch, _ncStarting, _ncCount, _ncCountAt = self, true, nil, getTimestampMs()
                 pcall(function()
-                    if self.logic then
-                        local list = ISInventoryPaneContextMenu.getContainers(self.player)
-                        self.logic:setContainers(augment(list, true))
-                    end
+                    self.logic:setContainers(ISInventoryPaneContextMenu.getContainers(self.player))
+                    if self.logic.refresh then self.logic:refresh() end
                 end)
                 if DEBUG then pcall(function()
                     if self.logic and self.logic.canPerformCurrentRecipe then
                         print("[EmpireQoL] craft QM: post-fetch canPerform = " .. tostring(self.logic:canPerformCurrentRecipe()))
                     end
                 end) end
-                return prevSH(self, force, craftTimes, ...)
+                local r = { pcall(prevSH, self, force, craftTimes, ...) }
+                _ncStarting = false
+                if r[1] and _ncBatch == self and (self.craftTimes or self.progressiveCraftBatch) then
+                    _ncCount, _ncCountAt = self.craftTimes, getTimestampMs()
+                    local rn = "?"
+                    pcall(function() rn = tostring(rec and rec:getName() or "?") end)
+                    print("[EmpireQoL] craft QM: Neat batch of " .. tostring(craftTimes or 1) .. " '" .. rn .. "', "
+                        .. fetchedN .. " item(s) fetched; base storage out of the craft window until it ends")
+                else
+                    _ncBatch, _ncCount = nil, nil   -- Neat started nothing (or threw): nothing to hold
+                end
+                if not r[1] then error(r[2]) end
+                return r[2], r[3]
             end
             print("[EmpireQoL] CraftFromBase: craft quartermaster armed (materials fetched from base on craft click, batch-aware)")
         end
@@ -622,6 +742,29 @@ Events.OnGameStart.Add(function()
         -- perform with the manual selection, drop to auto-select -- the logic then
         -- re-picks from the in-range containers (the carried QM items). Only fires
         -- when the craft would otherwise produce NOTHING, so it strictly improves.
+        -- 30 Nov 2026: only when one of the chosen items is really not on you. canPerform reads false at this moment
+        -- even for a craft that works, and the switch let the game pick again: Recondition Battery could work on another
+        -- battery than the one chosen, a tag input could take another kind (the 28 Nov ammo box, the same class of bug).
+        -- With every chosen item in your inventory the game consumes exactly those, so nothing is switched.
+        local function chosenOffPlayer(action)
+            local mi = action.manualInputs
+            if type(mi) ~= "table" then return false end
+            local inv = nil
+            pcall(function() inv = action.character:getInventory() end)
+            if not inv then return false end
+            local off = false
+            for _, items in pairs(mi) do
+                if items and items.size then
+                    pcall(function()
+                        for i = 0, items:size() - 1 do
+                            local it = items:get(i)
+                            if it and not inv:getItemById(it:getID()) then off = true end
+                        end
+                    end)
+                end
+            end
+            return off
+        end
         if hca and type(hca.performRecipe) == "function" then
             local prevPR = hca.performRecipe
             hca.performRecipe = function(self, ...)
@@ -629,7 +772,7 @@ Events.OnGameStart.Add(function()
                     if self.logic and self.logic.canPerformCurrentRecipe and qmCraftFresh(self.logic) then
                         local ok = self.logic:canPerformCurrentRecipe()
                         if DEBUG then print("[EmpireQoL] craft QM: consume-time canPerform = " .. tostring(ok)) end
-                        if ok == false then
+                        if ok == false and chosenOffPlayer(self) then
                             pcall(function() self.logic:setManualSelectInputs(false) end)
                             pcall(function() ok = self.logic:canPerformCurrentRecipe() end)
                             print("[EmpireQoL] craft QM: fallback auto-select; canPerform = " .. tostring(ok))
