@@ -222,6 +222,17 @@ Your calls: the crew's base should be the base you defined, it should reach some
 - **Your bed is yours.** The bed you sleep in becomes yours and the crew keeps off it. Sleep in another bed and that one is yours instead. Right-click a bed: "Empire: My bed (crew keep off)" marks it, "Empire: Let the crew use this bed" shares it. A crew member you gave your bed in the crew's window loses it and takes a free bed, so put enough beds in the crew quarters.
 - **Not seen in play yet.** The `[EmpireCrewBase]`, `[EmpireCrewFarm]` and `[EmpireKingsBed]` lines in console.txt say what happened each time.
 
+## One solar battery bank for all your buildings (30 Nov, night)
+
+You asked for one bank to power all three buildings. The solar mod (Plysken Solar Revolution) lets a bank power the building it stands in; adding another building that came with the map needed its setting "Allow connecting map buildings", which was off in your save. Our pack now turns it on each time the save loads.
+
+- **How to use it:** keep the bank inside a room with a roof. Walk into each other building, right-click a wall or the floor, and pick **Connect this area to the Power Bank**. The mod joins it to the nearest bank within 20 tiles (and 8 floors). Do it once per building.
+- Every connected building runs off the same batteries, so they drain faster: add batteries or panels to match.
+- Panels still have to be outside under open sky, and within 20 tiles and 3 floors of the bank.
+- A building more than 20 tiles from the bank cannot join it: it needs its own bank.
+- One console line on load says the setting is on (`[EmpireSolar]`).
+- Not checked in the real game: that the option shows on a map building and powers it.
+
 ## The KAT1 stops sinking into the ground (30 Nov, night)
 
 You said Unstick lifts the truck and it sticks straight back into the ground. Your log shows it was the MAN KAT1: after each lift it dropped back below the ground (height 0.00, then -0.13 twice) and in gear it made 0 km/h at 2070 rpm.
