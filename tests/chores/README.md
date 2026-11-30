@@ -78,7 +78,6 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   first: a free bench, its crate, up to 3 plan lines, Auto, no cursor opened), then sorter, farmer, animal keeper, fisher,
   forester and water carrier by skill, one per job before any doubles, shift plans and busy crew skipped with the reason,
   the hourly pass only for crew relaxing at base, auto off, MP, NPC Crew refusals (mutations).
-- `crewhome_test.lua` (65_CrewHome): crew on Follow are sent home with NPC Crew's own Send home every 10 game minutes (in a car, down, on a shift plan, mid hand-over, not yours or not loaded: left alone; no base yet: told once), the auto jobs pass runs as soon as one is relaxing at the base, the Crew stays home switch, multiplayer and no NPC Crew. 29 checks.
 - `homebags_test.lua` (64_HomeBags + 13_AutoChores): what you take out of a kept bag goes back after two idle looks (not during
   a timed action, not from your hands, belt, worn or favourites), an ejected mag goes to the pouch holding that kind, a kept bag
   inside a plain backpack, a bag you moved it to on purpose makes it forget, full or refusing bags, the bag off you, the 2 s

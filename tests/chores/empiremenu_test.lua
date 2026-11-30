@@ -53,7 +53,7 @@ expect("Numpad 0 opens the menu", win and win:isVisible() and uiManager[win])
 expect("menu is centred and sized by its content", win.x > 300 and win.height > 300 and win.height < 900)
 local allOff = true
 for _, b in ipairs(win.buttons) do if b.enable then allOff = false end end
-expect("with no feature installed every button is greyed out", allOff and #win.buttons == 36)
+expect("with no feature installed every button is greyed out", allOff and #win.buttons == 35)
 fire("OnKeyPressed", 82)
 expect("Numpad 0 again closes it", not win:isVisible() and not uiManager[win] and UI.instance == nil)
 fire("OnKeyPressed", 12)
@@ -76,9 +76,6 @@ local autoJobs = false
 EmpireQoL_CrewAutoJobs = rec("crewjobs")
 EmpireCrewJobs = {ready = function() return true end, isAuto = function() return autoJobs end,
   setAuto = function(on) autoJobs = on; calls[#calls + 1] = "crewauto:" .. tostring(on) end}
-local crewHome = true
-EmpireCrewHome = {ready = function() return true end, isOn = function() return crewHome end,
-  setOn = function(on) crewHome = on; calls[#calls + 1] = "crewhome:" .. tostring(on) end}
 local chores = {state = {on = true}}
 chores.toggle = function() chores.state.on = not chores.state.on; calls[#calls + 1] = "chores" end
 EmpireAutoChores = chores
@@ -93,7 +90,7 @@ EmpireCheats = {openItems = rec("items"), openVehicles = rec("vehicles"), thumpO
 M.open(P); win = UI.instance
 local enabled = 0
 for _, b in ipairs(win.buttons) do if b.enable then enabled = enabled + 1 end end
-expect("with everything installed all but 'Show outline' are on", enabled == 24 and btn(win, "Show the outline").enable == false)
+expect("with everything installed all but 'Show outline' are on", enabled == 23 and btn(win, "Show the outline").enable == false)
 expect("no label is wider than its button", (function()
   for _, b in ipairs(win.buttons) do if #b.title * 7 + 12 > b.width then return false end end return true end)())
 
@@ -119,9 +116,6 @@ expect("and flips back", btn(win, "Auto-chores").title:find("ON"))
 expect("crew auto jobs shows OFF", btn(win, "Crew auto jobs").title:find("OFF"))
 click(btn(win, "Crew auto jobs"))
 expect("crew auto jobs turns on in place", calls[#calls] == "crewauto:true" and btn(win, "Crew auto jobs").title:find("ON") and win:isVisible())
-expect("crew stays home shows ON", btn(win, "Crew stays home").title:find("ON"))
-click(btn(win, "Crew stays home"))
-expect("crew stays home turns off in place", calls[#calls] == "crewhome:false" and btn(win, "Crew stays home").title:find("OFF") and win:isVisible())
 expect("the old Arm button is gone (Gear up runs the arm step)", not pcall(btn, win, "Arm the crew"))
 expect("walls button shows the live state", btn(win, "Zombies").title:find("attack my walls: ON"))
 click(btn(win, "Zombies"))

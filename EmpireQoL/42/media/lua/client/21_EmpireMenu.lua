@@ -131,10 +131,6 @@ local SECTIONS = {
         { label = function() return "Crew auto jobs: " .. ((EmpireCrewJobs and EmpireCrewJobs.isAuto()) and "ON" or "OFF") end, keep = true,
           ok = function() return EmpireCrewJobs ~= nil and EmpireCrewJobs.setAuto ~= nil and EmpireCrewJobs.ready() end,
           run = function() EmpireCrewJobs.setAuto(not EmpireCrewJobs.isAuto()) end },
-        -- 30 Nov: crew on Follow are sent home to work (65_CrewHome); OFF lets Follow work as NPC Crew made it
-        { label = function() return "Crew stays home: " .. ((EmpireCrewHome and EmpireCrewHome.isOn()) and "ON" or "OFF") end, keep = true,
-          ok = function() return EmpireCrewHome ~= nil and EmpireCrewHome.setOn ~= nil and EmpireCrewHome.ready() end,
-          run = function() EmpireCrewHome.setOn(not EmpireCrewHome.isOn()) end },
         { label = function() return "Auto-chores: " .. (choresOn() and "ON" or "OFF") .. "   [Numpad 5]" end, keep = true,
           ok = function() return EmpireAutoChores ~= nil and EmpireAutoChores.toggle ~= nil end,
           run = function() EmpireAutoChores.toggle() end },
