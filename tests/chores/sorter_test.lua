@@ -1038,5 +1038,109 @@ do
       and (count(s1, "Base.Book") == 2 or count(s3, "Base.Book") == 2), worldSig())
 end
 
+-- 16. narrow tags first (1 Dec 2026, King: "more specific niched defined storage should be prioritized over more
+-- general... so if we have ammo defined all ammo should first go into that ammo storatge thent he weapon general
+-- storage"). An Ammo box fills before an All weapons box, in Numpad 3 (deposit, pull up, consolidate) and Reorganize.
+do
+  local ALLW = "Gun,Weapon,Ammo,Mags,AmmoVehicle,GunParts,Explosives,Armor"
+  local function primary(x, y, ctype)
+    mdStore.EmpireStoragePrimary = mdStore.EmpireStoragePrimary or {}
+    mdStore.EmpireStoragePrimary[x .. "|" .. y .. "|0|" .. ctype] = true
+  end
+  -- the All weapons box is nearer, emptier and (optionally) marked main; the Ammo box is the narrow home
+  local function armoury(ammoCap, mainArmoury)
+    local W = newWorld()
+    local wpn = store("weapons", 10, 10, "militarycrate", {tag = ALLW, cap = 50})
+    local amm = store("ammo", 14, 10, "crate", {tag = "Ammo", cap = ammoCap or 50})
+    local shelf = store("shelf", 12, 14, "shelves", {cap = 50})
+    if mainArmoury then primary(10, 10, "militarycrate") end
+    return W, wpn, amm, shelf
+  end
+  local R9, R45 = "Base.Bullets9mm", "Base.Bullets45"
+
+  local function depositCase(run)
+    local W, wpn, amm = armoury(50, true)
+    fill(W.inv, R9, 5)
+    run(P)
+    return count(amm, R9) == 5 and count(wpn, R9) == 0
+  end
+  expect("16 carried rounds go into the Ammo box, not the All weapons box (even one marked main)", depositCase(RUN), worldSig())
+
+  local W, wpn, amm, shelf = armoury(3)
+  fill(W.inv, R9, 5)
+  sortWith(RUN)
+  expect("16 Ammo box full: 3 rounds in it, the other 2 in the All weapons box, none on the plain shelf",
+    count(amm, R9) == 3 and count(wpn, R9) == 2 and count(shelf, R9) == 0, worldSig())
+
+  local function pullCase(run)
+    local W2, wpn2, amm2 = armoury(50, true)
+    fill(wpn2, R9, 4); fill(wpn2, R45, 2)
+    run(P)
+    return count(amm2, R9) == 4 and count(amm2, R45) == 2 and #wpn2.list == 0, amm2, wpn2
+  end
+  local ok, amm2, wpn2 = pullCase(RUN)
+  expect("16 rounds already in the All weapons box (marked main) move up to the Ammo box", ok, worldSig())
+  sortWith(RUN)
+  expect("16 pressing again moves nothing back", count(amm2, R9) == 4 and count(amm2, R45) == 2 and #wpn2.list == 0, worldSig())
+
+  W, wpn, amm, shelf = armoury(2)
+  fill(wpn, R9, 5)
+  sortWith(RUN)
+  local a1, w1 = count(amm, R9), count(wpn, R9)
+  sortWith(RUN)
+  expect("16 Ammo box with room for 2: 2 move up, 3 stay with the weapons, none to the shelf, and a second press keeps it",
+    a1 == 2 and w1 == 3 and count(amm, R9) == 2 and count(wpn, R9) == 3 and count(shelf, R9) == 0, worldSig())
+
+  -- untagged homes keep their old order: a main fridge still pulls food out of a food-tagged shelf
+  local W5 = newWorld()
+  local pantry = store("pantry", 10, 10, "shelves", {tag = "Perishable,DryFood"})
+  local fr = store("fr", 14, 10, "fridge")
+  primary(14, 10, "fridge")
+  fillU(pantry, "Fresh", 2, "Food")
+  sortWith(RUN)
+  expect("16 a main fridge still pulls fresh food off a food shelf", countPre(fr, "Fresh") == 2 and countPre(pantry, "Fresh") == 0, worldSig())
+
+  -- Reorganize: rounds spread over the All weapons box and a shelf all end in the Ammo box; a kind too big for the
+  -- Ammo box goes whole to the All weapons box (one box per kind still wins), the smaller kind fills the Ammo box
+  local function reorgCase(reorg)
+    local W6, wpn6, amm6, shelf6 = armoury(3, true)
+    fill(wpn6, R45, 3); fill(shelf6, R45, 2)        -- 5 x .45: too big for the 3-cap Ammo box
+    fill(wpn6, R9, 1); fill(shelf6, R9, 1)          -- 2 x 9mm
+    reorg(P, {now = true})
+    return count(wpn6, R45) == 5 and count(amm6, R9) == 2 and #shelf6.list == 0
+  end
+  expect("16 reorganize: the 9mm goes to the Ammo box, the .45 too big for it goes whole to the All weapons box",
+    reorgCase(SA_PATCHED.reorganize), worldSig())
+  local function reorgSmall(reorg)
+    local W7, wpn7, amm7, shelf7 = armoury(50, true)
+    fill(wpn7, R9, 4); fill(shelf7, R9, 1)
+    reorg(P, {now = true})
+    return count(amm7, R9) == 5
+  end
+  expect("16 reorganize: rounds held mostly by the All weapons box (marked main) still end in the Ammo box",
+    reorgSmall(SA_PATCHED.reorganize), worldSig())
+
+  -- mutations: each half of the rule matters
+  local function mutant(pat, rep, name)
+    local m, k = SRC:gsub(pat, rep)
+    if k < 1 then realPrint("SKIP 16 mutation " .. name .. " (pattern not found)"); return nil end
+    loadSorter(m, "EmpireSortAll_Client.mutant16" .. name)
+    return EmpireSortAll
+  end
+  local M = mutant("narrowFirst%(cat, primaryFirst", "(primaryFirst", "deposit")
+  if M then expect("16 mutation: without narrowFirst carried rounds go to the main All weapons box", not depositCase(M.run), worldSig()) end
+  M = mutant("better = hr < sr or %(hr == sr and hp and not sp%)", "better = hp and not sp", "pull")
+  if M then expect("16 mutation: without the narrower-home pull rounds stay in the All weapons box", not pullCase(M.run), worldSig()) end
+  M = mutant("if r then class, sub = 2, %-2 %* r %+ %(pri and 1 or 0%)", "if r then class, sub = 2, (pri and 1 or 0)", "anchor")
+  if M then
+    local W8, wpn8, amm8 = armoury(2, true)
+    fill(wpn8, R9, 5)
+    M.run(P)
+    expect("16 mutation: with the old anchor, consolidate pulls the rounds back out of the Ammo box", count(amm8, R9) == 0 and count(wpn8, R9) == 5, worldSig())
+  end
+  M = mutant("reorgSort%(ranks, function%(a, b%) return a < b end%)", "reorgSort(ranks, function(a, b) return a > b end)", "reorg")
+  if M then expect("16 mutation: widest tier first, reorganize leaves the rounds in the All weapons box", not reorgSmall(M.reorganize), worldSig()) end
+end
+
 realPrint(string.format("%d checks, %d failed", n, fails))
 if fails > 0 then os.exit(1) end

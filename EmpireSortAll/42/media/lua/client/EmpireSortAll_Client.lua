@@ -1195,6 +1195,19 @@ end
 local function tagTakes(st, cat)
     return st.tag ~= nil and (st.tag[cat] == true or (cat == "Mags" and st.magsViaAmmo == true))
 end
+-- NARROW TAGS FIRST (King, 1 Dec 2026: "more specific niched defined storage should be prioritized over more
+-- general... so if we have ammo defined all ammo should first go into that ammo storatge thent he weapon general
+-- storage"). How wide a tagged box is: the number of kinds its own tag takes. An Ammo box (1) goes before an Ammo &
+-- gun mags box (2), which goes before All weapons (8). A kind taken only as "Any material" (st.tagWide) is the widest
+-- of all. Lower = fill first. nil when the box is not tagged for `cat`.
+local TAG_RANK_WIDE = 10000
+local function tagRank(st, cat)
+    if not (st and tagTakes(st, cat)) then return nil end
+    if st.tagWide and st.tagWide[cat] then return TAG_RANK_WIDE end
+    local n = 0
+    for k, v in pairs(st.tag) do if v == true and not (st.tagWide and st.tagWide[k]) then n = n + 1 end end
+    return math.max(n, 1)
+end
 
 local function smartSort(player, opts)
     if not player then player = getSpecificPlayer(0) end
@@ -1463,11 +1476,38 @@ local function smartSort(player, opts)
         for _, c in ipairs(b) do a[#a + 1] = c end
         return a
     end
+    -- NARROW TAGS FIRST (see tagRank): the boxes tagged for `cat` trade places among their own slots so the
+    -- narrowest tag comes first (Ammo box, then All weapons). Untagged homes (fridges, placed cans) keep their
+    -- places, and boxes of the same width keep their order, so PRIMARY and the fill policy still decide among them.
+    local tagStOf = {}
+    for _, st in ipairs(stores) do if st.tag then tagStOf[st.c] = st end end
+    local function narrowFirst(cat, list)
+        if not list or #list < 2 then return list end
+        local slots, boxes, r0, mixed = {}, {}, nil, false
+        for i, c in ipairs(list) do
+            local r = tagRank(tagStOf[c], cat)
+            if r then
+                slots[#slots + 1] = i
+                boxes[#boxes + 1] = { c = c, r = r }
+                if r0 == nil then r0 = r elseif r ~= r0 then mixed = true end
+            end
+        end
+        if not mixed then return list end
+        for i = 2, #boxes do   -- stable insertion sort: a kind has a handful of tagged homes
+            local b, j = boxes[i], i - 1
+            while j >= 1 and boxes[j].r > b.r do boxes[j + 1] = boxes[j]; j = j - 1 end
+            boxes[j + 1] = b
+        end
+        local out = {}
+        for i, c in ipairs(list) do out[i] = c end
+        for k, i in ipairs(slots) do out[i] = boxes[k].c end
+        return out
+    end
     local function byPolicy(cat, list)
         -- PRIMARY containers always outrank the rest of their tier (armoury before
         -- basement crate); within each half the normal spread/fill policy applies.
-        if CONSOLIDATE_FIRST[cat] then return specificFirst(cat, primaryFirst(placedFirst(byFillFirst(list)))) end
-        return specificFirst(cat, primaryFirst(placedFirst(byFreeDesc(list))))
+        if CONSOLIDATE_FIRST[cat] then return specificFirst(cat, narrowFirst(cat, primaryFirst(placedFirst(byFillFirst(list))))) end
+        return specificFirst(cat, narrowFirst(cat, primaryFirst(placedFirst(byFreeDesc(list)))))
     end
     local isDesig = {}
     for _, st in ipairs(stores) do if st.designated then isDesig[st.c] = true end end
@@ -1616,19 +1656,61 @@ local function smartSort(player, opts)
     -- PERFORMANCE: one PRIMARY read per container (not per item), and only when some main home exists.
     local primaryHomes = {}    -- cat -> the PRIMARY magnet homes for it
     local anyPrimary = false
+    local priOf = {}           -- container -> PRIMARY? (one read per container)
+    local function isPri(c)
+        local v = priOf[c]
+        if v == nil then v = isPrimaryCont(c) == true; priOf[c] = v end
+        return v
+    end
     for cat, l in pairs(taggedDests) do
         for _, c in ipairs(l) do
-            if isPrimaryCont(c) then
+            if isPri(c) then
                 local pl = primaryHomes[cat]; if not pl then pl = {}; primaryHomes[cat] = pl end
                 pl[#pl+1] = c; anyPrimary = true
             end
         end
     end
+    -- (1d) NARROWER HOMES PULL (King, 1 Dec 2026, see tagRank): ammo already in the All weapons box moves to the Ammo
+    -- box while that has room. Together with (1c) one rule decides which home a copy moves up to: between two tagged
+    -- boxes the narrower tag wins, and at the same width (or when either home is untagged, like a fridge) a main home
+    -- wins over a plain one. That order has no loops, so nothing ping-pongs, and a full better home leaves it be.
+    local anyNarrow = false
+    for cat, l in pairs(taggedDests) do
+        local r0 = nil
+        for _, c in ipairs(l) do
+            local r = tagRank(tagStOf[c], cat)
+            if r then
+                if r0 == nil then r0 = r elseif r ~= r0 then anyNarrow = true; break end
+            end
+        end
+        if anyNarrow then break end
+    end
+    local betterMemo = {}      -- container -> cat -> list of better homes, or false
+    local function betterHomes(st, cat)
+        local m = betterMemo[st.c]
+        if not m then m = {}; betterMemo[st.c] = m end
+        local v = m[cat]
+        if v ~= nil then return v end
+        local out = {}
+        local sr, sp = tagRank(st, cat), isPri(st.c)
+        for _, c in ipairs(taggedDests[cat] or {}) do
+            if c ~= st.c then
+                local hr, hp = tagRank(tagStOf[c], cat), isPri(c)
+                local better
+                if sr and hr then better = hr < sr or (hr == sr and hp and not sp)
+                else better = hp and not sp end
+                if better then out[#out + 1] = c end
+            end
+        end
+        v = (#out > 0) and out or false
+        m[cat] = v
+        return v
+    end
     for _, st in ipairs(carriedOnly and {} or stores) do
         local items = st.c:getItems()
         local snap = {}
         for i = 0, items:size() - 1 do snap[#snap+1] = items:get(i) end
-        local fromPrimary = anyPrimary and isPrimaryCont(st.c)
+        local pullUp = anyPrimary or anyNarrow
         for _, it in ipairs(snap) do
             if not isProtected(it) and not isRottenItem(it) then
                 -- NOTE: rotten food is owned entirely by PASS A (compost routing), so it is
@@ -1644,8 +1726,9 @@ local function smartSort(player, opts)
                 -- (That was making two same-tag containers ping-pong items every sort.)
                 local alreadyHome = tagTakes(st, cat) or (coldCatOf[st.c] == cat)
                 if dest and dest ~= st.c and not alreadyHome then moves[#moves+1] = { item = it, from = st.c, to = dest, magnet = true }
-                elseif alreadyHome and anyPrimary and not fromPrimary and primaryHomes[cat] then
-                    moves[#moves+1] = { item = it, from = st.c, promote = true }
+                elseif alreadyHome and pullUp then
+                    local better = betterHomes(st, cat)
+                    if better then moves[#moves+1] = { item = it, from = st.c, promote = true, better = better } end
                 end
             end
         end
@@ -1880,7 +1963,7 @@ local function smartSort(player, opts)
     local stByCont = {}
     for _, st in ipairs(stores) do stByCont[st.c] = st end
     local overflowN = 0   -- deposits that landed in a NON-matching tagged box (emergency)
-    local promoted, promoteFull = 0, {}   -- (1c) items pulled into main homes; categories whose main homes filled
+    local promoted, promoteFull = 0, {}   -- (1c/1d) items pulled into better homes; box -> categories whose better homes filled
     for _, mv in ipairs(moves) do
         local stillThere = false
         pcall(function() stillThere = mv.from:contains(mv.item) end)
@@ -1897,13 +1980,16 @@ local function smartSort(player, opts)
                 and not mv.offTag then
                 -- leave this stored item exactly where it is
             elseif mv.promote then
-                -- (1c) into a main home for its category, or it stays where it is (it is home already). The first
-                -- miss marks the category full for this sort so a full food store costs one try, not one per item.
-                if not promoteFull[cat] then
-                    if placeInto(mv.item, mv.from, byPolicy(cat, primaryHomes[cat])) then
+                -- (1c/1d) into a better home for its category (narrower tag, or main), or it stays where it is (it is
+                -- home already). The first miss marks the category full for that box this sort, so a full food store
+                -- costs one try per box, not one per item.
+                local pf = promoteFull[mv.from]
+                if not pf then pf = {}; promoteFull[mv.from] = pf end
+                if not pf[cat] then
+                    if placeInto(mv.item, mv.from, byPolicy(cat, mv.better)) then
                         moved = moved + 1; byCat[cat] = (byCat[cat] or 0) + 1; promoted = promoted + 1
                     else
-                        promoteFull[cat] = true
+                        pf[cat] = true
                     end
                 end
             elseif mv.magnet then
@@ -2530,19 +2616,31 @@ local function consolidateTypes(player, bounds)
     end
 
     -- Pick each type's ANCHOR = where every copy of that type merges.
-    -- STABLE ANCHOR: primary home > tagged home for its category > biggest pile.
+    -- STABLE ANCHOR: the best home (see anchorScore) > biggest pile.
     -- The flat "biggest pile wins" rule flip-flopped between runs as piles shifted,
     -- which reshuffled the same items every sort. The tier bonuses dwarf any count,
     -- so the anchor stays put once you've tagged/marked a home.
     -- (Fall back to any eligible store if every current holder is ineligible -- e.g. a
     -- non-food item currently trapped only in a fridge.)
+    -- (1 Dec 2026) The order is the one Smart Sort's pulls (1c/1d) move copies up by, so the two never fight: a main
+    -- fridge / freezer first, then boxes tagged for the kind from the narrowest tag (an Ammo box before All weapons;
+    -- main first at the same width), then a plain fridge / freezer, then any other box (main first). Copies only ever
+    -- merge UP this order. (Before, a main box beat a narrower one, so consolidate pulled rounds back out of the Ammo
+    -- box that the sort had just filled.)
+    local function anchorScore(st, cat, n)
+        local pri = isPrimaryCont(st.c) == true
+        local r = tagRank(st, cat)
+        local class, sub
+        if r then class, sub = 2, -2 * r + (pri and 1 or 0)
+        elseif (not st.tag) and st.cold and cat == (st.freezer and "Frozen" or "Perishable") then class, sub = pri and 3 or 1, 0
+        else class, sub = 0, pri and 1 or 0 end
+        return class * 1e12 + sub * 1e6 + n
+    end
     for ft, d in pairs(typeData) do
         local best, bestScore = nil, -math.huge
         for st, n in pairs(d.perCont) do
             if eligible(st, d.cat) then
-                local score = n
-                if tagTakes(st, d.cat) then score = score + 100000 end
-                if isPrimaryCont(st.c) then score = score + 1000000 end
+                local score = anchorScore(st, d.cat, n)
                 if score > bestScore then best, bestScore = st, score end
             end
         end
@@ -2916,7 +3014,8 @@ Events.OnFillInventoryObjectContextMenu.Add(onFillInventoryObjectContextMenu)
 -- Stack - Store - Sort mod's area sort): plan the whole base first, then move.
 --   PLAN  every item in the base's boxes is laid out again: each kind goes WHOLE into one home box when one has room
 --         (the box already holding most of that kind first, so a tidy base barely moves), else it fills its homes in
---         order. Homes per category, in order: boxes tagged for it (PRIMARY first), boxes tagged "Any material",
+--         order. Homes per category, in order: boxes tagged for it, the narrowest tag first (an Ammo box, then All
+--         weapons; PRIMARY first within the same width, see tagRank), boxes tagged "Any material",
 --         fridges / freezers / type boxes, the other cold box (a freezer takes fridge food when the fridge is full,
 --         as Numpad 3 does), then untagged boxes (a room that suits the category first). Categories
 --         are laid out in the storage menu's order, so untagged boxes fill category by category, not mixed.
@@ -3041,14 +3140,18 @@ local function planReorganize(player, stores)
     local homesCache = {}
     local function homesFor(cat)
         if homesCache[cat] then return homesCache[cat] end
-        local tagged, wide, designated, coldBack, general, generalRoom = {}, {}, {}, {}, {}, {}
-        local primary = {}
+        local wide, designated, coldBack, general, generalRoom = {}, {}, {}, {}, {}
+        local byRank, ranks = {}, {}   -- tagged homes by width (tagRank): one tier per width, narrowest first
         for _, st in ipairs(usable) do
             if st.tag then
                 if tagTakes(st, cat) then
                     if st.tagWide and st.tagWide[cat] then wide[#wide + 1] = st
-                    elseif isPrimaryCont(st.c) then primary[#primary + 1] = st
-                    else tagged[#tagged + 1] = st end
+                    else
+                        local r = tagRank(st, cat)
+                        local g = byRank[r]
+                        if not g then g = { pri = {}, rest = {} }; byRank[r] = g; ranks[#ranks + 1] = r end
+                        if isPrimaryCont(st.c) then g.pri[#g.pri + 1] = st else g.rest[#g.rest + 1] = st end
+                    end
                 end
             elseif st.designated then
                 if st.homeCats and st.homeCats[cat] then designated[#designated + 1] = st
@@ -3058,10 +3161,15 @@ local function planReorganize(player, stores)
                 if st.roomCats and st.roomCats[cat] then generalRoom[#generalRoom + 1] = st else general[#general + 1] = st end
             end
         end
-        for _, st in ipairs(tagged) do primary[#primary + 1] = st end
         for _, st in ipairs(general) do generalRoom[#generalRoom + 1] = st end
         local tiers = {}
-        for _, l in ipairs({ primary, wide, designated, coldBack, generalRoom }) do if #l > 0 then tiers[#tiers + 1] = l end end
+        reorgSort(ranks, function(a, b) return a < b end)
+        for _, r in ipairs(ranks) do
+            local g = byRank[r]
+            for _, st in ipairs(g.rest) do g.pri[#g.pri + 1] = st end   -- PRIMARY first within the same width
+            tiers[#tiers + 1] = g.pri
+        end
+        for _, l in ipairs({ wide, designated, coldBack, generalRoom }) do if #l > 0 then tiers[#tiers + 1] = l end end
         homesCache[cat] = tiers
         return tiers
     end

@@ -33,7 +33,11 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   shelf holding most, cold boxes and the freezer fallback, favourites and rot kept, no-tag halo, splitting a kind too
   big for one box without going over cap, 200 moves a tick, a second press refused while it runs, 60 pairs of full
   shelves that must all swap through one free shelf (every kind ends together, the free shelf ends empty, with a mutation
-  that never parks), and a bottle weighed with its water (with a mutation that weighs it empty).
+  that never parks), and a bottle weighed with its water (with a mutation that weighs it empty). Section 16, narrow
+  tags first: carried rounds go to the Ammo box before a main All weapons box, overflow goes to All weapons and not
+  a shelf, rounds in the All weapons box move up and stay up, a main fridge still pulls food off a food shelf, and
+  Reorganize fills the Ammo box first while a kind too big for it goes whole to All weapons (a mutation for each of
+  narrowFirst, the pull, the consolidate anchor and the tier order).
 - `storagemenu_test.lua` (EmpireSortAll_Client): the world right-click "Empire Storage" menu, group tags (Medical its own row, Building & crafting with the three material kinds), tags that follow a moved box, one tag and PRIMARY for both halves of a two-tile shelf (and a shelf tagged on one half before).
 - `overview_test.lua` (EmpireSortAll_Client + EmpireSortAll_Overview + Config): the Storage overview rows (order, kind, fill, PRIMARY,
   placed cans), retag buttons, highlight, and the no-home flow end to end (question names the nearest box that is not a fridge or

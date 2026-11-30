@@ -232,6 +232,16 @@ You asked why survivors sometimes show "away" ("Out of range - waiting where you
 - **What to do:** walk to where she was posted and wait about 10 seconds, or press "Bring here / unstick" on her card in the crew roster.
 - **To find the real cause:** our pack now writes one console line each time a crew member goes away or comes back (`[EmpireCrewAway]`): where her post is, how far you are, whether that spot is loaded, and whether you're in the base. It changes nothing in the game. I'll read these lines after you next play.
 
+## The narrowest tagged box fills first (1 Dec)
+
+You said: "more specific niched defined storage should be prioritized over more general... so if we have ammo defined all ammo should first go into that ammo storage then the weapon general storage".
+
+- **The rule:** when two boxes are tagged for the same kind, the one tagged for fewer kinds fills first. An Ammo box goes before an Ammo + gun mags box, which goes before an "All weapons" box. That holds even when the wider box is marked main. Between boxes with the same tags, main still goes first.
+- **Numpad 3:** loot you carry home goes to the Ammo box. When it's full, the rest goes to the All weapons box, not a random shelf. Rounds already in the All weapons box move up to the Ammo box whenever it has room, and they stay there on the next press.
+- **Reorganize the whole base:** works through the narrowest boxes first. Keeping a kind in one box still comes first: if a kind of round won't fit in the Ammo box as a whole, it goes whole into the All weapons box, and the smaller kinds fill the Ammo box.
+- **Food:** a main fridge or freezer still takes fresh food before any shelf, as before. A main fridge now also beats a main food shelf, so perishables gather in the fridge.
+- Not checked in the real game: your own armoury.
+
 ## Reorganize really puts the same items together now (1 Dec)
 
 You said: "the reorganize whole base should literally put the same items together as much as possible right? but i swear its not doing that right now". You were right. Your console shows the last two runs: 1,641 items stuck the first time and 1,801 the second, with only 745 of 2,546 moves done.
