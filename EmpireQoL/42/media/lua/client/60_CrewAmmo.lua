@@ -19,6 +19,7 @@
 --      (under half of her Keep row for that round, or under TARGET rounds) gets ammo from base storage through NPC
 --      Crew's own V > Give hand-over: loose rounds first, then whole boxes (as few as cover the shortfall), and when
 --      there are only cartons, one carton is opened in its crate into 12 boxes first (King: "let them open if needed").
+--      Only crates (4 cartons, what the Pack ammo button makes, 1 Dec): one crate opens into 4 cartons, one of them into 12 boxes.
 --      One SyncAmmo after, as NPC Crew's Give button does, opens the boxes into her counters.
 --      Within 40 tiles of the Empire base counts as at base (EmpireBases.nearBase, the same reach as building). An EMPTY
 --      gun is re-armed even mid-fight (King, 30 Nov: "she didnt shoot with zombie close ebacuse no ammo"); with some
@@ -224,26 +225,51 @@ local function roundsOf(a, brain)
     return out
 end
 
--- open one carton of this round in its crate into 12 boxes; returns the new boxes as {it=, c=} rows
+-- take one packed item out of its box and put n of what it holds in the same box; returns the new items as {it=, c=}
+local function unpack(a, e, into, n)
+    local made = {}
+    local ok = pcall(function()
+        e.c:Remove(e.it)
+        if isFn(a.St, "TellServerRemoved") then a.St.TellServerRemoved(e.c, e.it) end
+        for _ = 1, n do
+            local nb = e.c:AddItem(into)
+            if nb then made[#made + 1] = { it = nb, c = e.c } end
+        end
+    end)
+    if not ok then return {} end
+    return made
+end
+
+-- open one carton of this round in its crate into 12 boxes; returns the new boxes as {it=, c=} rows. With no carton, a
+-- Guns of Marz crate (4 cartons, what the "Pack ammo" button makes, 1 Dec 2026) is opened into 4 cartons first, and one
+-- of those into 12 boxes, so ammo packed all the way up still reaches the crew.
 local function openCarton(a, idx, round, used)
+    local kinds = {}
     for carton, box in pairs(a.B.AMMO_CARTONS) do
         local b = a.B.AMMO_BOXES[box]
         if type(b) == "table" and b.round == round then
-            local rows = itemsOf(idx, carton, used, 1)
-            local e = rows[1]
+            kinds[#kinds + 1] = { carton = carton, box = box }
+            local e = itemsOf(idx, carton, used, 1)[1]
             if e then
-                local made = {}
-                local ok = pcall(function()
-                    e.c:Remove(e.it)
-                    if isFn(a.St, "TellServerRemoved") then a.St.TellServerRemoved(e.c, e.it) end
-                    for _ = 1, 12 do
-                        local nb = e.c:AddItem(box)
-                        if nb then made[#made + 1] = { it = nb, c = e.c } end
-                    end
-                end)
-                if ok and #made > 0 then
+                local made = unpack(a, e, box, 12)
+                if #made > 0 then
                     print(LOG .. "opened a " .. carton .. " into " .. #made .. " boxes in its crate")
                     return made
+                end
+            end
+        end
+    end
+    for _, k in ipairs(kinds) do
+        local crate = (k.carton:gsub("_Carton", "_Crate"))
+        if crate ~= k.carton then
+            local e = itemsOf(idx, crate, used, 1)[1]
+            if e then
+                local cartons = unpack(a, e, k.carton, 4)
+                if #cartons > 0 then
+                    local made = unpack(a, cartons[1], k.box, 12)
+                    print(LOG .. "opened a " .. crate .. " into " .. #cartons .. " cartons and one of them into "
+                        .. #made .. " boxes")
+                    if #made > 0 then return made end
                 end
             end
         end

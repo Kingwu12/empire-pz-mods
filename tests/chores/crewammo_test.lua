@@ -156,6 +156,31 @@ expect("Cara: the carton is opened in its crate", crate2:count("MarzGuns.9x19_Ca
 expect("she takes two of its boxes, ten stay in the crate", #gives == 2 and crate2:count("MarzGuns.9x19_Box") == 10 and bC.rounds == 100)
 clearCrew()
 
+-- 4b. only a crate (1 Dec 2026: the Pack ammo button packs 4 cartons into a crate): opened into 4 cartons, one of them
+-- into 12 boxes, so the crew still reach ammo packed all the way up -----------------------------------------------------
+nowMs = nowMs + EmpireCrewAmmo.cfg.COOLDOWN_MS
+while #crate2.t > 0 do crate2:Remove(crate2.t[1]) end
+while #crate1.t > 0 do crate1:Remove(crate1.t[1]) end
+local crateItem = crate2:AddItem("MarzGuns.9x19_Crate")
+local _, bD = crew(4, "Dana", 0)
+gives = {}
+EmpireCrewAmmo.tick()
+expect("Dana: the crate is opened into 4 cartons, one of them into 12 boxes", crateItem.c == nil
+  and crate2:count("MarzGuns.9x19_Crate") == 0 and crate2:count("MarzGuns.9x19_Carton") == 3)
+expect("Dana takes two of the boxes, ten stay in the crate", #gives == 2 and crate2:count("MarzGuns.9x19_Box") == 10 and bD.rounds == 100)
+clearCrew()
+-- a crate of a round she does not fire is left shut
+nowMs = nowMs + EmpireCrewAmmo.cfg.COOLDOWN_MS
+while #crate2.t > 0 do crate2:Remove(crate2.t[1]) end
+local otherCrate = crate2:AddItem("MarzGuns.45_Crate")
+local _, bE = crew(5, "Eve", 0)
+gives = {}
+EmpireCrewAmmo.tick()
+expect("a crate of another round stays shut and she gets nothing", otherCrate.c == crate2 and #gives == 0 and bE.rounds == 0)
+clearCrew()
+while #crate2.t > 0 do crate2:Remove(crate2.t[1]) end
+for _ = 1, 10 do crate2:AddItem("MarzGuns.9x19_Box") end   -- back to how section 4 left it
+
 -- 5. skips -------------------------------------------------------------------------------------------------------------
 nowMs = nowMs + EmpireCrewAmmo.cfg.COOLDOWN_MS
 local zs = {}

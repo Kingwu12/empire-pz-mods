@@ -112,7 +112,7 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   smaller box kept, one console line, and no error without NPC Crew. Not checked: NPC Crew's real scan with the new box.
 - `crewammo_test.lua` (60_CrewAmmo): Guns of Marz boxes and cartons go into NPC Crew's own box tables in place (only when
   the items exist, no crates, vanilla rows untouched), and the at-base top-up from boxed ammo: the fewest boxes that cover
-  the shortfall, her Keep row as the target, a carton opened into 12 boxes in its crate, the cooldown, and the skips
+  the shortfall, her Keep row as the target, a carton opened into 12 boxes in its crate, (1 Dec) a crate opened into 4 cartons and one of them into 12 boxes (a crate of another round left shut), the cooldown, and the skips
   (melee only, fighting, away, not yours, hand-over in flight, old body, stocked, multiplayer, favourites, a full bag).
 - `crewgear_test.lua` (61_CrewGear): "Gear up the crew" gives every crew member near the base a spare gun (54's arm step), the
   best armour per slot when it clearly beats hers (1.2x and +10), the biggest empty bag and a solid melee weapon (foresters and

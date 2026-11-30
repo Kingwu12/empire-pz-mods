@@ -251,6 +251,8 @@ You asked for a button that packs ammo into cartons and then crates.
 - Calibres you don't use: "Disassemble ammo" with pliers turns each round into a casing, a bullet head and gunpowder. Those can become the rounds you do use (5.56 needs small rifle casings and heads; 7.62x51 needs medium ones).
 - Not checked in the real game: the button, and the Ammo Maker recipe names as they show in your crafting window.
 
+- **The crew can still get packed ammo.** When the crew top-up finds only crates of a round, it opens one crate into 4 cartons and one carton into 12 boxes, in the same box, and hands her the boxes she needs.
+
 ## The narrowest tagged box fills first (1 Dec)
 
 You said: "more specific niched defined storage should be prioritized over more general... so if we have ammo defined all ammo should first go into that ammo storage then the weapon general storage".
