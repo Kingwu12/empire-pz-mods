@@ -122,6 +122,10 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
 - `solarconnect_test.lua` (71_SolarMapBuildings): Plysken Solar Revolution's "Allow connecting map buildings" is on
   after world load and again at game start (a rebuilt SandboxVars), the mod's other settings untouched, one console line,
   left alone on a multiplayer client, quiet without the mod. Not checked: the mod's real Connect this area action.
+- `crewaway_test.lua` (72_CrewAwayWatch): NPC Crew's roster "away" test replayed read-only (CacheLightB merged with HiddenB, Cache
+  identity check, someone else's crew ignored); one `[EmpireCrewAway]` line per change (went away with post, distance, loaded,
+  in base; came back with time away), one "still missing" line after 3 checks at a loaded post in base; quiet without NPC
+  Crew, on a client, or with a throwing cache. Not checked: that entry.post is filled on the real save.
 - `keyclash_test.lua` (22_KeyClash): Proximity Inventory and engine keys moved off the Empire numpad, and (30 Nov) NPC Crew's
   "Open the crew window" moved off F6 when it shares a key with a game binding (Fast Forward x3 on King's mouse side button).
 - `unstick_test.lua` (41_VehicleUnstick): picks the nearest body (a long trailer's bed counts), frees the whole rig (unhitch,

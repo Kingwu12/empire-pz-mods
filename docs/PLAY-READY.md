@@ -222,6 +222,16 @@ Your calls: the crew's base should be the base you defined, it should reach some
 - **Your bed is yours.** The bed you sleep in becomes yours and the crew keeps off it. Sleep in another bed and that one is yours instead. Right-click a bed: "Empire: My bed (crew keep off)" marks it, "Empire: Let the crew use this bed" shares it. A crew member you gave your bed in the crew's window loses it and takes a free bed, so put enough beds in the crew quarters.
 - **Not seen in play yet.** The `[EmpireCrewBase]`, `[EmpireCrewFarm]` and `[EmpireKingsBed]` lines in console.txt say what happened each time.
 
+## Why crew show as "away" (30 Nov, night)
+
+You asked why survivors sometimes show "away" ("Out of range - waiting where you left them") when they never left the base.
+
+- **"Away" only means the game isn't running that crew member right now.** NPC Crew marks a card away whenever her body isn't loaded. Nobody is deleted: tonight's log has no crew removed.
+- **When you're far away it's normal.** After a trip the base isn't loaded until you come back, so everyone there shows away for a moment.
+- **The case that looks like a bug:** if her body fails to load back in, NPC Crew rebuilds her at her post, but only when you are within 25 tiles of that post. Your base is about 87 by 72 tiles, so someone posted on the far side can stay missing while you're at the other end.
+- **What to do:** walk to where she was posted and wait about 10 seconds, or press "Bring here / unstick" on her card in the crew roster.
+- **To find the real cause:** our pack now writes one console line each time a crew member goes away or comes back (`[EmpireCrewAway]`): where her post is, how far you are, whether that spot is loaded, and whether you're in the base. It changes nothing in the game. I'll read these lines after you next play.
+
 ## One solar battery bank for all your buildings (30 Nov, night)
 
 You asked for one bank to power all three buildings. The solar mod (Plysken Solar Revolution) lets a bank power the building it stands in; adding another building that came with the map needed its setting "Allow connecting map buildings", which was off in your save. Our pack now turns it on each time the save loads.
