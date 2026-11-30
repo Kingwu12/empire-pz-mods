@@ -195,16 +195,45 @@ Nine Workshop items added on 29 Nov 2026. Each was checked on the Steam API: upd
 - **You don't draw the crew's base area any more.** NPC Crew does nothing at home until it has one: no eating from base boxes, no ammo refills, no storing loot, no beds. Your save had none. A few seconds after the game loads, EmpireQoL draws it over the Empire base you already painted, up to 75 tiles from the beacon. It goes through the crew mod's own rules, so the crew mod treats it like one you drew.
 - **Food just works then.** The crew eats from any box in the base area that has food in it. No labels needed.
 - **Ammo: Empire menu, "Arm the crew with spare guns".** It hands out your weakest spare guns with mags and rounds, and turns on auto-refill. Crew top up from your ammo boxes when they're back at base. Your tagged Empire boxes get labelled for the crew straight after the area is drawn, if you're standing in the base.
-- **Paint more base, then press "Crew area = Empire base"** in the Empire menu. It adds whatever the crew area doesn't cover yet.
-- **It runs by itself once per beacon.** If you clear or redraw the area in the crew's window, it leaves yours alone.
-- **Farm fields, fishing and forest zones are still yours to draw**, because where they go is your call.
+- **It follows your Empire base and its yard by itself** (next section). If you clear or redraw the area in the crew's window, it leaves yours alone.
+- **Fishing and forest zones are still yours to draw.** Farms come from your Empire farm zones (next section).
 
 ## The crew's base area reaches 75 tiles (30 Nov)
 
 - **NPC Crew only works what you draw around its beacon.** Its base area must sit within a set distance of the beacon. Your game had it at 45 tiles, the default. Your Empire base reaches 49 tiles east of the beacon, so its east end was out of reach. EmpireQoL now raises it to 75, the most the crew mod allows, and saves it with the game.
 - **Farm fields, forest, fishing and animal zones already reach 75 tiles** from the beacon. River Patrol is 30 tiles away, well inside.
 - **75 is a real ceiling.** The game only keeps about 75 tiles around you loaded. Past that the crew can't work while you are at the beacon, whatever the setting.
-- **The base area now draws itself from your Empire base** (section above). Fields are still drawn from the beacon.
+- **The base area draws itself from your Empire base, and fields from your Empire farms** (sections above and below).
+
+## Your base reaches outdoors, the crew follows it, a crew farm, and your own bed (30 Nov, late)
+
+Your calls: the crew's base should be the base you defined, it should reach some way outdoors, and the crew should not sleep in your bed.
+
+- **The base reaches 6 tiles outdoors now.** Before, only the painted indoor tiles counted. Now every ground-floor tile within 6 tiles of the painted base counts as base too: crates, rain barrels and fields there are base storage, the base sort reaches them, and a truck parked there docks. Basements and upper floors get no extra ring. Empire menu (Numpad 0) > Base zone > "Base yard: 6 tiles" switches 6, 10, 3, off.
+- **A neighbour's house within 6 tiles counts as base too** (its ground floor). If that pulls in boxes you don't want, set the yard to 3 or off.
+- **The crew's base area is your Empire base plus the yard, and it keeps following it.** Paint more base or change the yard and the crew area is redrawn within ten game minutes (the yard button redraws it at once).
+- **Pieces of your base that stood apart are joined now.** Last session 457 of your 1,304 base tiles were in pieces the crew could not use, because they did not touch the beacon's piece. The yard joins pieces up to 12 tiles apart. A piece still cut off gets a one-tile path to the nearest joined piece when the gap is 30 tiles or less. The console line `[EmpireCrewBase] beacon ...: joined to the beacon now N, not joined M` says how many tiles are joined.
+- **An area you draw or change in the crew's window is left alone** and stops following. "Crew area = Empire base" in the Empire menu takes it back. If NPC Crew refuses a new area, the old one stays.
+- **A crew farm of its own.** Right-click the ground > Empire Zones > "Farm: corner 1 here", then on the opposite corner "Farm: FINISH here (the crew farms it)". That paints an Empire farm, and the crew gets it as a field in NPC Crew's Fields tab at once. The crop picks itself (see "Crew fields pick their own crop"), and the hourly jobs pass gives someone the farm job. "Farm: delete this farm" on a farm tile removes the farm and its field.
+- **How far:** a farm must be within 75 tiles of a beacon, counted like the base (the farthest tile, along x or y). It goes to your nearest beacon. Tiles past 75 are left out. A farm past 75 from every beacon is not farmed, and the console says that a beacon within 75 tiles of it would make it a crew farm.
+- **How big:** one field is at most 400 tiles (20 by 20). A bigger farm becomes several fields. A painted farm is at most 60 tiles a side, and one beacon holds at most 64 fields.
+- **Seeds and water:** the farmer takes seeds and buckets from the base boxes even when the farm is outside the base area. Water comes from a river, lake or tap within 45 tiles of the farmer's bed, or from a rain barrel at the field. (Read in NPC Crew's code, not seen in play.)
+- **Farms stay farms.** The yard never covers a farm, and farm tiles are never part of the crew's base area. Fields you draw yourself in the crew's window are never touched, and a field of ours you delete there is not made again until you change that part of the farm.
+- **Your bed is yours.** The bed you sleep in becomes yours and the crew keeps off it. Sleep in another bed and that one is yours instead. Right-click a bed: "Empire: My bed (crew keep off)" marks it, "Empire: Let the crew use this bed" shares it. A crew member you gave your bed in the crew's window loses it and takes a free bed, so put enough beds in the crew quarters.
+- **Not seen in play yet.** The `[EmpireCrewBase]`, `[EmpireCrewFarm]` and `[EmpireKingsBed]` lines in console.txt say what happened each time.
+
+## Crew fields pick their own crop, and the harvest has a crate (30 Nov, night)
+
+Your call: as hands off as possible, you have lots of seeds, food should go to the food storage, and the crew should get seeds to plant again by itself.
+
+- **An empty crew field picks its own crop.** Every ten game minutes, a field with no crop gets the crop you have the most seeds of that can be sown this month. Seeds count loose and in packets (a packet is 5), in the crew's boxes, in what the farmer carries, and in your other Empire boxes within 45 tiles of the beacon. The hourly jobs pass then gives someone the farm job.
+- **Seeds come back by themselves.** The crew mod's seed beds are on by default: the farmer leaves some plants to go to seed and puts the spare seeds in the produce crate, where she finds them next time.
+- **When the season ends or the seeds run out, the field switches crop**, but only after the old crop's plants are harvested. It never sows something out of season.
+- **A crop you pick is yours.** A field where you picked, changed or cleared the crop in the crew's Fields tab is never touched again.
+- **The harvest goes to your food storage.** A crew base with no produce crate gets the Empire food box (fresh, dry or frozen food, or a fridge or freezer) nearest its fields, within 45 tiles of the beacon, with 5 kg free. With no food box in reach it takes the nearest Empire box. When that box is full it moves to the next one. A produce crate you set, move or clear is yours.
+- **Seeds only in boxes the crew doesn't use?** The console says so. Empire menu > "Label my boxes for the crew" fixes it.
+- **Off switch:** Empire menu > "Crew farm: auto ON/OFF".
+- **Not seen in play yet.** The `[EmpireCrewCrop]` lines in console.txt say each crop picked, each crate set and why a field was left alone.
 
 ## Unstick frees the trailer too (30 Nov)
 

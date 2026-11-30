@@ -111,6 +111,7 @@ function Z.Set(site, kind, parts, z, up)
   for i = 1, #parts do n[#n + 1] = norm(parts[i]) end
   local zone = {kind = kind, z = floor(z or 0), parts = n, up = max(0, min(3, floor(up or 0)))}
   Z.LastRefusal = nil
+  if Z.refuse and Z.refuse(n) then Z.LastRefusal = {code = "overlap", detail = "test"}; return nil end   -- test hook
   local ok, code, detail = SR.CheckBaseParts(site, n, R.Sites(), R.KeyFor(site.x, site.y, site.z or 0))
   if not ok then Z.LastRefusal = {code = code, detail = detail}; return nil end
   local existing = Z.Base(site)
@@ -124,6 +125,24 @@ function Z.Set(site, kind, parts, z, up)
   site.zones[#site.zones + 1] = zone
   R.PushSite(site)
   return zone
+end
+local removeCalls = 0
+function Z.Remove(site, zone)   -- identity, not index (client/BanditsNPCZones.lua Z.Remove)
+  removeCalls = removeCalls + 1
+  local zones = site and site.zones
+  if not (type(zones) == "table" and zone) then return false end
+  for i = #zones, 1, -1 do
+    if zones[i] == zone then table.remove(zones, i); R.PushSite(site); return true end
+  end
+  return false
+end
+function Z.Clear(site, kind)
+  local zones = site and site.zones
+  if type(zones) ~= "table" then return 0 end
+  local n = 0
+  for i = #zones, 1, -1 do if kind == nil or zones[i].kind == kind then table.remove(zones, i); n = n + 1 end end
+  R.PushSite(site)
+  return n
 end
 function Z.Contains(zone, x, y, z)
   if not (zone and zone.parts) then return false end
@@ -159,15 +178,18 @@ local function within(zone, bx, by, lim)
   for _, p in ipairs(zone.parts) do if max(abs(p.x1 - bx), abs(p.x2 - bx), abs(p.y1 - by), abs(p.y2 - by)) > lim then return false end end
   return true
 end
-local function reset()
-  store.sites = {}; md = {}; lines = {}; halos = {}; labelled = 0; setCalls = 0
+local function reset(yard)
+  store.sites = {}; md = {}; lines = {}; halos = {}; labelled = 0; setCalls = 0; removeCalls = 0; Z.refuse = nil
   EZ.store().zones = {}; EZ.store().nextId = 1
+  if yard then EZ.setYard(yard) end
+  M._seen = {}
   SandboxVars.BanditsNPC.BaseAreaRadius = 75; mp = false
   P.x, P.y, P.z = 6091.5, 5226.5, 0
 end
+local function sigOfZone(z) return M.sigOf(z and z.parts or {}) end
 
--- ===== 1. King's save: beacon at 6091,5226 with nothing drawn; an irregular Empire base reaching 49 east =====
-reset()
+-- ===== 1. King's save: beacon at 6091,5226 with nothing drawn; an irregular Empire base reaching 49 east (yard off) =====
+reset(0)
 newSite(6091, 5226, 0)
 local base = EZ.newZone("Base", "base")
 rect(base, 6073, 5214, 6120, 5250)              -- the main yard
@@ -190,11 +212,12 @@ expect("exactly the Empire base: the pond stays out", zone and not Z.Contains(zo
   and not Z.Contains(zone, 6005.5, 5205.5, 0))
 expect("the upper floor counts (the area spans the floors above)", zone and Z.Contains(zone, 6082.5, 5217.5, 1))
 expect("all within the crew mod's limit", zone and within(zone, 6091, 5226, 75))
-expect("console says what it did", logged("[EmpireCrewBase] beacon 6091,5226,0: crew base area drawn by itself from the Empire base") == 1
-  and logged("(exact)") == 1 and logged("past it 0") == 1)
+expect("console says what it did", logged("[EmpireCrewBase] beacon 6091,5226,0: crew base area drawn by itself from the Empire base (yard off)") == 1
+  and logged("(exact)") == 1 and logged("past the limit 0") == 1 and logged("not joined 0") == 1)
 expect("halo tells King", lastHalo() == "green:Crew base area = your Empire base")
 expect("standing in the base: boxes labelled for the crew", labelled == 1)
-expect("remembered for this beacon", md.EmpireCrewAutoBase and md.EmpireCrewAutoBase.done["6091,5226,0"] == true)
+expect("remembered for this beacon, as ours (its exact pieces)", md.EmpireCrewAutoBase and md.EmpireCrewAutoBase.done["6091,5226,0"] == true
+  and md.EmpireCrewAutoBase.ours["6091,5226,0"] == sigOfZone(zone))
 local before = #zone.parts
 fire("EveryTenMinutes")
 expect("ten minutes later: nothing more", setCalls == 1 and #Z.Base(siteAt(6091, 5226)).parts == before)
@@ -204,37 +227,40 @@ siteAt(6091, 5226).zones = {}
 fire("EveryTenMinutes"); fire("OnGameStart"); for _ = 1, M.START_DELAY do fire("OnTick") end
 expect("an area King cleared stays cleared", Z.Base(siteAt(6091, 5226)) == nil and setCalls == 1)
 
--- ===== 2. the button grows the area with what was painted since =====
+-- ===== 2. the button draws it again and redraws it to the Empire base painted since =====
 local r = M.draw(P, false)
 zone = Z.Base(siteAt(6091, 5226))
-expect("the menu button draws it again on request", r and r.added > 0 and zone and allCovered(zone, kingTiles))
+expect("the menu button draws it again on request", r and r.added > 0 and zone and allCovered(zone, kingTiles)
+  and md.EmpireCrewAutoBase.hand["6091,5226,0"] == nil and md.EmpireCrewAutoBase.ours["6091,5226,0"] == sigOfZone(zone))
 rect(base, 6141, 5250, 6150, 5260)              -- King paints more base
 local more = tilesOf(base)
-local was, first = #zone.parts, deepcopy(zone.parts[1])
 labelled = 0; halos = {}
 r = M.draw(P, false)
 zone = Z.Base(siteAt(6091, 5226))
-expect("pressing it again adds only the new part", r and r.grew and zone and #zone.parts > was and allCovered(zone, more))
-expect("the old pieces stay first", zone and zone.parts[1].x1 == first.x1 and zone.parts[1].y1 == first.y1
-  and zone.parts[1].x2 == first.x2 and zone.parts[1].y2 == first.y2)
-expect("grown halo", lastHalo() == "green:Crew area grown to cover your Empire base")
+expect("pressing it again redraws the area over the new part", r and r.grew and zone and allCovered(zone, more) and removeCalls >= 1)
+expect("redrawn halo", lastHalo() == "green:Crew area follows your Empire base")
 expect("standing inside: boxes labelled again", labelled == 1)
 halos = {}
 r = M.draw(P, false)
-expect("everything covered: says so, changes nothing", r and r.added == 0 and lastHalo() == "green:Crew area already covers your Empire base")
+expect("everything covered: says so, changes nothing", r and r.added == 0 and r.same
+  and lastHalo() == "green:Crew area already matches your Empire base")
 
--- ===== 3. a hand-drawn area: left alone by itself, grown by the button =====
+-- ===== 3. a hand-drawn area: left alone by itself, replaced by the button =====
 reset()
 local s3 = newSite(6091, 5226, 0)
 s3.zones = {{kind = "base", z = 0, up = 0, parts = {{x1 = 6085, y1 = 5220, x2 = 6095, y2 = 5230}}}}
 base = EZ.newZone("Base", "base"); rect(base, 6073, 5214, 6120, 5250)
 fire("OnGameStart"); for _ = 1, M.START_DELAY do fire("OnTick") end
-expect("hand-drawn area: game start leaves it alone", setCalls == 0 and #Z.Base(siteAt(6091, 5226)).parts == 1
-  and md.EmpireCrewAutoBase.done["6091,5226,0"] == true)
+expect("hand-drawn area: game start leaves it alone", setCalls == 0 and removeCalls == 0 and #Z.Base(siteAt(6091, 5226)).parts == 1
+  and md.EmpireCrewAutoBase.hand["6091,5226,0"] == true and logged("was drawn by hand, so it is left alone") == 1)
+rect(base, 6121, 5214, 6125, 5220)
+for _ = 1, 3 do fire("EveryTenMinutes") end
+expect("hand-drawn area: more painting changes nothing, said once", setCalls == 0 and logged("was drawn by hand") == 1)
 r = M.draw(P, false)
 zone = Z.Base(siteAt(6091, 5226))
-expect("button: King's own piece kept, the rest added", zone.parts[1].x1 == 6085 and zone.parts[1].x2 == 6095
-  and allCovered(zone, tilesOf(base)) and #zone.parts <= 64)
+expect("button: the hand area is replaced by the Empire base and its yard", zone and allCovered(zone, tilesOf(base))
+  and Z.Contains(zone, 6070.5, 5230.5, 0) and #zone.parts <= 64 and md.EmpireCrewAutoBase.hand["6091,5226,0"] == nil
+  and md.EmpireCrewAutoBase.ours["6091,5226,0"] == sigOfZone(zone))
 
 -- ===== 4. limit 45 (if the limit could not be raised): the far part is left out, nothing refused =====
 reset()
@@ -245,10 +271,10 @@ r = M.draw(P, false)
 zone = Z.Base(siteAt(6091, 5226))
 expect("limit 45: drawn, nothing past 45", zone and within(zone, 6091, 5226, 45) and Z.LastRefusal == nil)
 expect("limit 45: the part within 45 is covered", allCovered(zone, tilesOf(base), function(t) return abs(t[1] - 6091) > 45 end))
-expect("limit 45: console counts what was left out", r.past == 4 * 37 and logged("past it 148") == 1)
+expect("limit 45: console counts what was left out", r.past == 4 * 37 and logged("past the limit 148") == 1)
 
--- ===== 5. a scattered base needs more than 64 rectangles: merged into bigger cells =====
-reset()
+-- ===== 5. a scattered base needs more than 64 rectangles: merged into bigger cells (yard off) =====
+reset(0)
 newSite(6091, 5226, 0)
 base = EZ.newZone("Base", "base")
 local seed = 12345
@@ -272,17 +298,18 @@ expect("the path starts at the beacon", Z.Contains(zone, 6091.5, 5226.5, 0) and 
 expect("console says so", logged("path from the beacon yes") == 1)
 expect("not standing inside: boxes not labelled, console says how", labelled == 0 and logged("boxes not labelled now") == 1)
 
--- ===== 7. a part of the Empire base that doesn't join the beacon is left out =====
-reset()
+-- ===== 7. a part of the Empire base too far to join the beacon is left out (yard off: 53 tiles of gap) =====
+reset(0)
 newSite(6091, 5226, 0)
 base = EZ.newZone("Base", "base"); rect(base, 6080, 5220, 6100, 5235); rect(base, 6130, 5260, 6135, 5265)
 r = M.draw(P, false)
 zone = Z.Base(siteAt(6091, 5226))
 expect("joined part drawn, the far-off island left out", zone and Z.Contains(zone, 6090.5, 5230.5, 0)
-  and not Z.Contains(zone, 6132.5, 5262.5, 0) and r.islands == 1 and logged("not joined to the beacon 36") == 1)
+  and not Z.Contains(zone, 6132.5, 5262.5, 0) and r.islands == 1 and r.links == 0 and r.notJoined == 36
+  and logged("joined to the beacon now 336, not joined 36") == 1)
 
--- ===== 8. NPC Crew refuses part (another beacon's base under it): keeps what it accepts =====
-reset()
+-- ===== 8. NPC Crew refuses part (another beacon's base under it): keeps what it accepts (yard off) =====
+reset(0)
 newSite(6091, 5226, 0)
 local other = newSite(6200, 5226, 0, "neighbour")
 other.zones = {{kind = "base", z = 0, up = 0, parts = {{x1 = 6110, y1 = 5214, x2 = 6125, y2 = 5240}}}}
@@ -293,7 +320,7 @@ expect("refused piece: the rest still drawn", zone and Z.Contains(zone, 6080.5, 
   and not Z.Contains(zone, 6115.5, 5220.5, 0))
 expect("console names the refusal", logged("(overlap)") == 1)
 
--- ===== 9. the area already has 63 pieces: the rest goes in as one =====
+-- ===== 9. a hand area of 63 pieces: the button replaces it (no 64-piece squeeze any more) =====
 reset()
 local s9 = newSite(6091, 5226, 0)
 local parts = {}
@@ -302,10 +329,11 @@ s9.zones = {{kind = "base", z = 0, up = 0, parts = parts}}
 base = EZ.newZone("Base", "base"); rect(base, 6073, 5214, 6100, 5240); hole(base, 6080, 5220, 6085, 5222)
 r = M.draw(P, false)
 zone = Z.Base(siteAt(6091, 5226))
-expect("piece budget: stays at 64, still covers the base", zone and #zone.parts == 64 and allCovered(zone, tilesOf(base)))
+expect("63 hand pieces: replaced, within 64, covers the base", zone and #zone.parts <= 64 and allCovered(zone, tilesOf(base))
+  and not Z.Contains(zone, 6150.5, 5226.5, 0))
 halos = {}
 r = M.draw(P, false)
-expect("full: nothing new to add says covered", r and r.added == 0)
+expect("pressed again: nothing new", r and r.added == 0 and r.same)
 
 -- ===== 10. what can't be done is said, never thrown =====
 reset()
@@ -335,6 +363,162 @@ expect("no Empire Zones: says so", r == nil and lastHalo() == "red:Empire Zones 
 EmpireZones = keepEZ
 expect("ready with both mods", M.ready() == true)
 expect("the menu's call is there", type(EmpireQoL_CrewAutoBase) == "function")
+
+-- ===== 11. THE YARD (default 6): the crew area reaches 6 tiles outdoors, ground floor, never over an Empire farm =====
+reset()
+newSite(6091, 5226, 0)
+base = EZ.newZone("Base", "base")
+rect(base, 6073, 5214, 6120, 5250); rect(base, 6121, 5230, 6140, 5266); hole(base, 6100, 5240, 6105, 5245)
+rect(base, 6080, 5215, 6085, 5220, 1)
+local farm11 = EZ.newZone("Veg", "farm"); rect(farm11, 6118, 5214, 6128, 5222)   -- a farm against the east wall, over 9 base tiles
+expect("the yard is 6 by default", EZ.yard() == 6)
+r = M.draw(P, false)
+zone = Z.Base(siteAt(6091, 5226))
+expect("yard: 6 tiles out is in, 7 is not", zone and Z.Contains(zone, 6067.5, 5230.5, 0) and not Z.Contains(zone, 6066.5, 5230.5, 0)
+  and Z.Contains(zone, 6100.5, 5208.5, 0) and not Z.Contains(zone, 6100.5, 5207.5, 0))
+expect("yard: the pond inside the base is in now", Z.Contains(zone, 6102.5, 5242.5, 0))
+expect("yard: never over the Empire farm (yard or painted)", not Z.Contains(zone, 6124.5, 5218.5, 0)
+  and not Z.Contains(zone, 6119.5, 5215.5, 0) and Z.Contains(zone, 6123.5, 5225.5, 0))
+expect("yard: the upper floor still counts", Z.Contains(zone, 6082.5, 5217.5, 1))
+expect("yard: within the limit, in 64 pieces, every non-farm base tile covered", within(zone, 6091, 5226, 75) and #zone.parts <= 64
+  and allCovered(zone, tilesOf(base), function(t) return t[1] >= 6118 and t[1] <= 6128 and t[2] <= 5222 end))
+expect("yard: console names the yard and its tiles", logged("with its 6-tile yard") == 1 and r.yard > 0
+  and logged("yard " .. r.yard .. " tiles") == 1 and r.tiles == EZ.tileCount(EZ.get(base)) - 36 - 27)   -- floor 1 sits over floor 0; 27 under the farm
+EZ.setYard(10)
+expect("the cycle: 6 -> 10 -> 3 -> off -> 6", EZ.yard() == 10 and EZ.nextYard() == 3 and EZ.nextYard() == 0 and EZ.nextYard() == 6
+  and EZ.nextYard() == 10)
+EZ.store().yard = 7
+expect("a yard off the cycle steps to 6; nonsense is clamped", EZ.nextYard() == 6 and EZ.setYard(-3) == 0 and EZ.setYard(99) == EZ.YARD_MAX)
+
+-- ===== 12. King's real save (30 Nov DebugLog): pieces of the base not joined to the beacon =====
+local function split(yard)
+  reset(yard)
+  newSite(6091, 5226, 0)
+  base = EZ.newZone("Base", "base")
+  rect(base, 6080, 5215, 6110, 5241)     -- the main building, beacon inside (837 tiles)
+  rect(base, 6120, 5215, 6134, 5229)     -- B: 9 tiles east of it
+  rect(base, 6060, 5250, 6069, 5273)     -- C: 10 west and 8 south
+  rect(base, 6140, 5270, 6149, 5279)     -- D: far south-east (29 east, 28 south)
+  return M.draw(P, false), Z.Base(siteAt(6091, 5226))
+end
+r, zone = split(0)
+expect("split, yard off: B and C get one-tile links, D (45 tiles of gap) does not", r and r.links == 2
+  and Z.Contains(zone, 6127.5, 5222.5, 0) and Z.Contains(zone, 6065.5, 5260.5, 0) and not Z.Contains(zone, 6145.5, 5275.5, 0))
+expect("split, yard off: console says what is joined now", r.tiles == 837 + 225 + 240 + 100 and r.joined == 837 + 225 + 240
+  and logged("joined to the beacon now 1302, not joined 100") == 1 and logged("links between pieces 2 (27 tiles of gap)") == 1)
+expect("split, yard off: every piece NPC Crew got is in range and accepted", within(zone, 6091, 5226, 75) and Z.LastRefusal == nil
+  and r.refused == 0)
+r, zone = split(6)
+expect("split, yard 6: every piece joins now", r and r.notJoined == 0 and r.joined == 1402
+  and Z.Contains(zone, 6145.5, 5275.5, 0) and Z.Contains(zone, 6127.5, 5222.5, 0) and Z.Contains(zone, 6065.5, 5260.5, 0))
+expect("split, yard 6: console", logged("joined to the beacon now 1402, not joined 0") == 1 and within(zone, 6091, 5226, 75))
+r, zone = split(3)
+expect("split, yard 3: B and C joined by short links, D (34 tiles of gap) still not, and said", r and r.links >= 1 and r.notJoined == 100
+  and Z.Contains(zone, 6127.5, 5222.5, 0) and not Z.Contains(zone, 6145.5, 5275.5, 0) and logged("not joined 100") == 1)
+
+-- ===== 13. it follows the Empire base: more paint, then the yard button =====
+reset()
+newSite(6091, 5226, 0)
+base = EZ.newZone("Base", "base"); rect(base, 6085, 5220, 6100, 5235)
+fire("OnGameStart"); for _ = 1, M.START_DELAY do fire("OnTick") end
+zone = Z.Base(siteAt(6091, 5226))
+expect("follow: drawn by itself with the yard", zone and Z.Contains(zone, 6105.5, 5225.5, 0) and setCalls == 1)
+for _ = 1, 3 do fire("EveryTenMinutes") end
+expect("follow: nothing changed, nothing redrawn (no work every ten minutes)", setCalls == 1 and removeCalls == 0)
+rect(base, 6101, 5220, 6110, 5235)
+lines = {}; halos = {}
+fire("EveryTenMinutes")
+zone = Z.Base(siteAt(6091, 5226))
+expect("follow: King paints more, the crew area follows in ten minutes", zone and Z.Contains(zone, 6115.5, 5225.5, 0)
+  and setCalls == 2 and removeCalls == 1 and logged("redrawn to follow the Empire base") == 1
+  and lastHalo() == "green:Crew area follows your Empire base")
+expect("follow: still ours", md.EmpireCrewAutoBase.ours["6091,5226,0"] == sigOfZone(zone) and not md.EmpireCrewAutoBase.hand["6091,5226,0"])
+EZ.setYard(10); M.resync(P)
+zone = Z.Base(siteAt(6091, 5226))
+expect("yard 10: redrawn at once", Z.Contains(zone, 6119.5, 5225.5, 0) and not Z.Contains(zone, 6121.5, 5225.5, 0))
+EZ.setYard(0); M.resync(P)
+zone = Z.Base(siteAt(6091, 5226))
+expect("yard off: back to the painted base exactly", Z.Contains(zone, 6110.5, 5225.5, 0) and not Z.Contains(zone, 6111.5, 5225.5, 0)
+  and allCovered(zone, tilesOf(base)))
+
+-- ===== 14. HAND RULE: King changes the area this drew -> it stops following; the button takes it back =====
+Z.Set(siteAt(6091, 5226), "base", {{x1 = 6060, y1 = 5226, x2 = 6084, y2 = 5226}}, 0, 0)   -- King draws a path west by hand
+local handSig = sigOfZone(Z.Base(siteAt(6091, 5226)))
+local calls14 = setCalls
+rect(base, 6085, 5236, 6110, 5240)
+lines = {}
+fire("EveryTenMinutes"); fire("EveryTenMinutes")
+zone = Z.Base(siteAt(6091, 5226))
+expect("hand rule: an area King changed is left as he left it", setCalls == calls14 and sigOfZone(zone) == handSig
+  and md.EmpireCrewAutoBase.hand["6091,5226,0"] == true and logged("was changed by hand") == 1)
+r = M.draw(P, false)
+zone = Z.Base(siteAt(6091, 5226))
+expect("hand rule: the button takes it back (King's say-so)", r and not Z.Contains(zone, 6065.5, 5226.5, 0)
+  and Z.Contains(zone, 6100.5, 5239.5, 0) and md.EmpireCrewAutoBase.hand["6091,5226,0"] == nil)
+siteAt(6091, 5226).zones = {}
+fire("EveryTenMinutes"); rect(base, 6111, 5220, 6112, 5222); fire("EveryTenMinutes")
+expect("hand rule: an area King cleared stays cleared", Z.Base(siteAt(6091, 5226)) == nil and md.EmpireCrewAutoBase.hand["6091,5226,0"] == true)
+
+-- ===== 15. an area from 30 Nov v1 (done, no ours) =====
+reset()
+local s15 = newSite(6091, 5226, 0)
+base = EZ.newZone("Base", "base"); rect(base, 6073, 5214, 6120, 5250)
+s15.zones = {{kind = "base", z = 0, up = 0, parts = {{x1 = 6073, y1 = 5214, x2 = 6120, y2 = 5232}, {x1 = 6073, y1 = 5233, x2 = 6120, y2 = 5250}}}}
+md.EmpireCrewAutoBase = {done = {["6091,5226,0"] = true}}
+fire("OnGameStart"); for _ = 1, M.START_DELAY do fire("OnTick") end
+zone = Z.Base(siteAt(6091, 5226))
+expect("v1 area made of painted tiles: adopted and given the yard", Z.Contains(zone, 6068.5, 5230.5, 0)
+  and logged("drawn on 30 Nov now follows") == 1 and md.EmpireCrewAutoBase.ours["6091,5226,0"] == sigOfZone(zone))
+reset()
+local s15b = newSite(6091, 5226, 0)
+base = EZ.newZone("Base", "base"); rect(base, 6073, 5214, 6120, 5250)
+s15b.zones = {{kind = "base", z = 0, up = 0, parts = {{x1 = 6070, y1 = 5210, x2 = 6125, y2 = 5255}}}}
+md.EmpireCrewAutoBase = {done = {["6091,5226,0"] = true}}
+fire("OnGameStart"); for _ = 1, M.START_DELAY do fire("OnTick") end
+expect("v1 'done' over a hand-drawn area: left alone", setCalls == 0 and Z.Base(siteAt(6091, 5226)).parts[1].x1 == 6070
+  and md.EmpireCrewAutoBase.hand["6091,5226,0"] == true)
+
+-- ===== 16. NPC Crew takes none of the new pieces: the old area is put back =====
+reset()
+newSite(6091, 5226, 0)
+base = EZ.newZone("Base", "base"); rect(base, 6085, 5220, 6100, 5235)
+M.auto(false)
+local oldSig = sigOfZone(Z.Base(siteAt(6091, 5226)))
+Z.refuse = function(parts) return M.sigOf(parts) ~= oldSig end
+rect(base, 6101, 5220, 6110, 5235)
+lines = {}
+fire("EveryTenMinutes")
+zone = Z.Base(siteAt(6091, 5226))
+expect("refused: the old area is back, nothing lost", zone and sigOfZone(zone) == oldSig and logged("the old area was put back") == 1
+  and logged("by itself: NPC Crew refused the area (overlap") == 1)
+Z.refuse = nil
+rect(base, 6111, 5220, 6111, 5221)
+fire("EveryTenMinutes")
+expect("refused: still ours, follows on the next change", Z.Contains(Z.Base(siteAt(6091, 5226)), 6115.5, 5225.5, 0)
+  and not md.EmpireCrewAutoBase.hand["6091,5226,0"])
+
+-- ===== 17. a broken or missing NPC Crew never throws =====
+local keepRemove = Z.Remove; Z.Remove = nil
+rect(base, 6085, 5236, 6100, 5238)
+fire("EveryTenMinutes")
+expect("no Zones.Remove: Zones.Clear does the replace", Z.Contains(Z.Base(siteAt(6091, 5226)), 6090.5, 5238.5, 0))
+local keepClear = Z.Clear; Z.Clear = nil
+local sig17 = sigOfZone(Z.Base(siteAt(6091, 5226)))
+rect(base, 6085, 5239, 6100, 5241)
+lines = {}
+local okNo = pcall(function() fire("EveryTenMinutes") end)
+expect("neither Remove nor Clear: says why, keeps the area", okNo and logged("cannot remove the old area") == 1
+  and sigOfZone(Z.Base(siteAt(6091, 5226))) == sig17)
+Z.Remove, Z.Clear = keepRemove, keepClear
+local keepSet = Z.Set; Z.Set = function() error("crew mod bug") end
+rect(base, 6085, 5242, 6100, 5243)
+lines = {}
+local okThrow = pcall(function() fire("EveryTenMinutes") end)
+expect("a crew mod that throws: caught, one console line", okThrow and logged("beacon sync failed") == 1)
+Z.Set = keepSet
+keep = BanditsNPC; BanditsNPC = nil
+expect("no crew mod: resync and auto do nothing", pcall(M.resync, P) and pcall(M.auto, false))
+BanditsNPC = keep
 
 realprint(string.format("%d checks, %d failed", n, fails))
 if fails > 0 then os.exit(1) end

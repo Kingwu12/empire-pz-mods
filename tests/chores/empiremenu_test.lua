@@ -53,7 +53,7 @@ expect("Numpad 0 opens the menu", win and win:isVisible() and uiManager[win])
 expect("menu is centred and sized by its content", win.x > 300 and win.height > 300 and win.height < 900)
 local allOff = true
 for _, b in ipairs(win.buttons) do if b.enable then allOff = false end end
-expect("with no feature installed every button is greyed out", allOff and #win.buttons == 35)
+expect("with no feature installed every button is greyed out", allOff and #win.buttons == 37)
 fire("OnKeyPressed", 82)
 expect("Numpad 0 again closes it", not win:isVisible() and not uiManager[win] and UI.instance == nil)
 fire("OnKeyPressed", 12)
@@ -69,13 +69,19 @@ EmpireQoL_FindPrompt = rec("find"); EmpireQoL_Vacuum = rec("vacuum"); EmpireQoL_
 EmpireQoL_HaulBuilding = rec("haul"); EmpireQoL_MoveVehicleLoad = rec("moveload")
 EmpireQoL_VehiclesBeside = function() return "carA", "carB" end
 EmpireQoL_CrewLabelBoxes = rec("crewlabel"); EmpireQoL_CrewArm = rec("crewarm"); EmpireQoL_CrewAutoBase = rec("crewbase")
-EmpireCrewBase = {ready = function() return true end}
+EmpireCrewBase = {ready = function() return true end, resync = function() calls[#calls + 1] = "resync" end}
+local yardN = 6
+EmpireZones = {yard = function() return yardN end,
+  nextYard = function() yardN = ({[6] = 10, [10] = 3, [3] = 0, [0] = 6})[yardN] or 6; return yardN end}
 EmpireCrewQoL = {crewReady = function() return true end, armReady = function() return true end}
 EmpireQoL_CrewGearUp = rec("crewgear"); EmpireCrewGear = {ready = function() return true end}
 local autoJobs = false
 EmpireQoL_CrewAutoJobs = rec("crewjobs")
 EmpireCrewJobs = {ready = function() return true end, isAuto = function() return autoJobs end,
   setAuto = function(on) autoJobs = on; calls[#calls + 1] = "crewauto:" .. tostring(on) end}
+local autoFarm = true
+EmpireCrewFarmAuto = {ready = function() return true end, isAuto = function() return autoFarm end,
+  setAuto = function(on) autoFarm = on; calls[#calls + 1] = "farmauto:" .. tostring(on) end}
 local chores = {state = {on = true}}
 chores.toggle = function() chores.state.on = not chores.state.on; calls[#calls + 1] = "chores" end
 EmpireAutoChores = chores
@@ -90,7 +96,7 @@ EmpireCheats = {openItems = rec("items"), openVehicles = rec("vehicles"), thumpO
 M.open(P); win = UI.instance
 local enabled = 0
 for _, b in ipairs(win.buttons) do if b.enable then enabled = enabled + 1 end end
-expect("with everything installed all but 'Show outline' are on", enabled == 23 and btn(win, "Show the outline").enable == false)
+expect("with everything installed all but 'Show outline' are on", enabled == 25 and btn(win, "Show the outline").enable == false)
 expect("no label is wider than its button", (function()
   for _, b in ipairs(win.buttons) do if #b.title * 7 + 12 > b.width then return false end end return true end)())
 
@@ -116,6 +122,9 @@ expect("and flips back", btn(win, "Auto-chores").title:find("ON"))
 expect("crew auto jobs shows OFF", btn(win, "Crew auto jobs").title:find("OFF"))
 click(btn(win, "Crew auto jobs"))
 expect("crew auto jobs turns on in place", calls[#calls] == "crewauto:true" and btn(win, "Crew auto jobs").title:find("ON") and win:isVisible())
+expect("crew farm auto shows ON", btn(win, "Crew farm").title == "Crew farm: auto ON")
+click(btn(win, "Crew farm"))
+expect("crew farm auto turns off in place", calls[#calls] == "farmauto:false" and btn(win, "Crew farm").title == "Crew farm: auto OFF" and win:isVisible())
 expect("the old Arm button is gone (Gear up runs the arm step)", not pcall(btn, win, "Arm the crew"))
 expect("walls button shows the live state", btn(win, "Zombies").title:find("attack my walls: ON"))
 click(btn(win, "Zombies"))
@@ -126,6 +135,16 @@ expect("zone detect runs for player 0, stays open, label becomes add-to-base", c
 expect("the outline buttons are available once a base exists", btn(win, "Show the outline").enable and btn(win, "Hide the outline").enable)
 click(btn(win, "Show the outline")); click(btn(win, "Hide the outline"))
 expect("show and hide run and keep the menu", calls[#calls - 1] == "show" and calls[#calls] == "hide" and win:isVisible())
+-- the yard (30 Nov 2026): how far the base reaches outdoors, 6 -> 10 -> 3 -> off
+expect("yard button shows the live setting", btn(win, "Base yard").title == "Base yard: 6 tiles")
+click(btn(win, "Base yard"))
+expect("yard: 10 tiles in place, the crew area re-synced at once, menu stays", btn(win, "Base yard").title == "Base yard: 10 tiles"
+  and calls[#calls] == "resync" and win:isVisible())
+click(btn(win, "Base yard")); click(btn(win, "Base yard"))
+expect("yard: then 3, then off", yardN == 0 and btn(win, "Base yard").title == "Base yard: off")
+EmpireCrewBase.resync = function() error("crew mod bug") end
+expect("yard: a failing crew re-sync is caught and the yard still changes", pcall(click, btn(win, "Base yard"))
+  and btn(win, "Base yard").title == "Base yard: 6 tiles" and win:isVisible())
 
 -- 4. a failing feature does not break the menu
 EmpireSortAll.run = function() error("boom") end

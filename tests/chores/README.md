@@ -36,10 +36,13 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
 - `overview_test.lua` (EmpireSortAll_Client + EmpireSortAll_Overview + Config): the Storage overview rows (order, kind, fill, PRIMARY,
   placed cans), retag buttons, highlight, and the no-home flow end to end (question names the nearest box that is not a fridge or
   PRIMARY, Yes tags it and re-sorts, No is remembered per set, no box gives a halo, auto sorts never ask, the window's own fix button).
-- `empiremenu_test.lua` (21_EmpireMenu): every button, its enable rule and what it calls.
+- `empiremenu_test.lua` (21_EmpireMenu): every button, its enable rule and what it calls; the Base yard button (6 / 10 / 3 /
+  off in place, the crew area re-synced, a failing re-sync caught).
 - `waypoints_test.lua` (18_Waypoints): seed, save/update/cap, chase and re-entry guards, truck carry (world-delta transform with physics offsets, relative layout vs saved truck spot, seat re-entry, missing truck, trailer refusal; long trips through the vehicle database: out of the seat, row written with no square, out of the world, jump after STASH_TICKS, found by database id under a new runtime id, trailer rows, no-sqlId and failed-write fallbacks, level height in metres), which vehicle qualifies, Numpad 1 home/back, blocked-arrival search, right-click menu, world-map right-click. Engine behaviour of the real teleport is NOT covered: read the `[EmpireWaypoints]` lines in console.txt after the first trip.
 - `cheats_test.lua` (50_Cheats): Numpad 4 / 6 and the right-click submenu open the vanilla item list and spawn-vehicle windows; one vehicle window at a time; a missing vanilla UI never throws.
-- `zone_test.lua`: EmpireBases.getEmpireZoneBase cache and EmpireZones.version invalidation.
+- `zone_test.lua`: EmpireBases.getEmpireZoneBase cache and EmpireZones.version invalidation; the yard (30 Nov): the box
+  grown by the yard with the painted box kept, inYard (6 out in, 7 out not, ground floor only), farm tiles cut out, worked
+  out once per change, the 6 -> 10 -> 3 -> off cycle, a truck docking in the yard.
 - `travelmenu_test.lua` (20_TravelMenu): the Travel window on top of 18_Waypoints (logic only; how it looks is judged in game).
 - `basecache_test.lua` (31_BaseCache): what the base index counts (fridge freezers, basements within reach), the debounced
   rebuild, and that only transfers into or out of a base box mark it stale (not looting outside, bag to bag, or a parked truck).
@@ -62,7 +65,30 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
 - `crewautobase_test.lua` (59_CrewAutoBase + the real EmpireZones_Core): the crew base area drawn from the Empire base
   against a copy of NPC Crew's own area rules (limit, overlap, every piece joined to the beacon, 64 pieces): exact on
   King's layout, merged cells for a scattered base, a path from a beacon outside the base, islands left out, a refused
-  piece, once per beacon by itself, a hand-drawn area left alone, the menu button growing the area.
+  piece, a hand-drawn area left alone, the menu button replacing it. 30 Nov: the 6-tile yard (ground floor, never over an
+  Empire farm), King's split base (pieces joined by the yard or by short links, the console line saying how many tiles are
+  joined), the area following the Empire base and the yard button, an area King changed or cleared left alone, a 30 Nov v1
+  area adopted, the old area put back when NPC Crew takes none of the new one, a broken or missing crew mod.
+- `crewfarm_test.lua` (65_CrewFarm + the real EmpireZones_Core and EmpireZones_Paint): Empire farm zones become NPC Crew
+  fields against a copy of its field rules (75 tiles, 400 tiles, overlap, animal zones, 64 fields): one field for a small
+  farm, a big one cut on a 20-tile grid that painting more never moves (kept fields keep their id), tiles past 75 counted,
+  one line for a farm no beacon reaches, the nearest beacon (a farm moving to a new one), fields King drew, changed or
+  deleted left alone, a refusal tried again, a ragged square, the farm painter (corners, finish, cancel, delete, too big),
+  a broken or missing crew mod, MP off.
+- `kingsbed_test.lua` (66_KingsBed): the bed King sleeps in becomes his (every tile, once per sleep), sleeping in another
+  moves it, right-click My bed / Let the crew use this bed, NPC Crew's scan skips his beds (Base.Classify), a crew member
+  given his bed by hand loses it and takes a free bed (Base.Resolve), chairs, the test pass, and a missing cell, ClearSpot
+  or crew mod.
+- `crewautofarm_test.lua` (67_CrewAutoFarm): crew fields pick their own crop and every crew base gets a produce crate,
+  against a stand-in of NPC Crew 3.14.93.1's farm and storage calls: the in-season crop with the most seeds (packets x5,
+  with and without NPC Crew's avail; Empire boxes counted, crew bins not twice, rotten, favourite and far seeds left out;
+  seeds the farmer can reach first; ties by best month, then key), nothing in season (one line, an hour's wait), King's
+  crop never changed (picked, changed or cleared), our field re-picked out of season or out of seeds but not while its
+  plants grow, can't be read or the farmer still carries seeds, vegSeed passed on, a refusal reported, deleted fields
+  forgotten; the produce crate on the food box nearest the field within 45 tiles with room (else the nearest box; nothing
+  in reach: one line), moved when full or gone, King's crate (set, moved, cleared) never touched, a gone-removed crate
+  replaced, an unloaded crate left, boxes with crew jobs skipped and NPC Crew's refusal respected; single player only,
+  the start countdown and the 10-minute timer (nothing per frame), automatic mode and the toggle, no NPC Crew.
 - `crewammo_test.lua` (60_CrewAmmo): Guns of Marz boxes and cartons go into NPC Crew's own box tables in place (only when
   the items exist, no crates, vanilla rows untouched), and the at-base top-up from boxed ammo: the fewest boxes that cover
   the shortfall, her Keep row as the target, a carton opened into 12 boxes in its crate, the cooldown, and the skips

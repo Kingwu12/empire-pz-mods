@@ -109,6 +109,7 @@ function EmpireBases.getEmpireZoneBase()
     pcall(function()
         if not EmpireZones or not EmpireZones.all or not EmpireZones.parseKey then return end
         local x1, x2, y1, y2, z1, z2
+        local gx1, gx2, gy1, gy2          -- the ground-floor-and-up footprint, which the yard grows from
         for _, zone in pairs(EmpireZones.all()) do
             if zone and zone.type == "base" and zone.tiles then
                 for k in pairs(zone.tiles) do
@@ -117,11 +118,28 @@ function EmpireBases.getEmpireZoneBase()
                         x1 = x1 and math.min(x1, x) or x; x2 = x2 and math.max(x2, x) or x
                         y1 = y1 and math.min(y1, y) or y; y2 = y2 and math.max(y2, y) or y
                         z1 = z1 and math.min(z1, zz) or zz; z2 = z2 and math.max(z2, zz) or zz
+                        if zz >= 0 then
+                            gx1 = gx1 and math.min(gx1, x) or x; gx2 = gx2 and math.max(gx2, x) or x
+                            gy1 = gy1 and math.min(gy1, y) or y; gy2 = gy2 and math.max(gy2, y) or y
+                        end
                     end
                 end
             end
         end
-        if x1 then out = { x1 = x1, x2 = x2, y1 = y1, y2 = y2, z = z1, zmin = z1, zmax = z2 } end
+        if x1 then
+            out = { x1 = x1, x2 = x2, y1 = y1, y2 = y2, z = z1, zmin = z1, zmax = z2,
+                    px1 = x1, px2 = x2, py1 = y1, py2 = y2, yard = 0 }
+            -- THE YARD (30 Nov 2026, EmpireZones_Core EZ.yard): the base reaches N tiles out on the ground floor, so the
+            -- box every reader uses (auto sort, base storage, building from base, "am I home") grows by N on each side
+            -- of the ground footprint. The exact ring (farm zones cut out) is EmpireZones.yardArea / inYard.
+            local N = 0
+            pcall(function() if EmpireZones.yard then N = tonumber(EmpireZones.yard()) or 0 end end)
+            if N > 0 and gx1 then
+                out.x1, out.x2 = math.min(x1, gx1 - N), math.max(x2, gx2 + N)
+                out.y1, out.y2 = math.min(y1, gy1 - N), math.max(y2, gy2 + N)
+                out.yard = N
+            end
+        end
     end)
     local result = (out and EmpireBases.validBounds(out)) and out or nil
     if ver ~= nil then _zbCache, _zbVer, _zbHave = result, ver, true end
@@ -335,6 +353,8 @@ function EmpireBases.vehicleNearBase(veh, n)
             end
             if found then break end
         end
+        -- a truck parked in the base's yard (30 Nov 2026) docks too, however wide the yard is set
+        if not found and EmpireZones.inYard then found = EmpireZones.inYard(vx, vy) and true or false end
     end) end
     if ver ~= nil then EmpireBases._vnb = { ver = ver, x = fx, y = fy, n = n, r = found } end
     return found

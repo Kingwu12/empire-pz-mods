@@ -55,6 +55,10 @@ run crewgear   $Q/61_CrewGear.lua tests/chores/crewgear_test.lua $Q/54_CrewQoL.l
 run crewreloader $Q/62_CrewReloader.lua tests/chores/crewreloader_test.lua
 run crewjobs   $Q/63_CrewAutoJobs.lua tests/chores/crewjobs_test.lua
 run homebags   $Q/64_HomeBags.lua tests/chores/homebags_test.lua $Q/13_AutoChores.lua
+run crewfarm   $Q/65_CrewFarm.lua tests/chores/crewfarm_test.lua EmpireZones/42/media/lua/shared/EmpireZones_Core.lua \
+    EmpireZones/42/media/lua/client/EmpireZones_Paint.lua
+run kingsbed   $Q/66_KingsBed.lua tests/chores/kingsbed_test.lua
+run crewautofarm $Q/67_CrewAutoFarm.lua tests/chores/crewautofarm_test.lua
 run finditem   $Q/19_FindItem.lua tests/chores/finditem_test.lua
 run zone       EmpireZones/42/media/lua/shared/EmpireZones_Core.lua tests/chores/zone_test.lua "$(cat $Q/29_BaseRegistry.lua)"
 run zonepaint  EmpireZones/42/media/lua/client/EmpireZones_Paint.lua tests/chores/zonepaint_test.lua EmpireZones/42/media/lua/shared/EmpireZones_Core.lua

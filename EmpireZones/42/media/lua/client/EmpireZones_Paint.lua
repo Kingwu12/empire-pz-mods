@@ -2,6 +2,8 @@
 -- Empire Zones : painting (client) - layer 1
 -- Right-click a tile -> Empire Zones: start a zone, add the exact tile (irregular
 -- shapes), add a 5x5 block (bulk), remove, show/hide highlight, delete.
+-- Farm (30 Nov 2026): two corners make a farm zone the crew farms (EmpireQoL 65_CrewFarm). UNVERIFIED IN THE GAME:
+-- the corner rows on the right-click menu and the farm highlight.
 -- Tiles use the clicked square's REAL z, so rooftops and basements paint correctly
 -- (no ground-floor miscalc). Drag-paint cursor is layer 2.
 -- ============================================================
@@ -237,6 +239,28 @@ EmpireZonesPaint = {
     hide = function(player) clearShown(pNum(player or 0)) end,
 }
 
+-- the farm painter (30 Nov 2026): two corners make an Empire farm zone (type "farm"); the crew's fields follow it
+local farmPending = nil
+local FARM_SIDE_MAX = 60
+local function farmAt(x, y, z)
+    local k = EZ.key(x, y, z)
+    for id, zz in pairs(EZ.all()) do
+        if type(zz) == "table" and zz.type == "farm" and zz.tiles and zz.tiles[k] then return zz, zz.id or id end
+    end
+    return nil
+end
+local function farmCount()
+    local n = 0
+    for _, zz in pairs(EZ.all()) do if type(zz) == "table" and zz.type == "farm" then n = n + 1 end end
+    return n
+end
+local function syncFarm(pl)
+    if EmpireCrewFarm and type(EmpireCrewFarm.sync) == "function" then
+        local ok, err = pcall(EmpireCrewFarm.sync, true, pl)
+        if not ok then print("[EmpireZones] crew farm sync failed: " .. tostring(err)) end
+    end
+end
+
 local function onFill(player, context, worldobjects)
     local pl = pObj(player); if not pl then return end
     local sq = clickedSquare(worldobjects, player); if not sq then return end
@@ -285,13 +309,47 @@ local function onFill(player, context, worldobjects)
         sub:addOption("Trim: cancel", pl, function() subPending = nil; halo(pl, "Cancelled.") end)
     end
 
-    -- 4) verify
+    -- 4) FARM (30 Nov 2026): a rectangle the crew farms (65_CrewFarm makes it NPC Crew fields at the nearest beacon).
+    -- Brought back as two corners because a farm is an open plot with no walls for the smart define to follow.
+    local farm, farmId = farmAt(x, y, z)
+    if not farmPending then
+        sub:addOption("Farm: corner 1 here", pl, function()
+            farmPending = { x = x, y = y, z = z }
+            halo(pl, "Farm corner 1 set - right-click the opposite corner.")
+        end)
+    else
+        sub:addOption("Farm: FINISH here (the crew farms it)", pl, function()
+            local c = farmPending; farmPending = nil
+            local fx1, fx2 = math.min(c.x, x), math.max(c.x, x)
+            local fy1, fy2 = math.min(c.y, y), math.max(c.y, y)
+            if fx2 - fx1 + 1 > FARM_SIDE_MAX or fy2 - fy1 + 1 > FARM_SIDE_MAX then
+                halo(pl, "Too big: a farm is at most " .. FARM_SIDE_MAX .. " tiles a side. Cancelled.")
+                return
+            end
+            local id = EZ.newZone("Farm " .. (farmCount() + 1), "farm")
+            for fx = fx1, fx2 do for fy = fy1, fy2 do EZ.addTile(id, fx, fy, c.z) end end
+            showZone(playerNum, EZ.get(id))
+            halo(pl, "Farm set: " .. (fx2 - fx1 + 1) .. "x" .. (fy2 - fy1 + 1) .. " (" .. EZ.tileCount(EZ.get(id)) .. " tiles)")
+            syncFarm(pl)
+        end)
+        sub:addOption("Farm: cancel", pl, function() farmPending = nil; halo(pl, "Cancelled.") end)
+    end
+    if farm then
+        sub:addOption("Farm: delete this farm (" .. tostring(farm.name) .. ")", pl, function()
+            clearShown(playerNum)
+            EZ.delete(farmId)
+            halo(pl, "Farm deleted.")
+            syncFarm(pl)
+        end)
+    end
+
+    -- 5) verify
     sub:addOption("Show base highlight", pl, function()
         showZone(playerNum, ensureBaseZone())
     end)
     sub:addOption("Hide highlight", pl, function() clearShown(playerNum) end)
 
-    -- 5) reset
+    -- 6) reset
     sub:addOption("Delete base zone (start over)", pl, function()
         clearShown(playerNum)
         for id, zz in pairs(EZ.all()) do

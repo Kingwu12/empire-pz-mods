@@ -11,6 +11,7 @@
 --               Loot nearby corpses     Top off magazines
 --               Auto-chores ON/OFF (the 10-minute beat: unload the truck, sort, loot, farm, production)
 --   Base zone   Set the base here (flood-fills the walled area you stand in)     Show / Hide the outline
+--               Base yard: 6 tiles / 10 / 3 / off (how far the base reaches outdoors; 30 Nov 2026)
 --   Vehicle     Unload it into the base   FIX it   Quick repair   Quick replace   Unstick   Check   Delete (press twice)
 --   Cheats      Item list     Spawn a vehicle     Zombies attack my walls ON/OFF
 --               Clear this room of furniture (asks first; right-click furniture for pick up / remove one piece)
@@ -66,6 +67,24 @@ local function besideVeh(p)
     if not veh then pcall(function() veh = ISVehicleMenu.getVehicleToInteractWith(p) end) end
     if not veh then pcall(function() p:Say("No vehicle beside me.") end) end
     return veh
+end
+-- THE YARD button (30 Nov 2026): cycles 6 -> 10 -> 3 -> off tiles of outdoor base around the painted base
+local function yardLabel()
+    local n = 0
+    pcall(function() n = tonumber(EmpireZones.yard()) or 0 end)
+    return n > 0 and ("Base yard: " .. n .. " tiles") or "Base yard: off"
+end
+local function yardStep(p)
+    local n = EmpireZones.nextYard()
+    local msg = (tonumber(n) or 0) > 0 and ("The base now reaches " .. n .. " tiles outdoors (ground floor)")
+        or "The base is the painted tiles only now (no yard)"
+    print(TAG .. msg)
+    pcall(function() HaloTextHelper.addTextWithArrow(p, msg, "[br/]", false, HaloTextHelper.getColorGreen()) end)
+    -- the crew's base area follows the new yard now, not at the next ten-minute check
+    if EmpireCrewBase and type(EmpireCrewBase.resync) == "function" then
+        local ok, err = pcall(EmpireCrewBase.resync, p)
+        if not ok then print(TAG .. "crew area resync failed: " .. tostring(err)) end
+    end
 end
 -- run on the next tick, outside the button click (quick repair reuses vanilla's context-menu singleton)
 local function nextTick(fn)
@@ -131,6 +150,9 @@ local SECTIONS = {
         { label = function() return "Crew auto jobs: " .. ((EmpireCrewJobs and EmpireCrewJobs.isAuto()) and "ON" or "OFF") end, keep = true,
           ok = function() return EmpireCrewJobs ~= nil and EmpireCrewJobs.setAuto ~= nil and EmpireCrewJobs.ready() end,
           run = function() EmpireCrewJobs.setAuto(not EmpireCrewJobs.isAuto()) end },
+        { label = function() return "Crew farm: auto " .. ((EmpireCrewFarmAuto and EmpireCrewFarmAuto.isAuto()) and "ON" or "OFF") end, keep = true,
+          ok = function() return EmpireCrewFarmAuto ~= nil and EmpireCrewFarmAuto.setAuto ~= nil and EmpireCrewFarmAuto.ready() end,
+          run = function() EmpireCrewFarmAuto.setAuto(not EmpireCrewFarmAuto.isAuto()) end },
         { label = function() return "Auto-chores: " .. (choresOn() and "ON" or "OFF") .. "   [Numpad 5]" end, keep = true,
           ok = function() return EmpireAutoChores ~= nil and EmpireAutoChores.toggle ~= nil end,
           run = function() EmpireAutoChores.toggle() end },
@@ -148,6 +170,10 @@ local SECTIONS = {
         { label = "Hide the outline", keep = true,
           ok = function() return EmpireZonesPaint ~= nil and EmpireZonesPaint.hide ~= nil end,
           run = function() EmpireZonesPaint.hide(0) end },
+        -- 30 Nov: how far the base reaches outdoors (EmpireZones_Core EZ.yard); the crew's area follows it
+        { label = function() return yardLabel() end, keep = true,
+          ok = function() return EmpireZones ~= nil and EmpireZones.nextYard ~= nil and EmpireZones.yard ~= nil end,
+          run = function(p) yardStep(p) end },
     } },
     { title = "Vehicle (the one you sit in or stand beside)", items = {
         { label = "Unload it into the base",
