@@ -191,7 +191,7 @@ end
 reset(); inBase = false
 fire("OnKeyPressed", 80)
 expect("outside a base Numpad 2 opens the find prompt", box ~= nil and UI.instance == nil)
-expect("opening from the menu outside a base says why", S.open(P) == false and lastHalo().msg:find("inside your base", 1, true) ~= nil)
+expect("opening from the menu outside a base says why", S.open(P) == false and lastHalo().msg:find("tiles of your base to open", 1, true) ~= nil)
 
 -- 2. in the base: Numpad 2 opens the window with everything listed --------------------------------------------------
 reset()
@@ -353,6 +353,74 @@ expect("junk gone except the favourite can and the bag with something inside", c
 expect("planks, food and tools untouched", win.data.byFt["Base.Plank"].count == 5 and win.data.byFt["Base.Apple"].count == 2)
 expect("junk halo and console line", lastHalo().msg == "Cleared out 3 junk items (1 kinds)" and lines[#lines]:find("cleared out 3 junk items", 1, true))
 expect("furniture is never junk", not win.data.byFt["Moveables.furniture_bedding_01_1"].junk)
+
+-- 20. TAKING FROM A BIG PILE (30 Nov 2026, King: "i can't even take planck"). The game's table.sort is the recursive
+-- quicksort in its stdlib.lua (first element as pivot, the left part recurses). This copy of it counts how deep it goes
+-- and fails past 200 (Kahlua overflowed at about 420 on King's PC). fengari's own sort would never show the bug.
+local function gameSort(tbl, comp)
+  local deepest = 0
+  local function part(l, r)
+    local pval = tbl[l]; tbl[l], tbl[r] = tbl[r], pval
+    local store = l
+    for v = l, r - 1 do local vv = tbl[v]; if comp(vv, pval) then tbl[v], tbl[store] = tbl[store], vv; store = store + 1 end end
+    tbl[store], tbl[r] = tbl[r], tbl[store]
+    return store
+  end
+  local function qs(l, r, d)
+    if d > deepest then deepest = d end
+    if d > 200 then error("Stack overflow") end
+    if r > l then local p = part(l, r); qs(l, p - 1, d + 1); return qs(p + 1, r, d) end
+  end
+  qs(1, #tbl, 1)
+  return deepest
+end
+local realSort = table.sort
+local pile = {}
+for i = 1, 3000 do pile[#pile + 1] = item("Base.Plank", "Plank", {cat = "Material", cmax = 10, cond = (i % 7 == 0) and 9 or 10}) end
+local bigCrate = container("crate", 12, 10, pile)
+table.sort = function(t, comp) gameSort(t, comp) end
+local row = {ft = "Base.Plank", where = {{c = bigCrate, d = 2, n = 3000}}}
+reset(); inBase = true
+local okTake, got = pcall(S.move, P, row, 1, false)
+table.sort = realSort
+expect("taking 1 of 3000 planks works (no sort overflow)", okTake and got == 1 and #inv.items == 1 and inv.items[1].cond == 10
+  and #bigCrate.items == 2999)
+-- mutation: the same best-first list through the game's sort overflows, so the check above would catch the old code
+local cands = {}
+for i, it in ipairs(bigCrate.items) do cands[#cands + 1] = {q = it.cond / it.cmax, i = i} end
+local mutOk = pcall(gameSort, cands, function(a, b) if a.q ~= b.q then return a.q > b.q end return a.i < b.i end)
+expect("mutation: that list through the game's quicksort overflows", mutOk == false)
+expect("no sort in the window goes through the game's table.sort (A-Z, most first, boxes, junk all use msort)",
+  SRC:find("table.sort(", 1, true) == nil)
+
+-- 21. REACH (30 Nov 2026, King: "im building external walls... extend the base storage range thing"): within
+-- EmpireBases.REACH tiles outside the base the window opens and takes from the base boxes the game still has loaded.
+local near, deadBox = false, nil
+EmpireBases.REACH = 40
+EmpireBases.nearBase = function() if inBase then return base, false end if near then return base, true end return nil end
+EmpireBaseCache.getNear = function(force)
+  if inBase then return EmpireBaseCache.get(force) end
+  if near then return {base = base, containers = {crate, shelves, fridge}, outside = true} end
+  return nil
+end
+EmpireBaseCache.live = function(c) return c ~= deadBox end
+reset(); inBase = false; near = true
+expect("within the reach outside the base the window opens", S.open(P) == true and UI.instance ~= nil)
+expect("it lists the base boxes", UI.instance.data and UI.instance.data.byFt["Base.Plank"] and UI.instance.data.byFt["Base.Plank"].count == 5
+  and UI.instance.data.outside == true)
+UI.instance:close()
+deadBox = crate
+local r2 = {ft = "Base.Plank", where = {{c = crate, d = 3}, {c = shelves, d = 8}}}
+local took = S.move(P, r2, 5, false)
+expect("outside the base a box the game has unloaded is skipped", took == 2 and #inv.items == 2 and #crate.items == 5 and #shelves.items == 1)
+deadBox = nil
+reset(); inBase = false; near = false
+expect("past the reach it stays shut and says how close to come", S.open(P) == false
+  and lastHalo().msg == "Come within 40 tiles of your base to open Base storage")
+reset(); inBase = true; deadBox = crate
+local r3 = {ft = "Base.Plank", where = {{c = crate, d = 3}}}
+expect("inside the base the loaded check is not used (nothing changes there)", S.move(P, r3, 1, false) == 1)
+deadBox = nil
 
 realprint(string.format("%d checks, %d failed", n, fails))
 if fails > 0 then os.exit(1) end

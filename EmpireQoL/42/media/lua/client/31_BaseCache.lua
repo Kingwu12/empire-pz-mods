@@ -27,6 +27,7 @@ local state = {
     baseName = nil, builtMs = 0, dirty = true,
     byType = {}, containers = {}, totalItems = 0,
     contSet = {}, bounds = nil,      -- what the last build swept: its containers and its box (for invalidation)
+    partial = false,                 -- built from outside the base: the far side may not have been loaded
 }
 
 -- The box a build sweeps: the same one the sorter uses (EmpireBases.scanBounds: the painted base plus
@@ -36,10 +37,14 @@ local function sweepBounds(base, playerObj, pz)
     pcall(function() bx1, bx2, by1, by2, lo, hi, b = EmpireBases.scanBounds(playerObj) end)
     if b and bx1 then return { x1 = bx1, x2 = bx2, y1 = by1, y2 = by2, zlo = lo, zhi = hi } end
     -- painted zones carry their exact floor span; legacy rects fall back to +/- spread
+    -- (also the path for a build made from OUTSIDE the base, within EmpireBases.REACH: the same floors scanBounds
+    -- sweeps from inside, basements included, so the index is the same one either way)
     local zlo, zhi
     if base.zmin or base.zmax then
-        zlo = math.min(base.zmin or pz, pz)
-        zhi = math.max(base.zmax or pz, pz)
+        local down = (EmpireBases and EmpireBases.BASEMENT_REACH) or 6
+        local up = (EmpireBases and EmpireBases.FLOOR_SPREAD) or 2
+        zlo = math.min((base.zmin or pz) - down, pz)
+        zhi = math.max((base.zmax or pz) + up, pz)
     else
         local spread = (EmpireBases and EmpireBases.FLOOR_SPREAD) or 0
         zlo, zhi = pz - spread, pz + spread
@@ -107,9 +112,10 @@ local function enumerate(base, playerObj)
 end
 
 -- Rebuild the index for `base` and store it. Returns nothing.
-local function rebuild(base, playerObj)
+local function rebuild(base, playerObj, outside)
     local t0 = getTimestampMs()
     local idx = enumerate(base, playerObj)
+    state.partial    = outside == true
     state.baseName   = base.name
     state.byType     = idx.byType
     state.containers = idx.containers
@@ -131,23 +137,79 @@ local function activeBaseFor(playerObj)
     return EmpireBases.activeBase(playerObj)
 end
 
+-- Rebuild when it must (forced, another base, empty, the 5-min net, built from outside and now read from inside, or
+-- built from outside more than PARTIAL_MS ago), or when dirty and past the debounce.
+local PARTIAL_MS = 30000
+local function serve(base, p, force, outside)
+    local now = getTimestampMs()
+    -- (an empty index is retried, but no more than once per MIN_REBUILD_MS: a base with no boxes, or one
+    -- whose squares have not loaded, used to re-sweep on every single read)
+    local mustRebuild = force or state.baseName ~= base.name
+        or (state.partial and not outside) or (state.partial and outside and (now - state.builtMs) >= PARTIAL_MS)
+        or (#state.containers == 0 and (now - state.builtMs) >= MIN_REBUILD_MS) or (now - state.builtMs) >= REFRESH_MS
+    local debouncedDirty = state.dirty and (now - state.builtMs) >= MIN_REBUILD_MS
+    if mustRebuild or debouncedDirty then rebuild(base, p, outside) end
+end
+
 -- Get the live index for the base you're in, rebuilding if stale. nil if not in a base.
 function EmpireBaseCache.get(force)
     local p = getSpecificPlayer(0)
     if not p then return nil end
     local base = activeBaseFor(p)
     if not base then return nil end
-    local now = getTimestampMs()
     -- Always rebuild immediately on: explicit force, switching to a different base, an empty
     -- index, or the 5-min safety net. For an ordinary "items moved" dirty flag, DEBOUNCE -- a
     -- busy base can't trigger back-to-back full re-sweeps; rebuild at most once per MIN_REBUILD_MS.
-    -- (an empty index is retried, but no more than once per MIN_REBUILD_MS: a base with no boxes, or one
-    -- whose squares have not loaded, used to re-sweep on every single read)
-    local mustRebuild = force or state.baseName ~= base.name
-        or (#state.containers == 0 and (now - state.builtMs) >= MIN_REBUILD_MS) or (now - state.builtMs) >= REFRESH_MS
-    local debouncedDirty = state.dirty and (now - state.builtMs) >= MIN_REBUILD_MS
-    if mustRebuild or debouncedDirty then rebuild(base, p) end
+    serve(base, p, force, false)
     return { base = base, byType = state.byType, containers = state.containers, totalItems = state.totalItems }
+end
+
+-- A box the game still has: its object sits on a square the cell has loaded right now, and is still on it. Outside the
+-- base (EmpireBases.REACH) the far side of a big base can unload; a box there is a stale copy, and taking from it could
+-- duplicate the item when its chunk loads back from the save.
+function EmpireBaseCache.live(c)
+    local ok, r = pcall(function()
+        local o = c:getParent()
+        if not o then return false end
+        local s = o:getSquare()
+        if not s then return false end
+        if getCell():getGridSquare(s:getX(), s:getY(), s:getZ()) ~= s then return false end
+        local idx = nil
+        pcall(function() idx = o:getObjectIndex() end)
+        return not (idx ~= nil and idx < 0)
+    end)
+    return ok and r == true
+end
+
+-- The last-built boxes that are still live, worked out at most once per LIVE_MS (panel refreshes ask often).
+local LIVE_MS = 3000
+local _live = { list = nil, built = -1, at = -1 }
+local function liveList()
+    local now = getTimestampMs()
+    if _live.list and _live.built == state.builtMs and (now - _live.at) < LIVE_MS then return _live.list end
+    local out = {}
+    for _, c in ipairs(state.containers) do if EmpireBaseCache.live(c) then out[#out + 1] = c end end
+    _live.list, _live.built, _live.at = out, state.builtMs, now
+    return out
+end
+
+-- The base boxes for building, crafting and the Base storage window: get() inside the base; within EmpireBases.REACH
+-- outside it, the same index (built from where you stand if it must be) with only the live boxes. nil when neither.
+function EmpireBaseCache.getNear(force)
+    local p = getSpecificPlayer(0)
+    if not p then return nil end
+    if not (EmpireBases and EmpireBases.nearBase) then return EmpireBaseCache.get(force) end
+    local base, outside = EmpireBases.nearBase(p)
+    if not base then return nil end
+    if not outside then return EmpireBaseCache.get(force) end
+    serve(base, p, force, true)
+    return { base = base, byType = state.byType, containers = liveList(), totalItems = state.totalItems, outside = true }
+end
+
+-- peek() for the reach: the last-built boxes, live ones only. Never rebuilds (panel refresh paths).
+function EmpireBaseCache.peekNear()
+    if #state.containers == 0 then return nil end
+    return { base = state.baseName, containers = liveList(), builtMs = state.builtMs, stale = true }
 end
 
 -- The last index that was built, even when the player is NOT in the base right now (get() returns nil

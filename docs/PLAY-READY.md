@@ -225,6 +225,12 @@ Nine Workshop items added on 29 Nov 2026. Each was checked on the Steam API: upd
 - **The haul and "Move the load" never put anything on a seat.** The game counts a seat holding more than a quarter of its room as taken, so a haul that spilled onto the seats locked you out of the driver's seat. Loot now goes into trunks, beds and cargo boxes (a toolbox) only, truck first and then the trailer. "Move the load" still empties the seats of the vehicle you move it out of, which is how you got back in tonight.
 - **"Full" means full.** The haul takes 600 items per click. Tonight it said "9 left behind (truck and trailer full)" when it had only hit that limit. It now says "9 more on the next click".
 
+## Taking planks works, and the base reaches 40 tiles out (30 Nov, afternoon)
+
+- **Take from Base storage works on big piles.** Taking planks threw a stack overflow. The game's own sort (`table.sort` in its `stdlib.lua`) is a recursive quicksort that runs out of stack on a long list where most items tie, such as thousands of planks of the same condition. Base storage and "Reorganize the whole base" now sort with their own loop-based sort, which cannot overflow.
+- **Base storage and building reach 40 tiles past the base.** Within 40 tiles of the painted base (so out at an outer wall), building, crafting and repair use the base's boxes plus any crate within 16 tiles of you, and Numpad 2 opens Base storage. Inside the base nothing changes. Past 40 tiles a halo says "Come within 40 tiles of your base to open Base storage".
+- **Only loaded boxes count from outside.** When you stand far out, parts of the base can unload. A box in an unloaded area is skipped rather than read, so nothing can be taken twice.
+
 ## Building works again (29 Nov, late night)
 
 - **Builds no longer fail with everything in your inventory.** The quartermaster did bring the materials into your inventory, but the build also carries a list of boxes it may take from. Right before it paid, Neat Building refreshed its window, and our own hook on that refresh put the far base shelves back on the list. The game saw boxes too far away and cancelled the whole build ("consume failed"), every time, whatever was in your hands. While a build is being paid for, the base shelves now stay off that list, and the list is checked once more just before the game pays. The build window still counts base stock the rest of the time.

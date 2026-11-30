@@ -43,6 +43,15 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
 - `travelmenu_test.lua` (20_TravelMenu): the Travel window on top of 18_Waypoints (logic only; how it looks is judged in game).
 - `basecache_test.lua` (31_BaseCache): what the base index counts (fridge freezers, basements within reach), the debounced
   rebuild, and that only transfers into or out of a base box mark it stale (not looting outside, bag to bag, or a parked truck).
+  The 40-tile reach (30 Nov): `getNear` inside equals `get`; outside within reach it lists the live base boxes (basement
+  included) and leaves out a box on an unloaded square; a build from outside is redone after 30 s, or at once when read from
+  inside; past the reach it returns nil.
+- `basestorage_test.lua` (52_BaseStorage + 19_FindItem): the Base storage window, and (30 Nov) taking 1 of 3000 planks
+  against a copy of the game's quicksort with a depth guard (with a mutation showing the game's sort overflows on the same
+  list, and a check that no `table.sort` is left), plus the 40-tile reach: opening near the base, listing and taking from
+  live boxes only, the halo past the reach, and no live check inside the base.
+- `mechanics_craft_test.lua` (44_CraftFromBase + 46_M998PartCompat): build/craft container sources, the consume step, the
+  M998 bridge, and (30 Nov) the reach: outside within 40 tiles the base boxes plus the crate beside you (with a mutation).
 - `finditem_test.lua` (19_FindItem): finds in a fridge's freezer and inside a bag in a crate; a find with no result stops
   re-tinting inventory windows; Numpad 2.
 - `deleteitem_test.lua` (37_DeleteItem): deleting a spare never strips the worn item of the same kind; floor items leave the world.

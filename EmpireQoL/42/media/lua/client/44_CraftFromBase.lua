@@ -75,21 +75,34 @@ local function proximityContainers(player, maxAge)
     return out
 end
 
+-- a + the boxes of b that a does not have (a new list; nil-safe)
+local function union(a, b)
+    if not b or #b == 0 then return a end
+    local out, seen = {}, {}
+    for _, c in ipairs(a) do out[#out + 1] = c; seen[c] = true end
+    for _, c in ipairs(b) do if c and not seen[c] then out[#out + 1] = c; seen[c] = true end end
+    return out
+end
+
 -- Shared source: cache when the base registry knows where we are, proximity otherwise.
+-- REACH (30 Nov 2026): within EmpireBases.REACH tiles outside the base, the base's live boxes PLUS the boxes within
+-- RADIUS of you (a crate set down by the wall you are building). EmpireBaseCache.getNear says which.
 -- Exported: 45_MechanicFromBase (and anything else) reuses this exact source.
 function EmpireQoL_BaseContainers(player)
-    local out = nil
+    local out, outside = nil, false
     pcall(function()
-        if EmpireBaseCache and EmpireBaseCache.get then
-            local cache = EmpireBaseCache.get()
-            if cache and cache.containers and #cache.containers > 0 then out = cache.containers end
+        if EmpireBaseCache then
+            local cache = nil
+            if EmpireBaseCache.getNear then cache = EmpireBaseCache.getNear() elseif EmpireBaseCache.get then cache = EmpireBaseCache.get() end
+            if cache and cache.containers and #cache.containers > 0 then out = cache.containers; outside = cache.outside == true end
         end
     end)
-    if out then return out end
+    if out and not outside then return out end
     local p = player
     if not p then pcall(function() p = getSpecificPlayer(0) end) end
     local prox = nil
     pcall(function() prox = proximityContainers(p) end)
+    if out then return union(out, prox) end
     return prox
 end
 
@@ -102,16 +115,22 @@ function EmpireQoL_BaseContainersCached(player)
     local p = player
     if not p and getSpecificPlayer then p = getSpecificPlayer(0) end
     if not p then return nil end
-    local base = nil
-    if EmpireBases and EmpireBases.activeBase then base = EmpireBases.activeBase(p) end
-    if base then
+    local base, outside = nil, false
+    if EmpireBases and EmpireBases.nearBase then base, outside = EmpireBases.nearBase(p)
+    elseif EmpireBases and EmpireBases.activeBase then base = EmpireBases.activeBase(p) end
+    if base and not outside then
         local c = EmpireBaseCache and EmpireBaseCache.peek and EmpireBaseCache.peek()
         if c and c.base == base.name and c.containers and #c.containers > 0 then return c.containers end
         return EmpireQoL_BaseContainers(p)   -- first read in this base: build the index once
     end
     local ok, prox = pcall(proximityContainers, p, REFRESH_PROX_MS)
-    if ok then return prox end
-    return nil
+    if not ok then prox = nil end
+    if base then   -- within REACH outside the base: its live boxes (last-built index) plus the ones by you
+        local c = EmpireBaseCache and EmpireBaseCache.peekNear and EmpireBaseCache.peekNear()
+        if c and c.base == base.name and c.containers and #c.containers > 0 then return union(c.containers, prox) end
+        return EmpireQoL_BaseContainers(p)   -- first read near this base: build the index once
+    end
+    return prox
 end
 
 local _lastNote = 0

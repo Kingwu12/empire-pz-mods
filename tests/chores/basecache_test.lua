@@ -122,5 +122,41 @@ expect("no boxes in the base: five reads in a row do not re-sweep five times", C
 NOW = NOW + 3000; C.get()
 expect("an empty index is retried after the debounce", C._rebuilds == b0 + 1)
 
+-- 5. REACH (30 Nov 2026, King building outer walls): within EmpireBases.REACH outside the base, getNear() hands the
+-- base's boxes that are still loaded; inside it is get(); an index built from outside is rebuilt once read from inside.
+for k in pairs(squares) do squares[k] = nil end
+local f2 = object(5, 5, 0, {"fridge"}); f2.conts[1]:add("Base.Milk", 1)
+local c2 = object(18, 18, 0, {"crate"}); c2.conts[1]:add("Base.Plank", 40)
+local cel2 = object(7, 7, -1, {"crate"}); cel2.conts[1]:add("Base.Bolts", 1)
+local near = false
+EmpireBases.nearBase = function() if inBase then return BASE, false end if near then return BASE, true end return nil end
+inBase = true; NOW = NOW + 400000
+local gi = C.getNear(true)
+expect("inside the base getNear is get (no outside flag)", gi and gi.outside == nil and #gi.containers == 3)
+inBase = false; near = true; P.x, P.y = 50, 10; NOW = NOW + 400000
+local go = C.getNear(true)
+expect("within the reach outside: the base's boxes, the basement too (same floors as from inside)",
+  go and go.outside == true and #go.containers == 3)
+local rb = C._rebuilds
+squares[key(18, 18, 0)] = nil   -- the far crate's chunk unloads
+NOW = NOW + 3001
+local go2 = C.getNear()
+local hasFar = false
+for _, c in ipairs(go2.containers) do if c == c2.conts[1] then hasFar = true end end
+expect("a box whose square the game unloaded is left out", #go2.containers == 2 and not hasFar and C._rebuilds == rb)
+expect("live(): loaded box yes, unloaded no", C.live(f2.conts[1]) == true and C.live(c2.conts[1]) == false)
+local pk = C.peekNear()
+expect("peekNear: the last index, live boxes only, no rebuild", pk and #pk.containers == 2 and C._rebuilds == rb)
+NOW = NOW + 30001; C.getNear()
+expect("an index built from outside is refreshed after 30 s when read from outside", C._rebuilds == rb + 1)
+inBase = true; near = false; P.x, P.y = 10, 10
+C.get()
+expect("read from inside after an outside build: rebuilt at once (the far side may not have been loaded)", C._rebuilds == rb + 2)
+C.get()
+expect("then read normally", C._rebuilds == rb + 2)
+inBase = false; P.x, P.y = 200, 10
+expect("past the reach: nothing", C.getNear() == nil)
+inBase = true; P.x, P.y = 10, 10
+
 print(string.format("%d checks, %d failed", n, fails))
 if fails > 0 then error(fails .. " checks failed") end

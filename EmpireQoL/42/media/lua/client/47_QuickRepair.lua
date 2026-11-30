@@ -630,7 +630,9 @@ end
 -- No base registered: say so once per click, with what the fallback actually reaches.
 local function noBaseHalo(R)
     local base = nil
-    if EmpireBases and EmpireBases.activeBase then
+    if EmpireBases and EmpireBases.nearBase then
+        pcall(function() base = EmpireBases.nearBase(R.playerObj) end)   -- within REACH outside the base counts too
+    elseif EmpireBases and EmpireBases.activeBase then
         pcall(function() base = EmpireBases.activeBase(R.playerObj) end)
     end
     R.sourceTxt = (base and "base " .. tostring(base.name) or "proximity") .. " " .. #R.s.all .. " containers"

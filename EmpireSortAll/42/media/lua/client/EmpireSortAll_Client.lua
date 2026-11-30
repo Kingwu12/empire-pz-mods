@@ -2901,6 +2901,36 @@ Events.OnFillInventoryObjectContextMenu.Add(onFillInventoryObjectContextMenu)
 --         kinds), one waiting copy is set down in any box with room, the way you would put it on a free shelf, and
 --         carried on from there. Up to REORG_PASSES passes.
 -- One reorganize at a time; it says when it starts and what it did.
+-- The game's table.sort is a recursive quicksort (stdlib.lua: first element as pivot, the left part recurses). A long list
+-- where most keys tie and the rest is already in order recurses once per item and overflows the Lua stack (King's
+-- console, 30 Nov: Base storage Take on hundreds of planks). "Most held first, then list order" over a big base's boxes
+-- and "copies already here first, lightest first" over thousands of one kind are that shape, so the reorganizer sorts
+-- with this loop-based merge sort, which also keeps ties in their order.
+local function reorgSort(t, lt)
+    local n = #t
+    if n < 2 then return t end
+    local src, dst, width = t, {}, 1
+    while width < n do
+        local i = 1
+        while i <= n do
+            local mid = math.min(i + width, n + 1)
+            local hi = math.min(i + 2 * width, n + 1)
+            local a, b, k = i, mid, i
+            while a < mid and b < hi do
+                if lt(src[b], src[a]) then dst[k] = src[b]; b = b + 1 else dst[k] = src[a]; a = a + 1 end
+                k = k + 1
+            end
+            while a < mid do dst[k] = src[a]; a = a + 1; k = k + 1 end
+            while b < hi do dst[k] = src[b]; b = b + 1; k = k + 1 end
+            i = hi
+        end
+        src, dst = dst, src
+        width = width * 2
+    end
+    if src ~= t then for k = 1, n do t[k] = src[k] end end
+    return t
+end
+
 local REORG_PER_TICK, REORG_PASSES = 200, 40
 local reorgJob = nil
 
@@ -3027,7 +3057,7 @@ local function planReorganize(player, stores)
     for _, cat in ipairs(order) do
         local list = byCat[cat]
         if list then
-            table.sort(list, function(a, b) if a.w ~= b.w then return a.w > b.w end return a.ft < b.ft end)
+            reorgSort(list, function(a, b) if a.w ~= b.w then return a.w > b.w end return a.ft < b.ft end)
             local tiers = homesFor(cat)
             for _, k in ipairs(list) do
               if #tiers == 0 then
@@ -3061,7 +3091,7 @@ local function planReorganize(player, stores)
                     for _, tier in ipairs(tiers) do
                         local t = {}
                         for i, st in ipairs(tier) do if allows(st, k) then t[#t + 1] = { st = st, n = k.held[st] or 0, i = i } end end
-                        table.sort(t, function(x, y) if x.n ~= y.n then return x.n > y.n end return x.i < y.i end)
+                        reorgSort(t, function(x, y) if x.n ~= y.n then return x.n > y.n end return x.i < y.i end)
                         for _, d in ipairs(t) do dests[#dests + 1] = d.st end
                     end
                     local left = {}
@@ -3070,7 +3100,7 @@ local function planReorganize(player, stores)
                     for _, st in ipairs(dests) do
                         if #left == 0 then break end
                         -- copies already in this box first (they don't move), then the rest
-                        table.sort(left, function(x, y)
+                        reorgSort(left, function(x, y)
                             local xa, ya = x.from == st and 0 or 1, y.from == st and 0 or 1
                             if xa ~= ya then return xa < ya end
                             return x.w < y.w

@@ -201,6 +201,40 @@ function EmpireBases.inBase(playerObj)
     return EmpireBases.activeBase(playerObj) ~= nil
 end
 
+-- REACH (30 Nov 2026). King: "im building external walls... which might be a bit further from the base is it possible
+-- to extend the base storage range thing? so i can access it and build finely from a bit further even?"
+-- Building, crafting, repairs and the Base storage window keep using the base boxes while you stand up to REACH tiles
+-- outside the base's box (any side). Only boxes the game still has loaded count (EmpireBaseCache.live): the far side of
+-- a big base can unload when you are out past it. Everything that decides "am I home" (auto sort, the leave-base trip
+-- edge, restock, travel) still uses activeBase, so walking out to the wall still counts as leaving.
+EmpireBases.REACH = 40
+
+-- The base you stand in (outside = false), or the one whose box is within `reach` tiles of you (outside = true).
+-- Returns base, outside; nil when neither.
+function EmpireBases.nearBase(playerObj, reach)
+    local b = EmpireBases.activeBase(playerObj)
+    if b then return b, false end
+    playerObj = playerObj or getSpecificPlayer(0)
+    if not playerObj then return nil end
+    local sq = playerObj:getCurrentSquare()
+    if not sq then return nil end
+    local r = reach or EmpireBases.REACH or 0
+    if r <= 0 then return nil end
+    local px, py = sq:getX(), sq:getY()
+    local zb = EmpireBases.getEmpireZoneBase()
+    if zb and px >= zb.x1 - r and px <= zb.x2 + r and py >= zb.y1 - r and py <= zb.y2 + r then
+        zb.name = "Main"
+        return zb, true
+    end
+    for _, lb in ipairs(EmpireBases.list()) do
+        if px >= math.min(lb.x1, lb.x2) - r and px <= math.max(lb.x1, lb.x2) + r
+           and py >= math.min(lb.y1, lb.y2) - r and py <= math.max(lb.y1, lb.y2) + r then
+            return lb, true
+        end
+    end
+    return nil
+end
+
 -- Point KnoxSurvivors' home base at OUR defined base and size its radius to cover
 -- it, so survivors home to our base instead of KS's default tiny circle. KS only
 -- supports centre+radius, so this matches our base as a circle that COVERS it --

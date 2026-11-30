@@ -51,6 +51,46 @@ EmpireBaseStorage = EmpireBaseStorage or {}
 local S = EmpireBaseStorage
 local TAG = "[EmpireBaseStorage] "
 
+-- THE GAME'S table.sort IS A RECURSIVE QUICKSORT (stdlib.lua in the game folder: the first element is the pivot, the left
+-- part recurses). On a long list where most keys tie and the rest is already in order it recurses once per item and the
+-- Lua stack overflows. King's console, 30 Nov: "Stack overflow" in quicksort_comp from Take, three times, and the planks
+-- never moved ("i can't even take planck"). Best-first on a few hundred planks in the same condition is exactly that
+-- list. This merge sort loops instead of recursing, and keeps ties in their order. Every sort in this window uses it.
+local function msort(t, lt)
+    local n = #t
+    if n < 2 then return t end
+    local src, dst, width = t, {}, 1
+    while width < n do
+        local i = 1
+        while i <= n do
+            local mid = math.min(i + width, n + 1)
+            local hi = math.min(i + 2 * width, n + 1)
+            local a, b, k = i, mid, i
+            while a < mid and b < hi do
+                if lt(src[b], src[a]) then dst[k] = src[b]; b = b + 1 else dst[k] = src[a]; a = a + 1 end
+                k = k + 1
+            end
+            while a < mid do dst[k] = src[a]; a = a + 1; k = k + 1 end
+            while b < hi do dst[k] = src[b]; b = b + 1; k = k + 1 end
+            i = hi
+        end
+        src, dst = dst, src
+        width = width * 2
+    end
+    if src ~= t then for k = 1, n do t[k] = src[k] end end
+    return t
+end
+
+-- Standing outside the base proper (within the reach)? Then a box is only used while the game still has it loaded.
+local function outsideBase(player)
+    local _, outside = S.inBase(player)   -- S.inBase is defined below; looked up when called
+    return outside
+end
+local function boxLive(c)
+    if not (EmpireBaseCache and EmpireBaseCache.live) then return true end
+    return EmpireBaseCache.live(c)
+end
+
 EmpireBaseStorageUI = ISCollapsableWindow:derive("EmpireBaseStorageUI")
 local UI = EmpireBaseStorageUI
 
@@ -181,7 +221,7 @@ local function describe(r)
     r.junk = (cat == "Junk") and r.kind ~= FURNITURE
     local ty = r.ft:match("%.(.+)$") or r.ft
     r.hay = r.lname .. " " .. ty:lower()
-    table.sort(r.where, function(a, b) return a.d < b.d end)
+    msort(r.where, function(a, b) return a.d < b.d end)
     r.nearest = r.where[1] and r.where[1].d or nil
     r.whereText = whereText(r)
 end
@@ -222,7 +262,9 @@ end
 function S.scan(player, force)
     if not (player and EmpireBaseCache and EmpireBaseCache.get) then return nil end
     local cache = nil
-    pcall(function() cache = EmpireBaseCache.get(force) end)
+    pcall(function()
+        if EmpireBaseCache.getNear then cache = EmpireBaseCache.getNear(force) else cache = EmpireBaseCache.get(force) end
+    end)
     if not cache then return nil end
     local px, py = player:getX(), player:getY()
     local acc = { rows = {}, byFt = {}, total = 0, full = 0 }
@@ -230,6 +272,7 @@ function S.scan(player, force)
     for _, r in ipairs(acc.rows) do describe(r) end
     acc.base = (cache.base and cache.base.name) or "Base"
     acc.boxes = #(cache.containers or {})
+    acc.outside = cache.outside == true
     return acc
 end
 
@@ -268,7 +311,7 @@ local function rank(cands)
         end
     end)
     if not ok then return end
-    table.sort(cands, function(a, b)
+    msort(cands, function(a, b)
         if (a.q or 0) ~= (b.q or 0) then return (a.q or 0) > (b.q or 0) end
         return a.i < b.i
     end)
@@ -281,15 +324,16 @@ function S.move(player, r, n, toFloor)
     local inv, sq = nil, nil
     pcall(function() inv = player:getInventory(); sq = player:getCurrentSquare() end)
     if not inv or (toFloor and not sq) then return 0 end
+    local farOnly = outsideBase(player)
     local cands = {}
     for _, w in ipairs(r.where) do
-        pcall(function()
+        if not farOnly or boxLive(w.c) then pcall(function()
             local items = w.c:getItems()
             for k = 0, items:size() - 1 do
                 local it = items:get(k)
                 if it and it:getFullType() == r.ft then cands[#cands + 1] = { it = it, c = w.c, i = #cands + 1 } end
             end
-        end)
+        end) end
     end
     if n < #cands then rank(cands) end
     local hold = EmpireAutoChores and EmpireAutoChores.hold
@@ -338,15 +382,16 @@ end
 -- Delete up to n of row r from the base boxes for good, worst first. Returns how many went.
 function S.delete(player, r, n)
     if not r or not n or n <= 0 then return 0 end
+    local farOnly = outsideBase(player)
     local cands = {}
     for _, w in ipairs(r.where) do
-        pcall(function()
+        if not farOnly or boxLive(w.c) then pcall(function()
             local items = w.c:getItems()
             for k = 0, items:size() - 1 do
                 local it = items:get(k)
                 if it and it:getFullType() == r.ft and not keepSafe(it) then cands[#cands + 1] = { it = it, c = w.c, i = #cands + 1 } end
             end
-        end)
+        end) end
     end
     rank(cands)
     local gone = 0
@@ -369,7 +414,7 @@ function S.junkRows(data)
     for _, r in ipairs(data and data.rows or {}) do
         if r.junk and r.count > 0 then rows[#rows + 1] = r; total = total + r.count end
     end
-    table.sort(rows, function(a, b) return a.count > b.count end)
+    msort(rows, function(a, b) return a.count > b.count end)
     return rows, total
 end
 
@@ -385,11 +430,16 @@ function S.deleteJunk(player, data)
     return gone, kinds
 end
 
+-- In the base, or within EmpireBases.REACH tiles outside it (30 Nov 2026: building the outer walls). Returns base, outside.
 function S.inBase(player)
-    local b = nil
-    pcall(function() b = EmpireBases and EmpireBases.activeBase and EmpireBases.activeBase(player) end)
-    return b ~= nil
+    local b, outside = nil, false
+    pcall(function()
+        if EmpireBases and EmpireBases.nearBase then b, outside = EmpireBases.nearBase(player)
+        elseif EmpireBases and EmpireBases.activeBase then b = EmpireBases.activeBase(player) end
+    end)
+    return b ~= nil, outside == true
 end
+
 
 -- ---------- window ----------
 
@@ -516,7 +566,7 @@ function UI:fillKinds()
     for _, r in ipairs(self.data and self.data.rows or {}) do
         if not set[r.kind] then set[r.kind] = true; list[#list + 1] = r.kind end
     end
-    table.sort(list, function(a, b)
+    msort(list, function(a, b)
         if a == FURNITURE then return b ~= FURNITURE end
         if b == FURNITURE then return false end
         return a < b
@@ -547,12 +597,12 @@ function UI:applyFilter()
         if r.count > 0 and (not kind or r.kind == kind) and matches(r, words) then shown[#shown + 1] = r end
     end
     if self.sortMost then
-        table.sort(shown, function(a, b)
+        msort(shown, function(a, b)
             if a.count ~= b.count then return a.count > b.count end
             return a.lname < b.lname
         end)
     else
-        table.sort(shown, function(a, b)
+        msort(shown, function(a, b)
             if a.lname ~= b.lname then return a.lname < b.lname end
             return a.ft < b.ft
         end)
@@ -732,7 +782,7 @@ function S.open(player)
     player = player or player0()
     if not player then return false end
     if not S.inBase(player) then
-        halo(player, "Stand inside your base to open Base storage", false)
+        halo(player, "Come within " .. tostring((EmpireBases and EmpireBases.REACH) or 0) .. " tiles of your base to open Base storage", false)
         return false
     end
     if UI.instance then pcall(function() UI.instance:close() end) end

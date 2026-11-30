@@ -405,5 +405,34 @@ lines = {}
 ISVehicleMechanics.setVehicle({ character = M })
 expect("a sweep that finds nothing prints nothing", #lines == 0)
 
+-- REACH (30 Nov 2026, King building outer walls): within EmpireBases.REACH outside the base the build/craft source is
+-- the base's live boxes PLUS the boxes within RADIUS of the player (the crate by the wall); inside it stays the index.
+do
+  local wallShelf = { name = "wallshelf" }
+  local savedNear, savedGetNear, savedPeekNear = EmpireBases.nearBase, EmpireBaseCache.getNear, EmpireBaseCache.peekNear
+  local nearMode = "out"
+  local savedActive = activeBase
+  activeBase = { name = "Home" }
+  EmpireBases.nearBase = function() if nearMode == "in" then return activeBase, false elseif nearMode == "out" then return activeBase, true end return nil end
+  EmpireBaseCache.getNear = function() if nearMode == "out" then return { base = activeBase, containers = { wallShelf }, outside = true } end
+    if nearMode == "in" then return EmpireBaseCache.get() end return nil end
+  EmpireBaseCache.peekNear = function() return { base = "Home", containers = { wallShelf } } end
+  now = now + 120000
+  local got = realBC(P)
+  local hasShelf, hasCrate = false, false
+  for _, c in ipairs(got or {}) do if c == wallShelf then hasShelf = true end if c == crateC then hasCrate = true end end
+  expect("outside within the reach: base boxes and the crate beside you", hasShelf and hasCrate and #got == 2)
+  now = now + 120000
+  local cached = realBCC(P)
+  local cShelf, cCrate = false, false
+  for _, c in ipairs(cached or {}) do if c == wallShelf then cShelf = true end if c == crateC then cCrate = true end end
+  expect("panel refresh outside within the reach: the same two, without a rebuild", cShelf and cCrate)
+  nearMode = "in"
+  local gin = realBC(P)
+  expect("inside the base: the base index only, as before", gin and #gin == 1 and gin[1] == shelfC)
+  EmpireBases.nearBase, EmpireBaseCache.getNear, EmpireBaseCache.peekNear = savedNear, savedGetNear, savedPeekNear
+  activeBase = savedActive
+end
+
 realprint(string.format("%d checks, %d failed", n, fails))
 if fails > 0 then os.exit(1) end
