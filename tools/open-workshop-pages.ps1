@@ -38,7 +38,19 @@ $items = @(
     @('3596827035', 'Subscribe',   'ShelterHold: Beehive (bees and honey)'),
     @('3388183573', 'Subscribe',   'Auto Tailoring (one button patches clothes)'),
     @('2866258937', 'Subscribe',   'Mini Health Panel (wounds on the HUD)'),
-    @('2845952197', 'Subscribe',   'Read While Walking')
+    @('2845952197', 'Subscribe',   'Read While Walking'),
+    # 30 Nov 2026: more military and civilian vehicles, all KI5 (docs/PLAY-READY.md "More vehicles")
+    @('2785549133', 'Subscribe',   "'74 AM General M151A2 MUTT (military jeep)"),
+    @('2897390033', 'Subscribe',   "'97 ADI Bushmaster (armoured military truck)"),
+    @('3787530735', 'Subscribe',   "'62 Daimler Ferret (armoured scout car)"),
+    @('2805630347', 'Subscribe',   "'84 Mercedes Benz W460 (G-Wagen, military variant too)"),
+    @('3428008364', 'Subscribe',   "'86 Chevrolet CUCVs + M101A2 trailer (military pickups)"),
+    @('3196180339', 'Subscribe',   "'87 Chevrolet Suburban"),
+    @('3409287192', 'Subscribe',   "'84 Jeep XJ Cherokee"),
+    @('2886832257', 'Subscribe',   "'82 Jeep J10 (pickup)"),
+    @('2886833398', 'Subscribe',   "'89 Ford Bronco"),
+    @('3287727378', 'Subscribe',   "'92 Jeep YJ Wrangler"),
+    @('2952802178', 'Subscribe',   "'90 Ford F350 Ambulance")
     # Guns of 93 (3183820077) and its Ammo Loot Drop (3404184088) stay installed as a fallback until Guns of Marz has been played; unsubscribe them after.
 )
 

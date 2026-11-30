@@ -16,7 +16,7 @@ If a Workshop item ever needs subscribing again, `.\tools\open-workshop-pages.ps
 |---|---|---|
 | Java mods or Lua? | **Lua only.** | The Indie Stone (21 Oct) support Lua only; Java mods break on updates, need a loader, and the Java NPC mod (Knox Survivors) was the one that froze 1-2 s. Java is faster per operation, but our lag is how often code runs, not the language. |
 | NPCs | **Bandits NPC + NPC Crew** (Lua, no loader). Alternative if it disappoints: Stay With Me. | Best colony features among Lua mods (beacon, zones, sorters, farmer, builder, hunter, loot runs). Cost grows with zombie count, so population is lowered below. |
-| Which pack | **`EmpirePlay`: 190 mods.** Fallback `EmpireB42-22-lean` (35 mods, the performance control). | Your 184-mod pack minus 20 (12 cut, 7 replaced, 1 Knox-only window), plus 7 maintained additions, the two libraries Evolving Traits World needs (Moodle Framework, Unified Carry Weight Framework) and the Louisville Shipping Port with the 4 tile packs its B42 version needs. |
+| Which pack | **`EmpirePlay`: 201 mods.** Fallback `EmpireB42-22-lean` (35 mods, the performance control). | Your 184-mod pack minus 20 (12 cut, 7 replaced, 1 Knox-only window), plus 7 maintained additions, the two libraries Evolving Traits World needs (Moodle Framework, Unified Carry Weight Framework) and the Louisville Shipping Port with the 4 tile packs its B42 version needs. |
 | Zombie population | **Low** (`Sandbox Presets\EmpirePlay.cfg`, a copy of your `empire.cfg` with `Zombies=5`). `empire.cfg` is untouched. | NPC mods cost frame time per zombie. Change it back in the sandbox screen if the run feels empty. |
 | JVM heap | **-Xms2048m -Xmx6144m**, applied. | Steam's update had reset it to stock 3 GB, probably the biggest cause of the old lag. Re-run the script after every game update. |
 | Sorting and chores | **Automatic** (`13_AutoChores`): corpse looting, base sort, park and unload, one 10-minute beat, no per-frame work. Numpad 5 turns it off. | "I love empire building but dont like the sorting and small things." |
@@ -224,6 +224,29 @@ Nine Workshop items added on 29 Nov 2026. Each was checked on the Steam API: upd
 
 - **The haul and "Move the load" never put anything on a seat.** The game counts a seat holding more than a quarter of its room as taken, so a haul that spilled onto the seats locked you out of the driver's seat. Loot now goes into trunks, beds and cargo boxes (a toolbox) only, truck first and then the trailer. "Move the load" still empties the seats of the vehicle you move it out of, which is how you got back in tonight.
 - **"Full" means full.** The haul takes 600 items per click. Tonight it said "9 left behind (truck and trailer full)" when it had only hit that limit. It now says "9 more on the next click".
+
+## More vehicles: military and civilian (30 Nov, night)
+
+Your call: "add more military vehicles and some civilian cars too". Nothing was ever cut for lag; the pack already had 12 KI5 vehicles. These 11 are KI5 too, so they use that DAMN Library (already in the pack) and KI5 General Fixes covers their containers. All were checked on the Steam API and their Workshop pages on 30 Nov; none has a 42.22.2 crash report.
+
+| Vehicle | Mod id | Notes |
+|---|---|---|
+| ['74 AM General M151A2 MUTT](https://steamcommunity.com/sharedfiles/filedetails/?id=2785549133) | `74amgeneralM151A2` | Military jeep. Updated 3 Nov |
+| ['97 ADI Bushmaster](https://steamcommunity.com/sharedfiles/filedetails/?id=2897390033) | `97bushmaster` | Armoured military truck. Rare: county barricades and hidden spots |
+| ['62 Daimler Ferret](https://steamcommunity.com/sharedfiles/filedetails/?id=3787530735) | `62daimlerFerret` | Armoured scout car (the turret is for show) |
+| ['84 Mercedes Benz W460](https://steamcommunity.com/sharedfiles/filedetails/?id=2805630347) | `84merc` | G-Wagen, civilian and military |
+| ['86 Chevrolet CUCVs + M101A2](https://steamcommunity.com/sharedfiles/filedetails/?id=3428008364) | `86chevyCUCV` | Military pickups and Blazer, plus a trailer. Last updated before 42.21: watch for errors |
+| ['87 Chevrolet Suburban](https://steamcommunity.com/sharedfiles/filedetails/?id=3196180339) | `87chevySuburban` | SUV, with a military variant |
+| ['84 Jeep XJ Cherokee](https://steamcommunity.com/sharedfiles/filedetails/?id=3409287192) | `84jeepXJ` | SUV |
+| ['82 Jeep J10](https://steamcommunity.com/sharedfiles/filedetails/?id=2886832257) | `82jeepJ10` | Pickup, police and ranger versions |
+| ['89 Ford Bronco](https://steamcommunity.com/sharedfiles/filedetails/?id=2886833398) | `89fordBronco` | SUV |
+| ['92 Jeep YJ Wrangler](https://steamcommunity.com/sharedfiles/filedetails/?id=3287727378) | `92jeepYJ` | Jeep. Leave its second mod id (`92jeepYJJP18`, the film-themed one) off |
+| ['90 Ford F350 Ambulance](https://steamcommunity.com/sharedfiles/filedetails/?id=2952802178) | `90fordF350ambulance` | Ambulance |
+
+- **Getting them:** close the game, run `.\tools\open-workshop-pages.ps1` on the PC and click Subscribe on each page it opens (it skips what you already have). When Steam has downloaded them, `.\tools\add-to-save.ps1` adds them to the running save, after the other KI5 cars.
+- **Where they show up:** a map cell makes its cars the first time it loads, so the new ones appear in places you have not been yet, not in streets you already explored. They use KI5's own spawn lists (traffic jams, parking, about 1% each); whether Vehicle Military Zones also puts the military ones at army sites is not checked.
+- **Left out, and why:** '84 LAV-300 (multiplayer and seat-loot bugs), '86 Oshkosh P19A (stale, overlaps the M911), Lock-Mart M577 (stale, wrong wheels), '49 Power Wagon (library errors on 42.22.2 in late-Nov comments), '91 Range Rover (library errors 5 Nov), '93 Ford F-Series (the 12 Nov update made cars invisible), '93 Suburban/Silverado and '86 E150 (56 MB each, not checked), Filibuster Rhymes' Used Cars (not built for SVU3 or Vanilla Vehicles Animated), '99 Crown Vic (stale), Tatra 815 (no 42.21 or 42.22 update yet; sinks when full). No B42 M113, Stryker, Bradley or LMTV mod exists yet.
+- **Cost:** each KI5 vehicle mod adds a small check every frame. 23 should still be fine on your PC (not measured); if driving in a city ever stutters, the CUCV and Ferret are the first to drop.
 
 ## The crew gets its own ammo, gear in one click, tools go back in their bag (30 Nov, evening)
 
