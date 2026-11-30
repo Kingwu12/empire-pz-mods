@@ -3525,6 +3525,249 @@ EmpireSortAll = EmpireSortAll or {}
 -- opts (all optional, see smartSort): carriedOnly, sources, noCarried, itemFilter, quiet. With carriedOnly the
 -- base-wide consolidate pass is skipped too. No opts = the old behaviour exactly.
 -- The menu's "Reorganize the base": every kind laid out again, same items together (see REORGANIZE THE BASE).
+-- ============================================================
+-- PACK AMMO (King, 1 Dec 2026: "im getting so much ammo especially in boxes but we need to package them into cartons
+-- and then package them into carton then crates... could we have a auto button that does that?")
+-- ============================================================
+-- Guns of Marz packs loose rounds into a box (50, 25, 20 or 10 a box by calibre), 12 boxes into a carton and 4 cartons
+-- into a crate, with no tool and nothing lost: its place*BulletsInBox, PlaceBoxesOfAmmoInCarton and
+-- PlaceBoxesOfAmmoInCrates recipes. The tables below are generated from Marz's scripts/MarzWeapons/recipes/
+-- ammunition.txt (1 Dec 2026). One press makes the same swaps across the base's storage: the rounds that go in are the
+-- rounds that come out. Each new box, carton or crate goes into the box that held most of what it was packed from
+-- (after Numpad 3 that is the Ammo box), and copies are taken from the smallest piles first.
+-- KEEPS PACK_RESERVE_ROUNDS loose rounds of each calibre: the trip restock (EmpireQoL 17_PreTripRestock, 40 a gun) and
+-- Top off mags only use loose rounds. Less than a full box, carton or crate stays as it is. What you carry, favourites,
+-- placed ammo cans, fridges, compost and the boxes F9 skips are left alone. A type the game does not know is skipped.
+local PACK_RESERVE_ROUNDS = 200
+local PACK_STAGES   -- set below the tables
+local PACK_BOX = {
+    ["SWMG.12Gauge_Shell_Buckshot"] = { "MarzGuns.12Gauge_Box_Buckshot", 25 },
+    ["SWMG.12Gauge_Shell_Slug"] = { "MarzGuns.12Gauge_Box_Slug", 25 },
+    ["SWMG.223_Bullet"] = { "MarzGuns.223_Box", 20 },
+    ["SWMG.3006_Bullet"] = { "MarzGuns.3006_Box", 20 },
+    ["SWMG.3030_Bullet"] = { "MarzGuns.3030_Box", 20 },
+    ["SWMG.308_Bullet"] = { "MarzGuns.308_Box", 20 },
+    ["SWMG.357_Bullet"] = { "MarzGuns.357_Box", 50 },
+    ["SWMG.38_Bullet"] = { "MarzGuns.38_Box", 50 },
+    ["SWMG.40mm_Round_Buckshot"] = { "MarzGuns.40mm_Box_Buckshot", 10 },
+    ["SWMG.40mm_Round_HE"] = { "MarzGuns.40mm_Box_HE", 10 },
+    ["SWMG.40mm_Round_Incendiary"] = { "MarzGuns.40mm_Box_Incendiary", 10 },
+    ["SWMG.44_Bullet"] = { "MarzGuns.44_Box", 25 },
+    ["SWMG.4570_Bullet"] = { "MarzGuns.4570_Box", 20 },
+    ["SWMG.45_Bullet"] = { "MarzGuns.45_Box", 50 },
+    ["SWMG.50_Bullet"] = { "MarzGuns.50_Box", 25 },
+    ["SWMG.545x39_Bullet"] = { "MarzGuns.545x39_Box", 20 },
+    ["SWMG.556x45_Bullet"] = { "MarzGuns.556x45_Box", 20 },
+    ["SWMG.556x45_Bullet_ArmorPiercing"] = { "MarzGuns.556x45_Box_ArmorPiercing", 20 },
+    ["SWMG.556x45_Bullet_HollowPoint"] = { "MarzGuns.556x45_Box_HollowPoint", 20 },
+    ["SWMG.556x45_Bullet_Overpressured"] = { "MarzGuns.556x45_Box_Overpressured", 20 },
+    ["SWMG.556x45_Bullet_Subsonic"] = { "MarzGuns.556x45_Box_Subsonic", 20 },
+    ["SWMG.762x39_Bullet"] = { "MarzGuns.762x39_Box", 20 },
+    ["SWMG.762x51_Bullet"] = { "MarzGuns.762x51_Box", 20 },
+    ["SWMG.762x54_Bullet"] = { "MarzGuns.762x54_Box", 20 },
+    ["SWMG.9x19_Bullet"] = { "MarzGuns.9x19_Box", 50 },
+    ["SWMG.9x39_Bullet"] = { "MarzGuns.9x39_Box", 20 },
+}
+local PACK_CARTON = {
+    ["MarzGuns.12Gauge_Box_Buckshot"] = { "MarzGuns.12Gauge_Carton_Buckshot", 12 },
+    ["MarzGuns.12Gauge_Box_Slug"] = { "MarzGuns.12Gauge_Carton_Slug", 12 },
+    ["MarzGuns.223_Box"] = { "MarzGuns.223_Carton", 12 },
+    ["MarzGuns.3006_Box"] = { "MarzGuns.3006_Carton", 12 },
+    ["MarzGuns.3030_Box"] = { "MarzGuns.3030_Carton", 12 },
+    ["MarzGuns.308_Box"] = { "MarzGuns.308_Carton", 12 },
+    ["MarzGuns.357_Box"] = { "MarzGuns.357_Carton", 12 },
+    ["MarzGuns.38_Box"] = { "MarzGuns.38_Carton", 12 },
+    ["MarzGuns.44_Box"] = { "MarzGuns.44_Carton", 12 },
+    ["MarzGuns.4570_Box"] = { "MarzGuns.4570_Carton", 12 },
+    ["MarzGuns.45_Box"] = { "MarzGuns.45_Carton", 12 },
+    ["MarzGuns.50_Box"] = { "MarzGuns.50_Carton", 12 },
+    ["MarzGuns.545x39_Box"] = { "MarzGuns.545x39_Carton", 12 },
+    ["MarzGuns.556x45_Box"] = { "MarzGuns.556x45_Carton", 12 },
+    ["MarzGuns.556x45_Box_ArmorPiercing"] = { "MarzGuns.556x45_Carton_ArmorPiercing", 12 },
+    ["MarzGuns.556x45_Box_HollowPoint"] = { "MarzGuns.556x45_Carton_HollowPoint", 12 },
+    ["MarzGuns.556x45_Box_Overpressured"] = { "MarzGuns.556x45_Carton_Overpressured", 12 },
+    ["MarzGuns.556x45_Box_Subsonic"] = { "MarzGuns.556x45_Carton_Subsonic", 12 },
+    ["MarzGuns.762x39_Box"] = { "MarzGuns.762x39_Carton", 12 },
+    ["MarzGuns.762x51_Box"] = { "MarzGuns.762x51_Carton", 12 },
+    ["MarzGuns.762x54_Box"] = { "MarzGuns.762x54_Carton", 12 },
+    ["MarzGuns.9x19_Box"] = { "MarzGuns.9x19_Carton", 12 },
+    ["MarzGuns.9x39_Box"] = { "MarzGuns.9x39_Carton", 12 },
+}
+local PACK_CRATE = {
+    ["MarzGuns.12Gauge_Carton_Buckshot"] = { "MarzGuns.12Gauge_Crate_Buckshot", 4 },
+    ["MarzGuns.12Gauge_Carton_Slug"] = { "MarzGuns.12Gauge_Crate_Slug", 4 },
+    ["MarzGuns.223_Carton"] = { "MarzGuns.223_Crate", 4 },
+    ["MarzGuns.3006_Carton"] = { "MarzGuns.3006_Crate", 4 },
+    ["MarzGuns.3030_Carton"] = { "MarzGuns.3030_Crate", 4 },
+    ["MarzGuns.308_Carton"] = { "MarzGuns.308_Crate", 4 },
+    ["MarzGuns.357_Carton"] = { "MarzGuns.357_Crate", 4 },
+    ["MarzGuns.38_Carton"] = { "MarzGuns.38_Crate", 4 },
+    ["MarzGuns.44_Carton"] = { "MarzGuns.44_Crate", 4 },
+    ["MarzGuns.4570_Carton"] = { "MarzGuns.4570_Crate", 4 },
+    ["MarzGuns.45_Carton"] = { "MarzGuns.45_Crate", 4 },
+    ["MarzGuns.50_Carton"] = { "MarzGuns.50_Crate", 4 },
+    ["MarzGuns.545x39_Carton"] = { "MarzGuns.545x39_Crate", 4 },
+    ["MarzGuns.556x45_Carton"] = { "MarzGuns.556x45_Crate", 4 },
+    ["MarzGuns.556x45_Carton_ArmorPiercing"] = { "MarzGuns.556x45_Crate_ArmorPiercing", 4 },
+    ["MarzGuns.556x45_Carton_HollowPoint"] = { "MarzGuns.556x45_Crate_HollowPoint", 4 },
+    ["MarzGuns.556x45_Carton_Overpressured"] = { "MarzGuns.556x45_Crate_Overpressured", 4 },
+    ["MarzGuns.556x45_Carton_Subsonic"] = { "MarzGuns.556x45_Crate_Subsonic", 4 },
+    ["MarzGuns.762x39_Carton"] = { "MarzGuns.762x39_Crate", 4 },
+    ["MarzGuns.762x51_Carton"] = { "MarzGuns.762x51_Crate", 4 },
+    ["MarzGuns.762x54_Carton"] = { "MarzGuns.762x54_Crate", 4 },
+    ["MarzGuns.9x19_Carton"] = { "MarzGuns.9x19_Crate", 4 },
+    ["MarzGuns.9x39_Carton"] = { "MarzGuns.9x39_Crate", 4 },
+}
+PACK_STAGES = { { tbl = PACK_BOX, name = "box", keep = PACK_RESERVE_ROUNDS }, { tbl = PACK_CARTON, name = "carton", keep = 0 },
+                { tbl = PACK_CRATE, name = "crate", keep = 0 } }
+
+local function packKnown(memo, ft)
+    local v = memo[ft]
+    if v == nil then
+        v = false
+        pcall(function() v = getScriptManager():FindItem(ft) ~= nil end)
+        memo[ft] = v
+    end
+    return v
+end
+local function packMake(ft)
+    local it = nil
+    pcall(function() it = instanceItem(ft) end)
+    if not it then pcall(function() it = InventoryItemFactory.CreateItem(ft) end) end
+    return it
+end
+local function packFits(player, c, it)
+    local ok = false
+    pcall(function()
+        ok = c:isItemAllowed(it) and c:hasRoomFor(player, it)
+        if ok then
+            local mx, cur = capOf(c, player), 0
+            pcall(function() cur = c:getCapacityWeight() end)
+            if mx and mx > 0 and safeNum(cur, 0) + reorgWeight(it) > mx + 0.001 then ok = false end
+        end
+    end)
+    return ok == true
+end
+
+local function packAmmo(player, opts)
+    opts = opts or {}
+    player = player or getSpecificPlayer(0)
+    if not player then return nil end
+    _ss_cache = nil
+    local stores = collectStorages(player, baseBounds())
+    local usable = {}
+    for _, st in ipairs(stores) do
+        if not (st.placedAmmo or isComposter(st.ctype) or (st.tag and st.tag.Compost)
+                or isFridge(st.ctype) or isFreezer(st.ctype)) then
+            usable[#usable + 1] = st
+        end
+    end
+    -- every packable copy in the base: full type -> { { it =, st = } }
+    local have = {}
+    for _, st in ipairs(usable) do
+        local items = nil
+        pcall(function() items = st.c:getItems() end)
+        if items then
+            for i = 0, items:size() - 1 do
+                local it = items:get(i)
+                local ft = nil
+                pcall(function() ft = it:getFullType() end)
+                if ft and (PACK_BOX[ft] or PACK_CARTON[ft] or PACK_CRATE[ft]) and not isProtected(it) then
+                    local l = have[ft]
+                    if not l then l = {}; have[ft] = l end
+                    l[#l + 1] = { it = it, st = st }
+                end
+            end
+        end
+    end
+    local known, made, noRoom, touched = {}, { box = 0, carton = 0, crate = 0 }, 0, {}
+    for _, stage in ipairs(PACK_STAGES) do
+        local ins = {}
+        for ft in pairs(stage.tbl) do if have[ft] then ins[#ins + 1] = ft end end
+        reorgSort(ins, function(a, b) return a < b end)
+        for _, inFt in ipairs(ins) do
+            local outFt, per = stage.tbl[inFt][1], stage.tbl[inFt][2]
+            local l = have[inFt]
+            local packs = math.floor(math.max(0, #l - stage.keep) / per)
+            if packs > 0 and packKnown(known, outFt) then
+                -- holders, biggest pile first; copies leave the smallest piles first, so what stays is the big pile
+                local cnt, holders = {}, {}
+                for _, e in ipairs(l) do
+                    if not cnt[e.st] then cnt[e.st] = 0; holders[#holders + 1] = e.st end
+                    cnt[e.st] = cnt[e.st] + 1
+                end
+                reorgSort(holders, function(a, b) return cnt[a] > cnt[b] end)
+                local rank = {}
+                for i, st in ipairs(holders) do rank[st] = i end
+                reorgSort(l, function(a, b) return rank[a.st] > rank[b.st] end)
+                local i = 1
+                for _ = 1, packs do
+                    local batch = {}
+                    for k = i, i + per - 1 do batch[#batch + 1] = l[k] end
+                    local out = packMake(outFt)
+                    if not out then break end
+                    local okAll = true
+                    for _, e in ipairs(batch) do
+                        if not pcall(function() e.st.c:Remove(e.it) end) then okAll = false end
+                    end
+                    local dest = nil
+                    if okAll then
+                        for _, st in ipairs(holders) do
+                            if packFits(player, st.c, out) then dest = st; break end
+                        end
+                    end
+                    if dest and pcall(function() dest.c:addItem(out) end) then
+                        i = i + per
+                        made[stage.name] = made[stage.name] + 1
+                        touched[dest.c] = true
+                        for _, e in ipairs(batch) do touched[e.st.c] = true end
+                        local nl = have[outFt]
+                        if not nl then nl = {}; have[outFt] = nl end
+                        nl[#nl + 1] = { it = out, st = dest }
+                    else
+                        -- no box has room for it: every copy goes back where it was and this kind stops here
+                        for _, e in ipairs(batch) do
+                            local back = false
+                            pcall(function() back = e.st.c:contains(e.it) end)
+                            if not back then pcall(function() e.st.c:addItem(e.it) end) end
+                        end
+                        noRoom = noRoom + 1
+                        break
+                    end
+                end
+                -- what was packed is gone from the list the next stage reads
+                local rest = {}
+                for k = i, #l do rest[#rest + 1] = l[k] end
+                have[inFt] = rest
+            end
+        end
+    end
+    local total = made.box + made.carton + made.crate
+    print(string.format("[EmpireSortAll] pack ammo: boxes=%d made: box=%d carton=%d crate=%d noRoom=%d reserve=%d",
+        #usable, made.box, made.carton, made.crate, noRoom, PACK_RESERVE_ROUNDS))
+    if not opts.quiet then
+        local msg
+        if total == 0 then
+            msg = "Ammo already packed: nothing makes a full box, carton or crate"
+        else
+            local parts = {}
+            if made.box > 0 then parts[#parts + 1] = made.box .. (made.box == 1 and " box" or " boxes") end
+            if made.carton > 0 then parts[#parts + 1] = made.carton .. (made.carton == 1 and " carton" or " cartons") end
+            if made.crate > 0 then parts[#parts + 1] = made.crate .. (made.crate == 1 and " crate" or " crates") end
+            msg = "Ammo packed: " .. table.concat(parts, ", ") .. " (" .. PACK_RESERVE_ROUNDS .. " loose rounds kept per calibre)"
+        end
+        pcall(function() HaloTextHelper.addTextWithArrow(player, msg, "[br/]", false, HaloTextHelper.getColorGreen()) end)
+        if noRoom > 0 then
+            pcall(function() HaloTextHelper.addTextWithArrow(player, "Some ammo not packed: its boxes are full", "[br/]", false, HaloTextHelper.getColorRed()) end)
+        end
+    end
+    if EmpireBaseCache and EmpireBaseCache.invalidate then pcall(EmpireBaseCache.invalidate) end
+    if EmpireSortAll.refreshUI then pcall(EmpireSortAll.refreshUI) end
+    return { made = made, noRoom = noRoom, total = total }
+end
+function EmpireSortAll.packAmmo(player, opts) return packAmmo(player, opts) end
+EmpireSortAll._PACK = { box = PACK_BOX, carton = PACK_CARTON, crate = PACK_CRATE, reserve = PACK_RESERVE_ROUNDS }
+
 function EmpireSortAll.reorganize(player, opts) return reorganizeBase(player, opts) end
 EmpireSortAll.reorganizing = function() return reorgJob ~= nil end
 

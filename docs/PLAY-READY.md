@@ -232,6 +232,25 @@ You asked why survivors sometimes show "away" ("Out of range - waiting where you
 - **What to do:** walk to where she was posted and wait about 10 seconds, or press "Bring here / unstick" on her card in the crew roster.
 - **To find the real cause:** our pack now writes one console line each time a crew member goes away or comes back (`[EmpireCrewAway]`): where her post is, how far you are, whether that spot is loaded, and whether you're in the base. It changes nothing in the game. I'll read these lines after you next play.
 
+## Pack ammo button, and how ammo making works (1 Dec)
+
+You asked for a button that packs ammo into cartons and then crates.
+
+- **Empire menu (Numpad 0) > Base > "Pack ammo (boxes, cartons, crates)".** It goes through every box in the base and packs what Guns of Marz lets you pack by hand: loose rounds into boxes (20 a box for 5.56 and 7.62x51; 50, 25 or 10 for other calibres), 12 boxes into a carton, and 4 cartons into a crate. One press does it all, with no crafting time. The same rounds go in as come out.
+- **It keeps 200 loose rounds of each calibre.** Your trip restock and "Top off mags" only use loose rounds, so those stay loose.
+- New boxes, cartons and crates go into the box that held the most of that ammo (after Numpad 3, your Ammo box). Anything short of a full box, carton or crate stays as it is.
+- It leaves alone: what you carry, favourites, ammo cans you placed, fridges and compost.
+- To use packed ammo, take a crate from base storage and open it the normal way (right-click > Open): a crate gives 4 cartons, a carton gives 12 boxes, and a box gives the rounds.
+- Console line: `[EmpireSortAll] pack ammo: ... made: box=N carton=N crate=N noRoom=N reserve=200`.
+
+**Making your own ammo (Ammo Maker, already in the pack).**
+- Firing drops spent casings on the ground under you. A brass catcher catches them instead: the Advanced one always, the Improvised one half the time.
+- A round needs a casing, a bullet head and gunpowder. Primers are off by default (sandbox option `ammomakerOptions.Primers`), and then no primer is needed. The Make recipe for 5.56x45 NATO (or 7.62x51 NATO) makes 1 round by hand with a hammer. A reloading press makes them in bulk.
+- Gunpowder: 15 nitre, 3 charcoal powder and 2 sulfur with a mortar and pestle make 4 gunpowder. A gunpowder scale weighs that into grains. Nitre comes from a nitre bed (Woodwork 4) or from bird droppings.
+- Bullet heads: cast 100 at a time in a furnace, from a mold, a crucible, tongs, charcoal and scrap iron.
+- Calibres you don't use: "Disassemble ammo" with pliers turns each round into a casing, a bullet head and gunpowder. Those can become the rounds you do use (5.56 needs small rifle casings and heads; 7.62x51 needs medium ones).
+- Not checked in the real game: the button, and the Ammo Maker recipe names as they show in your crafting window.
+
 ## The narrowest tagged box fills first (1 Dec)
 
 You said: "more specific niched defined storage should be prioritized over more general... so if we have ammo defined all ammo should first go into that ammo storage then the weapon general storage".

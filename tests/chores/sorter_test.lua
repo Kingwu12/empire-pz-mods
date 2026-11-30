@@ -1142,5 +1142,100 @@ do
   if M then expect("16 mutation: widest tier first, reorganize leaves the rounds in the All weapons box", not reorgSmall(M.reorganize), worldSig()) end
 end
 
+-- 17. pack ammo (1 Dec 2026, King: "im getting so much ammo especially in boxes but we need to package them into
+-- cartons and then package them into carton then crates... could we have a auto button that does that?").
+-- Marz: 20 rounds of 5.56 or 7.62x51 a box, 12 boxes a carton, 4 cartons a crate. 200 loose rounds kept per calibre.
+do
+  local WT = { ["MarzGuns.556x45_Box"] = 0.153, ["MarzGuns.556x45_Carton"] = 1.469, ["MarzGuns.556x45_Crate"] = 4.701,
+               ["MarzGuns.762x51_Box"] = 0.297, ["MarzGuns.762x51_Carton"] = 2.851, ["MarzGuns.762x51_Crate"] = 9.123 }
+  local unknown = {}
+  local savedSM, savedII = getScriptManager, instanceItem
+  getScriptManager = function() return { FindItem = function(_, ft) if unknown[ft] then return nil end return {} end } end
+  instanceItem = function(ft) return item(ft, {cat = "Ammo", w = WT[ft] or 0.1}) end
+  local R556, R762 = "SWMG.556x45_Bullet", "SWMG.762x51_Bullet"
+  local B556, B762, C762, K762 = "MarzGuns.556x45_Box", "MarzGuns.762x51_Box", "MarzGuns.762x51_Carton", "MarzGuns.762x51_Crate"
+  local function rnd(ft) return {cat = "Ammo", w = 0} end
+  -- rounds-equivalent of a container list, to prove nothing is lost or gained
+  local function roundsIn(cs)
+    local s = 0
+    for _, c in ipairs(cs) do
+      s = s + count(c, R556) + 20 * count(c, B556) + 240 * count(c, "MarzGuns.556x45_Carton")
+        + count(c, R762) + 20 * count(c, B762) + 240 * count(c, C762) + 960 * count(c, K762)
+    end
+    return s
+  end
+  local function armouryAmmo(ammoCap)
+    local W = newWorld()
+    local amm = store("ammo", 14, 10, "crate", {tag = "Ammo", cap = ammoCap or 200})
+    local shelf = store("shelf", 12, 14, "shelves", {cap = 200})
+    fill(amm, R556, 260, rnd()); fill(shelf, R556, 40, rnd())
+    fill(amm, B762, 30, {cat = "Ammo", w = WT[B762]}); fill(shelf, B762, 6, {cat = "Ammo", w = WT[B762]})
+    return W, amm, shelf
+  end
+  local PACK = SA_PATCHED.packAmmo
+  local W, amm, shelf = armouryAmmo()
+  local before = roundsIn({amm, shelf})
+  local r = PACK(P)
+  expect("17 300 loose 5.56: 200 kept loose in the Ammo box, 100 packed into 5 boxes there, the shelf's 40 used first",
+    count(amm, R556) == 200 and count(shelf, R556) == 0 and count(amm, B556) == 5, worldSig())
+  expect("17 36 boxes of 7.62x51 become 3 cartons in the Ammo box, no boxes left, no crate (3 is short of 4)",
+    count(amm, C762) == 3 and count(amm, B762) + count(shelf, B762) == 0 and count(amm, K762) == 0, worldSig())
+  expect("17 not one round lost or gained", roundsIn({amm, shelf}) == before, before .. " vs " .. roundsIn({amm, shelf}))
+  expect("17 it says what it made", r and r.made.box == 5 and r.made.carton == 3 and hasHalo("Ammo packed: 5 boxes, 3 cartons (200 loose rounds kept per calibre)"),
+    table.concat(W.halos, " | "))
+  W.halos = {}
+  r = PACK(P)
+  expect("17 a second press packs nothing and says so", r and r.total == 0 and hasHalo("Ammo already packed"), table.concat(W.halos, " | "))
+
+  -- 48 boxes go all the way: 4 cartons, then 1 crate
+  W = newWorld()
+  local a2 = store("ammo", 14, 10, "crate", {tag = "Ammo", cap = 200})
+  fill(a2, B762, 48, {cat = "Ammo", w = WT[B762]})
+  PACK(P)
+  expect("17 48 boxes of 7.62x51 end as 1 crate (via 4 cartons)", count(a2, K762) == 1 and #a2.list == 1, worldSig())
+
+  -- favourites, what you carry, and placed ammo cans stay as they are
+  W = newWorld()
+  local a3 = store("ammo", 14, 10, "crate", {tag = "Ammo", cap = 200})
+  fill(a3, B762, 11, {cat = "Ammo", w = WT[B762]})
+  fill(a3, B762, 1, {cat = "Ammo", w = WT[B762], fav = true})
+  fill(W.inv, R556, 300, rnd())
+  local can = placedCan(16, 10, 100)
+  fill(can, R762, 300, rnd())
+  PACK(P)
+  expect("17 a favourite box is never packed, so 11 plain boxes stay boxes", count(a3, B762) == 12 and count(a3, C762) == 0, worldSig())
+  expect("17 rounds you carry and rounds in a placed ammo can are left alone", count(W.inv, R556) == 300 and count(can, R762) == 300, worldSig())
+
+  -- no room for the new box anywhere it came from: every round goes back, nothing lost, red line
+  W = newWorld()
+  local tight = store("ammo", 14, 10, "crate", {tag = "Ammo", cap = 0.1})
+  fill(tight, R556, 260, rnd())
+  W.halos = {}
+  r = PACK(P)
+  expect("17 no room for a box: all 260 rounds still there, none packed, the halo says the boxes are full",
+    count(tight, R556) == 260 and count(tight, B556) == 0 and r.noRoom == 1 and hasHalo("Some ammo not packed"), table.concat(W.halos, " | "))
+
+  -- the game does not know the box type (Marz missing): nothing happens
+  W = newWorld()
+  local a4 = store("ammo", 14, 10, "crate", {tag = "Ammo", cap = 200})
+  fill(a4, R556, 260, rnd())
+  unknown[B556] = true
+  PACK(P)
+  unknown[B556] = nil
+  expect("17 a box type the game does not know is skipped", count(a4, R556) == 260 and count(a4, B556) == 0, worldSig())
+
+  -- mutation: without the reserve every loose round is boxed, and the trip restock finds none
+  local m, k = SRC:gsub("local PACK_RESERVE_ROUNDS = 200", "local PACK_RESERVE_ROUNDS = 0")
+  if k == 1 then
+    loadSorter(m, "EmpireSortAll_Client.mutant17")
+    local MP = EmpireSortAll.packAmmo
+    W, amm, shelf = armouryAmmo()
+    MP(P)
+    expect("17 mutation: with no reserve all 300 loose 5.56 are packed and none stay loose (why the reserve exists)",
+      count(amm, R556) == 0 and count(amm, B556) == 3 and count(amm, "MarzGuns.556x45_Carton") == 1, worldSig())
+  else realPrint("SKIP 17 mutation (reserve line not found)") end
+  getScriptManager, instanceItem = savedSM, savedII
+end
+
 realPrint(string.format("%d checks, %d failed", n, fails))
 if fails > 0 then os.exit(1) end

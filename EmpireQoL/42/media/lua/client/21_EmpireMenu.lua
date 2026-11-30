@@ -119,6 +119,10 @@ local SECTIONS = {
         { label = "Reorganize the whole base",
           ok = function() return EmpireSortAll ~= nil and EmpireSortAll.reorganize ~= nil end,
           run = function(p) EmpireSortAll.reorganize(p) end },
+        -- rounds into boxes, boxes into cartons, cartons into crates, 200 loose kept per calibre (King, 1 Dec 2026)
+        { label = "Pack ammo (boxes, cartons, crates)",
+          ok = function() return EmpireSortAll ~= nil and EmpireSortAll.packAmmo ~= nil end,
+          run = function(p) EmpireSortAll.packAmmo(p) end },
         { label = "Storage overview (boxes, tags, fill)",
           ok = function() return EmpireSortAll ~= nil and EmpireSortAll.openOverview ~= nil end,
           run = function(p) EmpireSortAll.openOverview(p) end },

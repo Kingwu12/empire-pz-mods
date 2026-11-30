@@ -37,7 +37,10 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   tags first: carried rounds go to the Ammo box before a main All weapons box, overflow goes to All weapons and not
   a shelf, rounds in the All weapons box move up and stay up, a main fridge still pulls food off a food shelf, and
   Reorganize fills the Ammo box first while a kind too big for it goes whole to All weapons (a mutation for each of
-  narrowFirst, the pull, the consolidate anchor and the tier order).
+  narrowFirst, the pull, the consolidate anchor and the tier order). Section 17, pack ammo: 300 loose 5.56 keep 200
+  loose and box 100 (the small pile first), 36 boxes of 7.62x51 become 3 cartons and 48 become a crate, no round lost
+  or gained, a second press packs nothing, favourites, carried rounds and placed cans untouched, no room puts every
+  round back, an unknown type is skipped (a mutation without the reserve).
 - `storagemenu_test.lua` (EmpireSortAll_Client): the world right-click "Empire Storage" menu, group tags (Medical its own row, Building & crafting with the three material kinds), tags that follow a moved box, one tag and PRIMARY for both halves of a two-tile shelf (and a shelf tagged on one half before).
 - `overview_test.lua` (EmpireSortAll_Client + EmpireSortAll_Overview + Config): the Storage overview rows (order, kind, fill, PRIMARY,
   placed cans), retag buttons, highlight, and the no-home flow end to end (question names the nearest box that is not a fridge or
