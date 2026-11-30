@@ -326,5 +326,47 @@ expect("cap: says next click, not full", lastHalo():find("5 more on the next cli
 m, l = EmpireQoL_HaulBuilding(P)
 expect("cap: the next click takes the rest", m == 5 and l == 0 and #crate.items == 0)
 
+-- 13. a big building through the game's sort (1 Dec 2026, King's console: "Stack overflow" in quicksort_comp from
+-- haulBuilding, twice). The game's table.sort is the recursive quicksort in its stdlib.lua (first element as pivot, the
+-- left part recurses). This copy counts how deep it goes and fails past 200 (Kahlua overflowed at about 420 on King's
+-- PC). fengari's own sort would never show the bug. A plank first, then 700 boxes of rounds: the old value-first sort
+-- recursed once per round.
+local function gameSort(tbl, comp)
+  local function part(lo, hi)
+    local pval = tbl[lo]; tbl[lo], tbl[hi] = tbl[hi], pval
+    local store = lo
+    for v = lo, hi - 1 do local vv = tbl[v]; if comp(vv, pval) then tbl[v], tbl[store] = tbl[store], vv; store = store + 1 end end
+    tbl[store], tbl[hi] = tbl[hi], tbl[store]
+    return store
+  end
+  local function qs(lo, hi, d)
+    if d > 200 then error("Stack overflow") end
+    if hi > lo then local p = part(lo, hi); qs(lo, p - 1, d + 1); return qs(p + 1, hi, d) end
+  end
+  qs(1, #tbl, 1)
+end
+local big = container("crate", 100000, {})
+local firstPlank = item("Plank", "Material", 1)
+big:addItem(firstPlank)
+for i = 1, 700 do big:addItem(item("Bullets9mm", "Ammo", 0.1, {seq = i})) end
+cellSquares = {}; P.sq = square(1, 1, 0, building, {big})
+vehicles = {truck}; trunk.items = {}; trunk.cap = 100000
+local realSort = table.sort
+table.sort = function(t, comp) gameSort(t, comp) end
+local okHaul, bm, bl = pcall(EmpireQoL_HaulBuilding, P)
+table.sort = realSort
+expect("big building: the haul runs (no sort overflow) and takes 600 rounds, the plank and 100 rounds wait", okHaul and bm == 600
+  and bl == 101 and firstPlank.container == big)
+local inOrder = true
+for i, it in ipairs(trunk.items) do if it.seq ~= i then inOrder = false end end
+expect("big building: the rounds go in the order they were found (rounds 1-600)", inOrder and #trunk.items == 600)
+-- mutation: the old value-first sort on that list through the game's quicksort overflows, so the check above catches it
+local oldPool = {{tier = 99}}
+for i = 1, 700 do oldPool[#oldPool + 1] = {tier = 1} end
+for i, e in ipairs(oldPool) do e.n = i end
+local mutOk = pcall(gameSort, oldPool, function(a, b) if a.tier ~= b.tier then return a.tier < b.tier end return a.n < b.n end)
+expect("mutation: the old sort through the game's quicksort overflows on that building", mutOk == false)
+expect("no table.sort left on the haul pool", not SRC:find("table.sort(pool", 1, true))
+
 realprint(string.format("%d checks, %d failed", n, fails))
 if fails > 0 then os.exit(1) end

@@ -394,6 +394,7 @@ Your call: as hands off as possible, you have lots of seeds, food should go to t
 
 - **The haul and "Move the load" never put anything on a seat.** The game counts a seat holding more than a quarter of its room as taken, so a haul that spilled onto the seats locked you out of the driver's seat. Loot now goes into trunks, beds and cargo boxes (a toolbox) only, truck first and then the trailer. "Move the load" still empties the seats of the vehicle you move it out of, which is how you got back in tonight.
 - **"Full" means full.** The haul takes 600 items per click. Tonight it said "9 left behind (truck and trailer full)" when it had only hit that limit. It now says "9 more on the next click".
+- **A big building no longer stops the haul (1 Dec).** Twice in your last session "Haul building to truck" did nothing: the game's sort ran out of stack on a long list (a low-value item first, hundreds of good ones after). The haul now orders by value in one pass with no sort, so any size of building works, 600 items per click, best first.
 
 ## More vehicles: military and civilian (30 Nov, night)
 

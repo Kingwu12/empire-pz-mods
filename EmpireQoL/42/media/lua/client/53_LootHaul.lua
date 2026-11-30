@@ -210,12 +210,26 @@ local function tierOf(it)
     return t
 end
 
+-- Value first, and in the order found within a tier. Not table.sort: the game's is a recursive quicksort (first element
+-- as pivot, the left part recurses), and a big building where a low-value item comes first and hundreds of valuable ones
+-- follow recurses once per item and overflows the Lua stack (King's console, 1 Dec 2026: "Stack overflow" in
+-- quicksort_comp from haulBuilding, twice, and nothing was hauled). Tiers are a handful of numbers, so the pool is
+-- bucketed by tier in one pass: no comparator, no recursion, ties keep their order.
 local function sortPool(pool)
-    for i, e in ipairs(pool) do e.n = i end
-    table.sort(pool, function(a, b)
-        if a.tier ~= b.tier then return a.tier < b.tier end
-        return a.n < b.n
-    end)
+    local byTier, tiers = {}, {}
+    for _, e in ipairs(pool) do
+        local t = e.tier or 99
+        local b = byTier[t]
+        if not b then b = {}; byTier[t] = b; tiers[#tiers + 1] = t end
+        b[#b + 1] = e
+    end
+    for i = 2, #tiers do                          -- a handful of tiers: insertion sort
+        local v, j = tiers[i], i - 1
+        while j >= 1 and tiers[j] > v do tiers[j + 1] = tiers[j]; j = j - 1 end
+        tiers[j + 1] = v
+    end
+    local k = 0
+    for _, t in ipairs(tiers) do for _, e in ipairs(byTier[t]) do k = k + 1; pool[k] = e end end
 end
 
 -- Containers items left during this haul; finish() refreshes their picture (30 Nov 2026, King: "when we do haul to
