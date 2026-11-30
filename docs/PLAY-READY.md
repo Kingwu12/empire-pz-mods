@@ -222,6 +222,10 @@ Your calls: the crew's base should be the base you defined, it should reach some
 - **Your bed is yours.** The bed you sleep in becomes yours and the crew keeps off it. Sleep in another bed and that one is yours instead. Right-click a bed: "Empire: My bed (crew keep off)" marks it, "Empire: Let the crew use this bed" shares it. A crew member you gave your bed in the crew's window loses it and takes a free bed, so put enough beds in the crew quarters.
 - **Not seen in play yet.** The `[EmpireCrewBase]`, `[EmpireCrewFarm]` and `[EmpireKingsBed]` lines in console.txt say what happened each time.
 
+## Hauled-out shelves look empty (30 Nov, night)
+
+- **After "Haul this building into the truck", the shelves, fridges and crates it emptied now show empty.** The items moved, but the picture of a full shelf stayed, because the haul did not redraw it. It now does what the game does after a normal transfer. Only containers something was taken from are redrawn.
+
 ## Fast-forward works next to your crew (30 Nov, night)
 
 Your call: fast-forward kept stopping at base, "even though it's my crew".

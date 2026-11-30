@@ -218,6 +218,10 @@ local function sortPool(pool)
     end)
 end
 
+-- Containers items left during this haul; finish() refreshes their picture (30 Nov 2026, King: "when we do haul to
+-- truck from a place the shelves don't change like it doesn't go empty visually").
+local emptied = {}
+
 -- Put `it` (currently in `src`) into the first cargo container with room. Returns the part it went into, or nil.
 local function place(player, src, it, cargo)
     for _, cp in ipairs(cargo) do
@@ -229,7 +233,7 @@ local function place(player, src, it, cargo)
             if ok then
                 local landed = false
                 pcall(function() landed = (it:getContainer() == c) end)
-                if landed then return cp end
+                if landed then emptied[src] = true; return cp end
                 pcall(function() src:addItem(it) end)   -- the add did not take: put it back
             else
                 pcall(function() if not it:getContainer() then src:addItem(it) end end)
@@ -247,6 +251,19 @@ local function finish(cargoLists)
             end
         end
     end
+    -- the shelves, fridges and crates the items came out of: redraw them the way the game's own transfer does
+    -- (ISInventoryTransferAction: ItemPicker.updateOverlaySprite on the source's parent when it has an overlay), so a
+    -- hauled-out shelf shows empty. setDrawDirty alone does not swap the "full shelf" overlay.
+    for c in pairs(emptied) do
+        pcall(function() c:setDrawDirty(true) end)
+        pcall(function()
+            local par = c:getParent()
+            if par and par.getOverlaySprite and par:getOverlaySprite() and ItemPicker and ItemPicker.updateOverlaySprite then
+                ItemPicker.updateOverlaySprite(par)
+            end
+        end)
+    end
+    emptied = {}
     pcall(function() if ISInventoryPage and ISInventoryPage.dirtyUI then ISInventoryPage.dirtyUI() end end)
 end
 

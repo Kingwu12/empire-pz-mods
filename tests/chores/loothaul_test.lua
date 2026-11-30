@@ -161,9 +161,28 @@ shelf.items = {plank, beans, rotten, shirt, card, bag, held, plank, plank}
 drawer.items = {gun, ammo, axe}
 for _, it in ipairs(shelf.items) do it.container = shelf end for _, it in ipairs(drawer.items) do it.container = drawer end
 trunk.items, seat.items = {}, {}; trunk.cap = 500
+-- 30 Nov 2026, King: hauled-out shelves still looked full. The shelf has a "full shelf" overlay picture, the drawer none;
+-- the power box (nothing taken) has one too.
+local overlayCalls, dirty = {}, {}
+ItemPicker = {updateOverlaySprite = function(o) overlayCalls[#overlayCalls + 1] = o end}
+local shelfObj = {getOverlaySprite = function() return "shelf_full" end}
+local drawerObj = {getOverlaySprite = function() return nil end}
+local powerObj = {getOverlaySprite = function() return "box_full" end}
+shelf.getParent = function() return shelfObj end; drawer.getParent = function() return drawerObj end
+power.getParent = function() return powerObj end
+for _, c in ipairs({shelf, drawer, power, trunk}) do c.setDrawDirty = function(self) dirty[self] = true end end
 m, l = EmpireQoL_HaulBuilding(P)
 expect("roomy truck: gun, ammo, axe from floor 1 and planks, beans from floor 0 = 7 items, none left", m == 7 and l == 0)
 expect("halo names count and containers", lastHalo():find("Hauled 7 items", 1, true) and lastHalo():find("2 containers", 1, true))
+local shelfRedrawn, others = 0, 0
+for _, o in ipairs(overlayCalls) do if o == shelfObj then shelfRedrawn = shelfRedrawn + 1 else others = others + 1 end end
+expect("the hauled-out shelf gets its picture redrawn once (the game's own overlay refresh), the drawer with no overlay and the untouched power box do not",
+  shelfRedrawn == 1 and others == 0 and dirty[shelf] and dirty[drawer] and not dirty[power])
+overlayCalls = {}
+m, l = EmpireQoL_HaulBuilding(P)
+expect("a second haul that takes nothing redraws nothing", m == 0 and #overlayCalls == 0)
+ItemPicker = nil
+shelf.getParent, drawer.getParent, power.getParent = nil, nil, nil
 
 -- 4. in a base: refuses
 inBase = true
