@@ -1,0 +1,426 @@
+-- Mock test for 63_CrewAutoJobs.lua (30 Nov 2026): "Give the crew jobs" and the hourly automatic pass.
+-- NPC Crew is a stand-in with the signatures of the installed mod (3.14.93.1): Squad.Collect -> {brain, zombie, away},
+-- AtBase(z) -> site, ok, HoldsPost/ResolvedProgram, MayCommand, Schedule.IsOn, Routine.MidJob, Interact.HandoverBusy,
+-- Interact.OrderHaul(z) -> true | nil, OrderFarm/OrderLivestock(z, sk, nil, true) -> ok, code, OrderFish(z, sk) -> bool,
+-- ForestAssign(z, sk, slot, fid) -> ok, code + SetOrder(z, "NPCForest"), WaterAssign(z, sk, lid) -> ok, code + OrderWater,
+-- Production.GetStationType / StationAtSpot / AssignStationAt(player, z, brain, st, p) (starts the crate cursor when she
+-- has no crate, like NPC Crew's NeedsCrate) / EnsureCrate / Plan / SetPlanTarget / SetAuto(z, true) -> ok, msg /
+-- Recipes / OutputMintable / StationTier / BenchOwner / IsValidStationObject, Skills.Level, Persistence.RecordSoon.
+-- Run: NODE_PATH=$HOME/node_modules node tests/chores/runner.js EmpireQoL/42/media/lua/client/63_CrewAutoJobs.lua \
+--          tests/chores/crewjobs_test.lua
+local lines = {}
+local realprint = print
+function print(...) local t = {}; for i = 1, select("#", ...) do t[#t + 1] = tostring((select(i, ...))) end; lines[#lines + 1] = table.concat(t, " ") end
+local function lastLine(pat) for i = #lines, 1, -1 do if lines[i]:find(pat, 1, true) then return lines[i] end end return nil end
+local n, fails = 0, 0
+local function expect(name, c) n = n + 1; if c then realprint("PASS " .. name) else fails = fails + 1; realprint("FAIL " .. name) end end
+local halos = {}
+HaloTextHelper = {addTextWithArrow = function(_, m, _, _, col) halos[#halos + 1] = {msg = m, col = col} end,
+  getColorRed = function() return "red" end, getColorGreen = function() return "green" end}
+local function lastHalo() return halos[#halos] or {msg = "", col = nil} end
+function instanceof(o, cls) return type(o) == "table" and o.cls == cls end
+local mp = false
+function isClient() return mp end
+
+-- ---- save data, events ----
+local md = {}
+ModData = {getOrCreate = function(k) md[k] = md[k] or {}; return md[k] end}
+local hourFns = {}
+Events = {EveryHours = {Add = function(fn) hourFns[#hourFns + 1] = fn end}}
+local function fireHour() for _, fn in ipairs(hourFns) do fn() end end
+
+-- ---- the player, item scripts, the base index ----
+local P = {}
+function P:getPlayerNum() return 0 end
+function P:getPrimaryHandItem() return nil end
+function P:getSecondaryHandItem() return nil end
+function getSpecificPlayer() return P end
+function getPlayerHotbar() return {attachedItems = {}} end
+local SCRIPTS = {["Base.Pistol"] = {ranged = true, round = "Base.Bullets9mm"}, ["Base.Plank"] = {ranged = false}}
+function getScriptManager() return {FindItem = function(_, ft) local s = SCRIPTS[ft]; if not s then return nil end
+  return {isRanged = function() return s.ranged == true end, getAmmoType = function() return s.round end} end} end
+EmpireBaseCache = {get = function() return {byType = {["Base.Pistol"] = {count = 1}, ["Base.Plank"] = {count = 9}}} end}
+
+-- ---- the world: squares and their objects ----
+local function list(t) return {size = function() return #t end, get = function(_, i) return t[i + 1] end} end
+local squares = {}
+local function tk(x, y, z) return x .. "," .. y .. "," .. (z or 0) end
+local function obj(o) o = o or {}
+  function o:hasModData() return self.md ~= nil end
+  function o:getModData() self.md = self.md or {}; return self.md end
+  return o end
+local function put(x, y, z, o) local k = tk(x, y, z); squares[k] = squares[k] or {}; table.insert(squares[k], o); return o end
+local scanned = 0
+function getCell() return {getGridSquare = function(_, x, y, z) scanned = scanned + 1; local l = squares[tk(x, y, z)]
+  if not l then return nil end return {getObjects = function() return list(l) end} end} end
+
+-- ---- crew bases ----
+local sitesByKey = {}
+local function site(x, y, o)
+  local s = {x = x, y = y, z = 0, zone = {parts = {{x1 = x - 10, y1 = y - 10, x2 = x + 10, y2 = y + 10}}, z = 0, kind = "base"}}
+  for k, v in pairs(o or {}) do s[k] = v end
+  sitesByKey[tk(x, y, 0)] = s
+  return s
+end
+local FULL = {storage = {intake = "bin:100,90,0"}, bins = {{key = "b1"}}, fields = {{fid = "F1", no = 1}}, crops = {F1 = "carrots"},
+  animals = {{lead = 1}}, fishZone = {kind = "fish"}, forest = {forest = {{fid = "T1"}}}, wlists = {{lid = "W1", d = {{x = 1}}}}}
+local function only(keys) local o = {}; for _, k in ipairs(keys) do o[k] = FULL[k] end; return o end
+
+-- ---- crew ----
+local crew = {}
+local function npc(name, o)
+  o = o or {}
+  local b = {fullname = name, npcUid = name, recruited = true, program = {name = o.prog or "NPCCompanion"},
+    skills = o.skills or {}, trade = o.trade, weapons = o.weapons, workstation = o.ws, fishSite = o.fishSite,
+    jobBack = o.jobBack and {name = o.jobBack} or nil, schedule = o.sched and {enabled = true} or nil}
+  local z = {brain = b, site = o.site, atBase = o.atBase ~= false}
+  function z:getX() return 100 end function z:getY() return 100 end function z:getZ() return 0 end
+  function z:getVehicle() return o.vehicle end
+  crew[#crew + 1] = {brain = b, zombie = z, away = o.away == true}
+  return b, z
+end
+
+-- ---- NPC Crew stand-in ----
+local calls, recorded, refuse, cursorCalls, crates = {}, {}, {}, 0, {}
+local function setProg(z, name) z.brain.program = {name = name} end
+local function call(z, what) calls[#calls + 1] = z.brain.fullname .. ":" .. what end
+local function refused(z, job)
+  local r = refuse[z.brain.fullname .. "|" .. job] or refuse["*|" .. job]
+  if r == "error" then error("boom") end
+  return r
+end
+local I = {
+  SetOrder = function(z, prog) call(z, "SetOrder " .. prog); z.brain.schedule = nil; setProg(z, prog) end,
+  OrderHaul = function(z) call(z, "OrderHaul"); if refused(z, "haul") then return nil end
+    z.brain.haulSiteKey = tk(z.site.x, z.site.y, 0); setProg(z, "NPCHaul"); return true end,
+  OrderFarm = function(z, sk, fid, all) call(z, "OrderFarm"); local r = refused(z, "farm"); if r then return false, r end
+    z.brain.farm = {v = 1, s = sk, all = all == true, z = {}}; setProg(z, "NPCFarm"); return true, "ok" end,
+  OrderLivestock = function(z, sk, zk, all) call(z, "OrderLivestock"); local r = refused(z, "livestock"); if r then return false, r end
+    z.brain.livestock = {v = 1, s = sk, all = all == true, z = {}}; setProg(z, "NPCLivestock"); return true, "ok" end,
+  OrderFish = function(z, sk) call(z, "OrderFish"); if refused(z, "fish") then return false end
+    z.brain.fishSite = sk; setProg(z, "NPCFish"); return true end,
+  ForestAssign = function(z, sk, slot, fid) call(z, "ForestAssign " .. slot .. " " .. tostring(fid))
+    z.brain.forester = z.brain.forester or {v = 1, s = sk, f = false, c = false}; z.brain.forester[slot] = fid; return true, "ok" end,
+  WaterAssign = function(z, sk, lid) call(z, "WaterAssign " .. tostring(lid)); z.brain.wcarrier = {v = 1, s = sk, l = lid}; return true, "ok" end,
+  OrderWater = function(z) call(z, "OrderWater"); setProg(z, "NPCWater"); return true end,
+  HandoverBusy = function(z, b) return b.handover == true end,
+  RoundNameFor = function(spec) return type(spec) == "table" and spec.round or nil end,
+}
+local TRADE_ST = {Reloader = "reloading", Cook = "cooking"}
+local function stationObjAt(p, st)
+  for _, o in ipairs(squares[tk(p.x, p.y, p.z)] or {}) do
+    if (o.md and o.md.npcWorkstation == st) or (st == "cooking" and o.cls == "IsoStove") then return o end
+  end
+  return nil
+end
+local Prod = {Recipes = {
+  reloading = {
+    {name = "9mm Rounds", output = "Base.Bullets9mm", outCount = 10, minTier = 1},
+    {name = ".38 Special", output = "Base.Bullets38", outCount = 8, minTier = 1},
+    {name = "Shotgun Shells", output = "Base.ShotgunShells", outCount = 6, minTier = 2},
+    {name = "Bulk 9mm", output = "Base.Bullets9mm", outCount = 30, minTier = 3},
+    {name = "5.56 NATO", output = "SWMG.556", outCount = 6, minTier = 2},
+    {name = ".308 Winchester", output = "SWMG.308", outCount = 6, minTier = 3},
+  },
+  cooking = {
+    {name = "Missing Dish", output = "Base.Missing", outCount = 2, minTier = 1},
+    {name = "Vegetable Stew", output = "Base.StewBowl", outCount = 1, minTier = 1},
+    {name = "Big Cookout", output = "Base.StewBowl", outCount = 3, minTier = 2},
+    {name = "Canned Veg", output = "Base.CannedCarrots", outCount = 1, minTier = 2},
+    {name = "Fried Fish", output = "Base.FishFried", outCount = 2, minTier = 1},
+    {name = "Boiled Eggs", output = "Base.EggBoiled", outCount = 3, minTier = 1},
+    {name = "Roast Chicken", output = "Base.Chicken", outCount = 4, minTier = 1},
+  },
+}}
+function Prod.GetStationType(b) return TRADE_ST[b.trade or ""] end
+function Prod.IsValidStationObject(o, st) return (o.md ~= nil and o.md.npcWorkstation == st) or (st == "cooking" and o.cls == "IsoStove") end
+function Prod.StationAtSpot(b, st) if type(b.workstation) ~= "table" then return nil end return stationObjAt(b.workstation, st) end
+function Prod.StationTier(b) local st = Prod.GetStationType(b); local o = st and Prod.StationAtSpot(b, st); if not o then return nil end
+  return (o.md and o.md.npcWorkstationTier) or 1 end
+function Prod.BeginPlaceSupplyCrate() cursorCalls = cursorCalls + 1 end
+function Prod.AssignStationAt(player, z, b, st, p)
+  if not (player and b and p) then return false end
+  call(z, "AssignStationAt " .. tk(p.x, p.y, p.z))
+  local o = stationObjAt(p, st); if o then o:getModData().npcWorkstation = st end
+  b.workstation = {x = p.x, y = p.y, z = p.z}
+  if type(b.prodCrate) ~= "string" then Prod.BeginPlaceSupplyCrate(z) end   -- NPC Crew: NeedsCrate -> the placing cursor
+  return true
+end
+function Prod.EnsureCrate(z, b) if type(b.prodCrate) == "string" then return b.prodCrate end
+  local k = b.workstation and crates[tk(b.workstation.x, b.workstation.y, b.workstation.z)]; if k then b.prodCrate = k end; return k end
+function Prod.Plan(b) if type(b.prodPlan) ~= "table" then b.prodPlan = {} end return b.prodPlan end
+function Prod.SetPlanTarget(z, name, target) local plan = Prod.Plan(z.brain); if #plan >= 6 then return false end
+  plan[#plan + 1] = {name = name, target = target}; return true end
+function Prod.SetAuto(z, on) local b = z.brain; call(z, "SetAuto")
+  if #Prod.Plan(b) == 0 then return false, "Add a recipe with a target first." end
+  Prod.EnsureCrate(z, b); if type(b.prodCrate) ~= "string" then return false, "Assign an ingredient crate first" end
+  b.prodAuto = true; setProg(z, "NPCWork"); return true, "On it" end
+function Prod.OutputMintable(ft) return ft ~= "Base.Missing" end
+function Prod.BenchOwner(z, x, y, zz) for _, e in ipairs(crew) do local ws = e.brain.workstation
+  if e.zombie ~= z and ws and ws.x == x and ws.y == y and (ws.z or 0) == (zz or 0) then return e.brain.fullname end end return nil end
+local origCursor = Prod.BeginPlaceSupplyCrate
+
+local haulOn = true
+BanditsNPC = {
+  TRANSIENT_PROGRAMS = {NPCRoutine = true, NPCDowned = true, NPCAnimPlay = true},
+  MayCommand = function(z) return z.brain.notMine ~= true end,
+  AtBase = function(z) return z.site, (z.site ~= nil and z.atBase) end,
+  ResolvedProgram = function(b) local nm = b.program and b.program.name
+    if nm and BanditsNPC.TRANSIENT_PROGRAMS[nm] then return (b.jobBack and b.jobBack.name) or nm end return nm end,
+  HoldsPost = function(b) return false, BanditsNPC.ResolvedProgram(b) end,
+  Base = {Zone = function(s) return s.zone end},
+  Zones = {ZLevels = function() return {0} end, Contains = function(zone, x, y, z)
+    if (z or 0) ~= (zone.z or 0) then return false end
+    for _, p in ipairs(zone.parts) do if x >= p.x1 and x < p.x2 + 1 and y >= p.y1 and y < p.y2 + 1 then return true end end
+    return false end},
+  BeaconRegistry = {KeyFor = function(x, y, z) return tk(x, y, z) end},
+  Squad = {Collect = function(filter) local out = {}
+    for _, e in ipairs(crew) do if not filter or filter(e.brain) then
+      out[#out + 1] = {brain = e.brain, zombie = (not e.away) and e.zombie or nil, away = e.away, name = e.brain.fullname} end end
+    return out end},
+  Schedule = {IsOn = function(z) return z.brain.schedule ~= nil and z.brain.schedule.enabled == true end},
+  Routine = {MidJob = function(b) return b.midJob == true end},
+  Interact = I, Production = Prod,
+  Skills = {Level = function(b, k) return b.skills[k] or 0 end},
+  Persistence = {RecordSoon = function(z, why) recorded[#recorded + 1] = z.brain.fullname .. ":" .. why end},
+  Haul = {Enabled = function() return haulOn end},
+  Storage = {Data = function(s) return s.storage or {} end, BinsFor = function(s) return s.bins or {} end},
+  FarmerEnabled = function() return true end, KeeperEnabled = function() return true end,
+  Farm = {Fields = function(s) return s.fields or {} end,
+    Rule = function(sk, fid, key) local s = sitesByKey[sk]; return (key == "crop" and s and s.crops and s.crops[fid]) or false end},
+  Livestock = {ZonesOfSite = function(s) return s.animals or {} end},
+  Fishing = {ZoneOf = function(s) return s.fishZone end},
+  ForestZones = {KIND_PLANT = "forest", KIND_CLEAR = "fclear", Known = function() return true end,
+    ZonesOf = function(s, kind) return (s.forest or {})[kind] or {} end},
+  WaterLists = {Known = function() return true end, Lists = function(s) return s.wlists or {} end},
+}
+BanditBrain = {Get = function(z) return z and z.brain end}
+
+local function reset()
+  crew, squares, sitesByKey, calls, recorded, refuse, crates = {}, {}, {}, {}, {}, {}, {}
+  halos, lines, cursorCalls, scanned = {}, {}, 0, 0
+end
+local function prog(b) return b.program and b.program.name end
+local function planNames(b) local t = {}; for _, l in ipairs(b.prodPlan or {}) do t[#t + 1] = l.name .. "=" .. l.target end; return table.concat(t, ",") end
+local function called(what) for _, c in ipairs(calls) do if c == what then return true end end return false end
+local function idxOf(what) for i, c in ipairs(calls) do if c == what then return i end end return 0 end
+
+assert(load(SRC, "63_CrewAutoJobs"))()
+local M = EmpireCrewJobs
+expect("loads: menu global, hourly pass registered, ready with NPC Crew", type(EmpireQoL_CrewAutoJobs) == "function"
+  and #hourFns == 1 and M.ready() == true)
+expect("automatic mode is on by default", M.isAuto() == true)
+
+-- 1. her own trade: free bench in the base -> bench, crate, standing order, Auto, in that order
+reset()
+local S = site(100, 100)
+put(103, 100, 0, obj({md = {npcWorkstation = "reloading", npcWorkstationTier = 2, npcWorkstationGroup = "g1"}}))
+put(104, 100, 0, obj({md = {npcWorkstation = "reloading", npcWorkstationTier = 2, npcWorkstationGroup = "g1", npcWorkstationPrimary = true}}))
+crates[tk(104, 100, 0)] = "bin:105,100,0"
+local sam, samZ = npc("Sam", {trade = "Reloader", site = S, skills = {fishing = 9}})
+local ben = npc("Ben", {prog = "NPCGuard", site = S, weapons = {primary = {round = "SWMG.556"}}})
+S.fishZone = {kind = "fish"}
+local out = EmpireQoL_CrewAutoJobs(P)
+expect("trade: one bench per built bench, assigned at its primary piece", sam.workstation ~= nil and sam.workstation.x == 104
+  and called("Sam:AssignStationAt 104,100,0") and not called("Sam:AssignStationAt 103,100,0"))
+expect("trade: crate found in the base", sam.prodCrate == "bin:105,100,0")
+expect("trade: NPC Crew's crate cursor held back and put back", cursorCalls == 0 and Prod.BeginPlaceSupplyCrate == origCursor)
+expect("reloader: only calibres guns around fire (crew 5.56, base pistol 9mm), tier 2, one line per round",
+  planNames(sam) == "9mm Rounds=40,5.56 NATO=24")
+expect("trade: Auto switched on last, she works", sam.prodAuto == true and prog(sam) == "NPCWork"
+  and idxOf("Sam:SetAuto") > idxOf("Sam:AssignStationAt 104,100,0"))
+expect("trade first: the best fisher works her bench, not the fishing zone", not called("Sam:OrderFish"))
+expect("a crew member on a job (guard) is not touched", prog(ben) == "NPCGuard" and #calls == 2)
+expect("summary halo names who got what", lastHalo().msg == "Crew jobs: Sam reloading" and lastHalo().col == "green")
+expect("console line for her", lastLine("Crew jobs: Sam -> reloading (reloading bench at 104,100,0, 2 standing-order lines)") ~= nil)
+expect("her save record is refreshed", recorded[1] == "Sam:empirejobs")
+expect("result lists her", out and #out.given == 1 and out.given[1].name == "Sam")
+local planBefore = planNames(sam)
+calls = {}
+EmpireQoL_CrewAutoJobs(P)
+expect("second click changes nothing (she is on a job now)", #calls == 0 and planNames(sam) == planBefore
+  and lastHalo().msg == "No free crew in a crew base area")
+
+-- 2. a cook takes a stove; her lines are tier 1, one per product, makeable items only
+reset()
+S = site(100, 100)
+local stove = put(98, 100, 0, obj({cls = "IsoStove"}))
+crates[tk(98, 100, 0)] = "stove:98,100,0"
+local cara = npc("Cara", {trade = "Cook", site = S, prog = "NPCRelax"})
+EmpireQoL_CrewAutoJobs(P)
+expect("cook: the stove becomes her cooking station", cara.workstation and cara.workstation.x == 98 and prog(cara) == "NPCWork"
+  and stove.md and stove.md.npcWorkstation == "cooking")
+expect("cook: three tier-1 lines, one per product, no unmakeable item", planNames(cara) == "Vegetable Stew=4,Fried Fish=8,Boiled Eggs=12")
+
+-- 3. base jobs go to the best skill for each
+reset()
+S = site(100, 100, only({"storage", "bins", "fields", "crops", "animals", "fishZone"}))
+local ann = npc("Ann", {site = S, skills = {hauling = 5}})
+local bob = npc("Bob", {site = S, skills = {farming = 6}, prog = "NPCRelax"})
+local cid = npc("Cid", {site = S, skills = {animalcare = 4}, prog = "NPCStay"})
+local dee = npc("Dee", {site = S, skills = {fishing = 7}})
+out = EmpireQoL_CrewAutoJobs(P)
+expect("sorter: best hauler", prog(ann) == "NPCHaul" and ann.haulSiteKey == "100,100,0")
+expect("farmer: best farmer, all fields of this base", prog(bob) == "NPCFarm" and bob.farm.all == true and bob.farm.s == "100,100,0")
+expect("animal keeper: best at animal care, all zones", prog(cid) == "NPCLivestock" and cid.livestock.all == true)
+expect("fisher: best fisher, this base", prog(dee) == "NPCFish" and dee.fishSite == "100,100,0")
+expect("halo: three names then +1 more", lastHalo().msg:find("+1 more", 1, true) ~= nil and #out.given == 4)
+
+-- 4. every job gets one worker before any gets a second
+reset()
+S = site(100, 100, only({"fields", "crops", "fishZone"}))
+local xan = npc("Xan", {site = S, skills = {fishing = 9}})
+local yul = npc("Yul", {site = S, skills = {fishing = 8}})
+local zed = npc("Zed", {site = S, skills = {fishing = 7}})
+EmpireQoL_CrewAutoJobs(P)
+expect("one per job first: best fisher fishes, next one farms, third doubles up on fishing",
+  prog(xan) == "NPCFish" and prog(yul) == "NPCFarm" and prog(zed) == "NPCFish")
+reset()
+S = site(100, 100, only({"storage", "bins"}))
+local h1 = npc("Hal", {site = S, skills = {hauling = 3}})
+local h2 = npc("Hob", {site = S, skills = {hauling = 2}})
+EmpireQoL_CrewAutoJobs(P)
+expect("one sorter per base", prog(h1) == "NPCHaul" and prog(h2) == "NPCCompanion"
+  and lastLine("Hob: no job, every job at this base has its crew") ~= nil)
+reset()
+S = site(100, 100, only({"fishZone"}))
+local f1, f2, f3 = npc("Fia", {site = S}), npc("Fin", {site = S}), npc("Flo", {site = S})
+EmpireQoL_CrewAutoJobs(P)
+expect("at most two per job", prog(f1) == "NPCFish" and prog(f2) == "NPCFish" and prog(f3) == "NPCCompanion")
+
+-- 5. crew already on a job are left alone and count as holders
+reset()
+S = site(100, 100, only({"fields", "crops", "fishZone"}))
+local wes = npc("Wes", {site = S, prog = "NPCFish", fishSite = "100,100,0"})
+local wil = npc("Wil", {site = S, prog = "NPCWork", trade = "Reloader"})
+local val = npc("Val", {site = S, skills = {fishing = 9}})
+EmpireQoL_CrewAutoJobs(P)
+expect("on a job: the fisher and the worker are untouched", prog(wes) == "NPCFish" and prog(wil) == "NPCWork"
+  and not called("Wes:OrderFish") and not called("Wil:SetAuto"))
+expect("their job counts: the free one fills the empty job first", prog(val) == "NPCFarm")
+
+-- 6. shift plans, meals, cars, hand-overs: untouched, said why
+reset()
+S = site(100, 100, only({"fishZone"}))
+local sia = npc("Sia", {site = S, prog = "NPCRelax", sched = true})
+local eli = npc("Eli", {site = S, prog = "NPCRoutine", jobBack = "NPCRelax"})
+local car = npc("Cal", {site = S, vehicle = {}})
+local han = npc("Han", {site = S}); han.handover = true
+EmpireQoL_CrewAutoJobs(P)
+expect("shift plan: untouched", prog(sia) == "NPCRelax" and sia.schedule ~= nil and lastLine("Sia: left alone, on a shift plan") ~= nil)
+expect("eating: untouched", prog(eli) == "NPCRoutine" and lastLine("Eli: left alone, busy") ~= nil)
+expect("in a car / mid hand-over: untouched", prog(car) == "NPCCompanion" and prog(han) == "NPCCompanion" and #calls == 0)
+expect("halo says nobody was free and why", lastHalo().msg == "No free crew: Sia is on a shift plan" and lastHalo().col == "red")
+
+-- 7. nothing possible: they keep what they do, the console says what would give them work
+reset()
+S = site(100, 100)
+local sam2 = npc("Sam", {trade = "Reloader", site = S})
+local kim = npc("Kim", {site = S})
+EmpireQoL_CrewAutoJobs(P)
+expect("no bench: she keeps following, told to build one", prog(sam2) == "NPCCompanion" and lastLine("Sam: no job, build a reloading bench") ~= nil)
+expect("no base jobs: says what to set up", lastLine("Kim: no job, set a collection crate or draw a farm field") ~= nil)
+expect("halo: the first fix", lastHalo().msg == "No job for Sam: build a reloading bench" and lastHalo().col == "red")
+reset()
+S = site(100, 100, only({"fishZone"}))
+put(104, 100, 0, obj({md = {npcWorkstation = "reloading", npcWorkstationTier = 1}}))
+local sam3 = npc("Sam", {trade = "Reloader", site = S})
+EmpireQoL_CrewAutoJobs(P)
+expect("no crate by the bench: no cursor, she takes a base job instead", cursorCalls == 0 and prog(sam3) == "NPCFish"
+  and lastLine("Sam -> fishing (her trade: put a storage box next to her reloading bench)") ~= nil)
+reset()
+S = site(100, 100)
+put(103, 100, 0, obj({md = {npcWorkstation = "reloading", npcWorkstationGroup = "g1"}}))
+put(104, 100, 0, obj({md = {npcWorkstation = "reloading", npcWorkstationGroup = "g1", npcWorkstationPrimary = true}}))
+crates[tk(104, 100, 0)] = "bin:105,100,0"
+npc("Ada", {trade = "Reloader", site = S, prog = "NPCGuard", ws = {x = 103, y = 100, z = 0}})
+local sam4 = npc("Sam", {trade = "Reloader", site = S})
+EmpireQoL_CrewAutoJobs(P)
+expect("a bench someone has (any tile of it) is not handed out again", sam4.workstation == nil
+  and lastLine("Sam: no job, every reloading bench here is taken, build another") ~= nil)
+
+-- 8. hourly: only crew relaxing at a base
+reset()
+S = site(100, 100, FULL)
+local fay = npc("Fay", {site = S, prog = "NPCCompanion"})
+local stu = npc("Stu", {site = S, prog = "NPCStay"})
+local ray = npc("Ray", {site = S, prog = "NPCRelax", skills = {hauling = 4}})
+local oli = npc("Oli", {site = S, prog = "NPCRelax", atBase = false})
+local fox = npc("Fox", {site = S, prog = "NPCCompanion", atBase = false})
+fireHour()
+expect("hourly: the one relaxing at base gets a job", prog(ray) == "NPCHaul")
+expect("hourly: following, staying and away crew untouched", prog(fay) == "NPCCompanion" and prog(stu) == "NPCStay"
+  and prog(oli) == "NPCRelax" and prog(fox) == "NPCCompanion")
+expect("hourly: quiet halo with who got what", lastHalo().msg == "Crew auto jobs: Ray sorting")
+halos = {}
+fireHour()
+expect("hourly: nothing new, no halo", #halos == 0)
+EmpireQoL_CrewAutoJobs(P)
+expect("click: followers and staying crew at base get jobs, the follower outside the base does not",
+  prog(fay) ~= "NPCCompanion" and prog(stu) ~= "NPCStay" and prog(fox) == "NPCCompanion")
+
+-- 9. automatic mode off: the hourly pass does nothing
+reset()
+S = site(100, 100, only({"fishZone"}))
+local rio = npc("Rio", {site = S, prog = "NPCRelax"})
+M.setAuto(false)
+fireHour()
+expect("auto off: nothing happens", prog(rio) == "NPCRelax" and #calls == 0 and M.isAuto() == false and md.EmpireCrewJobs.auto == false)
+M.toggleAuto(P)
+expect("toggle: back on with a halo", M.isAuto() == true and lastHalo().msg == "Crew auto jobs: on")
+fireHour()
+expect("auto on again: the hourly pass works", prog(rio) == "NPCFish")
+
+-- 10. multiplayer: refused with a halo, the hourly pass silent
+reset()
+S = site(100, 100, only({"fishZone"}))
+local mia = npc("Mia", {site = S, prog = "NPCRelax"})
+mp = true
+local res = EmpireQoL_CrewAutoJobs(P)
+expect("MP: click refused with a halo", res == nil and lastHalo().msg == "Crew jobs work in single player only" and prog(mia) == "NPCRelax")
+halos = {}
+fireHour()
+expect("MP: hourly does nothing, says nothing", prog(mia) == "NPCRelax" and #halos == 0)
+mp = false
+
+-- 11. NPC Crew refuses (or breaks): reported, the others still get jobs
+reset()
+S = site(100, 100, only({"storage", "bins", "fields", "crops", "fishZone"}))
+local xen = npc("Xen", {site = S, skills = {fishing = 9}})
+local yan = npc("Yan", {site = S, skills = {hauling = 5}})
+refuse["Xen|fish"] = true
+EmpireQoL_CrewAutoJobs(P)
+expect("refusal reported", lastLine("Xen: NPC Crew refused fishing (no reason given)") ~= nil)
+expect("refusal does not stop others: sorter set, the refused one farms", prog(yan) == "NPCHaul" and prog(xen) == "NPCFarm")
+reset()
+S = site(100, 100, only({"fields", "crops", "fishZone"}))
+local e1, e2 = npc("Ike", {site = S, skills = {fishing = 9}}), npc("Ivy", {site = S, skills = {fishing = 8}})
+local e3 = npc("Ian", {site = S, skills = {fishing = 7}})
+refuse["*|fish"] = "error"
+EmpireQoL_CrewAutoJobs(P)
+expect("an NPC Crew error is caught and reported, farming still filled",
+  lastLine("Ivy: NPC Crew refused fishing (error") ~= nil and prog(e1) == "NPCFarm" and prog(e2) == "NPCFarm")
+expect("after two refusals the job is not offered again this pass", called("Ivy:OrderFish") and not called("Ian:OrderFish"))
+reset()
+S = site(100, 100, only({"wlists"}))
+local wat = npc("Wat", {site = S})
+EmpireQoL_CrewAutoJobs(P)
+expect("water carrier: list assigned, then sent", called("Wat:WaterAssign W1") and idxOf("Wat:OrderWater") > idxOf("Wat:WaterAssign W1")
+  and prog(wat) == "NPCWater")
+reset()
+S = site(100, 100, only({"forest"}))
+local fos = npc("Fos", {site = S})
+EmpireQoL_CrewAutoJobs(P)
+expect("forester: plant zone assigned, then SetOrder NPCForest", called("Fos:ForestAssign f T1")
+  and idxOf("Fos:SetOrder NPCForest") > idxOf("Fos:ForestAssign f T1") and prog(fos) == "NPCForest")
+
+-- 12. NPC Crew missing
+local saved = BanditsNPC
+BanditsNPC = nil
+expect("without NPC Crew: not ready", M.ready() == false)
+EmpireQoL_CrewAutoJobs(P)
+expect("without NPC Crew: says so", lastHalo().msg == "Crew jobs: NPC Crew isn't running")
+BanditsNPC = saved
+
+realprint(string.format("%d checks, %d failed", n, fails))
+if fails > 0 then os.exit(1) end

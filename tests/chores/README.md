@@ -74,6 +74,10 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
 - `crewreloader_test.lua` (62_CrewReloader): Guns of Marz reloader lines only for rounds in the game, no duplicates on reload,
   PlanRowsMax / editor snapshot / plan lines see them, MP and no-Marz leave the list alone; standing-order stock counts boxes
   (x count) and cartons (x12), never double-counted (mutations).
+- `crewjobs_test.lua` (63_CrewAutoJobs): "Give the crew jobs" and the hourly auto pass: the trade bench chain (her own trade
+  first: a free bench, its crate, up to 3 plan lines, Auto, no cursor opened), then sorter, farmer, animal keeper, fisher,
+  forester and water carrier by skill, one per job before any doubles, shift plans and busy crew skipped with the reason,
+  the hourly pass only for crew relaxing at base, auto off, MP, NPC Crew refusals (mutations).
 - `homebags_test.lua` (64_HomeBags + 13_AutoChores): what you take out of a kept bag goes back after two idle looks (not during
   a timed action, not from your hands, belt, worn or favourites), an ejected mag goes to the pouch holding that kind, a kept bag
   inside a plain backpack, a bag you moved it to on purpose makes it forget, full or refusing bags, the bag off you, the 2 s

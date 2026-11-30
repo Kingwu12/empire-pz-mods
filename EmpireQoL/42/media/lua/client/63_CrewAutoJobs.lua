@@ -1,0 +1,892 @@
+-- Empire QoL - Crew auto jobs (30 Nov 2026): one click (and then every in-game hour) puts every idle crew member at a
+-- crew base on the best job that base can run right now. Built on the NPC Crew mod (Bandits).
+-- King: "just the whole crew UI of the original thing is so complicated maybe its just me first time seeing it... but idk
+--        how to give jobs and shit i want everything to be as auto as possible not me hand feeding everything"
+-- King: "for the jobs i realised its just what they can produce..."
+--
+-- WHAT IT DOES (EmpireQoL_CrewAutoJobs, single player):
+--   Every loaded crew member standing in a crew base area with no job (following you, relaxing, or staying) gets one.
+--   Nobody is ever taken off a job, and crew on a shift plan, eating or sleeping, knocked down, in a car or mid hand-over
+--   are left alone. Per member, in this order:
+--   1. HER OWN TRADE, when a bench for it stands in that base and nobody else has it (a built crew bench, a bench you
+--      set, or for a cook any stove, fireplace or barbecue): Production.AssignStationAt (NPC Crew's "Select" on the Job
+--      tab, with its crate-placing cursor held back), Production.EnsureCrate (her bench's own container or the nearest
+--      free storage box), and when her standing order is empty up to DEFAULT_LINES lines her bench's tier can make
+--      (one per product, "keep N in stock" = STOCK_BATCHES batches; a reloader takes the calibres your crew's guns,
+--      your own guns and the guns in base storage fire first), then Production.SetAuto (she starts working).
+--   2. A BASE JOB, each one filled once before any gets a second worker (RimWorld style): sorter (one per base, only
+--      with a collection crate and storage boxes), farmer (fields with a crop picked), animal keeper (animal zones),
+--      fisher (a fishing zone), forester (a forest or clearing zone), water carrier (a water list). For each job the
+--      free member with the best matching skill goes (hauling, farming, animal care, fishing, strength, fitness),
+--      at most MAX_PER_JOB per job (MAX_SORTERS sorters). Each goes through NPC Crew's own order door:
+--      Interact.OrderHaul, OrderFarm(all fields), OrderLivestock(all zones), OrderFish, ForestAssign + SetOrder
+--      NPCForest, WaterAssign + OrderWater. A refusal is reported and the next member or job is tried.
+--   Members with nothing possible keep doing what they do; the console says what would give them work ("build a
+--   reloading bench", "draw a fishing zone"). One summary halo per click, one console line per member.
+--   AUTOMATIC MODE (on by default, EmpireCrewJobs.setAuto / isAuto, saved in the save's ModData): every in-game hour,
+--   crew relaxing at a base get the same treatment. Followers and crew told to stay are never touched by it.
+--
+-- DESIGN (references, internal only): RimWorld's work priorities (every colonist with nothing to do takes the most
+--   needed job they are best at, each job staffed before any is doubled), Fallout 4 settlers (an unassigned settler
+--   walks to a free workstation and starts on it). Ours: one Empire menu button plus an hourly pass, NPC Crew's own
+--   order doors for every change, a halo with the result and one console line per member.
+-- PERFORMANCE: nothing runs per frame or per tick. One pass per click and one per game hour, and the hourly pass stops
+--   at once when nobody at a base is relaxing. A pass reads the crew list once (Squad.Collect); the base tiles are read
+--   only when someone needs a bench (one read per base per pass, MAX_SCAN tiles at most, only objects carrying mod data,
+--   stoves only when a cook needs one); calibres from base storage are worked out only when a reloader needs lines.
+-- UNVERIFIED in game: that holding back Production.BeginPlaceSupplyCrate during AssignStationAt leaves no cursor
+--   behind; that IsoObject:hasModData() is cheap on every base tile; OrderFarm / OrderLivestock with "all" from code
+--   (the Job tab buttons do the same); that a forester set by ForestAssign + SetOrder starts like the menu's; that
+--   EveryHours fires on the client in single player; the whole thing against NPC Crew 3.14.93.1 in a real save.
+
+EmpireCrewJobs = EmpireCrewJobs or {}
+local M = EmpireCrewJobs
+
+local CFG = {
+    MAX_PER_JOB   = 2,      -- crew on one base job (farm, animals, fish, forest, water) before it counts as full
+    MAX_SORTERS   = 1,      -- sorters per base
+    DEFAULT_LINES = 3,      -- standing-order lines a new worker gets when her plan is empty
+    STOCK_BATCHES = 4,      -- "keep in stock" target = this many batches of the line's output ...
+    STOCK_MIN     = 4,      -- ... but at least this ...
+    STOCK_MAX     = 60,     -- ... and at most this
+    MAX_SCAN      = 40000,  -- base tiles (width x depth x floors) read when looking for benches
+    MAX_REFUSED   = 2,      -- NPC Crew refusals of one job at one base before this pass stops offering it
+    HALO_NAMES    = 3,      -- names in the summary halo before "+N more"
+}
+M.cfg = CFG
+
+local LOG = "[EmpireQoL] Crew jobs: "
+local STORE = "EmpireCrewJobs"
+
+-- what she is doing (NPC Crew program, borrowed errands and meals resolved) -> our job key
+local PROG_JOB = { NPCWork = "trade", NPCBoil = "trade", NPCHaul = "haul", NPCFarm = "farm", NPCLivestock = "livestock",
+                   NPCFish = "fish", NPCForest = "forest", NPCWater = "water" }
+local FREE_CLICK = { NPCCompanion = true, NPCRelax = true, NPCStay = true }   -- no job: follow, relax, stay
+local FREE_AUTO  = { NPCRelax = true }                                       -- the hourly pass: relaxing only
+
+local BENCH = { cooking = "cooking station", chemistry = "chemistry bench", mechanical = "mechanic's bench",
+    electronics = "electronics bench", science = "science bench", farming = "farming bench",
+    carpentry = "carpentry bench", tailoring = "tailoring bench", reloading = "reloading bench",
+    smithing = "smithing bench", hunting = "hunting bench" }
+local TRADE_WORD = { cooking = "cooking", chemistry = "medicine", mechanical = "mechanics", electronics = "electronics",
+    science = "science", farming = "farm produce", carpentry = "carpentry", tailoring = "tailoring",
+    reloading = "reloading", smithing = "smithing", hunting = "hunting" }
+
+-- base jobs in order of preference (also the order a round fills them)
+local JOBS = {
+    { key = "haul",      word = "sorting",        skill = "hauling",    prog = "NPCHaul" },
+    { key = "farm",      word = "farming",        skill = "farming",    prog = "NPCFarm" },
+    { key = "livestock", word = "animal keeping", skill = "animalcare", prog = "NPCLivestock" },
+    { key = "fish",      word = "fishing",        skill = "fishing",    prog = "NPCFish" },
+    { key = "forest",    word = "forestry",       skill = "strength",   prog = "NPCForest" },
+    { key = "water",     word = "water carrying", skill = "fitness",    prog = "NPCWater" },
+}
+M.JOBS = JOBS
+
+-- where a job holder works (NPC Crew's assignment fields)
+local SITE_OF = {
+    haul      = function(b) return b.haulSiteKey end,
+    farm      = function(b) return type(b.farm) == "table" and b.farm.s or nil end,
+    livestock = function(b) return type(b.livestock) == "table" and b.livestock.s or nil end,
+    fish      = function(b) return b.fishSite end,
+    forest    = function(b) return type(b.forester) == "table" and b.forester.s or nil end,
+    water     = function(b) return type(b.wcarrier) == "table" and b.wcarrier.s or nil end,
+}
+
+-- ---------- small helpers ----------
+local function say(player, msg, ok)
+    if not player then return end
+    pcall(function()
+        local c = ok and HaloTextHelper.getColorGreen() or HaloTextHelper.getColorRed()
+        HaloTextHelper.addTextWithArrow(player, msg, "[br/]", false, c)
+    end)
+end
+
+local function isFn(t, k) return type(t) == "table" and type(t[k]) == "function" end
+
+local function mpClient()
+    local mp = false
+    pcall(function() mp = isClient() == true end)
+    return mp
+end
+
+local function hasAny(t)
+    if type(t) ~= "table" then return false end
+    for _ in pairs(t) do return true end
+    return false
+end
+
+local function tileKey(x, y, z)
+    return tostring(math.floor(x)) .. "," .. tostring(math.floor(y)) .. "," .. tostring(math.floor(z or 0))
+end
+
+-- console lines; the hourly pass says each "why not" once per session, not every hour
+local told, toldN = {}, 0
+local function note(line, auto)
+    if auto then
+        if told[line] then return end
+        if toldN > 300 then told, toldN = {}, 0 end
+        told[line], toldN = true, toldN + 1
+    end
+    print(LOG .. line)
+end
+
+-- ---------- settings (saved in the save's ModData) ----------
+local function store()
+    local d = nil
+    pcall(function() d = ModData.getOrCreate(STORE) end)
+    return type(d) == "table" and d or nil
+end
+
+function M.isAuto()
+    local d = store()
+    return not (d and d.auto == false)
+end
+
+function M.setAuto(on)
+    on = on and true or false
+    local d = store()
+    if d then d.auto = on end
+    print(LOG .. "automatic mode " .. (on and "on" or "off"))
+    return on
+end
+
+function M.toggleAuto(player)
+    local on = M.setAuto(not M.isAuto())
+    say(player, on and "Crew auto jobs: on" or "Crew auto jobs: off", on)
+    return on
+end
+
+-- ---------- NPC Crew ----------
+-- The NPC Crew calls every pass needs, or nil + why. Trades and each base job check their own calls when used.
+local function jobApi()
+    local B = BanditsNPC
+    if type(B) ~= "table" then return nil, "NPC Crew isn't running" end
+    local I, Q, Base, Z, R = B.Interact, B.Squad, B.Base, B.Zones, B.BeaconRegistry
+    if not (isFn(I, "SetOrder") and isFn(Q, "Collect") and isFn(B, "MayCommand") and isFn(B, "AtBase")
+            and isFn(Base, "Zone") and isFn(Z, "Contains") and isFn(R, "KeyFor") and isFn(BanditBrain, "Get")) then
+        return nil, "NPC Crew's job orders aren't available"
+    end
+    return { B = B, I = I, Q = Q, Base = Base, Z = Z, R = R, P = B.Production, Sk = B.Skills, S = B.Schedule }
+end
+
+function M.ready() return jobApi() ~= nil end
+
+local function liveBrain(e)
+    local b = nil
+    if e.zombie then pcall(function() b = BanditBrain.Get(e.zombie) end) end
+    if type(b) ~= "table" then b = e.brain end
+    return type(b) == "table" and b or nil
+end
+
+local function progOf(z)
+    local name = nil
+    pcall(function()
+        local b = BanditBrain.Get(z)
+        name = b and type(b.program) == "table" and b.program.name or nil
+    end)
+    return name
+end
+
+-- the program she really holds: a meal or a knock-down resolves to the job she goes back to, a borrowed errand
+-- (auto-refill using the sorter program) to what she was doing before (NPC Crew's HoldsPost / ResolvedProgram)
+local function jobName(a, brain)
+    local name = nil
+    if isFn(a.B, "HoldsPost") then
+        local ok, _, n = pcall(a.B.HoldsPost, brain)
+        if ok and type(n) == "string" then name = n end
+    end
+    if not name and isFn(a.B, "ResolvedProgram") then
+        local ok, n = pcall(a.B.ResolvedProgram, brain)
+        if ok and type(n) == "string" then name = n end
+    end
+    if not name and type(brain.program) == "table" then name = brain.program.name end
+    return name
+end
+
+-- nil when she may be given a job now, else why not
+local function busyWhy(a, z, brain)
+    local why = nil
+    local ok = pcall(function()
+        if not a.B.MayCommand(z) then why = "not yours to command"; return end
+        if isFn(a.S, "IsOn") and a.S.IsOn(z) then why = "on a shift plan"; return end
+        local raw = type(brain.program) == "table" and brain.program.name or nil
+        local T = a.B.TRANSIENT_PROGRAMS
+        if brain.downed or (raw and type(T) == "table" and T[raw]) then why = "busy (eating, resting or hurt)"; return end
+        local Rt = a.B.Routine
+        if isFn(Rt, "MidJob") and Rt.MidJob(brain) then why = "in the middle of something"; return end
+        if z:getVehicle() then why = "in a vehicle"; return end
+        if isFn(a.I, "HandoverBusy") and a.I.HandoverBusy(z, brain) then why = "busy with a hand-over"; return end
+    end)
+    if not ok then why = "could not read her state" end
+    return why
+end
+
+-- the crew base she stands in (NPC Crew's own "at base" answer) and its key, or nil
+local function baseOf(a, z)
+    local site, at = nil, false
+    pcall(function() site, at = a.B.AtBase(z) end)
+    if not (at and type(site) == "table" and site.x and site.y) then return nil end
+    local sk = nil
+    pcall(function() sk = a.R.KeyFor(site.x, site.y, site.z or 0) end)
+    if type(sk) ~= "string" then return nil end
+    return site, sk
+end
+
+local function inBase(a, site, p)
+    local ok = false
+    pcall(function()
+        local zone = a.Base.Zone(site)
+        ok = zone ~= nil and a.Z.Contains(zone, p.x + 0.5, p.y + 0.5, p.z or 0) == true
+    end)
+    return ok
+end
+
+local function skillOf(a, b, key)
+    local v = 0
+    if isFn(a.Sk, "Level") then pcall(function() v = tonumber(a.Sk.Level(b, key)) or 0 end) end
+    return v
+end
+
+-- who already holds which base job: per[siteKey][job], plus any[job] for a holder whose base is not recorded
+local function holders(a, entries)
+    local per, any = {}, {}
+    for i = 1, #entries do
+        local b = liveBrain(entries[i])
+        local job = b and PROG_JOB[jobName(a, b) or ""] or nil
+        if job and job ~= "trade" then
+            local sk = SITE_OF[job](b)
+            if type(sk) == "string" then
+                per[sk] = per[sk] or {}
+                per[sk][job] = (per[sk][job] or 0) + 1
+            else
+                any[job] = (any[job] or 0) + 1
+            end
+        end
+    end
+    return { per = per, any = any }
+end
+
+local function heldBy(h, sk, job) return ((h.per[sk] or {})[job] or 0) + (h.any[job] or 0) end
+
+local function addHolder(h, sk, job)
+    h.per[sk] = h.per[sk] or {}
+    h.per[sk][job] = (h.per[sk][job] or 0) + 1
+end
+
+-- every bench tile a crew member (here or away) already has, as her current or a parked trade's workstation
+local function takenTiles(entries)
+    local t = {}
+    local function mark(ws) if type(ws) == "table" and ws.x and ws.y then t[tileKey(ws.x, ws.y, ws.z)] = true end end
+    for i = 1, #entries do
+        local b = liveBrain(entries[i])
+        if b then
+            mark(b.workstation)
+            if type(b.tradeSlots) == "table" then
+                for _, s in pairs(b.tradeSlots) do if type(s) == "table" then mark(s.workstation) end end
+            end
+        end
+    end
+    return t
+end
+
+-- ---------- benches in a base ----------
+local COOKERS = { "IsoStove", "IsoFireplace", "IsoBarbecue" }
+
+local function isCooker(o)
+    for i = 1, #COOKERS do if instanceof(o, COOKERS[i]) then return true end end
+    return false
+end
+
+local function validStation(a, o, st)
+    if not isFn(a.P, "IsValidStationObject") then return true end
+    local ok, v = pcall(a.P.IsValidStationObject, o, st)
+    return ok and v == true
+end
+
+-- one square: crew benches (tagged npcWorkstation by NPC Crew's build or its "Select"), stoves when a cook needs one
+local function scanSquare(a, sq, x, y, z, wantCook, found)
+    local objs = sq:getObjects()
+    for i = 0, objs:size() - 1 do
+        local o = objs:get(i)
+        local st, tier, gid, primary = nil, 1, nil, false
+        if o:hasModData() then
+            local md = o:getModData()
+            if type(md.npcWorkstation) == "string" then
+                st, tier = md.npcWorkstation, tonumber(md.npcWorkstationTier) or 1
+                gid, primary = md.npcWorkstationGroup, md.npcWorkstationPrimary == true
+            end
+        end
+        if not st and wantCook and isCooker(o) then st = "cooking" end
+        if st and validStation(a, o, st) then
+            local tk = tileKey(x, y, z)
+            gid = gid ~= nil and (st .. "#" .. tostring(gid)) or ("tile " .. tk)
+            found.tileGid[tk] = gid
+            local cur = found.byGid[gid]
+            if not cur then
+                cur = { st = st, x = x, y = y, z = z, tier = tier, gid = gid, primary = primary }
+                found.byGid[gid] = cur
+                found.list[#found.list + 1] = cur
+            else
+                if primary and not cur.primary then cur.x, cur.y, cur.z, cur.primary = x, y, z, true end
+                if tier > cur.tier then cur.tier = tier end
+            end
+        end
+    end
+end
+
+-- every crew bench in a base: list of { st, x, y, z, tier, gid } (a bench of several tiles is one entry, at its
+-- primary piece) and tileGid[tile] = bench for every tile of one
+local function scanBenches(a, site, wantCook)
+    local found = { list = {}, byGid = {}, tileGid = {} }
+    local zone = nil
+    pcall(function() zone = a.Base.Zone(site) end)
+    if not (type(zone) == "table" and type(zone.parts) == "table") then return found end
+    local levels = { zone.z or site.z or 0 }
+    if isFn(a.Z, "ZLevels") then pcall(function() levels = a.Z.ZLevels(zone) or levels end) end
+    local n, cut = 0, false
+    local ok, err = pcall(function()
+        local cell = getCell()
+        for pi = 1, #zone.parts do
+            local p = zone.parts[pi]
+            for x = p.x1, p.x2 do
+                for y = p.y1, p.y2 do
+                    for li = 1, #levels do
+                        n = n + 1
+                        if n > CFG.MAX_SCAN then cut = true; return end
+                        local sq = cell:getGridSquare(x, y, levels[li])
+                        if sq then scanSquare(a, sq, x, y, levels[li], wantCook, found) end
+                    end
+                end
+            end
+        end
+    end)
+    if not ok then print(LOG .. "bench scan stopped: " .. tostring(err)) end
+    if cut then print(LOG .. "base bigger than " .. CFG.MAX_SCAN .. " tiles, benches past that not looked at") end
+    return found
+end
+
+local function benchesOf(a, ctx)
+    if not ctx.benches then
+        local found = scanBenches(a, ctx.site, ctx.wantCook)
+        found.takenG = {}
+        for tk in pairs(ctx.pass.taken) do
+            local g = found.tileGid[tk]
+            if g then found.takenG[g] = true end
+        end
+        ctx.benches = found
+    end
+    return ctx.benches
+end
+
+-- the best free bench of a type (highest tier), and whether the base has one of that type at all
+local function pickBench(a, ctx, st, z)
+    local found = benchesOf(a, ctx)
+    local best, any = nil, false
+    for i = 1, #found.list do
+        local bn = found.list[i]
+        if bn.st == st then
+            any = true
+            if not found.takenG[bn.gid] and not ctx.pass.used[bn.gid] and not (best and best.tier >= bn.tier) then
+                local who = nil
+                if isFn(a.P, "BenchOwner") then pcall(function() who = a.P.BenchOwner(z, bn.x, bn.y, bn.z) end) end
+                if not who then best = bn end
+            end
+        end
+    end
+    return best, any
+end
+
+-- ---------- standing-order lines ----------
+local function addRound(set, k)
+    if type(k) ~= "string" or k == "" then return end
+    set[k] = true
+    if not string.find(k, ".", 1, true) then set["Base." .. k] = true end
+end
+
+local function ammoKey(x)
+    local at = x:getAmmoType()
+    if at == nil then return nil end
+    if type(at) == "string" then return at ~= "" and at or nil end
+    local k = at:getItemKey()
+    return k and tostring(k) or nil
+end
+
+local gunAmmo = {}   -- fullType -> round it fires, false for anything else (types never change)
+local function gunRound(ft)
+    local r = gunAmmo[ft]
+    if r == nil then
+        r = false
+        pcall(function()
+            local s = getScriptManager():FindItem(ft)
+            if s and s:isRanged() then r = ammoKey(s) or false end
+        end)
+        gunAmmo[ft] = r
+    end
+    return r or nil
+end
+
+local function itemRound(it)
+    local r = nil
+    pcall(function()
+        if it and instanceof(it, "HandWeapon") and it:isRanged() then r = ammoKey(it) end
+    end)
+    return r
+end
+
+-- the rounds the guns around fire: the crew's (NPC Crew weapon specs), his hands and hotbar, the base's storage
+local function wantedRounds(a, ctx)
+    if ctx.pass.wanted then return ctx.pass.wanted end
+    local w = {}
+    for i = 1, #ctx.pass.entries do
+        local b = liveBrain(ctx.pass.entries[i])
+        local wp = b and b.weapons or nil
+        if type(wp) == "table" and isFn(a.I, "RoundNameFor") then
+            pcall(function() addRound(w, a.I.RoundNameFor(wp.primary)) end)
+            pcall(function() addRound(w, a.I.RoundNameFor(wp.secondary)) end)
+        end
+    end
+    local p = ctx.player
+    if p then
+        pcall(function() addRound(w, itemRound(p:getPrimaryHandItem())) end)
+        pcall(function() addRound(w, itemRound(p:getSecondaryHandItem())) end)
+        pcall(function()
+            local hb = getPlayerHotbar(p:getPlayerNum())
+            if hb and type(hb.attachedItems) == "table" then
+                for _, it in pairs(hb.attachedItems) do addRound(w, itemRound(it)) end
+            end
+        end)
+    end
+    pcall(function()
+        local idx = isFn(EmpireBaseCache, "get") and EmpireBaseCache.get() or nil
+        if type(idx) == "table" and type(idx.byType) == "table" then
+            for ft, rec in pairs(idx.byType) do
+                if type(rec) == "table" and (tonumber(rec.count) or 0) > 0 then addRound(w, gunRound(ft)) end
+            end
+        end
+    end)
+    ctx.pass.wanted = w
+    return w
+end
+
+-- up to DEFAULT_LINES lines her bench can make: one per product, list order; a reloader's calibres in use first
+local function defaultLines(a, ctx, st, tier)
+    local P = a.P
+    local list = type(P.Recipes) == "table" and P.Recipes[st] or nil
+    if type(list) ~= "table" then return {} end
+    local wanted = (st == "reloading") and wantedRounds(a, ctx) or nil
+    local pick, seen = {}, {}
+    local function usable(r)
+        if type(r) ~= "table" or type(r.name) ~= "string" or type(r.output) ~= "string" then return false end
+        if (tonumber(r.minTier) or 1) > tier then return false end
+        if isFn(P, "OutputMintable") then
+            local ok, v = pcall(P.OutputMintable, r.output)
+            if ok and v == false then return false end
+        end
+        return true
+    end
+    local function take(onlyWanted)
+        for i = 1, #list do
+            if #pick >= CFG.DEFAULT_LINES then return end
+            local r = list[i]
+            if usable(r) and not seen[r.output] and (not onlyWanted or wanted[r.output]) then
+                seen[r.output] = true
+                local n = tonumber(r.outCount) or 1
+                local target = math.max(CFG.STOCK_MIN, math.min(CFG.STOCK_MAX, n * CFG.STOCK_BATCHES))
+                pick[#pick + 1] = { name = r.name, target = target }
+            end
+        end
+    end
+    if wanted then take(true) end
+    if #pick == 0 then take(false) end
+    return pick
+end
+M.defaultLines = defaultLines
+
+-- ---------- her own trade ----------
+local function stationOf(a, b)
+    local st = nil
+    if isFn(a.P, "GetStationType") then pcall(function() st = a.P.GetStationType(b) end) end
+    return type(st) == "string" and st or nil
+end
+
+local function tradeReady(P)
+    return isFn(P, "AssignStationAt") and isFn(P, "SetAuto") and isFn(P, "Plan") and isFn(P, "SetPlanTarget")
+end
+
+-- AssignStationAt with NPC Crew's "now place a supply crate" cursor held back (no cursor in an automatic pass)
+local function assignBench(a, ctx, m, st, bench)
+    local P = a.P
+    local saved = P.BeginPlaceSupplyCrate
+    P.BeginPlaceSupplyCrate = function() return false end
+    local ok, res = pcall(P.AssignStationAt, ctx.player, m.z, m.b, st, { x = bench.x, y = bench.y, z = bench.z })
+    P.BeginPlaceSupplyCrate = saved
+    if not ok then print(LOG .. m.name .. ": bench error " .. tostring(res)) end
+    return ok and res == true
+end
+
+-- empty standing order: add the default lines; returns lines added (0 = nothing she can make)
+local function fillPlan(a, ctx, m, st, tier)
+    local P = a.P
+    if isFn(P, "StationTier") then
+        pcall(function() local v = P.StationTier(m.b); if type(v) == "number" then tier = v end end)
+    end
+    local lines = defaultLines(a, ctx, st, tier or 1)
+    local added = 0
+    for i = 1, #lines do
+        local ok = false
+        pcall(function() ok = P.SetPlanTarget(m.z, lines[i].name, lines[i].target) == true end)
+        if ok then added = added + 1 end
+    end
+    return added
+end
+
+-- her trade, start to finish: bench, crate, standing order, Auto. Returns word, nil, detail on success, or nil + why.
+local function giveTrade(a, ctx, m)
+    local P, st, b = a.P, m.st, m.b
+    if not (st and tradeReady(P)) then return nil end
+    local label = BENCH[st] or (st .. " bench")
+    local tier, where = nil, nil
+    local own = nil
+    if type(b.workstation) == "table" and isFn(P, "StationAtSpot") then pcall(function() own = P.StationAtSpot(b, st) end) end
+    if own then
+        if not inBase(a, ctx.site, b.workstation) then return nil, "her " .. label .. " is at another base" end
+        where = "her own " .. label
+    else
+        local bench, any = pickBench(a, ctx, st, m.z)
+        if not bench then
+            if any then return nil, "every " .. label .. " here is taken, build another" end
+            return nil, "build a " .. label
+        end
+        if not assignBench(a, ctx, m, st, bench) then return nil, "NPC Crew refused the " .. label end
+        ctx.pass.used[bench.gid] = true
+        tier, where = bench.tier, label .. " at " .. tileKey(bench.x, bench.y, bench.z)
+    end
+    local crate = type(b.prodCrate) == "string" and b.prodCrate or nil
+    if not crate and isFn(P, "EnsureCrate") then pcall(function() crate = P.EnsureCrate(m.z, b) end) end
+    if type(crate) ~= "string" then return nil, "put a storage box next to her " .. label end
+    local plan, added = {}, 0
+    pcall(function() plan = P.Plan(b) or {} end)
+    if #plan == 0 then
+        added = fillPlan(a, ctx, m, st, tier)
+        if added == 0 then return nil, "nothing she can make at that " .. label .. " yet" end
+    end
+    local ok, on, msg = pcall(P.SetAuto, m.z, true)
+    if not (ok and on == true) then
+        local r = ok and msg or on
+        if r == nil or r == "" then r = "no reason given" end
+        return nil, "NPC Crew didn't start her: " .. tostring(r)
+    end
+    return TRADE_WORD[st] or st, nil, where .. (added > 0 and (", " .. added .. " standing-order lines") or "")
+end
+
+-- ---------- base jobs ----------
+-- OPEN[job](a, ctx) -> true when this base can run the job now, else false + what would set it up
+local OPEN = {}
+function OPEN.haul(a, ctx)
+    local H, St = a.B.Haul, a.B.Storage
+    if not (isFn(a.I, "OrderHaul") and isFn(H, "Enabled") and isFn(St, "Data") and isFn(St, "BinsFor")) then return false end
+    if not H.Enabled() then return false, "switch the crew storage system on" end
+    local s = St.Data(ctx.site)
+    if not (type(s) == "table" and (type(s.intake) == "string" or hasAny(s.intakes))) then
+        return false, "set a collection crate"
+    end
+    if #(St.BinsFor(ctx.site) or {}) == 0 then return false, "label some storage boxes" end
+    return true
+end
+function OPEN.farm(a, ctx)
+    local Fm = a.B.Farm
+    if not (isFn(a.I, "OrderFarm") and isFn(Fm, "Fields") and isFn(Fm, "Rule")) then return false end
+    if isFn(a.B, "FarmerEnabled") and not a.B.FarmerEnabled() then return false end
+    local fields = Fm.Fields(ctx.site) or {}
+    if #fields == 0 then return false, "draw a farm field" end
+    for i = 1, #fields do
+        local crop = Fm.Rule(ctx.sk, fields[i].fid, "crop")
+        if crop and crop ~= "" then return true end
+    end
+    return false, "pick a crop for a farm field"
+end
+function OPEN.livestock(a, ctx)
+    local Lv = a.B.Livestock
+    if not (isFn(a.I, "OrderLivestock") and isFn(Lv, "ZonesOfSite")) then return false end
+    if isFn(a.B, "KeeperEnabled") and not a.B.KeeperEnabled() then return false end
+    local list = Lv.ZonesOfSite(ctx.site)
+    if type(list) == "table" and #list > 0 then return true end
+    return false, "draw an animal zone"
+end
+function OPEN.fish(a, ctx)
+    local F = a.B.Fishing
+    if not (isFn(a.I, "OrderFish") and isFn(F, "ZoneOf")) then return false end
+    if F.ZoneOf(ctx.site) then return true end
+    return false, "draw a fishing zone"
+end
+function OPEN.forest(a, ctx)
+    local FZ = a.B.ForestZones
+    if not (isFn(a.I, "ForestAssign") and isFn(FZ, "ZonesOf")) then return false end
+    if isFn(FZ, "Known") and not FZ.Known() then return false end
+    local plant = FZ.ZonesOf(ctx.site, FZ.KIND_PLANT or "forest") or {}
+    local clear = FZ.ZonesOf(ctx.site, FZ.KIND_CLEAR or "fclear") or {}
+    ctx.forest = { f = plant[1] and plant[1].fid or nil, c = clear[1] and clear[1].fid or nil }
+    if ctx.forest.f or ctx.forest.c then return true end
+    return false, "draw a forest zone"
+end
+function OPEN.water(a, ctx)
+    local WL = a.B.WaterLists
+    if not (isFn(a.I, "WaterAssign") and isFn(a.I, "OrderWater") and isFn(WL, "Lists")) then return false end
+    if isFn(WL, "Known") and not WL.Known() then return false end
+    local lists = WL.Lists(ctx.site) or {}
+    for i = 1, #lists do
+        local l = lists[i]
+        if type(l) == "table" and type(l.lid) == "string" and type(l.d) == "table" and #l.d > 0 then
+            ctx.waterLid = l.lid
+            return true
+        end
+    end
+    return false, "make a water list"
+end
+
+-- GIVE[job](a, ctx, zombie) -> ok, code. ok nil = the door returns nothing; her program then says if it worked.
+local GIVE = {}
+function GIVE.haul(a, ctx, z) return a.I.OrderHaul(z) end
+function GIVE.farm(a, ctx, z) return a.I.OrderFarm(z, ctx.sk, nil, true) end
+function GIVE.livestock(a, ctx, z) return a.I.OrderLivestock(z, ctx.sk, nil, true) end
+function GIVE.fish(a, ctx, z) return a.I.OrderFish(z, ctx.sk) end
+function GIVE.forest(a, ctx, z)
+    local f = ctx.forest or {}
+    local any, code = false, "nozone"
+    if f.f then
+        local ok, c = a.I.ForestAssign(z, ctx.sk, "f", f.f)
+        if ok then any = true else code = c end
+    end
+    if f.c then
+        local ok, c = a.I.ForestAssign(z, ctx.sk, "c", f.c)
+        if ok then any = true elseif not any then code = c end
+    end
+    if not any then return false, code end
+    a.I.SetOrder(z, "NPCForest")
+    return nil, "did not start"
+end
+function GIVE.water(a, ctx, z)
+    local ok, c = a.I.WaterAssign(z, ctx.sk, ctx.waterLid)
+    if not ok then return false, c end
+    if a.I.OrderWater(z) == true then return true end
+    return nil, "did not start"
+end
+
+local function jobOpen(a, ctx, job)
+    local c = ctx.open[job.key]
+    if c == nil then
+        local ok, yes, why = pcall(OPEN[job.key], a, ctx)
+        if not ok then print(LOG .. job.word .. " check error: " .. tostring(yes)) end
+        c = { ok = ok and yes == true, why = ok and why or nil }
+        ctx.open[job.key] = c
+    end
+    return c.ok
+end
+
+local function given(out, m, word, detail)
+    m.done = true
+    out.given[#out.given + 1] = { name = m.name, word = word, detail = detail }
+    pcall(function()
+        local Pm = BanditsNPC.Persistence
+        if isFn(Pm, "RecordSoon") then Pm.RecordSoon(m.z, "empirejobs") end
+    end)
+end
+
+local function lvOf(a, m, key)
+    local v = m.lv[key]
+    if v == nil then v = skillOf(a, m.b, key); m.lv[key] = v end
+    return v
+end
+
+-- does this job still want a worker in this round (round 1 = its first worker, round 2 = its second)?
+local function wants(a, ctx, job, round)
+    local cap = (job.key == "haul") and CFG.MAX_SORTERS or CFG.MAX_PER_JOB
+    return round <= cap and not ctx.blocked[job.key] and heldBy(ctx.h, ctx.sk, job.key) < round and jobOpen(a, ctx, job)
+end
+
+-- one worker for one job through NPC Crew's door; a refusal is noted and the member stays free for other jobs
+local function tryPair(a, ctx, job, m, out)
+    m.tried[job.key] = true
+    local okG, ok, code = pcall(GIVE[job.key], a, ctx, m.z)
+    if okG and (ok == true or progOf(m.z) == job.prog) then
+        addHolder(ctx.h, ctx.sk, job.key)
+        given(out, m, job.word, m.tradeWhy and ("her trade: " .. m.tradeWhy) or nil)
+        return
+    end
+    local why = okG and tostring(code or "no reason given") or ("error " .. tostring(ok))
+    out.refused[#out.refused + 1] = { name = m.name, why = "NPC Crew refused " .. job.word .. " (" .. why .. ")" }
+    ctx.refusals[job.key] = (ctx.refusals[job.key] or 0) + 1
+    if ctx.refusals[job.key] >= CFG.MAX_REFUSED then ctx.blocked[job.key] = true end
+end
+
+-- Round by round, the best (job, member) pair goes first: the member with the highest skill for any job that still
+-- wants a worker this round; equal skill goes to the job earlier in JOBS. So every open job gets one worker before
+-- any job gets a second, and the best fisher fishes even when sorting comes first in the list.
+local function fillJobs(a, ctx, idle, out)
+    for round = 1, CFG.MAX_PER_JOB do
+        local guard = 0
+        while guard < 100 do
+            guard = guard + 1
+            local bestJ, bestM, bestLv = nil, nil, -1
+            for ji = 1, #JOBS do
+                local job = JOBS[ji]
+                if wants(a, ctx, job, round) then
+                    for i = 1, #idle do
+                        local m = idle[i]
+                        if not m.done and not m.tried[job.key] then
+                            local lv = lvOf(a, m, job.skill)
+                            if lv > bestLv then bestJ, bestM, bestLv = job, m, lv end
+                        end
+                    end
+                end
+            end
+            if not bestJ then break end
+            tryPair(a, ctx, bestJ, bestM, out)
+        end
+    end
+end
+
+-- what would give a member with no trade bench work at this base
+local function baseHint(a, ctx)
+    local whys, anyOpen = {}, false
+    for ji = 1, #JOBS do
+        local job = JOBS[ji]
+        if jobOpen(a, ctx, job) and not ctx.blocked[job.key] then anyOpen = true
+        elseif ctx.open[job.key].why then whys[#whys + 1] = ctx.open[job.key].why end
+    end
+    if anyOpen then return "every job at this base has its crew" end
+    if #whys == 0 then return "this base has no work set up yet" end
+    return whys[1] .. (whys[2] and (" or " .. whys[2]) or "")
+end
+
+local function runSite(a, ctx, list, out)
+    for i = 1, #list do
+        local m = list[i]
+        m.st = stationOf(a, m.b)
+        if m.st == "cooking" then ctx.wantCook = true end
+    end
+    local idle = {}
+    for i = 1, #list do
+        local m = list[i]
+        local ok, word, why, detail = pcall(giveTrade, a, ctx, m)
+        if not ok then
+            print(LOG .. m.name .. ": trade error " .. tostring(word))
+            word, why = nil, "her trade could not be set up"
+        end
+        if word then given(out, m, word, detail)
+        else m.tradeWhy = why; idle[#idle + 1] = m end
+    end
+    fillJobs(a, ctx, idle, out)
+    for i = 1, #idle do
+        local m = idle[i]
+        if not m.done then out.idle[#out.idle + 1] = { name = m.name, why = m.tradeWhy or baseHint(a, ctx) } end
+    end
+end
+
+-- the free crew at each base, in crew-list order (nearest to you first): order = { siteKey ... }
+local function gather(a, entries, free, out)
+    local sites, order = {}, {}
+    for i = 1, #entries do
+        local e = entries[i]
+        local b = (e.zombie and not e.away) and liveBrain(e) or nil
+        local prog = b and jobName(a, b) or nil
+        if prog and free[prog] then
+            local site, sk = baseOf(a, e.zombie)
+            if site then
+                local name = tostring(b.fullname or e.name or "?")
+                local why = busyWhy(a, e.zombie, b)
+                if why then
+                    out.skipped[#out.skipped + 1] = { name = name, why = why }
+                else
+                    if not sites[sk] then sites[sk] = { site = site, list = {} }; order[#order + 1] = sk end
+                    local l = sites[sk].list
+                    l[#l + 1] = { e = e, b = b, z = e.zombie, name = name, tried = {}, lv = {} }
+                end
+            end
+        end
+    end
+    return sites, order
+end
+
+local function names(list)
+    local parts = {}
+    for i = 1, math.min(#list, CFG.HALO_NAMES) do parts[#parts + 1] = list[i].name .. " " .. list[i].word end
+    local s = table.concat(parts, ", ")
+    if #list > CFG.HALO_NAMES then s = s .. " +" .. (#list - CFG.HALO_NAMES) .. " more" end
+    return s
+end
+
+local function report(player, out, auto)
+    for i = 1, #out.given do
+        local g = out.given[i]
+        print(LOG .. g.name .. " -> " .. g.word .. (g.detail and (" (" .. g.detail .. ")") or ""))
+    end
+    for i = 1, #out.refused do note(out.refused[i].name .. ": " .. out.refused[i].why, auto) end
+    for i = 1, #out.idle do note(out.idle[i].name .. ": no job, " .. out.idle[i].why, auto) end
+    for i = 1, #out.skipped do note(out.skipped[i].name .. ": left alone, " .. out.skipped[i].why, auto) end
+    if #out.given > 0 then
+        local msg = (auto and "Crew auto jobs: " or "Crew jobs: ") .. names(out.given)
+        if not auto and out.idle[1] then msg = msg .. ". " .. out.idle[1].name .. ": " .. out.idle[1].why end
+        say(player, msg, true)
+    elseif not auto then
+        if out.idle[1] then say(player, "No job for " .. out.idle[1].name .. ": " .. out.idle[1].why, false)
+        elseif out.skipped[1] then say(player, "No free crew: " .. out.skipped[1].name .. " is " .. out.skipped[1].why, false)
+        else say(player, "No free crew in a crew base area", false) end
+    end
+end
+
+-- ---------- the pass ----------
+-- auto = the hourly pass (relaxing crew only, quiet unless someone got a job). Returns the result, or nil.
+function M.run(player, auto)
+    if mpClient() then
+        if not auto then
+            say(player, "Crew jobs work in single player only", false)
+            print(LOG .. "multiplayer, not run")
+        end
+        return nil
+    end
+    local a, why = jobApi()
+    if not a then
+        if not auto then say(player, "Crew jobs: " .. why, false) end
+        note(why, auto)
+        return nil
+    end
+    local entries = {}
+    pcall(function() entries = a.Q.Collect(nil) or {} end)
+    local out = { given = {}, idle = {}, skipped = {}, refused = {} }
+    local sites, order = gather(a, entries, auto and FREE_AUTO or FREE_CLICK, out)
+    if #order > 0 then
+        local pass = { entries = entries, taken = takenTiles(entries), used = {} }
+        local h = holders(a, entries)
+        for i = 1, #order do
+            local sk = order[i]
+            local ctx = { pass = pass, player = player, site = sites[sk].site, sk = sk, h = h,
+                          open = {}, blocked = {}, refusals = {} }
+            runSite(a, ctx, sites[sk].list, out)
+        end
+    end
+    report(player, out, auto)
+    return out
+end
+
+function M.hourly()
+    if not M.isAuto() or mpClient() then return end
+    local player = nil
+    pcall(function() player = getSpecificPlayer(0) end)
+    if player then M.run(player, true) end
+end
+
+if type(Events) == "table" and type(Events.EveryHours) == "table" and type(Events.EveryHours.Add) == "function" then
+    Events.EveryHours.Add(function()
+        local ok, err = pcall(M.hourly)
+        if not ok then print(LOG .. "hourly pass error: " .. tostring(err)) end
+    end)
+end
+
+-- globals for the Empire menu (Numpad 0 > Base)
+function EmpireQoL_CrewAutoJobs(player) return EmpireCrewJobs.run(player, false) end
+function EmpireQoL_CrewAutoJobsToggle(player) return EmpireCrewJobs.toggleAuto(player) end
+
+print("[EmpireQoL] Crew auto jobs loaded: Empire menu > Base > Give the crew jobs (own trade first, then sorter, farmer,"
+    .. " animal keeper, fisher, forester, water carrier; " .. CFG.MAX_PER_JOB .. " per job), hourly auto for relaxing crew")
