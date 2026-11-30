@@ -53,8 +53,11 @@ local world = {loaded = true, vehicles = {}, blocked = {}}
 local function sqFor(x, y, z)
   if not world.loaded then return nil end
   local key = math.floor(x) .. "," .. math.floor(y)
+  local solid = world.allSolid or (world.solid and world.solid[key]) or false
   return {isFree = function() return not world.blocked[key] end, hasFloor = function() return true end,
           HasTree = function() return false end, hasWater = function() return world.water and world.water[key] or false end,
+          isSolid = function() return solid end, isSolidTrans = function() return false end,
+          has = function(_, flag) return world.edges and world.edges[key .. ":" .. tostring(flag)] or false end,
           getProperties = function() return {has = function() return false end} end}
 end
 function getCell() return {
@@ -107,6 +110,15 @@ local function newVehicle(id, name, x, y)
     local dx, dy = self:getX() - other:getX(), (self:getY() + HITCH) - (other:getY() - HITCH)
     return dx * dx + dy * dy < 1 end
   function v:enter(seat, ch) self.entered = {seat = seat, ch = ch}; return true end
+  -- the outline: tiles within halfW (x) / halfL (y) of the centre tile (0/0 = just the centre)
+  function v:isIntersectingSquare(x, y, z) local cx, cy = math.floor(self:getX()), math.floor(self:getY())
+    return math.abs(x - cx) <= (self.halfW or 0) and math.abs(y - cy) <= (self.halfL or 0) end
+  function v:getSeat() return 0 end
+  function v:setCharacterPosition(ch, seat, where) self.pos = where; calls[#calls + 1] = "pos " .. where end
+  function v:playPassengerAnim(seat, a) self.seatAnim = a end
+  function v:updateHasExtendOffsetForExitEnd() self.extEnd = true end
+  function v:getSpeed2D() return 0 end
+  function v:isEngineRunning() return true end
   -- the long trip's engine calls (42.22.2 jar): exit(nil) = the database write in single player (returns false);
   -- exit(player) = out of the seat; removeFromWorld = out of the cell's vehicle list
   function v:exit(ch)
@@ -130,6 +142,7 @@ local P = {x = 100, y = 100, z = 0, chased = 0, vehicle = nil, tp = {}}
 function P:isDead() return false end
 function P:getX() return self.x end function P:getY() return self.y end function P:getZ() return self.z end
 function P:getVehicle() return self.vehicle end
+function P:PlayAnim(a) self.anim = a end
 function P:getPlayerNum() return 0 end
 function P:getStats() local s = self; return {getNumChasingZombies = function() return s.chased end, getNumVeryCloseZombies = function() return 0 end} end
 function P:teleportTo(x, y, z) self.tp[#self.tp + 1] = {x = x, y = y, z = z}; self.x, self.y, self.z = x, y, z; self.vehicle = nil
@@ -157,7 +170,8 @@ local function near(a, b) return math.abs(a - b) < 1e-6 end
 local function ticks(k) for _ = 1, k do fire("OnTick") end end
 local function reset()
   world.vehicles = {}; world.loaded = true; world.blocked = {}; P.tp = {}; P.vehicle = nil; P.chased = 0
-  world.recenter = nil; world.stubborn = nil; OFFX, OFFY = 1000, 2000
+  world.recenter = nil; world.stubborn = nil; world.solid = nil; world.allSolid = nil; world.edges = nil; OFFX, OFFY = 1000, 2000
+  P.anim = nil
   P.x, P.y, P.z = 100, 100, 0; armed = {}; halos = {}; calls = {}; events = {}
   mdStore.EmpireWaypoints = nil; handlers.OnTick = {}; handlers.EveryOneMinute = {}
 end
@@ -644,5 +658,80 @@ expect("a click the map symbols UI used is left alone", ISWorldMap.onRightMouseU
 mapState.symbols = false; mapState.invalid = true
 ISWorldMap.onRightMouseUp(mapObj, 10, 20)
 expect("a point outside the map shows nothing", mapState.ctx == nil)
+
+
+-- 30 Nov 2026 (King: "i think the can't enter vehicle bug comes after tping"). Back in the seat the game's way, and the
+-- truck is moved clear when its outline lands across a wall, a fence or another vehicle.
+local function hasEvent(name) for _, e in ipairs(events) do if e.name == name then return true end end return false end
+-- S1. short trip, seated, a wall across the landing spot (row y = 5236, under the truck's back end)
+start()
+local tat = newVehicle(20, "Tatra815", 100, 100); tat.halfW, tat.halfL = 1, 3; P.vehicle = tat
+world.solid = {["6031,5236"] = true, ["6032,5236"] = true, ["6033,5236"] = true}
+expect("S1 trip starts", W.travelTo(P, "Base", true))
+expect("S1 out of the seat the vanilla way before the move: exit, outside position, Idle anim, OnExitVehicle",
+  callIndex("exitseat") and callIndex("pos outside") and callIndex("exitseat") < callIndex("move 20")
+  and P.anim == "Idle" and hasEvent("OnExitVehicle") and tat.extEnd == true)
+ticks(20)
+local lastMv = tat.moves[#tat.moves]
+expect("S1 first look: the wall is under it, moved to the nearest clear spot (2 tiles south) before seating",
+  #tat.moves == 2 and near(lastMv.x, 6032) and near(lastMv.y, 5240) and tat.entered == nil
+  and logged("landing spot blocked by a wall at 6031,5236"))
+ticks(20)
+expect("S1 then seated the game's way: enter, inside position, idle seat anim, OnEnterVehicle",
+  tat.entered and tat.entered.seat == 0 and tat.pos == "inside" and tat.seatAnim == "idle" and hasEvent("OnEnterVehicle"))
+expect("S1 the halo says it was parked clear of the wall", lastHalo():find("parked clear of a wall") ~= nil)
+expect("S1 at rest line in the console", logged("Tatra815 at rest check: speed 0.00 m/s, engine running"))
+expect("S1 done", count("OnTick") == 0)
+
+-- S2. another vehicle parked on the landing spot: the truck goes beside it, the parked one is not touched
+start()
+tat = newVehicle(21, "Tatra815", 100, 100); tat.halfW, tat.halfL = 1, 3; P.vehicle = tat
+local wreck = newVehicle(22, "Wreck", 6032, 5239)
+expect("S2 trip starts", W.travelTo(P, "Base", true))
+ticks(20)
+lastMv = tat.moves[#tat.moves]
+expect("S2 moved 2 tiles sideways off the parked car", #tat.moves == 2 and near(lastMv.x, 6030) and near(lastMv.y, 5238)
+  and #wreck.moves == 0 and logged("landing spot blocked by the Wreck"))
+ticks(20)
+expect("S2 seated after", tat.entered and tat.pos == "inside" and lastHalo():find("parked clear of the Wreck") ~= nil)
+
+-- S3. walls everywhere in reach: it stays, you are still seated, the halo points at Unstick
+start()
+tat = newVehicle(23, "Tatra815", 100, 100); tat.halfW, tat.halfL = 1, 3; P.vehicle = tat
+world.allSolid = true
+expect("S3 trip starts", W.travelTo(P, "Base", true))
+ticks(20)
+expect("S3 no clear spot: not moved again, seated, halo says Unstick", #tat.moves == 1 and tat.entered and tat.pos == "inside"
+  and lastHalo():find("Unstick") ~= nil and logged("no clear spot within 8 tiles"))
+
+-- S4. a fence on a tile's west edge with the truck on both sides of it blocks; one at its outer edge does not
+start()
+tat = newVehicle(24, "Tatra815", 100, 100); tat.halfW, tat.halfL = 1, 3; P.vehicle = tat
+IsoFlagType.collideW = "collideW"
+world.edges = {["6033,5238:collideW"] = true}      -- between x 6032 and 6033: inside the outline (6031..6033)
+expect("S4 trip starts", W.travelTo(P, "Base", true))
+ticks(20)
+lastMv = tat.moves[#tat.moves]
+expect("S4 a fence through the middle: moved 1 tile west, so the fence runs along its east side",
+  #tat.moves == 2 and logged("landing spot blocked by a wall at 6033,5238") and near(lastMv.x, 6031) and near(lastMv.y, 5238))
+start()
+tat = newVehicle(25, "Tatra815", 100, 100); tat.halfW, tat.halfL = 1, 3; P.vehicle = tat
+world.edges = {["6031,5238:collideW"] = true}      -- the west edge of the outline's westmost tile: touching, not across
+expect("S4b trip starts", W.travelTo(P, "Base", true))
+ticks(20)
+expect("S4b a fence along its side: not moved, seated", #tat.moves == 1 and tat.entered and tat.pos == "inside")
+IsoFlagType.collideW = nil
+
+-- S5. long trip (database): the vanilla exit before the stash, the game's seat on arrival
+start()
+tat = newVehicle(26, "Tatra815", 100, 100); P.vehicle = tat
+world.loaded = false
+expect("S5 trip starts", W.travelTo(P, "Base", true))
+expect("S5 vanilla exit before the database write", callIndex("pos outside") and callIndex("pos outside") < callIndex("dbwrite 26") and P.anim == "Idle")
+ticks(W.CFG.STASH_TICKS)
+world.loaded = true
+streamIn(tat, 77)
+ticks(20)
+expect("S5 seated the game's way after it loads", tat.entered and tat.pos == "inside" and tat.seatAnim == "idle" and hasEvent("OnEnterVehicle"))
 
 print(n .. " checks, " .. fails .. " failed"); if fails > 0 then error("failures") end

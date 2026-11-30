@@ -222,6 +222,15 @@ Your calls: the crew's base should be the base you defined, it should reach some
 - **Your bed is yours.** The bed you sleep in becomes yours and the crew keeps off it. Sleep in another bed and that one is yours instead. Right-click a bed: "Empire: My bed (crew keep off)" marks it, "Empire: Let the crew use this bed" shares it. A crew member you gave your bed in the crew's window loses it and takes a free bed, so put enough beds in the crew quarters.
 - **Not seen in play yet.** The `[EmpireCrewBase]`, `[EmpireCrewFarm]` and `[EmpireKingsBed]` lines in console.txt say what happened each time.
 
+## Getting back in the truck after a trip (30 Nov, night)
+
+You said you could not get in the truck after a trip. Your log shows the same thing after both trips home (18:53 and 19:43): each time you tried to get in, the truck knocked you back. No zombie was involved, and it never happened before the first trip. The game only lets a vehicle knock you back while it is moving, so the truck was still shoving after it landed. The trip set the truck's centre on the waypoint's saved truck spot but kept the heading it had where you left, and nothing checked its outline, so a long Tatra could land across the station wall or the compound fence.
+
+- **It now lands clear.** When the truck has loaded, the trip reads its outline from the game and checks every tile for a wall, a fence it would straddle, a tree, water or another vehicle. If anything is in the way, it moves the truck to the nearest clear spot within 8 tiles before you are put in the seat. The halo then says "parked clear of a wall" (or of whatever was in the way). If no spot is clear, it stays and the halo points you to Unstick in the Empire menu.
+- **Out of the seat and back in, the game's own way.** Before the jump you now get out as the game's own exit does: outside the door, standing pose. On arrival you are seated in the driver's seat as the game does after a load: inside the cab, seated pose. Before, you were seated at the door position, half in.
+- Each arrival writes one console line with the truck's speed and whether its engine runs (`[EmpireWaypoints] ... at rest check`). If the problem comes back, that line shows whether the truck was moving.
+- Not checked in the real game: that this was the cause, and that the game's outline test gives what the mock gives.
+
 ## What you take out of a kept bag yourself stays out (30 Nov, night)
 
 Your call: "if i manually take things out it takes it back into it... so now i can't take the mag out if i want another gun".

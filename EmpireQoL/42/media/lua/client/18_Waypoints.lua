@@ -110,6 +110,8 @@ local CFG = {
     OLD_SEED = { name = "Base", x = 6032, y = 5238 },  -- the built-in Base of 28 Nov: removed on load when never moved
     STASH_TICKS    = 40,    -- long trip: ticks you stand still after the vehicle's database write, before the jump
     LEVEL_M        = 2.44949,   -- metres per level in the physics frame (BaseVehicle.update's constant)
+    FOOT_REACH     = 7,     -- tiles around the truck's centre read for its outline (a 9 m 6x6 reaches ~5)
+    CLEAR_RADIUS   = 8,     -- tiles searched for a clear spot when the truck lands across a wall (see W.clearSpot)
 }
 W.CFG = CFG
 
@@ -298,6 +300,133 @@ local function moveVehicle(veh, x, y, z, why, asleep)
     return ok
 end
 W.moveVehicle = moveVehicle
+
+-- ---------- out of the seat and back in, the way the game does it ----------
+-- King, 30 Nov 2026: "i think the can't enter vehicle bug comes after tping". Read in the 42.22.2 jar and vanilla Lua:
+--   * vanilla's exit (ISExitVehicle:perform) is vehicle:exit(chr), setCharacterPosition(chr, seat, "outside"),
+--     chr:PlayAnim("Idle"), OnExitVehicle, updateHasExtendOffsetForExitEnd(chr). The trip did the first and the event
+--     only (teleportTo's own ensureNotInVehicle does the same two), so you left the seat still in the seated pose.
+--   * the game's re-seat after a load (IsoCell.putInVehicle) seats you at the INSIDE position and fires
+--     OnEnterVehicle; vanilla's enter (ISEnterVehicle) calls vehicle:enter, then setCharacterPosition "inside", the
+--     idle seat anim and OnEnterVehicle. The trip called vehicle:enter(0, player) alone, which seats you at the
+--     OUTSIDE (door) position, half in.
+local function leaveSeat(veh, player)
+    local seat = 0
+    pcall(function() seat = veh:getSeat(player) end)
+    local ok = false
+    pcall(function() ok = veh:exit(player) end)
+    pcall(function() veh:setCharacterPosition(player, seat, "outside") end)
+    pcall(function() player:PlayAnim("Idle") end)
+    pcall(function() triggerEvent("OnExitVehicle", player) end)
+    pcall(function() veh:updateHasExtendOffsetForExitEnd(player) end)
+    return ok
+end
+W.leaveSeat = leaveSeat
+
+local function takeSeat(veh, player, seat)
+    seat = seat or 0
+    local entered = false
+    pcall(function() entered = veh:enter(seat, player) end)
+    if not entered then return false end
+    pcall(function() veh:setCharacterPosition(player, seat, "inside") end)
+    pcall(function() veh:playPassengerAnim(seat, "idle") end)
+    pcall(function() triggerEvent("OnEnterVehicle", player) end)   -- the vehicle check, Numpad 1's "mine", the crew
+    return true
+end
+W.takeSeat = takeSeat
+
+-- ---------- a clear spot for the truck ----------
+-- King's console, 30 Nov: after both trips home he could not get back in the Tatra. The log shows him knocked back
+-- with no attacker each time he tried (PlayerHitReactionState "zombie is null" = IsoGameCharacter.onHitByVehicle),
+-- none before the first trip, and he deleted the first truck. A vehicle only hits you while it moves
+-- (BaseVehicle.shouldCollideWithCharacters: engine on and over 0.05 m/s, or over 1 m/s). The trip puts the truck's
+-- centre on the waypoint's saved truck spot but keeps the heading it had where you left, and nothing looked at its
+-- outline, so a long truck could land across the station wall or the compound fence and keep shoving against it.
+-- Now, once it has loaded, its outline is read from the engine (vehicle:isIntersectingSquare, the test the game uses
+-- for the squares a vehicle covers) and checked tile by tile: a solid tile, a tree, water, a wall or fence between
+-- two covered tiles, or another vehicle. If anything is in the way it is moved to the nearest spot within
+-- CLEAR_RADIUS tiles where the same outline is clear, before you are put back in the seat.
+-- UNVERIFIED in game: that this was the cause (the console cannot show the truck shaking), and the outline read.
+local function outlineOf(v)
+    local cx, cy, cz = math.floor(v:getX()), math.floor(v:getY()), math.floor(v:getZ())
+    local list, set = {}, {}
+    local R = CFG.FOOT_REACH
+    for x = cx - R, cx + R do
+        for y = cy - R, cy + R do
+            local hit = false
+            pcall(function() hit = v:isIntersectingSquare(x, y, cz) end)
+            if hit then list[#list + 1] = { x = x, y = y }; set[x .. "," .. y] = true end
+        end
+    end
+    return list, set, cz
+end
+
+-- what blocks the outline shifted by (dx, dy): a short reason, "unloaded" when a tile is not loaded, or nil (clear)
+local function outlineBlocked(list, set, z, dx, dy, others, avoid)
+    for _, t in ipairs(list) do
+        local x, y = t.x + dx, t.y + dy
+        if avoid and avoid[x .. "," .. y] then return "you" end
+        local sq = nil
+        pcall(function() sq = getCell():getGridSquare(x, y, z) end)
+        if not sq then return "unloaded" end
+        local why = nil
+        pcall(function() if sq:isSolid() or sq:isSolidTrans() then why = "a wall" end end)
+        if not why then pcall(function() if sq:HasTree() then why = "a tree" end end) end
+        if not why then pcall(function() if sq:hasWater() then why = "water" end end) end
+        if not why and IsoFlagType then
+            -- a wall or fence on this tile's west / north edge, with the outline on both sides of it
+            pcall(function()
+                if IsoFlagType.collideW and sq:has(IsoFlagType.collideW) and set[(t.x - 1) .. "," .. t.y] then why = "a wall" end
+                if not why and IsoFlagType.collideN and sq:has(IsoFlagType.collideN) and set[t.x .. "," .. (t.y - 1)] then why = "a wall" end
+            end)
+        end
+        if not why then
+            for _, o in ipairs(others) do
+                local hit = false
+                pcall(function() hit = o:isIntersectingSquare(x, y, z) end)
+                if hit then why = "the " .. vehName(o); break end
+            end
+        end
+        if why then return why, x, y end
+    end
+    return nil
+end
+
+-- nil when the truck stands clear (or its outline could not be read); else the reason and the nearest clear shift
+-- (dx, dy), or the reason alone when no clear spot is in reach. `skip` = vehicles not to count (its own trailer);
+-- `player` = when set, the shifted outline keeps off the tile you stand on.
+function W.clearSpot(v, skip, player)
+    local list, set, z = outlineOf(v)
+    if #list == 0 then return nil end
+    local vx, vy = v:getX(), v:getY()
+    local others = {}
+    eachVehicle(function(o)
+        if o ~= v and not (skip and skip[o]) and dist(o:getX(), o:getY(), vx, vy) <= 2 * CFG.FOOT_REACH + CFG.CLEAR_RADIUS then
+            others[#others + 1] = o
+        end
+    end)
+    local avoid = nil
+    if player then
+        pcall(function() avoid = { [math.floor(player:getX()) .. "," .. math.floor(player:getY())] = true } end)
+    end
+    local why, bx, by = outlineBlocked(list, set, z, 0, 0, others, nil)
+    if not why or why == "unloaded" then return nil end
+    for r = 1, CFG.CLEAR_RADIUS do
+        local best, bd = nil, nil
+        for dx = -r, r do
+            for dy = -r, r do
+                if math.max(math.abs(dx), math.abs(dy)) == r then
+                    local d2 = dx * dx + dy * dy
+                    if (not bd or d2 < bd) and not outlineBlocked(list, set, z, dx, dy, others, avoid) then
+                        best, bd = { dx, dy }, d2
+                    end
+                end
+            end
+        end
+        if best then return why, best[1], best[2], bx, by end
+    end
+    return why, nil, nil, bx, by
+end
 
 -- Long trip, step 2 (see the header). The vehicle already carries its destination. dbWrite queues its database row
 -- (setSquare(nil) first, so the save is not clamped to the old square); when the call fails the square is put back
@@ -532,19 +661,47 @@ onTick = function()
         .. ((v and d) and string.format(" found at (%.0f,%.0f), %.1f tiles from target (%.0f,%.0f)", vx, vy, d, p.vtx, p.vty)
             or " not in the loaded world")
         .. " fixes=" .. tostring(p.fixes) .. " ticks=" .. p.ticks)
+    if v and d and d <= CFG.VEHICLE_TOL and not p.cleared then
+        -- landed across a wall, a tree or another vehicle? move it clear before anyone gets in (see W.clearSpot)
+        p.cleared = true
+        local skip = {}
+        if p.trailer then
+            local tr = findVehicle(p.trailer.id, p.trailer.sid)
+            if tr then skip[tr] = true end
+        end
+        local ok, why, cdx, cdy, bx, by = pcall(W.clearSpot, v, skip, (not p.seated) and player or nil)
+        if ok and why then
+            if cdx then
+                local nx, ny = vx + cdx, vy + cdy
+                local moved = moveVehicle(v, nx, ny, p.vtz, "clear spot")
+                print(string.format(TAG .. "landing spot blocked by %s at %d,%d: moved the %s %d,%d tiles to (%.0f,%.0f) moved=%s",
+                    tostring(why), bx or 0, by or 0, p.vname, cdx, cdy, nx, ny, tostring(moved)))
+                p.vtx, p.vty = nx, ny
+                p.clearNote = " (parked clear of " .. tostring(why) .. ")"
+                p.tries = p.tries - 1     -- moving it clear does not use up a look
+                return
+            end
+            print(string.format(TAG .. "landing spot blocked by %s at %d,%d and no clear spot within %d tiles",
+                tostring(why), bx or 0, by or 0, CFG.CLEAR_RADIUS))
+            p.clearNote = " (it is up against " .. tostring(why) .. ": if it shakes, use Unstick in the Empire menu)"
+        elseif not ok then
+            print(TAG .. "clear spot check failed: " .. tostring(why))
+        end
+    end
     if v and d and d <= CFG.VEHICLE_TOL then
         p.truckDone = true
         pcall(function() v:setPhysicsActive(true) end)
+        pcall(function()
+            print(string.format(TAG .. "%s at rest check: speed %.2f m/s, engine %s", p.vname, v:getSpeed2D(),
+                v:isEngineRunning() and "running" or "off"))
+        end)
         -- loaded from the database it has a new runtime id: keep it "your vehicle" for Numpad 1
         local nid = vehId(v); if nid then store().mine = nid end
         p.msg = "Arrived at " .. p.name .. " with the " .. p.vname
-        p.note = ""
+        p.note = p.clearNote or ""
         if p.seated then
-            local entered = false
-            pcall(function() entered = v:enter(0, player) end)
-            if not entered then p.note = " (take the driver's seat)" end
-            -- vehicle:enter() fires no OnEnterVehicle (vanilla fires it from ISEnterVehicle), so tell the vehicle check
-            if entered and EmpireVehicleCheck and EmpireVehicleCheck.onSeat then pcall(EmpireVehicleCheck.onSeat, player) end
+            -- the game's own way back into the seat: inside position, idle seat anim, OnEnterVehicle (see takeSeat)
+            if not takeSeat(v, player, 0) then p.note = p.note .. " (take the driver's seat)" end
         end
         -- the truck only: what is in the trailer stays in the trailer
         pcall(function()
@@ -710,11 +867,7 @@ function W.travel(player, wp, withVeh)
     end
     local moved, tmoved = nil, nil
     if dbCarry then
-        if seated then
-            -- out of the seat first, as vanilla's ISExitVehicle does
-            pcall(function() veh:exit(player) end)
-            pcall(function() triggerEvent("OnExitVehicle", player) end)
-        end
+        if seated then leaveSeat(veh, player) end   -- out of the seat first, the way vanilla's ISExitVehicle does it
         moved = moveVehicle(veh, vtx, vty, vtz, "first, asleep", true)
         if tinfo then tmoved = moveVehicle(trailer, vtx + tinfo.dx, vty + tinfo.dy, vtz + tinfo.dz, "trailer first, asleep", true) end
         local wroteT = dbWrite(veh, "truck")
@@ -731,6 +884,12 @@ function W.travel(player, wp, withVeh)
         end
     end
     if not dbCarry then
+        -- the jump's own exit (teleportTo -> ensureNotInVehicle) leaves the seated pose on you: leave the seat properly
+        if seated and veh then
+            local inVeh = nil
+            pcall(function() inVeh = player:getVehicle() end)
+            if inVeh then leaveSeat(inVeh, player) end
+        end
         if veh and moved == nil then moved = moveVehicle(veh, vtx, vty, vtz, "first") end
         -- same call, same world delta: it keeps its place and heading behind the hitch
         if tinfo and tmoved == nil then tmoved = moveVehicle(trailer, vtx + tinfo.dx, vty + tinfo.dy, vtz + tinfo.dz, "trailer first") end
