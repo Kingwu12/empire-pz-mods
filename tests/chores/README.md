@@ -126,6 +126,11 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   identity check, someone else's crew ignored); one `[EmpireCrewAway]` line per change (went away with post, distance, loaded,
   in base; came back with time away), one "still missing" line after 3 checks at a loaded post in base; quiet without NPC
   Crew, on a client, or with a throwing cache. Not checked: that entry.post is filled on the real save.
+- `solarbase_test.lua` (73_SolarBase): a running battery bank on a painted base tile puts a generator position on every
+  painted base tile (both floors, far pieces, not farm or outside tiles, never a square holding a generator); one ON line,
+  no duplicates on later passes; bank stopped -> exactly our positions removed (engine and fuel-generator positions kept),
+  one OFF line; unloaded tiles wait and fill in, unloaded bank -> nothing changes, removal survives a reload (ModData),
+  un-painted tiles go back; quiet on a client, without Empire Zones, or on a throwing world. Not checked: real lights.
 - `keyclash_test.lua` (22_KeyClash): Proximity Inventory and engine keys moved off the Empire numpad, and (30 Nov) NPC Crew's
   "Open the crew window" moved off F6 when it shares a key with a game binding (Fast Forward x3 on King's mouse side button).
 - `unstick_test.lua` (41_VehicleUnstick): picks the nearest body (a long trailer's bed counts), frees the whole rig (unhitch,

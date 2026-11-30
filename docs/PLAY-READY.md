@@ -232,6 +232,17 @@ You asked why survivors sometimes show "away" ("Out of range - waiting where you
 - **What to do:** walk to where she was posted and wait about 10 seconds, or press "Bring here / unstick" on her card in the crew roster.
 - **To find the real cause:** our pack now writes one console line each time a crew member goes away or comes back (`[EmpireCrewAway]`): where her post is, how far you are, whether that spot is loaded, and whether you're in the base. It changes nothing in the game. I'll read these lines after you next play.
 
+## One battery bank powers the whole base (30 Nov, late night)
+
+You asked: "can you not just make the power bank power everything we defined as base?" Now it does. While any battery bank standing on a tile you painted as base is switched on and has charge, every tile painted as base gets power, on every floor you painted, however far it is from the bank. When no bank on the base is running, those tiles go back to normal.
+
+- **How to use it:** put the bank in a room with a roof, on a tile painted as base. Batteries inside, panels outside, connect the panels, switch it on. The rest of the base follows within 10 in-game minutes.
+- You no longer need "Connect this area to the Power Bank" for buildings inside the base.
+- Only the bank's own building draws on the batteries. The rest of the base runs without using up charge.
+- Tiles you have not painted (the yard ring, farm zones) are not included.
+- Console lines: `[EmpireSolarBase] base power ON ...` and `... OFF ...`, one per change.
+- Not checked in the real game: that the lights and fridges on the far side of the base come on.
+
 ## One solar battery bank for all your buildings (30 Nov, night)
 
 You asked for one bank to power all three buildings. The solar mod (Plysken Solar Revolution) lets a bank power the building it stands in; adding another building that came with the map needed its setting "Allow connecting map buildings", which was off in your save. Our pack now turns it on each time the save loads.
