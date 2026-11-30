@@ -250,7 +250,8 @@ local cara = npc("Cara", {trade = "Cook", site = S, prog = "NPCRelax"})
 EmpireQoL_CrewAutoJobs(P)
 expect("cook: the stove becomes her cooking station", cara.workstation and cara.workstation.x == 98 and prog(cara) == "NPCWork"
   and stove.md and stove.md.npcWorkstation == "cooking")
-expect("cook: three tier-1 lines, one per product, no unmakeable item", planNames(cara) == "Vegetable Stew=4,Fried Fish=8,Boiled Eggs=12")
+expect("cook: three tier-1 lines, one per product, no unmakeable item, food stocked 8 batches deep",
+  planNames(cara) == "Vegetable Stew=8,Fried Fish=16,Boiled Eggs=24")
 
 -- 2b. (30 Nov 2026) her own stove lies outside the crew area: say where and how to fix it, never "another base"
 reset()

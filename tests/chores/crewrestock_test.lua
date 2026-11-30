@@ -1,0 +1,466 @@
+-- Mock test for 69_CrewRestock.lua and the trade-worker step of 63_CrewAutoJobs.lua (30 Nov 2026, night): workers on a
+-- standing order get their crate restocked from base storage, take a base job when their trade has nothing to do, and
+-- go back to their bench when it has work again.
+-- NPC Crew is a stand-in with the signatures of the installed mod (3.14.93.1): Production.CrateOf(brain) -> container,
+-- Plan, GetStationType, RecipeByName(st, name), StockOf(site, fullType, z) -> have, unsure, BatchOf(r, q), InputMode(r,
+-- key), KeyTypes(key), ToolFor(body, crate, key), StationTier, BodyOf, IsBoilLine, MILK_KEY, PickNext(z, brain) -> r | nil,
+-- reason, SetAuto(z, on) -> ok, msg; Storage.PieceOK(it, mode), UsableTool, MoveItem(from, to, it) -> ok, RoomFor(c, chr,
+-- it), AddressOf(c) -> {x, y, z, idx}, BinKey, ParseKey, ResolveBin, BinsFor(site) -> {key}, ClaimedBins(x, y, z) -> roles,
+-- Data(site), IsHeatContainer(ctype), IsTroughObject(o); Haul.FindSite(z, 60); Interact.OrderFish(z, sk).
+-- Empire's storage list (EmpireSortAll.storage.list) is a stand-in returning rows {c, kind}.
+-- Run: NODE_PATH=$HOME/node_modules node tests/chores/runner.js EmpireQoL/42/media/lua/client/69_CrewRestock.lua \
+--          tests/chores/crewrestock_test.lua EmpireQoL/42/media/lua/client/63_CrewAutoJobs.lua
+local lines = {}
+local realprint = print
+function print(...) local t = {}; for i = 1, select("#", ...) do t[#t + 1] = tostring((select(i, ...))) end; lines[#lines + 1] = table.concat(t, " ") end
+local function lastLine(pat) for i = #lines, 1, -1 do if lines[i]:find(pat, 1, true) then return lines[i] end end return nil end
+local function linesWith(pat) local k = 0; for i = 1, #lines do if lines[i]:find(pat, 1, true) then k = k + 1 end end return k end
+local n, fails = 0, 0
+local function expect(name, c) n = n + 1; if c then realprint("PASS " .. name) else fails = fails + 1; realprint("FAIL " .. name) end end
+local halos = {}
+HaloTextHelper = {addTextWithArrow = function(_, m, _, _, col) halos[#halos + 1] = {msg = m, col = col} end,
+  getColorRed = function() return "red" end, getColorGreen = function() return "green" end}
+local function lastHalo() return halos[#halos] or {msg = "", col = nil} end
+function instanceof(o, cls) return type(o) == "table" and (o.cls == cls or (o.isa ~= nil and o.isa[cls] == true)) end
+function isClient() return false end
+local md = {}
+ModData = {getOrCreate = function(k) md[k] = md[k] or {}; return md[k] end}
+local hourFns = {}
+Events = {EveryHours = {Add = function(fn) hourFns[#hourFns + 1] = fn end}}
+local function fireHour() for _, fn in ipairs(hourFns) do fn() end end
+local PL = {cls = "IsoPlayer", isa = {IsoGameCharacter = true}}
+function PL:getPlayerNum() return 0 end
+function PL:getPrimaryHandItem() return nil end
+function PL:getSecondaryHandItem() return nil end
+function getSpecificPlayer() return PL end
+function getPlayerHotbar() return {attachedItems = {}} end
+function getScriptManager() return {FindItem = function() return nil end} end
+
+-- ---- items and containers ----
+local function list(t) return {size = function() return #t end, get = function(_, i) return t[i + 1] end} end
+local function key(x, y, z, idx) return string.format("%d:%d:%d:%d", x, y, z or 0, idx or 1) end
+local world = {}
+local function item(ft, o) o = o or {}
+  local it = {ft = ft, fresh = o.fresh ~= false, whole = o.whole ~= false, fav = o.fav == true, usable = o.usable ~= false}
+  function it:getFullType() return self.ft end
+  function it:isFavorite() return self.fav end
+  return it end
+local function cont(ctype, x, y, o) o = o or {}
+  local c = {ctype = ctype, x = x, y = y, z = 0, items = {}, cap = o.cap or 50, parent = o.parent or {cls = "IsoObject"}, bag = o.bag}
+  function c:getItems() return list(self.items) end
+  function c:getType() return self.ctype end
+  function c:getParent() return self.parent end
+  function c:getContainingItem() return self.bag end
+  function c:contains(it) for _, v in ipairs(self.items) do if v == it then return true end end return false end
+  if x then world[key(x, y, 0, 1)] = c end
+  return c end
+local function fill(c, ft, k, o) for _ = 1, k do c.items[#c.items + 1] = item(ft, o) end return c end
+local function count(c, ft) local k = 0; for _, it in ipairs(c.items) do if it.ft == ft then k = k + 1 end end return k end
+
+-- ---- Empire's storage list ----
+local rows = {}
+EmpireSortAll = {storage = {list = function(player) return rows end}}
+local function row(c, kind) rows[#rows + 1] = {c = c, kind = kind or "general"}; return c end
+
+-- ---- crew bases ----
+local theSite
+local function site(x, y, o)
+  local s = {x = x, y = y, z = 0, zone = {parts = {{x1 = x - 10, y1 = y - 10, x2 = x + 10, y2 = y + 10}}, z = 0}, storage = {}, bins = {}}
+  for k, v in pairs(o or {}) do s[k] = v end
+  theSite = s
+  return s
+end
+
+-- ---- crew ----
+local crew = {}
+local function npc(name, o)
+  o = o or {}
+  local b = {fullname = name, npcUid = "uid-" .. name, program = {name = o.prog or "NPCWork"}, st = o.st, skills = o.skills or {},
+    prodAuto = o.auto ~= false, prodCrate = o.crate, prodPlan = o.plan or {}, workstation = {x = 101, y = 100, z = 0},
+    jobBack = o.jobBack and {name = o.jobBack} or nil, tradeSlots = o.slots}
+  local z = {brain = b, site = o.site, atBase = o.atBase ~= false, inv = cont("none", nil, nil, {parent = {cls = "IsoZombie"}})}
+  function z:getX() return 100 end function z:getY() return 100 end function z:getZ() return 0 end
+  function z:getVehicle() return o.vehicle end
+  crew[#crew + 1] = {brain = b, zombie = z, away = o.away == true}
+  return b, z
+end
+
+-- ---- NPC Crew stand-in ----
+local calls, stock, refuse = {}, {}, {}
+local function call(z, what) calls[#calls + 1] = z.brain.fullname .. ":" .. what end
+local function called(what) for _, c in ipairs(calls) do if c == what then return true end end return false end
+local function setProg(z, name) z.brain.program = {name = name} end
+local TOOLS = {["@hammer"] = {"Base.Hammer", "Base.BallPeenHammer"}}
+local Prod = {MILK_KEY = "@milk", Recipes = {
+  hunting = {
+    {name = "Smoked Jerky", output = "Base.BeefJerky", outCount = 3, inputs = {["Base.Steak"] = 2, ["Base.Salt"] = 1}},
+    {name = "Smash Bones", output = "Base.SmallAnimalBone", outCount = 2, inputs = {["Base.AnimalBone;Base.LargeAnimalBone"] = 1},
+     tools = {"@hammer"}},
+    {name = "Milk Cure", output = "Base.Cheese", outCount = 1, inputs = {["@milk"] = 1}},
+  },
+  science = {
+    {name = "Painkillers", output = "Base.Pills", outCount = 2, inputs = {["Base.Disinfectant"] = 2}},
+    {name = "Antibiotics", output = "Base.Antibiotics", outCount = 1, inputs = {["Base.Disinfectant"] = 1}},
+    {name = "Gunpowder Batch", output = "Base.GunPowder", outCount = 2, inputs = {["Base.Charcoal"] = 1}},
+  },
+}}
+local St
+function Prod.GetStationType(b) return b.st end
+function Prod.Plan(b) if type(b.prodPlan) ~= "table" then b.prodPlan = {} end return b.prodPlan end
+function Prod.RecipeByName(st, name) for _, r in ipairs(Prod.Recipes[st] or {}) do if r.name == name then return r end end return nil end
+function Prod.CrateOf(b) if b.crateGone then return nil, "gone" end local c = world[b.prodCrate or ""]; if c then return c, "ok" end return nil, "none" end
+function Prod.StockOf(s, ft, z) return stock[ft] or 0, false end
+function Prod.BatchOf(r, q) return math.max(1, math.ceil((r.outCount or 1) * (q or 1))) end
+function Prod.InputMode(r, k) return "whole" end
+function Prod.KeyTypes(k) if TOOLS[k] then return TOOLS[k] end local t = {}; for p in k:gmatch("[^;]+") do t[#t + 1] = p end return t end
+function Prod.StationTier(b) return 1 end
+function Prod.BodyOf(b) return nil end
+function Prod.IsBoilLine(nm) return nm == "__boil" end
+function Prod.ToolFor(body, crate, k)
+  local ok = {}; for _, t in ipairs(Prod.KeyTypes(k)) do ok[t] = true end
+  for _, c in ipairs({crate, body and body.inv}) do
+    for _, it in ipairs(c and c.items or {}) do if ok[it.ft] and St.UsableTool(it) then return it end end
+  end
+  return nil end
+local function canMake(crate, r, z)
+  for k, need in pairs(r.inputs) do
+    if k == "@milk" then return false end
+    local have, set = 0, {}
+    for _, t in ipairs(Prod.KeyTypes(k)) do set[t] = true end
+    for _, it in ipairs(crate.items) do if set[it.ft] and St.PieceOK(it, "whole") then have = have + 1 end end
+    if have < need then return false end
+  end
+  for _, k in ipairs(r.tools or {}) do if not Prod.ToolFor(z, crate, k) then return false end end
+  return true
+end
+local pickCalls = 0
+function Prod.PickNext(z, b)
+  pickCalls = pickCalls + 1
+  local plan = Prod.Plan(b)
+  if #plan == 0 then return nil, "noplan" end
+  local crate, outstanding = Prod.CrateOf(b), false
+  for _, e in ipairs(plan) do
+    local r = Prod.RecipeByName(b.st, e.name)
+    if r and (stock[r.output] or 0) < e.target then
+      outstanding = true
+      if crate and canMake(crate, r, z) then return r, e, stock[r.output] or 0, e.target end
+    end
+  end
+  if outstanding then return nil, "nomats" end
+  return nil, "done"
+end
+local refuseAuto = nil
+function Prod.SetAuto(z, on) call(z, "SetAuto")
+  if refuseAuto then return false, refuseAuto end
+  z.brain.prodAuto = true; setProg(z, "NPCWork"); return true, "On it" end
+function Prod.OutputMintable(ft) return true end
+
+local moveMode = nil
+St = {
+  PieceOK = function(it, mode) if mode == "whole" then return it.fresh and it.whole end return it.fresh end,
+  UsableTool = function(it) return it.usable and not it.fav end,
+  MoveItem = function(from, to, it)
+    if moveMode == "refuse" then return false, "declined" end
+    if moveMode == "error" then error("move broke") end
+    for i, v in ipairs(from.items) do if v == it then table.remove(from.items, i); to.items[#to.items + 1] = it; return true, "counted" end end
+    return false, "declined" end,
+  RoomFor = function(c, chr, it) return #c.items < c.cap end,
+  AddressOf = function(c) if not c.x then return nil end return {x = c.x, y = c.y, z = c.z or 0, idx = 1} end,
+  BinKey = key,
+  ParseKey = function(k) local x, y, z, i = tostring(k):match("^(%-?%d+):(%-?%d+):(%-?%d+):(%d+)$")
+    if not x then return nil end return {x = tonumber(x), y = tonumber(y), z = tonumber(z), idx = tonumber(i)} end,
+  ResolveBin = function(pk) local c = world[key(pk.x, pk.y, pk.z, pk.idx)]; if c then return c, "ok" end return nil, "gone" end,
+  BinsFor = function(s) return s.bins or {} end,
+  Data = function(s) return s.storage or {} end,
+  ClaimedBins = function(x, y, z)
+    local s, claims = theSite, {}
+    local d = s.storage or {}
+    if d.intake then claims[d.intake] = "intake" end
+    for k, v in pairs(d.manual or {}) do claims[k] = "bin" end
+    for k in pairs(d.orders or {}) do claims[k] = "order" end
+    for _, b in ipairs(s.bins or {}) do claims[b.key] = claims[b.key] or "bin" end
+    if d.fishCrate then claims[d.fishCrate] = "fish" end
+    if d.dungCrate then claims[d.dungCrate] = "dung" end
+    if s.benchCrate then claims[s.benchCrate] = "supply" end
+    for _, e in ipairs(crew) do if not e.away and type(e.brain.prodCrate) == "string" then claims[e.brain.prodCrate] = "supply" end end
+    return claims, s end,
+  IsHeatContainer = function(ct) return ct == "stove" or ct == "campfire" end,
+  IsTroughObject = function(o) return type(o) == "table" and o.trough == true end,
+}
+local I = {
+  SetOrder = function(z, p) call(z, "SetOrder " .. p); setProg(z, p) end,
+  OrderFish = function(z, sk) call(z, "OrderFish"); if refuse.fish then return false end z.brain.fishSite = sk; setProg(z, "NPCFish"); return true end,
+}
+BanditsNPC = {
+  TRANSIENT_PROGRAMS = {NPCRoutine = true, NPCDowned = true},
+  MayCommand = function(z) return z.brain.notMine ~= true end,
+  AtBase = function(z) return z.site, (z.site ~= nil and z.atBase) end,
+  ResolvedProgram = function(b) local nm = b.program and b.program.name
+    if nm and BanditsNPC.TRANSIENT_PROGRAMS[nm] then return (b.jobBack and b.jobBack.name) or nm end return nm end,
+  HoldsPost = function(b) return false, BanditsNPC.ResolvedProgram(b) end,
+  Base = {Zone = function(s) return s.zone end},
+  Zones = {ZLevels = function() return {0} end, Contains = function(zone, x, y, z)
+    if (z or 0) ~= (zone.z or 0) then return false end
+    for _, p in ipairs(zone.parts) do if x >= p.x1 and x < p.x2 + 1 and y >= p.y1 and y < p.y2 + 1 then return true end end
+    return false end},
+  BeaconRegistry = {KeyFor = function(x, y, z) return x .. "," .. y .. "," .. (z or 0) end},
+  Squad = {Collect = function() local out = {}
+    for _, e in ipairs(crew) do out[#out + 1] = {brain = e.brain, zombie = (not e.away) and e.zombie or nil, away = e.away, name = e.brain.fullname} end
+    return out end},
+  Schedule = {IsOn = function() return false end},
+  Routine = {MidJob = function(b) return b.midJob == true end},
+  Interact = I, Production = Prod, Storage = St,
+  Haul = {FindSite = function(z, r) return z.site end},
+  Skills = {Level = function(b, k) return b.skills[k] or 0 end},
+  Persistence = {RecordSoon = function() end},
+  Fishing = {ZoneOf = function(s) return s.fishZone end},
+}
+BanditBrain = {Get = function(z) return z and z.brain end}
+
+local function reset()
+  crew, calls, stock, refuse, rows, world, halos, lines = {}, {}, {}, {}, {}, {}, {}, {}
+  refuseAuto, moveMode, pickCalls = nil, nil, 0
+  md.EmpireCrewJobs = {}
+end
+local function prog(b) return b.program and b.program.name end
+local HUNTER_PLAN = {{name = "Smoked Jerky", target = 12}, {name = "Smash Bones", target = 8}}
+
+assert(load(SRC, "69_CrewRestock"))()
+assert(load(SRC2, "63_CrewAutoJobs"))()
+local R, J = EmpireCrewRestock, EmpireCrewJobs
+expect("loads: restock ready with NPC Crew, crew jobs still registers one hourly pass", R.ready() == true and #hourFns == 1)
+
+-- 1. the live save's hunter: nomats, empty crate, steaks in the kitchen fridge -> restocked, she keeps working
+reset()
+local S = site(100, 100, {fishZone = {kind = "fish"}, bins = {{key = key(108, 100, 0, 1)}}})
+local crate = cont("crate", 103, 100)
+local fridge = row(cont("fridge", 105, 100), "fridge")
+fill(fridge, "Base.Steak", 7); fill(fridge, "Base.Steak", 1, {fresh = false}); fill(fridge, "Base.Steak", 1, {whole = false})
+fill(fridge, "Base.AnimalBone", 4)
+local bin = fill(cont("crate", 108, 100), "Base.Salt", 5)          -- a labelled crew bin, not in Empire's list
+fill(bin, "Base.Hammer", 1, {fav = true}); fill(bin, "Base.BallPeenHammer", 1)
+local hana, hanaZ = npc("Hana", {st = "hunting", crate = key(103, 100, 0, 1), site = S, skills = {fishing = 9},
+  plan = {HUNTER_PLAN[1], HUNTER_PLAN[2], {name = "Milk Cure", target = 2}}})
+expect("before: the hunter is on 'no materials'", select(2, Prod.PickNext(hanaZ, hana)) == "nomats")
+fireHour()
+expect("restock: 3 batches of jerky = 6 fresh whole steaks, the spoiled and the half-eaten stay in the fridge",
+  count(crate, "Base.Steak") == 6 and count(fridge, "Base.Steak") == 3)
+expect("restock: 3 salt from the crew bin (NPC Crew's bin list), 2 left", count(crate, "Base.Salt") == 3 and count(bin, "Base.Salt") == 2)
+expect("restock: bones for 3 of the 4 batches still needed (target 8, 2 a batch, capped at 3)", count(crate, "Base.AnimalBone") == 3)
+expect("restock: one usable hammer, never the favourite", count(crate, "Base.BallPeenHammer") == 1 and count(crate, "Base.Hammer") == 0)
+expect("restock: the milk line (from an animal) is skipped", #crate.items == 13)
+expect("she has work again: stays at her bench, no base job", prog(hana) == "NPCWork" and not called("Hana:OrderFish"))
+expect("one console line for her, naming what came", linesWith("Hana") == 1
+  and lastLine("Crew jobs: Hana: restocked her crate: 3 Salt, 6 Steak, 3 AnimalBone, 1 BallPeenHammer") ~= nil)
+expect("hourly restock is quiet: no halo", #halos == 0)
+lines = {}
+fireHour()
+expect("next hour: the crate already holds 3 batches, nothing more is taken", #crate.items == 13 and count(fridge, "Base.Steak") == 3
+  and linesWith("Hana") == 0)
+stock["Base.BeefJerky"] = 12; stock["Base.SmallAnimalBone"] = 8; stock["Base.Cheese"] = 2
+crate.items = {}
+fireHour()
+expect("lines met: nothing restocked (inputs only for lines below target)", #crate.items == 0)
+
+-- 2. nothing is ever taken from crates, compost, the player, bags, stoves, troughs, favourites, outside the base
+reset()
+S = site(100, 100, {fishZone = {kind = "fish"}, storage = {intake = key(90, 100, 0, 1), dungCrate = key(91, 100, 0, 1),
+  manual = {[key(92, 100, 0, 1)] = false}, orders = {[key(93, 100, 0, 1)] = true}}, benchCrate = key(94, 100, 0, 1)})
+crate = cont("crate", 103, 100)
+local forbidden = {
+  row(cont("crate", 110, 100)),                                         -- Ivy's ingredient crate
+  row(cont("crate", 107, 103)),                                         -- a parked trade's crate of someone away
+  row(cont("crate", 90, 100)),                                          -- the collection crate
+  row(cont("crate", 91, 100)),                                          -- the dung crate
+  row(cont("crate", 92, 100)),                                          -- a box the player took out of crew storage
+  row(cont("crate", 93, 100)),                                          -- a sorter order crate
+  row(cont("crate", 94, 100)),                                          -- a bench's own container
+  row(cont("compostbin", 95, 100), "compost"),                          -- a compost bin
+  row(cont("stove", 96, 100)),                                          -- a stove
+  row(cont("trough", 97, 100, {parent = {trough = true}})),             -- a feeding trough
+  row(cont("none", nil, nil, {parent = PL})),                           -- the player's inventory
+  row(cont("bag", 98, 101, {bag = {}})),                                -- a bag in a box
+  row(cont("crate", 150, 100)),                                         -- outside the crew base area
+}
+for _, c in ipairs(forbidden) do fill(c, "Base.Steak", 4); fill(c, "Base.Salt", 2) end
+local favBox = row(fill(fill(cont("crate", 99, 100), "Base.Steak", 4, {fav = true}), "Base.Salt", 2, {fav = true}))
+local hunt2, hunt2Z = npc("Hana", {st = "hunting", crate = key(103, 100, 0, 1), plan = {{name = "Smoked Jerky", target = 12}}, site = S})
+npc("Ivy", {st = "science", crate = key(110, 100, 0, 1), plan = {{name = "Painkillers", target = 8}}, site = S, prog = "NPCGuard"})
+npc("Ada", {st = "cooking", site = S, away = true, prog = "NPCCompanion", slots = {cooking = {prodCrate = key(107, 103, 0, 1)}}})
+fireHour()
+local untouched = true
+for _, c in ipairs(forbidden) do if count(c, "Base.Steak") ~= 4 or count(c, "Base.Salt") ~= 2 then untouched = false end end
+expect("forbidden places: every one keeps its steaks and salt, her crate stays empty", untouched and #crate.items == 0
+  and count(favBox, "Base.Steak") == 4)
+expect("nomats with nothing to restock: she takes a base job (fishing), her bench stays hers",
+  prog(hunt2) == "NPCFish" and hunt2.prodCrate == key(103, 100, 0, 1) and hunt2.workstation ~= nil and #hunt2.prodPlan == 1)
+expect("the move is saved as ours", type(md.EmpireCrewJobs.moved) == "table" and md.EmpireCrewJobs.moved["uid-Hana"] ~= nil
+  and md.EmpireCrewJobs.moved["uid-Hana"].prog == "NPCFish")
+expect("console: why she moved and when she comes back", lastLine("Hana -> fishing (her trade: no materials for her standing order"
+  .. " in base storage, back to her bench when they come)") ~= nil)
+-- steaks and salt arrive in a plain box: restocked, back to her bench in the same pass, one line
+local box = row(fill(fill(cont("crate", 104, 104), "Base.Steak", 10), "Base.Salt", 5))
+lines = {}
+fireHour()
+expect("inputs arrive: restocked from the plain box only", count(crate, "Base.Steak") == 6 and count(box, "Base.Steak") == 4
+  and count(forbidden[1], "Base.Steak") == 4)
+expect("inputs arrive: back to her bench through SetAuto, our record dropped", prog(hunt2) == "NPCWork" and called("Hana:SetAuto")
+  and md.EmpireCrewJobs.moved["uid-Hana"] == nil)
+expect("one console line: back + what came", linesWith("Hana") == 1
+  and lastLine("Hana -> back to hunting (Smoked Jerky is below its target); restocked her crate: 3 Salt, 6 Steak") ~= nil)
+expect("halo names her", lastHalo().msg == "Crew auto jobs: Hana back to hunting")
+
+-- 3. capped by the crate's room
+reset()
+S = site(100, 100)
+crate = cont("crate", 103, 100, {cap = 4})
+fridge = row(fill(fill(cont("fridge", 105, 100), "Base.Steak", 10), "Base.Salt", 5), "fridge")
+npc("Hana", {st = "hunting", crate = key(103, 100, 0, 1), plan = {{name = "Smoked Jerky", target = 12}}, site = S})
+fireHour()
+expect("crate room: never past it (4 of 9 wanted)", #crate.items == 4 and count(fridge, "Base.Steak") + count(fridge, "Base.Salt") == 11)
+expect("crate room: whole batches first (2 salt + 2 steak, not 3 salt + 1 steak), said in her line",
+  lastLine("Hana: restocked her crate: 2 Salt, 2 Steak (crate full)") ~= nil)
+
+-- 4. the live save's scientist: target met -> fishing; back when the stock drops (inputs fetched on the way)
+reset()
+S = site(100, 100, {fishZone = {kind = "fish"}})
+crate = cont("crate", 103, 100)
+fridge = row(fill(cont("fridge", 105, 100), "Base.Disinfectant", 6), "fridge")
+stock["Base.Pills"] = 8
+local sia, siaZ = npc("Sia", {st = "science", crate = key(103, 100, 0, 1), plan = {{name = "Painkillers", target = 8}}, site = S})
+fireHour()
+expect("done: nothing restocked for a met line", #crate.items == 0 and count(fridge, "Base.Disinfectant") == 6)
+expect("done: she fishes, bench, crate, lines and Auto kept", prog(sia) == "NPCFish" and sia.prodAuto == true
+  and sia.prodCrate == key(103, 100, 0, 1) and sia.prodPlan[1].target == 8)
+expect("done: console says why", lastLine("Sia -> fishing (her trade: standing order met, back to her bench when stock drops)") ~= nil)
+calls = {}
+fireHour()
+expect("still met next hour: she keeps fishing, no calls", prog(sia) == "NPCFish" and #calls == 0)
+stock["Base.Pills"] = 5
+siaZ.brain.program = {name = "NPCRoutine"}; sia.jobBack = {name = "NPCFish"}          -- eating when the stock drops
+fireHour()
+expect("eating: not moved back yet", prog(sia) == "NPCRoutine" and not called("Sia:SetAuto"))
+sia.program = {name = "NPCFish"}
+fireHour()
+expect("stock dropped: 2 batches of inputs fetched (8 - 5 = 3 pills, 2 a batch)", count(crate, "Base.Disinfectant") == 4)
+expect("stock dropped: back at her bench, record gone", prog(sia) == "NPCWork" and md.EmpireCrewJobs.moved["uid-Sia"] == nil)
+
+-- 5. someone the player put on a job by hand is never moved back; nor someone we moved whose job he changed
+reset()
+S = site(100, 100, {fishZone = {kind = "fish"}})
+local hcrate = fill(cont("crate", 103, 100), "Base.Disinfectant", 4)
+fridge = row(fill(cont("fridge", 105, 100), "Base.Disinfectant", 6), "fridge")
+local hal = npc("Hal", {st = "science", crate = key(103, 100, 0, 1), plan = {{name = "Painkillers", target = 8}}, site = S, prog = "NPCFarm"})
+local mo, moZ = npc("Mo", {st = "science", crate = key(104, 100, 0, 1), plan = {{name = "Antibiotics", target = 4}}, site = S, prog = "NPCFarm"})
+fill(cont("crate", 104, 100), "Base.Disinfectant", 2)
+md.EmpireCrewJobs.moved = {["uid-Mo"] = {prog = "NPCFish", sk = "100,100,0"}}   -- we sent Mo fishing; he put her on the farm
+fireHour()
+expect("hand-assigned: her trade has work, she stays on the farm, untouched", prog(hal) == "NPCFarm" and not called("Hal:SetAuto")
+  and count(hcrate, "Base.Disinfectant") == 4 and count(fridge, "Base.Disinfectant") == 6)
+expect("job changed by the player: our record dropped, not moved back", prog(mo) == "NPCFarm" and not called("Mo:SetAuto")
+  and md.EmpireCrewJobs.moved["uid-Mo"] == nil)
+local gone = md.EmpireCrewJobs
+gone.moved["uid-Nobody"] = {prog = "NPCFish"}
+fireHour()
+expect("a record of someone no longer in the crew is dropped", gone.moved["uid-Nobody"] == nil)
+
+-- 6. guards: mid-batch, delivering, in a car, not hers to command -> never moved; no base job free -> stays at the bench
+reset()
+S = site(100, 100, {fishZone = {kind = "fish"}})
+stock["Base.Pills"] = 8
+local function sci(name, x, o) o = o or {}; cont("crate", x, 100)
+  o.st, o.crate, o.plan, o.site = "science", key(x, 100, 0, 1), {{name = "Painkillers", target = 8}}, S
+  return npc(name, o) end
+local b1 = sci("Bea", 103); b1.prodJob = {name = "Painkillers"}
+local b2 = sci("Cat", 104); b2.prodDrop = "Base.Pills"
+local b3 = sci("Dot", 105, {vehicle = {}})
+local b4 = sci("Eve", 106); b4.notMine = true
+local b5 = sci("Fen", 107); b5.midJob = true
+fireHour()
+expect("guards: mid-batch, delivering, in a car, not ours, mid-errand all stay at work",
+  prog(b1) == "NPCWork" and prog(b2) == "NPCWork" and prog(b3) == "NPCWork" and prog(b4) == "NPCWork" and prog(b5) == "NPCWork"
+  and #calls == 0)
+reset()
+S = site(100, 100)
+cont("crate", 103, 100)
+stock["Base.Pills"] = 8
+local gil = npc("Gil", {st = "science", crate = key(103, 100, 0, 1), plan = {{name = "Painkillers", target = 8}}, site = S})
+J.run(PL, false)
+expect("no base job free: she stays at her bench and the console says why", prog(gil) == "NPCWork"
+  and lastLine("Gil: stays at her bench, her standing order is met; draw a fishing zone") ~= nil)
+
+-- 7. failure paths
+reset()
+S = site(100, 100, {fishZone = {kind = "fish"}})
+cont("crate", 103, 100)
+stock["Base.Pills"] = 8
+local kit = npc("Kit", {st = "science", crate = key(103, 100, 0, 1), plan = {{name = "Painkillers", target = 8}}, site = S})
+refuse.fish = true
+fireHour()
+expect("NPC Crew refuses the base job: she stays at her bench, nothing saved", prog(kit) == "NPCWork"
+  and (md.EmpireCrewJobs.moved or {})["uid-Kit"] == nil and lastLine("Kit: NPC Crew refused fishing") ~= nil and linesWith("Kit") == 1)
+refuse.fish = nil
+fireHour()
+expect("refusal gone next hour: she fishes", prog(kit) == "NPCFish")
+stock["Base.Pills"] = 0
+fill(world[key(103, 100, 0, 1)], "Base.Disinfectant", 2)
+refuseAuto = "Pick their workstation first (Job tab, Select)."
+fireHour()
+expect("NPC Crew refuses to send her back: she keeps fishing, our claim ends, said why", prog(kit) == "NPCFish"
+  and md.EmpireCrewJobs.moved["uid-Kit"] == nil
+  and lastLine("Kit: NPC Crew didn't send her back to her bench (Pick their workstation first (Job tab, Select).)") ~= nil)
+refuseAuto = nil
+
+reset()
+S = site(100, 100, {fishZone = {kind = "fish"}})
+crate = cont("crate", 103, 100)
+fridge = row(fill(fill(cont("fridge", 105, 100), "Base.Steak", 6), "Base.Salt", 3), "fridge")
+local lee = npc("Lee", {st = "hunting", crate = key(103, 100, 0, 1), plan = {{name = "Smoked Jerky", target = 12}}, site = S})
+moveMode = "refuse"
+fireHour()
+expect("NPC Crew's move declines: nothing lost, nothing duplicated", #crate.items == 0 and #fridge.items == 9)
+moveMode = "error"
+lines = {}
+J.run(PL, false)
+expect("NPC Crew's move throws: caught, said once", #crate.items == 0 and linesWith("move error") == 1)
+moveMode = nil
+lee.crateGone = true
+J.run(PL, false)
+expect("her crate isn't loaded: nothing moved", #crate.items == 0)
+lee.crateGone = nil
+local savedMove = St.MoveItem
+St.MoveItem = nil
+expect("without NPC Crew's item move: restock not ready", R.ready() == false)
+local okRun = pcall(J.run, PL, false)
+expect("without it: the jobs pass still runs, nothing moved", okRun and #crate.items == 0)
+St.MoveItem = savedMove
+local savedPick = Prod.PickNext
+Prod.PickNext = nil
+crate.items = {}
+calls = {}
+lee.program = {name = "NPCWork"}
+md.EmpireCrewJobs.moved = {}
+fireHour()
+expect("without PickNext: restock still works, nobody is moved off a bench", #crate.items == 9 and prog(lee) == "NPCWork" and #calls == 0)
+Prod.PickNext = savedPick
+local savedR = EmpireCrewRestock
+EmpireCrewRestock = nil
+crate.items = {}
+okRun = pcall(J.run, PL, false)
+expect("without 69 loaded: the jobs pass runs, no restock", okRun and #crate.items == 0)
+EmpireCrewRestock = savedR
+local savedB = BanditsNPC
+BanditsNPC = nil
+expect("without NPC Crew: restock not ready, fill says so", R.ready() == false and select(3, R.fill(R.newPass(PL, {}), {}, {}, {}, "k"))
+  == "NPC Crew isn't ready")
+BanditsNPC = savedB
+
+-- 8. food and medicine lines are stocked deeper than other goods
+local lines8 = J.defaultLines({P = Prod}, {pass = {}}, "science", 1)
+local got8 = {}
+for _, l in ipairs(lines8) do got8[#got8 + 1] = l.name .. "=" .. l.target end
+expect("targets: painkillers 8 batches (16), antibiotics 8 (8), gunpowder 4 (8)",
+  table.concat(got8, ",") == "Painkillers=16,Antibiotics=8,Gunpowder Batch=8")
+
+realprint(string.format("%d checks, %d failed", n, fails))
+if fails > 0 then os.exit(1) end

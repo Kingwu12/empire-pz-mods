@@ -3,17 +3,20 @@
 -- King: "just the whole crew UI of the original thing is so complicated maybe its just me first time seeing it... but idk
 --        how to give jobs and shit i want everything to be as auto as possible not me hand feeding everything"
 -- King: "for the jobs i realised its just what they can produce..."
+-- King (30 Nov, night): "it looks like theres the can produce tab... but basically they just becomes workshops of work
+--        station? but i want to make them more alive no? they already auto consumme things make them useful?"
 --
 -- WHAT IT DOES (EmpireQoL_CrewAutoJobs, single player):
 --   Every loaded crew member standing in a crew base area with no job (following you, relaxing, or staying) gets one.
---   Nobody is ever taken off a job, and crew on a shift plan, eating or sleeping, knocked down, in a car or mid hand-over
---   are left alone. Per member, in this order:
+--   Nobody is ever taken off a job (except a trade worker with nothing to make, TRADE WORKERS below), and crew on a
+--   shift plan, eating or sleeping, knocked down, in a car or mid hand-over are left alone. Per member, in this order:
 --   1. HER OWN TRADE, when a bench for it stands in that base and nobody else has it (a built crew bench, a bench you
 --      set, or for a cook any stove, fireplace or barbecue): Production.AssignStationAt (NPC Crew's "Select" on the Job
 --      tab, with its crate-placing cursor held back), Production.EnsureCrate (her bench's own container or the nearest
 --      free storage box), and when her standing order is empty up to DEFAULT_LINES lines her bench's tier can make
---      (one per product, "keep N in stock" = STOCK_BATCHES batches; a reloader takes the calibres your crew's guns,
---      your own guns and the guns in base storage fire first), then Production.SetAuto (she starts working).
+--      (one per product, "keep N in stock" = STOCK_BATCHES batches, STOCK_BATCHES_FOOD for food and medicine lines;
+--      a reloader takes the calibres your crew's guns, your own guns and the guns in base storage fire first), then
+--      Production.SetAuto (she starts working).
 --   2. A BASE JOB, each one filled once before any gets a second worker (RimWorld style): sorter (one per base, only
 --      with a collection crate and storage boxes), farmer (fields with a crop picked), animal keeper (animal zones),
 --      fisher (a fishing zone), forester (a forest or clearing zone), water carrier (a water list). For each job the
@@ -25,19 +28,31 @@
 --   reloading bench", "draw a fishing zone"). One summary halo per click, one console line per member.
 --   AUTOMATIC MODE (on by default, EmpireCrewJobs.setAuto / isAuto, saved in the save's ModData): every in-game hour,
 --   crew relaxing at a base get the same treatment. Followers and crew told to stay are never touched by it.
+--   TRADE WORKERS (30 Nov 2026, night; every pass, click and hourly): every crew member at a base on her standing order
+--   (NPCWork, Auto on, lines, an ingredient crate) first gets her crate restocked from base storage (69_CrewRestock).
+--   Then, when she is not mid-batch, delivering, eating or otherwise busy (the guards above) and NPC Crew's own
+--   planner (Production.PickNext) says all her lines are met ("done") or she has no materials ("nomats"), she joins
+--   the free crew of her base for a BASE JOB (step 2 only; her bench, crate and lines stay hers). Who we moved is saved
+--   (ModData EmpireCrewJobs.moved). Each pass, a member we moved who is still on that job and free gets her crate
+--   restocked, and once PickNext finds a line to make, Production.SetAuto puts her back at her bench. If the player
+--   gives her another job, or she leaves her standing order, our claim on her ends: she is never moved back. Nobody
+--   the player put on a job by hand is ever moved back, and a worker with no base job free stays at her bench.
 --
 -- DESIGN (references, internal only): RimWorld's work priorities (every colonist with nothing to do takes the most
 --   needed job they are best at, each job staffed before any is doubled), Fallout 4 settlers (an unassigned settler
 --   walks to a free workstation and starts on it). Ours: one Empire menu button plus an hourly pass, NPC Crew's own
 --   order doors for every change, a halo with the result and one console line per member.
--- PERFORMANCE: nothing runs per frame or per tick. One pass per click and one per game hour, and the hourly pass stops
---   at once when nobody at a base is relaxing. A pass reads the crew list once (Squad.Collect); the base tiles are read
+-- PERFORMANCE: nothing runs per frame or per tick. One pass per click and one per game hour. A pass reads the crew list
+--   once (Squad.Collect); per worker on a standing order one restock (69: base storage read once per base per pass,
+--   only when someone is short) and one PickNext (what NPCWork itself asks every few seconds); the base tiles are read
 --   only when someone needs a bench (one read per base per pass, MAX_SCAN tiles at most, only objects carrying mod data,
 --   stoves only when a cook needs one); calibres from base storage are worked out only when a reloader needs lines.
 -- UNVERIFIED in game: that holding back Production.BeginPlaceSupplyCrate during AssignStationAt leaves no cursor
 --   behind; that IsoObject:hasModData() is cheap on every base tile; OrderFarm / OrderLivestock with "all" from code
 --   (the Job tab buttons do the same); that a forester set by ForestAssign + SetOrder starts like the menu's; that
---   EveryHours fires on the client in single player; the whole thing against NPC Crew 3.14.93.1 in a real save.
+--   EveryHours fires on the client in single player; that OrderHaul / OrderFish / ... take a worker who still has her
+--   bench, crate and Auto on, and that SetAuto(z, true) brings her back from them cleanly (the farm / fish assignment
+--   stays on her brain as it does for any job change); the whole thing against NPC Crew 3.14.93.1 in a real save.
 
 EmpireCrewJobs = EmpireCrewJobs or {}
 local M = EmpireCrewJobs
@@ -47,6 +62,7 @@ local CFG = {
     MAX_SORTERS   = 1,      -- sorters per base
     DEFAULT_LINES = 3,      -- standing-order lines a new worker gets when her plan is empty
     STOCK_BATCHES = 4,      -- "keep in stock" target = this many batches of the line's output ...
+    STOCK_BATCHES_FOOD = 8, -- ... this many for food and medicine (the crew eat and use them up, see FOOD_MED) ...
     STOCK_MIN     = 4,      -- ... but at least this ...
     STOCK_MAX     = 60,     -- ... and at most this
     MAX_SCAN      = 40000,  -- base tiles (width x depth x floors) read when looking for benches
@@ -71,6 +87,13 @@ local BENCH = { cooking = "cooking station", chemistry = "chemistry bench", mech
 local TRADE_WORD = { cooking = "cooking", chemistry = "medicine", mechanical = "mechanics", electronics = "electronics",
     science = "science", farming = "farm produce", carpentry = "carpentry", tailoring = "tailoring",
     reloading = "reloading", smithing = "smithing", hunting = "hunting" }
+
+-- food and medicine lines (30 Nov 2026, night): every line of a cooking station or a medicine bench, plus the jerky,
+-- pill, antibiotic and antiseptic lines of the hunting and science benches. The crew eat and use these up between
+-- batches (NPC Crew's CrewConsumes), so their default target is STOCK_BATCHES_FOOD batches, not STOCK_BATCHES.
+local FOOD_STATION = { cooking = true, chemistry = true }
+local FOOD_OUTPUT = { ["Base.BeefJerky"] = true, ["Base.Pills"] = true, ["Base.Antibiotics"] = true,
+                      ["Base.Disinfectant"] = true }
 
 -- base jobs in order of preference (also the order a round fills them)
 local JOBS = {
@@ -155,6 +178,20 @@ function M.toggleAuto(player)
     local on = M.setAuto(not M.isAuto())
     say(player, on and "Crew auto jobs: on" or "Crew auto jobs: off", on)
     return on
+end
+
+-- trade workers WE moved off an idle bench onto a base job: moved[npcUid] = { prog = the job's program, sk = base }.
+-- Only these are ever sent back to their bench; anyone the player moves by hand is never touched.
+local function movedStore()
+    local d = store()
+    if not d then return nil end
+    if type(d.moved) ~= "table" then d.moved = {} end
+    return d.moved
+end
+
+local function uidOf(b)
+    local u = type(b) == "table" and (b.npcUid or b.id) or nil
+    return u ~= nil and tostring(u) or nil
 end
 
 -- ---------- NPC Crew ----------
@@ -492,7 +529,8 @@ local function defaultLines(a, ctx, st, tier)
             if usable(r) and not seen[r.output] and (not onlyWanted or wanted[r.output]) then
                 seen[r.output] = true
                 local n = tonumber(r.outCount) or 1
-                local target = math.max(CFG.STOCK_MIN, math.min(CFG.STOCK_MAX, n * CFG.STOCK_BATCHES))
+                local batches = (FOOD_STATION[st] or FOOD_OUTPUT[r.output]) and CFG.STOCK_BATCHES_FOOD or CFG.STOCK_BATCHES
+                local target = math.max(CFG.STOCK_MIN, math.min(CFG.STOCK_MAX, n * batches))
                 pick[#pick + 1] = { name = r.name, target = target }
             end
         end
@@ -692,7 +730,7 @@ end
 
 local function given(out, m, word, detail)
     m.done = true
-    out.given[#out.given + 1] = { name = m.name, word = word, detail = detail }
+    out.given[#out.given + 1] = { uid = m.uid, name = m.name, word = word, detail = detail }
     pcall(function()
         local Pm = BanditsNPC.Persistence
         if isFn(Pm, "RecordSoon") then Pm.RecordSoon(m.z, "empirejobs") end
@@ -718,10 +756,15 @@ local function tryPair(a, ctx, job, m, out)
     if okG and (ok == true or progOf(m.z) == job.prog) then
         addHolder(ctx.h, ctx.sk, job.key)
         given(out, m, job.word, m.tradeWhy and ("her trade: " .. m.tradeWhy) or nil)
+        if m.bench and m.uid then
+            local mv = movedStore()
+            if mv then mv[m.uid] = { prog = job.prog, sk = ctx.sk } end
+        end
         return
     end
     local why = okG and tostring(code or "no reason given") or ("error " .. tostring(ok))
-    out.refused[#out.refused + 1] = { name = m.name, why = "NPC Crew refused " .. job.word .. " (" .. why .. ")" }
+    m.refused = true
+    out.refused[#out.refused + 1] = { uid = m.uid, name = m.name, why = "NPC Crew refused " .. job.word .. " (" .. why .. ")" }
     ctx.refusals[job.key] = (ctx.refusals[job.key] or 0) + 1
     if ctx.refusals[job.key] >= CFG.MAX_REFUSED then ctx.blocked[job.key] = true end
 end
@@ -766,27 +809,164 @@ local function baseHint(a, ctx)
     return whys[1] .. (whys[2] and (" or " .. whys[2]) or "")
 end
 
+-- ---------- trade workers: restock, idle at the bench, back to the bench (30 Nov 2026, night) ----------
+-- King: "they already auto consumme things make them useful?" A worker on a standing order whose lines are all met, or
+-- who has no materials even after a restock, takes a base job until her trade has work again; then she goes back.
+-- PickNext's reasons (Production.lua:7063) that mean "nothing to make here now"; every other reason (no site, crate
+-- gone, recipe list missing ...) is something for the player to fix, so she is left at her bench.
+local BENCH_IDLE = {
+    done   = { move = "standing order met, back to her bench when stock drops", stay = "her standing order is met" },
+    nomats = { move = "no materials for her standing order in base storage, back to her bench when they come",
+               stay = "no materials for her standing order in base storage" },
+}
+
+-- on a standing order: lines, an ingredient crate, Auto on (the fields Production.SetAuto checks, Production.lua:6718)
+local function standingOrder(b)
+    return b.prodAuto == true and type(b.prodCrate) == "string" and type(b.prodPlan) == "table" and #b.prodPlan > 0
+end
+
+-- the line she would make next, or nil + NPC Crew's reason: the call NPCWork makes, P.PickNext(bandit, brain)
+-- (Programs.lua:3862). It only reads (her plan, the base's stock, her crate).
+local function nextLine(a, z, b)
+    if not isFn(a.P, "PickNext") then return nil, "nopick" end
+    local ok, r, why = pcall(a.P.PickNext, z, b)
+    if not ok then return nil, "error" end
+    if r then return r end
+    return nil, why
+end
+
+-- a boiling line with water to boil counts as work (Boil.Wanted(brain), Guardian.lua:2827)
+local function boilWanted(a, b)
+    local yes = false
+    if isFn(a.B.Boil, "Wanted") then pcall(function() yes = a.B.Boil.Wanted(b) == true end) end
+    return yes
+end
+
+-- mid-batch, carrying a batch to storage, or not ours to command: never moved
+local function working(a, z, b)
+    if type(b.prodJob) == "table" or b.prodDrop then return true end
+    return busyWhy(a, z, b) ~= nil
+end
+
+-- 69_CrewRestock: her crate topped up from base storage (one storage read per base per pass, shared by all workers)
+local function restock(pass, m)
+    local R = EmpireCrewRestock
+    if not (isFn(R, "fill") and isFn(R, "newPass")) then return end
+    if pass.rp == nil then
+        local ok, rp = pcall(R.newPass, pass.player, pass.entries)
+        if not ok then print(LOG .. "restock error " .. tostring(rp)) end
+        pass.rp = ok and rp or false
+    end
+    if not pass.rp then return end
+    local ok, n, detail = pcall(R.fill, pass.rp, m.z, m.b, m.site, m.sk)
+    local list = pass.out.restocked
+    if not ok then
+        list[#list + 1] = { uid = m.uid, name = m.name, detail = "restock error " .. tostring(n) }
+    elseif (tonumber(n) or 0) > 0 then
+        list[#list + 1] = { uid = m.uid, name = m.name, detail = "restocked her crate: " .. tostring(detail) }
+    end
+end
+
+-- back to her bench: Production.SetAuto(z, true) (Production.lua:6718, as giveTrade) switches her to NPCWork
+local function sendBack(a, out, m, r)
+    local ok, on, msg = pcall(a.P.SetAuto, m.z, true)
+    if ok and on == true then
+        local what = type(r) == "table" and type(r.name) == "string" and (r.name .. " is below its target") or nil
+        given(out, m, "back to " .. (TRADE_WORD[m.st] or "her bench"), what)
+        return true
+    end
+    local why = ok and msg or on
+    if why == nil or why == "" then why = "no reason given" end
+    out.refused[#out.refused + 1] = { uid = m.uid, name = m.name,
+        why = "NPC Crew didn't send her back to her bench (" .. tostring(why) .. "), she keeps her base job" }
+    return false
+end
+
+-- Every loaded crew member at a base on her standing order gets her crate restocked. Then:
+--   moved by us earlier, still on that job, and her trade has work again -> back to her bench;
+--   at her bench with nothing to make -> returned in idle[siteKey] for a base job (runSite, no trade step).
+-- The player changing the job of someone we moved ends our claim on her for good.
+local function tradePass(a, pass, out)
+    local moved = movedStore() or {}
+    local idle, idleOrder, known, forget = {}, {}, {}, {}
+    for i = 1, #pass.entries do
+        local e = pass.entries[i]
+        local b = liveBrain(e)
+        local uid = b and uidOf(b) or nil
+        if uid then known[uid] = true end
+        local z = (e.zombie and not e.away) and e.zombie or nil
+        local prog = (b and z) and jobName(a, b) or nil
+        local rec = uid and moved[uid] or nil
+        local site, sk = nil, nil
+        if prog and standingOrder(b) and (type(rec) == "table" or prog == "NPCWork") then site, sk = baseOf(a, z) end
+        local m = site and { e = e, b = b, z = z, uid = uid, name = tostring(b.fullname or e.name or "?"), site = site,
+                             sk = sk, st = stationOf(a, b), tried = {}, lv = {}, bench = true } or nil
+        if type(rec) == "table" and prog then
+            if prog ~= rec.prog or not standingOrder(b) then
+                forget[#forget + 1] = uid
+            elseif m and not working(a, z, b) then
+                restock(pass, m)
+                local r = nextLine(a, z, b)
+                if r or boilWanted(a, b) then
+                    sendBack(a, out, m, r)
+                    forget[#forget + 1] = uid
+                end
+            end
+        elseif m and prog == "NPCWork" then
+            local mayCmd = false
+            pcall(function() mayCmd = a.B.MayCommand(z) == true end)
+            if mayCmd then restock(pass, m) end
+            if not working(a, z, b) and not boilWanted(a, b) then
+                local r, why = nextLine(a, z, b)
+                local idleWhy = (not r) and BENCH_IDLE[why or ""] or nil
+                if idleWhy then
+                    m.tradeWhy, m.stayWhy = idleWhy.move, idleWhy.stay
+                    if not idle[sk] then idle[sk] = { site = site, list = {} }; idleOrder[#idleOrder + 1] = sk end
+                    local l = idle[sk].list
+                    l[#l + 1] = m
+                end
+            end
+        end
+    end
+    for uid in pairs(moved) do if not known[uid] then forget[#forget + 1] = uid end end
+    for i = 1, #forget do moved[forget[i]] = nil end
+    return idle, idleOrder
+end
+
 local function runSite(a, ctx, list, out)
     for i = 1, #list do
         local m = list[i]
-        m.st = stationOf(a, m.b)
-        if m.st == "cooking" then ctx.wantCook = true end
+        if not m.bench then
+            m.st = stationOf(a, m.b)
+            if m.st == "cooking" then ctx.wantCook = true end
+        end
     end
     local idle = {}
     for i = 1, #list do
         local m = list[i]
-        local ok, word, why, detail = pcall(giveTrade, a, ctx, m)
-        if not ok then
-            print(LOG .. m.name .. ": trade error " .. tostring(word))
-            word, why = nil, "her trade could not be set up"
+        if m.bench then
+            idle[#idle + 1] = m          -- her trade is set up and has nothing to do: base jobs only
+        else
+            local ok, word, why, detail = pcall(giveTrade, a, ctx, m)
+            if not ok then
+                print(LOG .. m.name .. ": trade error " .. tostring(word))
+                word, why = nil, "her trade could not be set up"
+            end
+            if word then given(out, m, word, detail)
+            else m.tradeWhy = why; idle[#idle + 1] = m end
         end
-        if word then given(out, m, word, detail)
-        else m.tradeWhy = why; idle[#idle + 1] = m end
     end
     fillJobs(a, ctx, idle, out)
     for i = 1, #idle do
         local m = idle[i]
-        if not m.done then out.idle[#out.idle + 1] = { name = m.name, why = m.tradeWhy or baseHint(a, ctx) } end
+        if m.done then
+            -- given a job above
+        elseif m.bench then
+            -- a refusal above already has her line this pass
+            if not m.refused then out.stay[#out.stay + 1] = { uid = m.uid, name = m.name, why = m.stayWhy .. "; " .. baseHint(a, ctx) } end
+        else
+            out.idle[#out.idle + 1] = { uid = m.uid, name = m.name, why = m.tradeWhy or baseHint(a, ctx) }
+        end
     end
 end
 
@@ -807,7 +987,7 @@ local function gather(a, entries, free, out)
                 else
                     if not sites[sk] then sites[sk] = { site = site, list = {} }; order[#order + 1] = sk end
                     local l = sites[sk].list
-                    l[#l + 1] = { e = e, b = b, z = e.zombie, name = name, tried = {}, lv = {} }
+                    l[#l + 1] = { e = e, b = b, z = e.zombie, uid = uidOf(b), name = name, tried = {}, lv = {} }
                 end
             end
         end
@@ -824,19 +1004,43 @@ local function names(list)
 end
 
 local function report(player, out, auto)
+    -- a restock rides on the member's other line of this pass (one console line per member), else gets its own
+    local rs = {}
+    for i = 1, #out.restocked do
+        local r = out.restocked[i]
+        if r.uid then rs[r.uid] = r end
+    end
+    local function line(rec, text, always)
+        local r = rec.uid and rs[rec.uid] or nil
+        if r and not r.said then
+            r.said = true
+            print(LOG .. text .. "; " .. r.detail)
+        elseif always then
+            print(LOG .. text)
+        else
+            note(text, auto)
+        end
+    end
     for i = 1, #out.given do
         local g = out.given[i]
-        print(LOG .. g.name .. " -> " .. g.word .. (g.detail and (" (" .. g.detail .. ")") or ""))
+        line(g, g.name .. " -> " .. g.word .. (g.detail and (" (" .. g.detail .. ")") or ""), true)
     end
-    for i = 1, #out.refused do note(out.refused[i].name .. ": " .. out.refused[i].why, auto) end
-    for i = 1, #out.idle do note(out.idle[i].name .. ": no job, " .. out.idle[i].why, auto) end
+    for i = 1, #out.refused do line(out.refused[i], out.refused[i].name .. ": " .. out.refused[i].why) end
+    for i = 1, #out.idle do line(out.idle[i], out.idle[i].name .. ": no job, " .. out.idle[i].why) end
+    for i = 1, #out.stay do line(out.stay[i], out.stay[i].name .. ": stays at her bench, " .. out.stay[i].why) end
     for i = 1, #out.skipped do note(out.skipped[i].name .. ": left alone, " .. out.skipped[i].why, auto) end
+    for i = 1, #out.restocked do
+        local r = out.restocked[i]
+        if not r.said then print(LOG .. r.name .. ": " .. r.detail) end
+    end
     if #out.given > 0 then
         local msg = (auto and "Crew auto jobs: " or "Crew jobs: ") .. names(out.given)
         if not auto and out.idle[1] then msg = msg .. ". " .. out.idle[1].name .. ": " .. out.idle[1].why end
         say(player, msg, true)
     elseif not auto then
-        if out.idle[1] then say(player, "No job for " .. out.idle[1].name .. ": " .. out.idle[1].why, false)
+        if #out.restocked > 0 then say(player, "Crew jobs: restocked " .. #out.restocked
+                .. (#out.restocked == 1 and " worker's crate" or " workers' crates"), true)
+        elseif out.idle[1] then say(player, "No job for " .. out.idle[1].name .. ": " .. out.idle[1].why, false)
         elseif out.skipped[1] then say(player, "No free crew: " .. out.skipped[1].name .. " is " .. out.skipped[1].why, false)
         else say(player, "No free crew in a crew base area", false) end
     end
@@ -860,10 +1064,22 @@ function M.run(player, auto)
     end
     local entries = {}
     pcall(function() entries = a.Q.Collect(nil) or {} end)
-    local out = { given = {}, idle = {}, skipped = {}, refused = {} }
+    local out = { given = {}, idle = {}, skipped = {}, refused = {}, restocked = {}, stay = {} }
+    local pass = { entries = entries, player = player, out = out, used = {} }
+    local okT, benchIdle, benchOrder = pcall(tradePass, a, pass, out)
+    if not okT then
+        print(LOG .. "trade workers error: " .. tostring(benchIdle))
+        benchIdle, benchOrder = {}, {}
+    end
     local sites, order = gather(a, entries, auto and FREE_AUTO or FREE_CLICK, out)
+    for i = 1, #benchOrder do
+        local sk = benchOrder[i]
+        if not sites[sk] then sites[sk] = { site = benchIdle[sk].site, list = {} }; order[#order + 1] = sk end
+        local l = sites[sk].list
+        for j = 1, #benchIdle[sk].list do l[#l + 1] = benchIdle[sk].list[j] end
+    end
     if #order > 0 then
-        local pass = { entries = entries, taken = takenTiles(entries), used = {} }
+        pass.taken = takenTiles(entries)
         local h = holders(a, entries)
         for i = 1, #order do
             local sk = order[i]

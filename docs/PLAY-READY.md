@@ -231,6 +231,14 @@ You said you could not get in the truck after a trip. Your log shows the same th
 - Each arrival writes one console line with the truck's speed and whether its engine runs (`[EmpireWaypoints] ... at rest check`). If the problem comes back, that line shows whether the truck was moving.
 - Not checked in the real game: that this was the cause, and that the game's outline test gives what the mock gives.
 
+## The crew restock their own crates and find work when idle (30 Nov, night)
+
+- Every in-game hour, a crew member working her trade gets the materials for her standing order carried from base storage (boxes, fridges, freezers, crew bins) into her ingredient crate. She gets enough for about three batches, never more than the crate holds.
+- Nothing is taken from other workers' crates, the collection crate, compost bins, stoves, vehicles, bags, your inventory or your favourites. Milk lines are left alone.
+- When her targets are met, or nothing in storage fits her recipes, she takes a base job (sorting, farming, fishing and so on) instead of standing at her bench. When her stock drops or materials arrive, she goes back to her bench on her own. Crew whose job you change yourself are never pulled back.
+- New food and medicine lines now aim to keep 8 batches in stock instead of 4. Plans already running keep their numbers.
+- Not checked in the real game: that items moved out of a fridge keep their freshness and count for her planner, and that a worker sent to a base job comes back to her bench cleanly.
+
 ## What you take out of a kept bag yourself stays out (30 Nov, night)
 
 Your call: "if i manually take things out it takes it back into it... so now i can't take the mag out if i want another gun".

@@ -108,6 +108,7 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   forester and water carrier by skill, one per job before any doubles, shift plans and busy crew skipped with the reason,
   the hourly pass only for crew relaxing at base, auto off, MP, NPC Crew refusals (mutations).
 - `homebags_test.lua` (64_HomeBags + 13_AutoChores): what you take out of a kept bag goes back after two idle looks (not during
+- `crewrestock_test.lua` (69_CrewRestock + 63_CrewAutoJobs): a trade worker below her stock target gets up to 3 batches of inputs carried from base storage into her crate (never from other crates, compost, stoves, vehicles, bags, the player or favourites; stops when the crate is full or at 40 items); idle workers ("done"/"nomats") go to a base job and come back when there is work; crew the player moved are never pulled back.
   a timed action, not from your hands, belt, worn or favourites), an ejected mag goes to the pouch holding that kind, a kept bag
   inside a plain backpack, a bag you moved it to on purpose makes it forget, full or refusing bags, the bag off you, the 2 s
   throttle, a failed add loses nothing, MP off, and the auto sort skipping what is waiting (mutations: grace, busy, forget, mag type).
