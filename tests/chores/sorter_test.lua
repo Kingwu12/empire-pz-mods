@@ -239,8 +239,10 @@ do
   expect("1 no opts: run returns true and the carried nails + hammer are filed (inventory emptied)", ret == true and #W.inv.list == 0 and count(s1, "Base.Nails") >= 5, worldSig())
   expect("1 no opts: misfiled Screws evicted from the locked toolbox", count(tb, "Base.Screws") == 0 and count(s1, "Base.Screws") == 1, worldSig())
   expect("1 no opts: magnet pulls the stray hammer and the carried one into the toolbox", count(tb, "Base.Hammer") == 3 and count(s3, "Base.Hammer") == 0, worldSig())
-  expect("1 no opts: rotten apple purged off the shelf, floor nail picked up",
-    count(s1, "Base.Apple") == 0 and floorCount("Base.Apple") == 1 and floorCount("Base.Nails") == 0, worldSig())
+  -- 30 Nov 2026: no compost bin in this world, so the rotten apple waits on its shelf (it used to be dropped on the floor)
+  expect("1 no opts: rotten apple with no compost bin in reach stays on its shelf (never the floor), floor nail picked up",
+    count(s1, "Base.Apple") == 1 and floorCount("Base.Apple") == 0 and floorCount("Base.Nails") == 0
+      and hasHalo("rotten food waiting: no compost bin with room in reach"), worldSig())
   expect("1 no opts: consolidate ran (duplicate books merged, CONSOLIDATED halo)", count(s2, "Base.Book") == 3 and #s3.list == 0 and hasHalo("CONSOLIDATED"), worldSig())
   if runOrig then
     baseWorld(); local r2 = sortWith(runOrig); local origSig = worldSig()
@@ -336,8 +338,59 @@ do
   end
   local W2 = rotWorld(); sortWith(RUN, {carriedOnly = true})
   expect("2d carriedOnly leaves a carried ROTTEN apple in the pack: the fridge keeps only the fresh one", count(WORLD.named.fridge, "Base.Apple") == 1 and count(W2.inv, "Base.Apple") == 1 and floorCount("Base.Apple") == 0, worldSig())
-  rotWorld(); sortWith(RUN)
-  expect("2d no opts: the same rotten apple ends up on the floor, fridge keeps only the fresh one", count(WORLD.named.fridge, "Base.Apple") == 1 and floorCount("Base.Apple") == 1, worldSig())
+  local W3 = rotWorld(); sortWith(RUN)
+  expect("2d no opts, no compost bin in reach: the carried rotten apple is put in the fridge and waits there, never the floor",
+    count(WORLD.named.fridge, "Base.Apple") == 2 and count(W3.inv, "Base.Apple") == 0 and floorCount("Base.Apple") == 0, worldSig())
+
+  -- 30 Nov 2026, King: rot in the fridge was dropped on the floor beside it when the compost bin was not in reach.
+  -- Now: rot goes to a compost bin that takes it and has room, otherwise it stays in its box until the next full sort.
+  local function fridgeRotWorld(binCap, binAllow)
+    local W2 = newWorld()
+    local fr = store("fridge", 10, 10, "fridge"); fill(fr, "Base.Apple", 1); fill(fr, "Base.Apple", 2, {rotten = true})
+    if binCap then store("composter", 12, 10, "composter", {cap = binCap, allow = binAllow}) end
+    return W2
+  end
+  fridgeRotWorld(nil); sortWith(RUN)
+  expect("2e no compost bin in reach: both rotten apples stay in the fridge, nothing on the floor, one Say",
+    count(WORLD.named.fridge, "Base.Apple") == 3 and floorCount("Base.Apple") == 0
+      and hasSay("2 rotten item(s) wait in their box: no compost bin with room in reach."), worldSig())
+  fridgeRotWorld(39); sortWith(RUN)
+  expect("2e a compost bin in reach: both rotten apples go into it, the fresh one stays in the fridge",
+    count(WORLD.named.fridge, "Base.Apple") == 1 and count(WORLD.named.composter, "Base.Apple") == 2 and floorCount("Base.Apple") == 0
+      and hasHalo("Composted 2 ROTTEN food"), worldSig())
+  fridgeRotWorld(39, function() return false end); sortWith(RUN)
+  expect("2e a compost bin that refuses the item: the rot stays in the fridge (no forced add, no floor)",
+    count(WORLD.named.fridge, "Base.Apple") == 3 and count(WORLD.named.composter, "Base.Apple") == 0 and floorCount("Base.Apple") == 0, worldSig())
+  fridgeRotWorld(0.05); sortWith(RUN)
+  expect("2e a full compost bin: the rot stays in the fridge, nothing on the floor",
+    count(WORLD.named.composter, "Base.Apple") == 0 and floorCount("Base.Apple") == 0 and count(WORLD.named.fridge, "Base.Apple") == 3, worldSig())
+
+  -- 30 Nov 2026, King: the compost bin only took the rot when he stood next to it. A bin outside the base's rectangle,
+  -- in the Empire Zones yard, is now found when you sort from inside the base; no other yard box joins the sort.
+  local function yardWorld()
+    local W2 = newWorld()
+    local fr = store("fridge", 10, 10, "fridge"); fill(fr, "Base.Apple", 1); fill(fr, "Base.Apple", 2, {rotten = true})
+    store("composter", 35, 12, "composter", {cap = 39})          -- in the yard row, outside the base rectangle
+    store("yardcrate", 30, 12, "crate")                           -- a plain crate in the yard: not part of the sort
+    store("farbin", 35, 30, "composter", {cap = 39})              -- a compost bin outside the yard: not reached
+    fill(W2.inv, "Base.Nails", 2)
+    return W2
+  end
+  EmpireBases = {scanBounds = function() return 5, 20, 5, 20, 0, 0, {name = "Main"} end}
+  EmpireZones = {yardArea = function() return {rows = {[12] = {3, 40}, [30] = {50, 60}}} end}
+  yardWorld(); sortWith(RUN)
+  expect("2f sorting inside the base: the compost bin in the yard takes both rotten apples",
+    count(WORLD.named.composter, "Base.Apple") == 2 and count(WORLD.named.fridge, "Base.Apple") == 1 and floorCount("Base.Apple") == 0, worldSig())
+  expect("2f a plain crate in the yard and a bin outside the yard are left alone",
+    #WORLD.named.yardcrate.list == 0 and #WORLD.named.farbin.list == 0, worldSig())
+  EmpireBases = {scanBounds = function() return nil end}
+  yardWorld(); sortWith(RUN)
+  expect("2f sorting away from the base (radius box): no yard sweep, the rot waits in the fridge",
+    count(WORLD.named.composter, "Base.Apple") == 0 and count(WORLD.named.fridge, "Base.Apple") == 3, worldSig())
+  EmpireBases, EmpireZones = nil, nil
+  yardWorld(); sortWith(RUN)
+  expect("2f no Empire Zones loaded: same as before, the rot waits in the fridge",
+    count(WORLD.named.composter, "Base.Apple") == 0 and count(WORLD.named.fridge, "Base.Apple") == 3, worldSig())
 end
 
 -- ======================================================================

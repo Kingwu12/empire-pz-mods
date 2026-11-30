@@ -858,6 +858,7 @@ local function collectStorages(player, boundsOverride)
     -- still runs on the floor you're on -- stand on each level and F9 for multi-floor.
     local bx1, bx2, by1, by2, bz1, bz2
     local _clampCx, _clampCy
+    local _scanBase = nil   -- the base the sweep covers (nil: a radius box around you)
     if boundsOverride then
         -- VEHICLE UNLOAD: sweep the BASE footprint, not a box around the player. When you
         -- unload the semi you stand OUTSIDE the base next to it, so a player-centred box
@@ -867,7 +868,7 @@ local function collectStorages(player, boundsOverride)
         _clampCx, _clampCy = math.floor((bx1 + bx2) / 2), math.floor((by1 + by2) / 2)
     else
         if EmpireBases and EmpireBases.scanBounds then
-            bx1, bx2, by1, by2, bz1, bz2 = EmpireBases.scanBounds(player, RADIUS)
+            bx1, bx2, by1, by2, bz1, bz2, _scanBase = EmpireBases.scanBounds(player, RADIUS)
         end
         if not bx1 then
             local px, py = sq:getX(), sq:getY()
@@ -973,6 +974,40 @@ local function collectStorages(player, boundsOverride)
                                             tag = nil, placedAmmo = true, placedCat = pcat,
                                             sq = s, wobj = wo,     -- where it stands (the Storage overview)
                                         }
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    -- COMPOST BINS IN THE YARD (30 Nov 2026, King: rotten food only reached the compost bin when he stood next to
+    -- it). The sweep above covers the base's own rectangle; a compost bin usually stands outside by the fields.
+    -- When you sort from inside the base, the ground floor of the base's yard (Empire Zones "Base yard") is
+    -- swept too, for compost bins only: a real composter or a box tagged Compost. No other yard box joins.
+    if not boundsOverride and EmpireZones and EmpireZones.yardArea then
+        local area = nil
+        if _scanBase then pcall(function() area = EmpireZones.yardArea() end) end
+        if area and area.rows then
+            for y, r in pairs(area.rows) do
+                for j = 1, #r, 2 do
+                    for x = r[j], r[j + 1] do
+                        local inRect = x >= bx1 and x <= bx2 and y >= by1 and y <= by2 and bz1 <= 0 and bz2 >= 0
+                        local s = (not inRect) and cell:getGridSquare(x, y, 0) or nil
+                        if s then
+                            local objs = s:getObjects()
+                            for i = 0, objs:size() - 1 do
+                                local obj = objs:get(i)
+                                local c = nil
+                                pcall(function() c = obj:getContainer() end)
+                                if c and not seen[c] then
+                                    local ct = containerType(c)
+                                    local tag, wide = expandTag(readTagSet(c))
+                                    if isComposter(ct) or (tag and tag.Compost) then
+                                        seen[c] = true
+                                        out[#out+1] = { c = c, obj = obj, ctype = ct, tag = tag, tagWide = wide, yardCompost = true }
                                     end
                                 end
                             end
@@ -1930,7 +1965,7 @@ local function smartSort(player, opts)
     -- every rotten item out of every scanned container. If you've tagged a bin "Compost",
     -- rotten food goes IN there (for composting). Only if there's no compost bin -- or it's
     -- full -- does it fall back to the floor (old behaviour). Favourites are left alone.
-    local rottenDumped, rottenComposted = 0, 0
+    local rottenKept, rottenComposted = 0, 0
     -- find every compost bin in range up front: REAL composters (auto-detected by
     -- container type) plus anything manually tagged "Compost". st.compost covers both.
     local compostBins = {}
@@ -2044,7 +2079,9 @@ local function smartSort(player, opts)
                     -- 1) route INTO the compost bin with the most REAL room
                     --    (computed weights; the cached java weight lied -- v19.10)
                     local cb = bestBinFor(it, nil)
-                    if cb then
+                    local allowed = false
+                    if cb then pcall(function() allowed = cb.c:isItemAllowed(it) end) end
+                    if cb and allowed then
                         local ok = pcall(function()
                             cb.c:addItem(it)
                             st.c:Remove(it)
@@ -2057,20 +2094,10 @@ local function smartSort(player, opts)
                             touched[st.c] = true; touched[cb.c] = true
                         end
                     end
-                    -- 2) no compost bin (or all full) -> drop on the floor beside the container
-                    if not placed then
-                        local dropSq = nil
-                        pcall(function() dropSq = st.obj:getSquare() end)
-                        if not dropSq then pcall(function() dropSq = player:getCurrentSquare() end) end
-                        if dropSq then
-                            -- canonical drop-from-container order (see Vehicles.lua): add to world, then Remove.
-                            local ok = pcall(function()
-                                dropSq:AddWorldInventoryItem(it, 0, 0, 0)
-                                st.c:Remove(it)
-                            end)
-                            if ok then rottenDumped = rottenDumped + 1; touched[st.c] = true; freeDirty(st.c) end
-                        end
-                    end
+                    -- 2) no compost bin in reach (or all full): it stays where it is and waits for the next sort.
+                    --    30 Nov 2026, King: rot dropped on the floor beside the fridge was the wrong place; the compost
+                    --    bin is. Nothing is dropped on the floor any more.
+                    if not placed then rottenKept = rottenKept + 1 end
                 end
             end
         end
@@ -2262,7 +2289,7 @@ local function smartSort(player, opts)
         local tagged = 0
         for _, st in ipairs(stores) do if st.tag then tagged = tagged + 1 end end
         print(string.format("[EmpireSort DIAG] stores=%d tagged=%d planned=%d moved=%d blocked=%d noRoom=%d stuckCold=%d rotten=%d composted=%d floorSorted=%d floorLeft=%d canRestock=%d",
-            #stores, tagged, #moves, moved, blocked, noRoom, stuckCold, rottenDumped, rottenComposted, floorSorted, floorLeft, canRestocked))
+            #stores, tagged, #moves, moved, blocked, noRoom, stuckCold, rottenKept, rottenComposted, floorSorted, floorLeft, canRestocked))
         for _, st in ipairs(stores) do
             local tg = "-"
             if st.tag then local k = {}; for c in pairs(st.tag) do k[#k+1] = c end; tg = table.concat(k, "+") end
@@ -2301,8 +2328,8 @@ local function smartSort(player, opts)
     if rottenComposted > 0 then
         HaloTextHelper.addTextWithArrow(player, "Composted " .. rottenComposted .. " ROTTEN food", "[br/]", false, HaloTextHelper.getColorGreen())
     end
-    if rottenDumped > 0 then
-        HaloTextHelper.addTextWithArrow(player, "Dumped " .. rottenDumped .. " ROTTEN food to floor", "[br/]", false, HaloTextHelper.getColorRed())
+    if rottenKept > 0 then
+        HaloTextHelper.addTextWithArrow(player, rottenKept .. " rotten food waiting: no compost bin with room in reach", "[br/]", false, HaloTextHelper.getColorRed())
     end
     if floorLeft > 0 then
         HaloTextHelper.addTextWithArrow(player, floorLeft .. " floor items have no shelf yet", "[br/]", false, HaloTextHelper.getColorGreen())
@@ -2398,8 +2425,8 @@ local function smartSort(player, opts)
     elseif stuckCold > 0 then
         HaloTextHelper.addTextWithArrow(player, stuckCold .. " non-food stuck in fridge/freezer - tag a shelf for it", "[br/]", false, HaloTextHelper.getColorRed())
         player:Say("Non-food's stuck in the cold with no shelf to take it. Tag a crate and F9 again.")
-    elseif rottenDumped > 0 then
-        player:Say("Cleared " .. rottenDumped .. " rotten item(s) out to the floor.")
+    elseif rottenKept > 0 then
+        player:Say(rottenKept .. " rotten item(s) wait in their box: no compost bin with room in reach.")
     elseif not quiet then
         HaloTextHelper.addTextWithArrow(player, "Nothing to move - already sorted", "[br/]", false, HaloTextHelper.getColorGreen())
         player:Say("Storage's already in order.")

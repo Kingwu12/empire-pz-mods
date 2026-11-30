@@ -222,6 +222,15 @@ Your calls: the crew's base should be the base you defined, it should reach some
 - **Your bed is yours.** The bed you sleep in becomes yours and the crew keeps off it. Sleep in another bed and that one is yours instead. Right-click a bed: "Empire: My bed (crew keep off)" marks it, "Empire: Let the crew use this bed" shares it. A crew member you gave your bed in the crew's window loses it and takes a free bed, so put enough beds in the crew quarters.
 - **Not seen in play yet.** The `[EmpireCrewBase]`, `[EmpireCrewFarm]` and `[EmpireKingsBed]` lines in console.txt say what happened each time.
 
+## Rotten food waits for the compost bin, never the floor (30 Nov, night)
+
+Your call: rotten food should go straight to the compost bin, not onto the floor beside the fridge.
+
+- **Numpad 3 (the full tidy) moves rotten food into a compost bin** that takes it and has room. The 10-minute auto sort only puts away what you carry, so it leaves rot alone.
+- **The bin now counts anywhere in the base or its yard.** Numpad 3 from inside the base sweeps the whole base rectangle on every floor, and now also the ground floor of the base yard (Empire menu "Base yard: N tiles"), for compost bins only. Before, a bin outside the base rectangle only counted when you stood within 12 tiles of it, which is why it only worked next to the bin. Away from the base the sort still reaches 12 tiles round you.
+- **No bin in reach, or every bin full: the rot stays in its box** and goes to the bin on a later Numpad 3. It used to be dropped on the floor beside the box. A red halo says how many are waiting.
+- **The sort never takes anything out of a compost bin.** The one exception was already there: a bin over its weight limit sheds the excess to another bin.
+
 ## Crew fields pick their own crop, and the harvest has a crate (30 Nov, night)
 
 Your call: as hands off as possible, you have lots of seeds, food should go to the food storage, and the crew should get seeds to plant again by itself.
