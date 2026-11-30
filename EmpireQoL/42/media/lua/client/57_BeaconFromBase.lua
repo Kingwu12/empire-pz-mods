@@ -16,6 +16,11 @@
 --     Walk away or cancel the job and nothing has moved.
 --   * All or nothing: if you and the base together are short on any line, nothing moves and the crew mod says what is
 --     missing, as before. The pay step itself still checks your inventory only, so it never takes half.
+--   * HAMMER (30 Nov, King: "and even upgrading crew stations for jobs we need it to read our base..."): a station build or
+--     upgrade also needs a hammer, and NPC Crew looked for it on you only (S.HasHammer, WorkstationBuild.lua ~1104), so the
+--     Upgrade row stayed grey with "Need a hammer." while the hammer sat on a base shelf. A usable hammer in the base now
+--     counts, and when the upgrade or build starts the quartermaster hands you one from the base (before the crew mod
+--     checks), so the build action can use it.
 -- DESIGN (references, internal only): Factorio's logistic network and RimWorld's haul-to-build (the job sees the
 --   storage, the worker fetches what it needs), the same pattern as our build and craft quartermaster.
 -- PERFORMANCE: the beacon window checks the cost every frame while it is open. Base counts are cached for 1 second per
@@ -263,6 +268,72 @@ local function wrapCan(orig)
     end
 end
 
+-- ---------- the hammer ----------
+local function hammerTag() return ItemTag and ItemTag.HAMMER end
+local function usableTool(it)
+    local ok = true
+    pcall(function() if BanditsNPC and BanditsNPC.Usable then ok = BanditsNPC.Usable(it) and true or false end end)
+    return ok
+end
+-- a usable hammer in a base box: item, its box (or nil)
+function M.baseHammer(player)
+    local tag = hammerTag()
+    if not (player and tag) then return nil end
+    local inv = player:getInventory()
+    for _, c in ipairs(baseContainers(player, true)) do
+        if usable(c, player, inv) then
+            local h = nil
+            pcall(function() h = c:getFirstTagEvalRecurse(tag, function(it) return usableTool(it) end) end)
+            if h then
+                local hc = c
+                pcall(function() hc = h:getContainer() or c end)
+                return h, hc
+            end
+        end
+    end
+    return nil
+end
+-- move a base hammer into your inventory; true when one landed
+function M.fetchHammer(player)
+    if M.OFF or mpClient() or not player then return false end
+    local h, c = M.baseHammer(player)
+    if not h then return false end
+    local inv = player:getInventory()
+    local landed = false
+    pcall(function() c:Remove(h); inv:addItem(h); landed = (h:getContainer() == inv) end)
+    if not landed then
+        pcall(function() if h:getContainer() ~= c then inv:Remove(h); c:addItem(h) end end)
+        return false
+    end
+    if EmpireAutoChores and EmpireAutoChores.hold then pcall(EmpireAutoChores.hold, h) end
+    pcall(function()
+        HaloTextHelper.addTextWithArrow(player, "Quartermaster: " .. tostring(h:getDisplayName()), "[br/]", true, HaloTextHelper.getColorGreen())
+    end)
+    print(TAG .. "handed you a hammer from the base for the crew station")
+    pcall(function() if EmpireBaseCache and EmpireBaseCache.invalidate then EmpireBaseCache.invalidate() end end)
+    return true
+end
+-- Stations.HasHammer: yours, or one in the base
+local function wrapHammer(orig)
+    return function(player, ...)
+        if orig(player, ...) then return true end
+        if M.OFF or mpClient() or not player then return false end
+        return M.baseHammer(player) ~= nil
+    end
+end
+-- Stations.BeginUpgrade / BeginBuildTier1: hand over a base hammer first, so the crew mod's own check and the
+-- build action find it on you
+local function wrapBegin(orig)
+    return function(player, ...)
+        pcall(function()
+            local S = stations()
+            local has = M._hammerOrig and M._hammerOrig(player)
+            if not has and S then M.fetchHammer(player) end
+        end)
+        return orig(player, ...)
+    end
+end
+
 function M.install()
     local S, B = stations(), beacon()
     local did = {}
@@ -274,6 +345,16 @@ function M.install()
     end
     if B and type(B.CanUpgrade) == "function" and B.CanUpgrade ~= M._can then
         M._can = wrapCan(B.CanUpgrade); B.CanUpgrade = M._can; did[#did + 1] = "Beacon.CanUpgrade"
+    end
+    if S and type(S.HasHammer) == "function" and S.HasHammer ~= M._hammer then
+        M._hammerOrig = S.HasHammer
+        M._hammer = wrapHammer(S.HasHammer); S.HasHammer = M._hammer; did[#did + 1] = "Stations.HasHammer"
+    end
+    for _, k in ipairs({ "BeginUpgrade", "BeginBuildTier1" }) do
+        M._begin = M._begin or {}
+        if S and type(S[k]) == "function" and S[k] ~= M._begin[k] then
+            M._begin[k] = wrapBegin(S[k]); S[k] = M._begin[k]; did[#did + 1] = "Stations." .. k
+        end
     end
     if #did > 0 then print(TAG .. "crew materials count the base: " .. table.concat(did, ", ")) end
     return #did

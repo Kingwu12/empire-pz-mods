@@ -97,6 +97,42 @@ expect("NPC Crew unbound (0 = its Numpad 7 default) still gets a spare", EmpireK
 setKing(); keys["Show fields"] = nil; keys["Show animal zones"] = nil; BanditsNPC = nil
 expect("without NPC Crew its names are not created", EmpireKeyClash.fixEngine() == 3
   and keys["Show fields"] == nil and keys["Show animal zones"] == nil)
+
+-- ---- NPC Crew "Open the crew window" (ModOptions page NPCCrew, option CrewKey, default F6) ----
+-- King's files on 30 Nov: keysB42.ini "Fast Forward x3=key:64" (his mouse side button), ModOptions.ini CrewKey 64,
+-- and the option also listed as a key row "Open the crew window=key:64".
+local function loadCrew(k)
+  PZAPI.ModOptions.Dict = {}
+  local page = PZAPI.ModOptions:create("NPCCrew", "NPC Crew")
+  local o = page:addKeyBind("CrewKey", "Open the crew window", 64)
+  o.key = k
+  return o
+end
+local function setSpeed()
+  setKing(); keys["Fast Forward x3"] = 64; keys["Open the crew window"] = 64
+end
+keyBinding[#keyBinding + 1] = { value = "Fast Forward x3", key = 64 }
+keyBinding[#keyBinding + 1] = { value = "Open the crew window", key = 64 }
+expect("no NPC Crew options page: nothing to do", EmpireKeyClash.fixCrewWindow() == 0)
+setSpeed(); local CK = loadCrew(64)
+local s0 = saves
+handlers.OnTick = {}
+for _, h in ipairs(handlers.OnGameStart or {}) do h() end
+for _, h in ipairs({ table.unpack(handlers.OnTick) }) do h(1) end
+expect("game start moves the crew window key off F6 (Fast Forward x3) to Home", CK.key == 199)
+expect("the new key is saved and console.txt names the clash", saves == s0 + 1
+  and printed[#printed]:find("Crew window key moved to Home", 1, true) and printed[#printed]:find("Fast Forward x3", 1, true))
+expect("Fast Forward x3 keeps F6", keys["Fast Forward x3"] == 64)
+expect("next start: Home clashes with nothing, left alone", EmpireKeyClash.fixCrewWindow() == 0 and CK.key == 199)
+setSpeed(); CK = loadCrew(0)
+expect("an unset key (0 = the crew mod's F6) also moves", EmpireKeyClash.fixCrewWindow() == 1 and CK.key == 199)
+setSpeed(); keys["Zoom in"] = 199; CK = loadCrew(64)
+expect("Home already used -> Insert", EmpireKeyClash.fixCrewWindow() == 1 and CK.key == 210)
+setSpeed(); keys["Zoom in"] = 13; keys["Open the crew window"] = 88; CK = loadCrew(88)
+expect("his own key with no clash is kept, its own key row does not count", EmpireKeyClash.fixCrewWindow() == 0 and CK.key == 88)
+setSpeed(); CK = loadCrew(64); CK.getValue = function() error("broken") end
+expect("a broken option does not throw", select(1, pcall(EmpireKeyClash.fixCrewWindow)) == true)
+
 getCore = function() error("no core") end
 expect("a broken getCore does not throw", select(1, pcall(EmpireKeyClash.fixEngine)) == true)
 

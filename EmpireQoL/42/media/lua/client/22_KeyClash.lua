@@ -97,9 +97,51 @@ function K.fixEngine()
     return #moved
 end
 
+-- NPC Crew's "Open the crew window" (Options > Mods > NPC Crew, option CrewKey) defaults to F6, and F6 is vanilla's
+-- "Fast Forward x3". King's mouse side button sends F6 for 3x speed, so every speed-up also opened the crew window
+-- (30 Nov 2026: keysB42.ini "Fast Forward x3=key:64", ModOptions.ini "keybind|NPCCrew|CrewKey|64"; "side mouse button
+-- for speed up 3x time... but it also opens the crew UI"). The crew mod reads 0 as "use F6", so the key cannot be
+-- cleared; when it shares a key with any game key binding it moves to the first free one of Home, Insert, Page Up,
+-- Page Down, Delete. A key that clashes with nothing (his own later choice) is left alone.
+local CREW_SPARES = { 199, 210, 201, 209, 211 }   -- lwjgl Home, Insert, Page Up, Page Down, Delete
+local CREW_SPARE_NAME = { [199] = "Home", [210] = "Insert", [201] = "Page Up", [209] = "Page Down", [211] = "Delete" }
+local CREW_ROW = { ["Open the crew window"] = true, CrewKey = true }   -- the option's own row, if the game lists it
+
+function K.fixCrewWindow()
+    local o = nil
+    pcall(function() o = PZAPI.ModOptions:getOptions("NPCCrew"):getOption("CrewKey") end)
+    if not o then return 0 end
+    local k = nil
+    pcall(function() k = o:getValue() end)
+    if type(k) ~= "number" then return 0 end
+    if k == 0 then k = 64 end   -- the crew mod's own fallback (BanditsNPCModOptions crewKey)
+    local used, clash = {}, nil
+    pcall(function()
+        for _, b in ipairs(keyBinding or {}) do
+            if b.key ~= nil and not CREW_ROW[b.value] then
+                local bk = keyOf(b.value)
+                if bk and bk ~= 0 then
+                    used[bk] = true
+                    if bk == k and not clash then clash = b.value end
+                end
+            end
+        end
+    end)
+    if not clash then return 0 end
+    local to = nil
+    for _, s in ipairs(CREW_SPARES) do if not used[s] then to = s; break end end
+    if not to or not pcall(function() o:setValue(to) end) then return 0 end
+    pcall(function() PZAPI.ModOptions:save() end)
+    local msg = "Crew window key moved to " .. CREW_SPARE_NAME[to] .. " (its old key is " .. tostring(clash) .. ")"
+    pcall(function() getPlayer():setHaloNote(msg, 120, 220, 120, 300) end)
+    print("[EmpireQoL] " .. msg .. ". Change it in Options > Mods > NPC Crew if you want.")
+    return 1
+end
+
 local function onFirstTick()
     Events.OnTick.Remove(onFirstTick)
     pcall(K.fixEngine)
+    pcall(K.fixCrewWindow)
 end
 
 Events.OnGameStart.Add(function()

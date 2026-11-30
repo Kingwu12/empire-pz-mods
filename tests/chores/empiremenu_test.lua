@@ -52,7 +52,7 @@ expect("Numpad 0 opens the menu", win and win:isVisible() and uiManager[win])
 expect("menu is centred and sized by its content", win.x > 300 and win.height > 300 and win.height < 800)
 local allOff = true
 for _, b in ipairs(win.buttons) do if b.enable then allOff = false end end
-expect("with no feature installed every button is greyed out", allOff and #win.buttons == 33)
+expect("with no feature installed every button is greyed out", allOff and #win.buttons == 35)
 fire("OnKeyPressed", 82)
 expect("Numpad 0 again closes it", not win:isVisible() and not uiManager[win] and UI.instance == nil)
 fire("OnKeyPressed", 12)
@@ -70,6 +70,11 @@ EmpireQoL_VehiclesBeside = function() return "carA", "carB" end
 EmpireQoL_CrewLabelBoxes = rec("crewlabel"); EmpireQoL_CrewArm = rec("crewarm"); EmpireQoL_CrewAutoBase = rec("crewbase")
 EmpireCrewBase = {ready = function() return true end}
 EmpireCrewQoL = {crewReady = function() return true end, armReady = function() return true end}
+EmpireQoL_CrewGearUp = rec("crewgear"); EmpireCrewGear = {ready = function() return true end}
+local autoJobs = false
+EmpireQoL_CrewAutoJobs = rec("crewjobs")
+EmpireCrewJobs = {ready = function() return true end, isAuto = function() return autoJobs end,
+  setAuto = function(on) autoJobs = on; calls[#calls + 1] = "crewauto:" .. tostring(on) end}
 local chores = {state = {on = true}}
 chores.toggle = function() chores.state.on = not chores.state.on; calls[#calls + 1] = "chores" end
 EmpireAutoChores = chores
@@ -84,7 +89,7 @@ EmpireCheats = {openItems = rec("items"), openVehicles = rec("vehicles"), thumpO
 M.open(P); win = UI.instance
 local enabled = 0
 for _, b in ipairs(win.buttons) do if b.enable then enabled = enabled + 1 end end
-expect("with everything installed all but 'Show outline' are on", enabled == 21 and btn(win, "Show the outline").enable == false)
+expect("with everything installed all but 'Show outline' are on", enabled == 23 and btn(win, "Show the outline").enable == false)
 expect("no label is wider than its button", (function()
   for _, b in ipairs(win.buttons) do if #b.title * 7 + 12 > b.width then return false end end return true end)())
 
@@ -94,7 +99,8 @@ for _, t in ipairs({{"Find an item", "find"}, {"Loot corpses", "vacuum"}, {"Top 
                     {"Spawn vehicle", "vehicles"}, {"Travel window", "travel"}, {"Home / Back", "home"},
                     {"Reorganize the whole base", "reorg"}, {"Storage overview", "storage"}, {"Make this room the food store", "foodstore"}, {"Base storage", "basestorage"},
                     {"Haul the building", "haul"}, {"Move load to the other", "moveload"},
-                    {"Crew area = Empire base", "crewbase"}, {"Label my boxes", "crewlabel"}, {"Arm the crew", "crewarm"}}) do
+                    {"Crew area = Empire base", "crewbase"}, {"Label my boxes", "crewlabel"}, {"Gear up the crew", "crewgear"},
+                    {"Give the crew jobs", "crewjobs"}}) do
   M.open(P); win = UI.instance; click(btn(win, t[1]))
   expect("button '" .. t[1] .. "' calls " .. t[2], calls[#calls] == t[2] and UI.instance == nil)
 end
@@ -106,6 +112,10 @@ click(btn(win, "Auto-chores"))
 expect("toggling auto-chores flips the label and keeps the menu", calls[#calls] == "chores" and btn(win, "Auto-chores").title:find("OFF") and win:isVisible())
 click(btn(win, "Auto-chores"))
 expect("and flips back", btn(win, "Auto-chores").title:find("ON"))
+expect("crew auto jobs shows OFF", btn(win, "Crew auto jobs").title:find("OFF"))
+click(btn(win, "Crew auto jobs"))
+expect("crew auto jobs turns on in place", calls[#calls] == "crewauto:true" and btn(win, "Crew auto jobs").title:find("ON") and win:isVisible())
+expect("the old Arm button is gone (Gear up runs the arm step)", not pcall(btn, win, "Arm the crew"))
 expect("walls button shows the live state", btn(win, "Zombies").title:find("attack my walls: ON"))
 click(btn(win, "Zombies"))
 expect("walls toggle flips the label", thump == false and btn(win, "Zombies").title:find("leave my walls alone"))

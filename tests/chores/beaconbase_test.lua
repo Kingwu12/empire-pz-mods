@@ -118,6 +118,25 @@ function S.TakeMaterials(player, materials, out)
   return true, ""
 end
 local origTake = S.TakeMaterials
+-- the hammer (30 Nov): NPC Crew's S.HasHammer looks on you only (getFirstTagEvalRecurse on the inventory)
+ItemTag = {HAMMER = "Hammer"}
+function BanditsNPC.Usable(it) return not it.broken end
+local function findTag(c, tag, fn)
+  for _, it in ipairs(c.items) do
+    if it.tag == tag and fn(it) then return it end
+    if it.inner then local r = findTag(it.inner, tag, fn); if r then return r end end
+  end
+end
+for _, c in ipairs({inv, bagInv, shelfA, shelfB}) do
+  c.getFirstTagEvalRecurse = function(self, tag, fn) return findTag(self, tag, fn) end
+end
+function S.HasHammer(player) return player:getInventory():getFirstTagEvalRecurse(ItemTag.HAMMER, BanditsNPC.Usable) ~= nil end
+local origHas = S.HasHammer
+local began = {}
+function S.BeginUpgrade(player) began[#began + 1] = {"up", origHas(player)} end
+function S.BeginBuildTier1(player) began[#began + 1] = {"t1", origHas(player)} end
+local origUp, origT1 = S.BeginUpgrade, S.BeginBuildTier1
+local function hammer(broken) local h = item("Base.Hammer"); h.tag = "Hammer"; h.broken = broken; return h end
 
 assert(load(SRC, "57_BeaconFromBase"))()
 expect("at load: the shared Stations pay functions are wrapped", S.TakeMaterials ~= origTake and S.TakeMaterials == EmpireBeaconFromBase._take)
@@ -238,6 +257,36 @@ expect("multiplayer client: the crew mod's own answer (inventory only)", okH == 
 paid = S.TakeMaterials(P, {["Base.Plank"] = 3})
 expect("multiplayer client: nothing fetched", paid == false and shelfB:count("Base.Plank") == 3)
 mp = false
+
+-- 9b. the hammer for a station build or upgrade
+expect("at load: HasHammer, BeginUpgrade and BeginBuildTier1 are wrapped",
+  S.HasHammer ~= origHas and S.BeginUpgrade ~= origUp and S.BeginBuildTier1 ~= origT1)
+T = T + 1001
+expect("no hammer on you or in the base: Need a hammer", S.HasHammer(P) == false)
+local hb = hammer(true); shelfA:addItem(hb)
+expect("a broken hammer on a base shelf does not count", S.HasHammer(P) == false)
+local h1 = hammer(false); shelfB:addItem(h1)
+expect("a hammer on a base shelf counts", S.HasHammer(P) == true)
+local held0 = held
+S.BeginUpgrade(P, "Reloader", {})
+expect("starting the upgrade hands you the base hammer before the crew mod checks",
+  began[#began][1] == "up" and began[#began][2] == true and h1.cont == inv and shelfB:count("Base.Hammer") == 0)
+expect("the fetched hammer is held (not sorted back by the next auto sort)", held == held0 + 1)
+local h2 = hammer(false); shelfA:addItem(h2)
+S.BeginBuildTier1(P, "Reloader", "npc_1")
+expect("your own hammer: nothing more is fetched", began[#began][1] == "t1" and h2.cont == shelfA)
+inv:Remove(h1); shelfB:addItem(h1)
+mp = true
+expect("multiplayer client: only the hammer on you counts", S.HasHammer(P) == false)
+S.BeginUpgrade(P, "Reloader", {})
+expect("multiplayer client: nothing fetched", h1.cont == shelfB and h2.cont == shelfA and began[#began][2] == false)
+mp = false
+shelfA.locked = true; shelfB.locked = true
+S.BeginUpgrade(P, "Reloader", {})
+expect("a shelf that refuses the take: the hammer stays put, the upgrade still runs (and says Need a hammer)",
+  h1.cont == shelfB and h2.cont == shelfA and began[#began][1] == "up" and began[#began][2] == false)
+shelfA.locked = false; shelfB.locked = false
+shelfA:Remove(hb); shelfA:Remove(h2); shelfB:Remove(h1)
 
 -- 10. switched off, and installed only once
 EmpireBeaconFromBase.OFF = true; T = T + 1001

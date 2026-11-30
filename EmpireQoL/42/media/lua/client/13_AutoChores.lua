@@ -135,7 +135,13 @@ local function isFurniture(it)
 end
 EmpireAutoChores.isFurniture = isFurniture
 -- the auto sort's itemFilter: everything may move except held items and furniture
-local function notHeld(it) return not EmpireAutoChores.isHeld(it) and not isFurniture(it) end
+-- (30 Nov 2026) and except a tool or mag waiting to go back into the kept bag it came from (64_HomeBags)
+local function notHeld(it)
+    if EmpireAutoChores.isHeld(it) or isFurniture(it) then return false end
+    local w = false
+    pcall(function() w = EmpireHomeBags ~= nil and EmpireHomeBags.waiting(it) == true end)
+    return not w
+end
 
 -- Number of items on the player: the body inventory plus everything inside worn bags / rigs
 -- (they are items of the body inventory), nested up to 3 deep. A cheap "did loot arrive"

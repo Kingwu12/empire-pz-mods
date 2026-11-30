@@ -63,6 +63,23 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   against a copy of NPC Crew's own area rules (limit, overlap, every piece joined to the beacon, 64 pieces): exact on
   King's layout, merged cells for a scattered base, a path from a beacon outside the base, islands left out, a refused
   piece, once per beacon by itself, a hand-drawn area left alone, the menu button growing the area.
+- `crewammo_test.lua` (60_CrewAmmo): Guns of Marz boxes and cartons go into NPC Crew's own box tables in place (only when
+  the items exist, no crates, vanilla rows untouched), and the at-base top-up from boxed ammo: the fewest boxes that cover
+  the shortfall, her Keep row as the target, a carton opened into 12 boxes in its crate, the cooldown, and the skips
+  (melee only, fighting, away, not yours, hand-over in flight, old body, stocked, multiplayer, favourites, a full bag).
+- `crewgear_test.lua` (61_CrewGear): "Gear up the crew" gives every crew member near the base a spare gun (54's arm step), the
+  best armour per slot when it clearly beats hers (1.2x and +10), the biggest empty bag and a solid melee weapon (foresters and
+  farmers keep their work tool); favourites, broken, wet or bloody pieces are never used, nothing goes to two people, and what
+  she takes off goes back into the box (mutations: favourite check, margin, empty-bag rule, wear-before-remove, used mark).
+- `crewreloader_test.lua` (62_CrewReloader): Guns of Marz reloader lines only for rounds in the game, no duplicates on reload,
+  PlanRowsMax / editor snapshot / plan lines see them, MP and no-Marz leave the list alone; standing-order stock counts boxes
+  (x count) and cartons (x12), never double-counted (mutations).
+- `homebags_test.lua` (64_HomeBags + 13_AutoChores): what you take out of a kept bag goes back after two idle looks (not during
+  a timed action, not from your hands, belt, worn or favourites), an ejected mag goes to the pouch holding that kind, a kept bag
+  inside a plain backpack, a bag you moved it to on purpose makes it forget, full or refusing bags, the bag off you, the 2 s
+  throttle, a failed add loses nothing, MP off, and the auto sort skipping what is waiting (mutations: grace, busy, forget, mag type).
+- `keyclash_test.lua` (22_KeyClash): Proximity Inventory and engine keys moved off the Empire numpad, and (30 Nov) NPC Crew's
+  "Open the crew window" moved off F6 when it shares a key with a game binding (Fast Forward x3 on King's mouse side button).
 - `unstick_test.lua` (41_VehicleUnstick): picks the nearest body (a long trailer's bed counts), frees the whole rig (unhitch,
   level and lift both, hitch again once settled), raises a vehicle sunk below the floor, refusals, the right-click row.
 - `furniture_test.lua` (43_FurnitureClear): pick up / remove furniture, clear a room.
