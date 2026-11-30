@@ -31,7 +31,9 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   "Reorganize the whole base" (`EmpireSortAll.reorganize`): two full shelves of mixed copies end one kind per box by
   setting a copy down on a free shelf (with a mutation without it), nothing lost when no room, tagged homes before the
   shelf holding most, cold boxes and the freezer fallback, favourites and rot kept, no-tag halo, splitting a kind too
-  big for one box without going over cap, 200 moves a tick, and a second press refused while it runs.
+  big for one box without going over cap, 200 moves a tick, a second press refused while it runs, 60 pairs of full
+  shelves that must all swap through one free shelf (every kind ends together, the free shelf ends empty, with a mutation
+  that never parks), and a bottle weighed with its water (with a mutation that weighs it empty).
 - `storagemenu_test.lua` (EmpireSortAll_Client): the world right-click "Empire Storage" menu, group tags (Medical its own row, Building & crafting with the three material kinds), tags that follow a moved box, one tag and PRIMARY for both halves of a two-tile shelf (and a shelf tagged on one half before).
 - `overview_test.lua` (EmpireSortAll_Client + EmpireSortAll_Overview + Config): the Storage overview rows (order, kind, fill, PRIMARY,
   placed cans), retag buttons, highlight, and the no-home flow end to end (question names the nearest box that is not a fridge or

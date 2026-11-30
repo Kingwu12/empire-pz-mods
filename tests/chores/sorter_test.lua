@@ -44,7 +44,9 @@ local function item(ft, o)
   for k, v in pairs(o.extra or {}) do p[k] = v end
   return obj(p, kind)
 end
-local function wOf(it) local w = it.p.getActualWeight; return type(w) == "number" and w or 1 end
+-- what an item adds to a box, as the game counts it: getUnequippedWeight (rounds loaded, liquid inside) when the item
+-- has more than its own weight, else getActualWeight
+local function wOf(it) local w = it.p.getUnequippedWeight or it.p.getActualWeight; return type(w) == "number" and w or 1 end
 
 -- container with real add/remove/contains, weight capacity, and read counters (reads = items:get() calls)
 local function cont(name, o)
@@ -918,13 +920,56 @@ do
     #a.list == 6 and #b.list == 6 and job.stuck == 6 and hasHalo("6 items stayed put: their boxes are full"), table.concat(W.halos, " | "))
 
   -- mutation: without parking the swap deadlocks even with a free shelf
-  local mut, reps = SRC:gsub("if job%.passMoved == 0 and not reorgPark%(job%) then return true end", "if job.passMoved == 0 then return true end")
+  local mut, reps = SRC:gsub("if not reorgPark%(job%) then return true end", "return true")
   if reps == 1 then
     loadSorter(mut, "EmpireSortAll_Client.mutant15")
     local mREORG = EmpireSortAll.reorganize
     swapWorld(true); local mj = mREORG(P, {now = true})
     expect("15 mutation: without setting a copy down the two full shelves stay mixed", mj and mj.stuck == 6 and mj.moved == 0, worldSig())
   else realPrint("SKIP 15 mutation (parking line not found in SRC)") end
+
+  -- 1 Dec 2026 (King: "the reorganize whole base should literally put the same items together as much as possible
+  -- right? but i swear its not doing that right now"). His console: 1,641 then 1,801 items stuck after the 40-pass cap.
+  -- 60 pairs of full shelves swapping kinds, one free shelf: every pair needs a copy set down; all of it lands.
+  W = newWorld()
+  local pairsA, pairsB = {}, {}
+  for i = 1, 60 do
+    local gx, gy = 2 + (i - 1) % 15, 2 + math.floor((i - 1) / 15) * 2   -- a 15 x 8 block of shelves around you
+    pairsA[i] = store("pA" .. i, gx, gy, "shelves", {cap = 2})
+    pairsB[i] = store("pB" .. i, gx, gy + 1, "shelves", {cap = 2})
+    pairsA[i]:addItem(item("Base.PBook" .. i, {cat = "Literature"})); pairsA[i]:addItem(item("Base.PNail" .. i, {cat = "Material"}))
+    pairsB[i]:addItem(item("Base.PBook" .. i, {cat = "Literature"})); pairsB[i]:addItem(item("Base.PNail" .. i, {cat = "Material"}))
+  end
+  local free = store("free", 18, 14, "shelves", {cap = 2})
+  job = REORG(P, {now = true})
+  local together = 0
+  for i = 1, 60 do
+    local a2, b2 = pairsA[i], pairsB[i]
+    if (count(a2, "Base.PBook" .. i) == 2 or count(b2, "Base.PBook" .. i) == 2) and (count(a2, "Base.PNail" .. i) == 2 or count(b2, "Base.PNail" .. i) == 2) then together = together + 1 end
+  end
+  expect("15b 60 swapping pairs (far past the old 40 passes): every kind ends in one box, nothing stuck, the free shelf empty again",
+    together == 60 and job.stuck == 0 and #free.list == 0 and job.parked >= 60, "together=" .. together .. " stuck=" .. tostring(job.stuck) .. " parked=" .. tostring(job.parked))
+  expect("15b the halo counts what really landed", hasHalo("120 of 120 kinds in one box each"), table.concat(W.halos, " | "))
+
+  -- a bottle with liquid in it weighs 2 in the box (getUnequippedWeight) but 1 by getActualWeight: the plan uses the
+  -- game's weight, so 3 bottles (6) do not go to the 5-cap shelf holding 2 of them; they go whole to the big shelf
+  W = newWorld()
+  local small = store("small", 10, 10, "shelves", {cap = 5})
+  local big = store("big", 12, 10, "shelves", {cap = 10})
+  local function bottle() return item("Base.BleachBottle", {cat = "Literature", extra = {getUnequippedWeight = 2}}) end
+  small:addItem(bottle()); small:addItem(bottle()); big:addItem(bottle())
+  job = REORG(P, {now = true})
+  expect("15b liquid counted: all 3 bottles in the big shelf, nothing stuck, no box over its cap",
+    count(big, "Base.BleachBottle") == 3 and #small.list == 0 and job.stuck == 0 and weightOf(small) <= 5 and weightOf(big) <= 10, worldSig())
+  local mutW, repsW = SRC:gsub("pcall%(function%(%) w = it:getUnequippedWeight%(%) end%)", "")
+  if repsW == 1 then
+    loadSorter(mutW, "EmpireSortAll_Client.mutantW")
+    W = newWorld()
+    small = store("small", 10, 10, "shelves", {cap = 5}); big = store("big", 12, 10, "shelves", {cap = 10})
+    small:addItem(bottle()); small:addItem(bottle()); big:addItem(bottle())
+    local mj = EmpireSortAll.reorganize(P, {now = true})
+    expect("15b mutation: by getActualWeight the bottle waits forever for the small shelf", mj and mj.stuck == 1 and count(big, "Base.BleachBottle") == 1, worldSig())
+  else realPrint("SKIP 15b weight mutation (line not found)") end
 
   -- the rules Numpad 3 keeps: tagged homes first (even over the shelf holding most), tags refuse other kinds,
   -- favourites and rotten food stay, a kind with no tagged home when every box is tagged stays put

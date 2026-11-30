@@ -232,6 +232,17 @@ You asked why survivors sometimes show "away" ("Out of range - waiting where you
 - **What to do:** walk to where she was posted and wait about 10 seconds, or press "Bring here / unstick" on her card in the crew roster.
 - **To find the real cause:** our pack now writes one console line each time a crew member goes away or comes back (`[EmpireCrewAway]`): where her post is, how far you are, whether that spot is loaded, and whether you're in the base. It changes nothing in the game. I'll read these lines after you next play.
 
+## Reorganize really puts the same items together now (1 Dec)
+
+You said: "the reorganize whole base should literally put the same items together as much as possible right? but i swear its not doing that right now". You were right. Your console shows the last two runs: 1,641 items stuck the first time and 1,801 the second, with only 745 of 2,546 moves done.
+
+- **Why it stopped short (1):** it weighed items without what is inside them. The game counts a bottle with its water, a bag with its contents and a gun with its loaded rounds. So the plan put items into boxes that the game then said were full, and those moves never happened.
+- **Why it stopped short (2):** it gave up after 40 rounds. When two full boxes had to swap, it set one item on a free shelf only now and then, so a long chain of swaps ran out of rounds.
+- **Now:** it weighs items the way the game does. Every move that waits for room starts again the moment that room opens up. When nothing can move, it sets one item down on a box with room to spare (an untagged one first) and carries on from there. It only stops when everything is placed or nothing at all can move.
+- **The halo is honest:** "Base reorganized: N items moved, X of Y kinds in one box each" now counts a kind as together only when every copy really ended up in one box.
+- Console line: `[EmpireSortAll] reorganize: ... moved=N stuck=N ... split=N apart=N parked=N attempts=N ticks=N`. `apart` is how many kinds still sit in more than one box.
+- Not checked in the real game: a run on your 525-box base. It should take a few seconds longer than before, because it now finishes the job.
+
 ## Crafting from base storage no longer walks off or gives up (30 Nov, late night)
 
 You said: "im crafting but then it just nothing happens", and a batch of 20 earbuds "takes 50 screw drivers into my inventory and makes my character walk somewhere". Both came from our pack working against Neat Crafting.

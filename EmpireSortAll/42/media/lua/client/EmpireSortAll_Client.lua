@@ -2923,10 +2923,10 @@ Events.OnFillInventoryObjectContextMenu.Add(onFillInventoryObjectContextMenu)
 --   KEEPS what Numpad 3 keeps: favourites, equipped, keys, rotten food (the composter's), compost bins, placed cans,
 --         NPC Crew job crates and every box F9 skips. Cold boxes only take their food. Capacity is the real
 --         (trait-adjusted) cap. A kind with no room anywhere stays where it is.
---   MOVE  in slices of REORG_PER_TICK moves a tick (no long freeze on a big base), in passes: a move into a box that
---         is still full waits for that box to empty. When a whole pass gets nothing through (two full boxes swapping
---         kinds), one waiting copy is set down in any box with room, the way you would put it on a free shelf, and
---         carried on from there. Up to REORG_PASSES passes.
+--   MOVE  in slices of REORG_PER_TICK moves a tick (no long freeze on a big base): a move into a box that is still
+--         full waits on that box and goes again the moment something leaves it. When nothing can go (two full boxes
+--         swapping kinds), one waiting copy is set down in a box with room, the way you would put it on a free shelf,
+--         and carried on from there (1 Dec 2026, see reorgStep). Weights are the game's own (reorgWeight).
 -- One reorganize at a time; it says when it starts and what it did.
 -- The game's table.sort is a recursive quicksort (stdlib.lua: first element as pivot, the left part recurses). A long list
 -- where most keys tie and the rest is already in order recurses once per item and overflows the Lua stack (King's
@@ -2958,7 +2958,18 @@ local function reorgSort(t, lt)
     return t
 end
 
-local REORG_PER_TICK, REORG_PASSES = 200, 40
+local REORG_PER_TICK = 200
+-- What an item adds to a box's weight, the way the game counts it (1 Dec 2026, from the 42.22.2 jar):
+-- ItemContainer.getCapacityWeight -> getContentsWeight sums InventoryItem.getUnequippedWeight, which is getActualWeight
+-- PLUS the rounds loaded in a gun or magazine and the liquid in a bottle or can. getActualWeight alone left those out,
+-- so the plan filled boxes past what the game lets in and those moves could never land (King's console: 1,641 and
+-- 1,801 items stuck).
+local function reorgWeight(it)
+    local w = nil
+    pcall(function() w = it:getUnequippedWeight() end)
+    if type(w) ~= "number" then pcall(function() w = it:getActualWeight() end) end
+    return safeNum(w, 0)
+end
 local reorgJob = nil
 
 local function reorgCatOrder()
@@ -3003,7 +3014,7 @@ local function planReorganize(player, stores)
         if items then
             for i = 0, items:size() - 1 do
                 local it = items:get(i)
-                local w = 0; pcall(function() w = it:getActualWeight() end); w = safeNum(w, 0)
+                local w = reorgWeight(it)
                 local ft = nil; pcall(function() ft = it:getFullType() end)
                 if (not ft) or isProtected(it) or isRottenItem(it)
                     or (EmpireSortConfig and EmpireSortConfig.isNeverMove and EmpireSortConfig.isNeverMove(it)) then
@@ -3080,7 +3091,7 @@ local function planReorganize(player, stores)
     table.sort(extra)
     for _, cat in ipairs(extra) do order[#order + 1] = cat end
 
-    local moves, stay, split, homeless = {}, 0, 0, 0
+    local moves, stay, split, homeless, splitKinds = {}, 0, 0, 0, {}
     for _, cat in ipairs(order) do
         local list = byCat[cat]
         if list then
@@ -3109,7 +3120,7 @@ local function planReorganize(player, stores)
                 if target then
                     load[target] = load[target] + k.w
                     for _, e in ipairs(k.items) do
-                        if e.from ~= target then moves[#moves + 1] = { it = e.it, from = e.from, to = target, w = e.w } end
+                        if e.from ~= target then moves[#moves + 1] = { it = e.it, from = e.from, to = target, w = e.w, ft = k.ft } end
                     end
                 else
                     -- no single box has room: fill its homes in tier order (holders first inside a tier, so copies
@@ -3137,7 +3148,7 @@ local function planReorganize(player, stores)
                             if room(st) >= e.w - 0.001 then
                                 load[st] = load[st] + e.w
                                 took = true
-                                if e.from ~= st then moves[#moves + 1] = { it = e.it, from = e.from, to = st, w = e.w } end
+                                if e.from ~= st then moves[#moves + 1] = { it = e.it, from = e.from, to = st, w = e.w, ft = k.ft } end
                             else
                                 rest[#rest + 1] = e
                             end
@@ -3149,7 +3160,7 @@ local function planReorganize(player, stores)
                         load[e.from] = load[e.from] + e.w   -- it stays, and keeps its weight where it is
                         stay = stay + 1
                     end
-                    if used > 1 or #left > 0 then split = split + 1 end
+                    if used > 1 or #left > 0 then split = split + 1; splitKinds[k.ft] = true end
                 end
               end
             end
@@ -3157,6 +3168,7 @@ local function planReorganize(player, stores)
     end
     local nKinds = 0; for _ in pairs(kinds) do nKinds = nKinds + 1 end
     return { moves = moves, items = nItems, kinds = nKinds, stay = stay, split = split, homeless = homeless,
+             splitKinds = splitKinds, finalLoad = load,
              boxes = #usable, stores = usable }
 end
 
@@ -3178,21 +3190,52 @@ local function reorgFits(job, st, it, w)
     return fits
 end
 
--- a pass got nothing through: every waiting move waits on a full box. Set one waiting copy down in a box with
--- room (an untagged shelf first) so the box it came out of can take its own kind; the move carries on from there.
+-- Where a copy can be set down for a while: a box that keeps room for it after the whole plan (an untagged shelf
+-- first), else any box with room now (an untagged shelf first). Never its own target or the box it is in.
+local function reorgParkSpot(job, m)
+    local final = job.plan.finalLoad or {}
+    for round = 1, 4 do
+        for _, st in ipairs(job.plan.stores) do
+            if st ~= m.to and st ~= m.from then
+                local slack = final[st] ~= nil and (st.cap - final[st]) >= m.w - 0.001
+                local okRound = (round == 1 and slack and not st.designated) or (round == 2 and slack)
+                    or (round == 3 and not st.designated) or round == 4
+                if okRound and reorgFits(job, st, m.it, m.w) then return st end
+            end
+        end
+    end
+    return nil
+end
+
+-- room opened in st: every move waiting for it goes back in the queue
+local function reorgWake(job, st)
+    local l = job.waitingBy[st]
+    if not l then return end
+    job.waitingBy[st] = nil
+    job.nWaiting = job.nWaiting - #l
+    for _, m in ipairs(l) do job.qn = job.qn + 1; job.ready[job.qn] = m end
+end
+
+-- Nothing in the queue and moves still waiting: full boxes waiting on each other (two shelves swapping kinds).
+-- Set down one waiting copy whose own box has moves waiting for it, the way you would put it on a free shelf; that
+-- box then takes the next copy and the chain runs again. A copy whose box nobody waits for would free nothing, so
+-- when there is no such copy (or no room anywhere), the rest stays where it is.
 local function reorgPark(job)
-    for _, m in ipairs(job.waiting) do
-        local there = false
-        pcall(function() there = m.from.c:contains(m.it) end)
-        if there then
-            for round = 1, 2 do
-                for _, st in ipairs(job.plan.stores) do
-                    if st ~= m.to and st ~= m.from and ((round == 1) == (not st.designated))
-                        and reorgFits(job, st, m.it, m.w) then
-                        if pcall(function() st.c:addItem(m.it); m.from.c:Remove(m.it) end) then
-                            job.touched[st.c] = true; job.touched[m.from.c] = true
+    for _, tst in ipairs(job.plan.stores) do
+        local l = job.waitingBy[tst]
+        if l then
+            for _, m in ipairs(l) do
+                if job.waitingBy[m.from] then
+                    local there = false
+                    pcall(function() there = m.from.c:contains(m.it) end)
+                    if there then
+                        local spot = reorgParkSpot(job, m)
+                        if spot and pcall(function() spot.c:addItem(m.it); m.from.c:Remove(m.it) end) then
+                            job.touched[spot.c] = true; job.touched[m.from.c] = true
                             job.parked = job.parked + 1
-                            m.from = st
+                            local left = m.from
+                            m.from = spot
+                            reorgWake(job, left)
                             return true
                         end
                     end
@@ -3214,23 +3257,37 @@ local function reorgMove(job, m)
     return "moved"
 end
 
--- one slice of moves; returns true when the job is finished
+-- One slice of moves; returns true when the job is finished. A move into a full box waits on THAT box and is tried
+-- again the moment something leaves it (1 Dec 2026: the old full passes over every waiting move, one parked copy
+-- per stalled pass and at most 40 passes, left 1,800 items where they were on King's 525-box base).
 local function reorgStep(job, budget)
     local n = 0
     while n < budget do
-        local m = job.list[job.i]
-        if not m then
-            -- end of a pass: try the waiting moves again; when the pass got nothing through, set one copy down first
-            if #job.waiting == 0 or job.pass >= REORG_PASSES then return true end
-            if job.passMoved == 0 and not reorgPark(job) then return true end
-            job.list, job.waiting, job.i, job.passMoved, job.pass = job.waiting, {}, 1, 0, job.pass + 1
-        else
-            job.i = job.i + 1
+        local m = job.ready[job.qi]
+        if m then
+            job.ready[job.qi] = nil
+            job.qi = job.qi + 1
+            local from = m.from
             local r = reorgMove(job, m)
-            if r == "moved" then job.moved = job.moved + 1; job.passMoved = job.passMoved + 1
-            elseif r == "wait" then job.waiting[#job.waiting + 1] = m end
-            n = n + 1
+            if r == "moved" then
+                job.moved = job.moved + 1
+                reorgWake(job, from)
+            elseif r == "gone" then
+                reorgWake(job, from)          -- taken out by hand meanwhile: its box has room now too
+            elseif r == "wait" then
+                local l = job.waitingBy[m.to]
+                if not l then l = {}; job.waitingBy[m.to] = l end
+                l[#l + 1] = m
+                job.nWaiting = job.nWaiting + 1
+            end
+            job.attempts = job.attempts + 1
+            if job.attempts >= job.maxAttempts then return true end
+        else
+            if job.nWaiting == 0 then return true end
+            n = n + 24                        -- a park scans every box for a spot: at most ~8 a tick, no stutter
+            if not reorgPark(job) then return true end
         end
+        n = n + 1
     end
     return false
 end
@@ -3246,14 +3303,25 @@ local function reorgFinish(job)
     end
     _ss_cache = nil
     if EmpireBaseCache and EmpireBaseCache.invalidate then pcall(EmpireBaseCache.invalidate) end
-    local stuck = #job.waiting + (job.list[job.i] and (#job.list - job.i + 1) or 0)
-    job.stuck = stuck
-    print(string.format("[EmpireSortAll] reorganize: boxes=%d kinds=%d items=%d planned=%d moved=%d stuck=%d keptPut=%d noHome=%d split=%d parked=%d passes=%d ticks=%d",
+    -- what did not land: still waiting, or never tried (the attempts cap); its kind is not together
+    local stuck, apart = 0, {}
+    for k in pairs(job.plan.splitKinds or {}) do apart[k] = true end
+    local function left(m)
+        local there = false
+        pcall(function() there = m.from.c:contains(m.it) end)
+        if there then stuck = stuck + 1; if m.ft then apart[m.ft] = true end end
+    end
+    for _, l in pairs(job.waitingBy) do for _, m in ipairs(l) do left(m) end end
+    for i = job.qi, job.qn do local m = job.ready[i]; if m then left(m) end end
+    local nApart = 0
+    for _ in pairs(apart) do nApart = nApart + 1 end
+    job.stuck, job.apart = stuck, nApart
+    print(string.format("[EmpireSortAll] reorganize: boxes=%d kinds=%d items=%d planned=%d moved=%d stuck=%d keptPut=%d noHome=%d split=%d apart=%d parked=%d attempts=%d ticks=%d",
         job.plan.boxes, job.plan.kinds, job.plan.items, #job.plan.moves, job.moved, stuck, job.plan.stay, job.plan.homeless,
-        job.plan.split, job.parked, job.pass, job.ticks))
+        job.plan.split, nApart, job.parked, job.attempts, job.ticks))
     local p = job.player
     if p then
-        local msg = "Base reorganized: " .. job.moved .. " items moved, " .. (job.plan.kinds - job.plan.split) .. " of "
+        local msg = "Base reorganized: " .. job.moved .. " items moved, " .. (job.plan.kinds - nApart) .. " of "
             .. job.plan.kinds .. " kinds in one box each"
         pcall(function() HaloTextHelper.addTextWithArrow(p, msg, "[br/]", false, HaloTextHelper.getColorGreen()) end)
         if stuck + job.plan.stay > 0 then
@@ -3297,8 +3365,10 @@ local function reorganizeBase(player, opts)
         return nil
     end
     local plan = planReorganize(player, stores)
-    local job = { player = player, plan = plan, list = plan.moves, waiting = {}, i = 1, pass = 1, passMoved = 0,
-                  moved = 0, ticks = 0, touched = {}, parked = 0, stuck = 0 }
+    local ready = {}
+    for i, m in ipairs(plan.moves) do ready[i] = m end
+    local job = { player = player, plan = plan, ready = ready, qi = 1, qn = #ready, waitingBy = {}, nWaiting = 0, attempts = 0,
+                  maxAttempts = 20 * #plan.moves + 1000, moved = 0, ticks = 0, touched = {}, parked = 0, stuck = 0 }
     if #plan.moves == 0 then
         print(string.format("[EmpireSortAll] reorganize: boxes=%d kinds=%d items=%d: nothing to move (keptPut=%d noHome=%d)",
             plan.boxes, plan.kinds, plan.items, plan.stay, plan.homeless))
