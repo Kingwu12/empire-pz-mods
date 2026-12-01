@@ -270,5 +270,52 @@ badsq.objs[1] = badobj
 expect("an object that errors on every call does not break the menu", pcall(function() menuFor({badobj}) end))
 expect("removeOne on a nil square or object is false, not an error", F.removeOne(nil, nil) == false)
 
+-- ================= 9. stairs built the wrong way (1 Dec 2026) =================
+IsoObjectType.stairsTN, IsoObjectType.stairsMN, IsoObjectType.stairsBN = "T_sTN", "T_sMN", "T_sBN"
+IsoObjectType.stairsTW, IsoObjectType.stairsMW, IsoObjectType.stairsBW = "T_sTW", "T_sMW", "T_sBW"
+local function stairObj(s, ot) local o = mkObj(s, {sprite = "carpentry_02_88", otype = ot})
+  function o:getX() return s.x end function o:getY() return s.y end function o:getZ() return s.z end
+  function o:isStairsObject() return true end
+  return o end
+cells = {}
+local st = {}
+for i = 0, 2 do local s = mkSquare(500, 600 + i, 0, nil); cells["500," .. (600 + i) .. ",0"] = s; st[i] = s end
+local tN, mN, bN = stairObj(st[0], "T_sTN"), stairObj(st[1], "T_sMN"), stairObj(st[2], "T_sBN")
+local grassUnder = mkObj(st[1], {sprite = "blends_natural_01_16"})
+local sctx = menuFor({mN})
+local rs = sctx.opts[1] and has(sctx.opts[1].sub, "Remove these stairs (no tool needed)")
+expect("stairs outdoors: right-click a step offers Remove these stairs", rs ~= nil and sctx.opts[1].sub.opts[1] == rs)
+expect("a room clear still never lists stairs", not labels(sctx.opts[1].sub):find("carpentry_02_88", 1, true))
+halos = {}
+rs.fn(rs.target, table.unpack(rs.args))
+expect("no buildUtil: all three steps of the flight go, by the game's layout (top at the north end)",
+  countObjs(st[0], "carpentry_02_88") == 0 and countObjs(st[1], "carpentry_02_88") == 0 and countObjs(st[2], "carpentry_02_88") == 0)
+expect("what else is on the step squares stays", countObjs(st[1], "blends_natural_01_16") == 1)
+expect("the stairs removal is announced", halos[#halos] == "Removed the stairs (3 pieces)")
+-- west-facing flight, clicked on the bottom step, with a neighbouring flight that must stay
+for i = 0, 3 do local s = mkSquare(700 + i, 50, 1, nil); cells[(700 + i) .. ",50,1"] = s; st[i] = s end
+stairObj(st[0], "T_sTW"); stairObj(st[1], "T_sMW"); local bW = stairObj(st[2], "T_sBW"); stairObj(st[3], "T_sTW")
+F.removeStairs(P, bW)
+expect("west flight from the bottom step: its three steps go, the next flight's top step stays",
+  #st[0].objs == 0 and #st[1].objs == 0 and #st[2].objs == 0 and #st[3].objs == 1)
+-- the game's own grouping wins when it is there (it adds the lone floor tile at the top)
+local topFloorSq = mkSquare(800, 9, 1, nil)
+local topFloor = mkObj(topFloorSq, {sprite = "carpentry_02_57", flags = {F_floor = true}})
+for i = 0, 2 do local s = mkSquare(800, 10 + i, 0, nil); cells["800," .. (10 + i) .. ",0"] = s; st[i] = s end
+local g0, g1, g2 = stairObj(st[0], "T_sTN"), stairObj(st[1], "T_sMN"), stairObj(st[2], "T_sBN")
+local asked
+buildUtil = {getStairObjects = function(o) asked = o; return {g0, g1, g2, topFloor} end}
+halos = {}
+F.removeStairs(P, g2)
+expect("with buildUtil: the game's list is used, the top floor tile goes too", asked == g2 and #topFloorSq.objs == 0
+  and #st[0].objs == 0 and #st[2].objs == 0 and halos[#halos] == "Removed the stairs (4 pieces)")
+buildUtil = {getStairObjects = function() error("game bug") end}
+local h0 = mkSquare(900, 0, 0, nil); local h1 = mkSquare(900, 1, 0, nil); local h2 = mkSquare(900, 2, 0, nil)
+cells["900,0,0"], cells["900,1,0"], cells["900,2,0"] = h0, h1, h2
+local q0 = stairObj(h0, "T_sTN"); stairObj(h1, "T_sMN"); stairObj(h2, "T_sBN")
+expect("a failing buildUtil falls back to our own layout", pcall(F.removeStairs, P, q0) and #h0.objs == 0 and #h1.objs == 0 and #h2.objs == 0)
+buildUtil = nil
+expect("a plain object is not a stair", F.isStair(mkObj(mkSquare(1, 2, 0, nil), {sprite = "furniture_x"})) == false)
+
 realprint(string.format("%d checks, %d failed", n, fails))
 if fails > 0 then os.exit(1) end

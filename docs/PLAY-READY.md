@@ -232,6 +232,14 @@ You asked why survivors sometimes show "away" ("Out of range - waiting where you
 - **What to do:** walk to where she was posted and wait about 10 seconds, or press "Bring here / unstick" on her card in the crew roster.
 - **To find the real cause:** our pack now writes one console line each time a crew member goes away or comes back (`[EmpireCrewAway]`): where her post is, how far you are, whether that spot is loaded, and whether you're in the base. It changes nothing in the game. I'll read these lines after you next play.
 
+## Removing stairs you built wrong (1 Dec, evening)
+
+You said: "i buitl a stair wrong but can't get rid of it."
+
+- **Right-click any step > Empire: Furniture > "Remove these stairs (no tool needed)".** The whole flight goes: all three steps, and the floor tile at the top if nothing else joins it (the same pieces a sledgehammer would take).
+- The vanilla way still works too: a sledgehammer in hand, right-click > Destroy, then click a step.
+- It does not refund the planks and nails.
+
 ## A cleaner, wider Empire menu (1 Dec, evening)
 
 You asked: "the empire menu is getting hectic and large... the base zone hide and show outline we can just make toggle right? and just make it all nicer... and maybe wide as well?"

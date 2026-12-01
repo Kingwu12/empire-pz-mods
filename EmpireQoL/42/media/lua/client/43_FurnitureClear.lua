@@ -14,8 +14,11 @@
 --       Remove everything listed here
 --       Clear this room of furniture...   one confirm, then every movable piece and every container in the
 --                           room goes. Indoors it uses the room you clicked in; outdoors the 4 tiles around.
+--       Remove these stairs (1 Dec 2026)  shown when you right-click a step: the whole flight goes, with no tool,
+--                           grouped by the game's own stair code (the sledgehammer's), top floor tile included when
+--                           the game would take it too.
 --
--- WHAT IT NEVER TOUCHES: floors, walls, doors, windows, window frames, curtains, stairs, trees, barricades, fires,
+-- WHAT IT NEVER TOUCHES (except the stairs entry above): floors, walls, doors, windows, window frames, curtains, stairs, trees, barricades, fires,
 -- generators, items lying on the floor, corpses, zombies, wall posters and rugs (a room clear leaves those; you
 -- can still remove one by hand from the submenu).
 -- An object that is not furniture by the game's own flags (no pick-up flag, no container) is listed too, but only
@@ -318,6 +321,82 @@ end
 
 -- ---------- the right-click menu ----------
 
+-- ---------- stairs (1 Dec 2026, King: "i buitl a stair wrong but can't get rid of it") ----------
+-- Vanilla only takes stairs down with a sledgehammer (Destroy) or a dismantle that needs tools and skill. This removes
+-- the whole flight with no tool: the game's own grouping (buildUtil.getStairObjects, what the sledgehammer uses) picks
+-- the three steps and the lone floor tile at the top, so it ends the same as a sledgehammer would. Map stairs too.
+local STAIR_TYPES = { "stairsTN", "stairsMN", "stairsBN", "stairsTW", "stairsMW", "stairsBW" }
+
+local function stairKind(obj)
+    local t = try(function() return obj:getType() end, nil)
+    if t == nil then return nil end
+    for _, n in ipairs(STAIR_TYPES) do
+        local v = try(function() return IsoObjectType[n] end, nil)
+        if v ~= nil and t == v then return n end
+    end
+    return nil
+end
+local function isStair(obj)
+    if not obj then return false end
+    if try(function() return obj:isStairsObject() end, false) then return true end
+    return stairKind(obj) ~= nil
+end
+F.isStair = isStair
+
+-- the first step on a square, or nil
+function F.stairOn(sq)
+    local found = nil
+    pcall(function()
+        local objs = sq:getObjects()
+        for i = 0, objs:size() - 1 do
+            local o = objs:get(i)
+            if isStair(o) then found = o; break end
+        end
+    end)
+    return found
+end
+
+-- every step of the flight this step belongs to (and the top floor tile when the game would take it too)
+function F.flightOf(obj)
+    if buildUtil and type(buildUtil.getStairObjects) == "function" then
+        local ok, list = pcall(buildUtil.getStairObjects, obj)
+        if ok and type(list) == "table" and #list > 0 then return list end
+    end
+    -- the same layout as the game's: top step at the low x (west) or low y (north) end, then middle, then bottom
+    local k = stairKind(obj)
+    if not k then return { obj } end
+    local x = try(function() return obj:getX() end, nil)
+    local y = try(function() return obj:getY() end, nil)
+    local z = try(function() return obj:getZ() end, nil)
+    if not (x and y and z) then return { obj } end
+    local at = ({ T = 0, M = 1, B = 2 })[k:sub(7, 7)] or 0
+    local west = k:sub(8, 8) == "W"
+    local out = {}
+    for i = 0, 2 do
+        if i == at then out[#out + 1] = obj
+        else
+            local d = i - at
+            local sq = try(function() return getCell():getGridSquare(west and x + d or x, west and y or y + d, z) end, nil)
+            local s = sq and F.stairOn(sq)
+            if s then out[#out + 1] = s end
+        end
+    end
+    return out
+end
+
+function F.removeStairs(player, obj)
+    local list = F.flightOf(obj)
+    local gone = 0
+    for _, o in ipairs(list) do
+        local sq = try(function() return o:getSquare() end, nil)
+        if sq and F.removeOne(sq, o) then gone = gone + 1 end
+    end
+    print(TAG .. "stairs removed: " .. gone .. " of " .. #list .. " pieces")
+    if gone > 0 then halo(player, "Removed the stairs (" .. gone .. " pieces)")
+    else halo(player, "Couldn't remove the stairs (see console)", true) end
+    return gone
+end
+
 local function clickedSquares(worldobjects)
     local squares, seenSq = {}, {}
     for _, obj in ipairs(worldobjects or {}) do
@@ -338,11 +417,17 @@ local function onFill(playerNum, context, worldobjects, test)
     local entries, seen = {}, {}
     for _, sq in ipairs(squares) do entriesOnSquare(sq, seen, entries) end
     local indoors = try(function() return squares[1]:getRoom() ~= nil end, false)
-    if #entries == 0 and not indoors then return end
+    local stair = nil
+    for _, obj in ipairs(worldobjects or {}) do
+        if not stair and isStair(obj) then stair = obj end
+    end
+    for _, sq in ipairs(squares) do stair = stair or F.stairOn(sq) end
+    if #entries == 0 and not indoors and not stair then return end
 
     local opt = context:addOption("Empire: Furniture")
     local sub = ISContextMenu:getNew(context)
     context:addSubMenu(opt, sub)
+    if stair then sub:addOption("Remove these stairs (no tool needed)", player, F.removeStairs, stair) end
     for i, e in ipairs(entries) do
         if i > MAX_LISTED then break end
         if e.props then sub:addOption("Pick up " .. e.label, player, F.pickUp, e) end

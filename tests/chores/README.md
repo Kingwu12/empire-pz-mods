@@ -168,7 +168,7 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   "Open the crew window" moved off F6 when it shares a key with a game binding (Fast Forward x3 on King's mouse side button).
 - `unstick_test.lua` (41_VehicleUnstick): picks the nearest body (a long trailer's bed counts), frees the whole rig (unhitch,
   level and lift both, hitch again once settled), raises a vehicle sunk below the floor, refusals, the right-click row.
-- `furniture_test.lua` (43_FurnitureClear): pick up / remove furniture, clear a room.
+- `furniture_test.lua` (43_FurnitureClear): pick up / remove furniture, clear a room. (1 Dec) Remove these stairs: offered on a step outdoors, all three steps of a north flight go by the game's layout, a west flight clicked on its bottom step goes while the next flight stays, buildUtil.getStairObjects is used when present (top floor tile too), a failing buildUtil falls back (mutations: reversed layout, no menu entry, buildUtil ignored).
 - `roofplumbing_test.lua` (40_RoofPlumbing): 42.22 collectors (IsWaterCollector tile) are found, no modData is created on
   objects, tanks drain by what lands and keep their water type, the tank list is cached for a game hour, removed sinks drop out.
 - `enginestart_test.lua` (EmpireLoot): the auto engine start only starts what vanilla would (key, ignition, hotwire, easy use,
