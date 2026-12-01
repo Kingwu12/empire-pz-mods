@@ -72,11 +72,11 @@ EmpireZones = { all = function() return zones end,
   parseKey = function(k) local x, y, z = k:match("^(-?%d+),(-?%d+),(-?%d+)$"); return tonumber(x), tonumber(y), tonumber(z) end }
 local BASE_TILES = 56
 
-local function reset()
+local function reset(src)
   handlers, lines, chunks, squares, unloaded, mdata = {}, {}, {}, {}, {}, {}
   mp = false; EmpireSolarBase = nil
   paint()
-  assert(load(SRC, "solarbase"))()
+  assert(load(src or SRC, "solarbase"))()
 end
 local function count() local c = 0; for _, ch in pairs(chunks) do for _ in pairs(ch.pos) do c = c + 1 end end return c end
 local function addedN() local c = 0; for _ in pairs((mdata.EmpireSolarBase or {}).added or {}) do c = c + 1 end return c end
@@ -185,6 +185,47 @@ reset(); local gc = getCell; getCell = function() error("boom") end
 local ok = pcall(function() EmpireSolarBase.check(); EmpireSolarBase.check() end)
 expect("a failing world read: no error out, one line", ok and saidN("check failed") == 1)
 getCell = gc
+
+-- 14. (2 Dec 2026) King's log: this pass took about 50 ms every ten minutes. The painted tiles are read once per zone
+-- change (EmpireZones.version, bumped by every paint), and a pass looks at each tile's square once, not twice.
+local function costScene(src)
+  reset(src)
+  EmpireZones.version = 1
+  local pk, parses, looks = EmpireZones.parseKey, 0, 0
+  EmpireZones.parseKey = function(k) parses = parses + 1; return pk(k) end
+  for _, sq in pairs(squares) do local g = sq.getObjects; sq.getObjects = function(...) looks = looks + 1; return g(...) end end
+  local bk = bank(true); table.insert(square(6003, 5202, 0).objs, bk)
+  local r = {first = EmpireSolarBase.check() == "on" and powered(6041, 5200, 0)}
+  parses, looks = 0, 0
+  r.on = EmpireSolarBase.check() == "on" and count() == BASE_TILES - 1
+  r.parses, r.looks = parses, looks
+  zones[1].tiles["6040,5200,0"] = nil; zones[1].tiles["6041,5200,0"] = nil
+  EmpireZones.version = 2
+  EmpireSolarBase.check()
+  r.unpaint = not powered(6040, 5200, 0) and powered(6009, 5204, 0) and addedN() == BASE_TILES - 3
+  bk.on = false
+  r.off = EmpireSolarBase.check() == "off" and addedN() == 0
+  EmpireZones.parseKey, EmpireZones.version = pk, nil
+  r.ok = r.first and r.on and r.parses == 0 and r.looks == BASE_TILES and r.unpaint and r.off
+  r.info = "parses " .. r.parses .. ", looks " .. r.looks .. ", unpaint " .. tostring(r.unpaint) .. ", off " .. tostring(r.off)
+  return r
+end
+local cs = costScene()
+expect("the same powering, the tiles read once per zone change, each square looked at once a pass", cs.ok, cs.info)
+local MUTANTS = {
+  {"the tile list rebuilt every pass", "    if type(ver) == \"number\" and tilesCache.list and", "    if false and tilesCache.list and"},
+  {"a paint not seen (the version ignored)", "tilesCache.ver == ver and tilesCache.zones == zs", "true"},
+  {"each square looked at twice", "                    if not gens[i] then", "                    if not generatorOn(sq) then"},
+}
+for _, mu in ipairs(MUTANTS) do
+  local a, z2 = SRC:find(mu[2], 1, true)
+  if not a then expect("mutation '" .. mu[1] .. "' applies", false)
+  else
+    local ok2, r = pcall(costScene, SRC:sub(1, a - 1) .. mu[3] .. SRC:sub(z2 + 1))
+    expect("mutation '" .. mu[1] .. "' is caught", ok2 and r.ok == false, ok2 and r.info or tostring(r))
+  end
+end
+reset()
 
 realprint(n .. " checks, " .. fails .. " failed")
 if fails > 0 then error("solarbase: " .. fails .. " failed") end

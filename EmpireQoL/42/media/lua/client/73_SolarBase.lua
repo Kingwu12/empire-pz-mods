@@ -49,14 +49,25 @@ local function unkey(k)
     return tonumber(x), tonumber(y), tonumber(z)
 end
 
--- Every painted base tile: { {x, y, z, k}, ... }, capped. nil when Empire Zones is not there.
-function M.baseTiles()
+-- PERFORMANCE (2 Dec 2026, King's log: this pass took about 50 ms every ten minutes). The painted tiles change only
+-- when King paints, and Empire Zones bumps EmpireZones.version on every change: the list (and its key set) is built
+-- once per change and kept, not every ten minutes. Each pass then looks at each tile's square once (it walked them
+-- twice: once for a bank, once more to add the positions). Without a version number, as before: built each pass.
+local tilesCache = { ver = nil, zones = nil, list = nil, set = nil }
+
+-- Every painted base tile: { {x, y, z, k}, ... }, capped, and the set of their keys. nil when Empire Zones is not there.
+local function tilesAndSet()
     if type(EmpireZones) ~= "table" or type(EmpireZones.all) ~= "function" or type(EmpireZones.parseKey) ~= "function" then
         return nil
     end
+    local ver, zs = EmpireZones.version, nil
+    pcall(function() zs = EmpireZones.all() end)
+    if type(ver) == "number" and tilesCache.list and tilesCache.ver == ver and tilesCache.zones == zs then
+        return tilesCache.list, tilesCache.set
+    end
     local out, seen = {}, {}
     local ok = pcall(function()
-        for _, zone in pairs(EmpireZones.all() or {}) do
+        for _, zone in pairs(zs or {}) do
             if type(zone) == "table" and zone.type == "base" and type(zone.tiles) == "table" then
                 for k in pairs(zone.tiles) do
                     local x, y, z = EmpireZones.parseKey(k)
@@ -74,6 +85,12 @@ function M.baseTiles()
         end
     end)
     if not ok then return nil end
+    if type(ver) == "number" then tilesCache.ver, tilesCache.zones, tilesCache.list, tilesCache.set = ver, zs, out, seen end
+    return out, seen
+end
+
+function M.baseTiles()
+    local out = tilesAndSet()
     return out
 end
 
@@ -93,12 +110,16 @@ local function generatorOn(sq)
     return has, bank
 end
 
-local function chunkFor(cell, x, y, z)
-    local sq = cell:getGridSquare(x, y, z)
+local function chunkOf(cell, sq, x, y)
     local ch = nil
     if sq and sq.getChunk then ch = sq:getChunk() end
     if not ch and cell.getChunk then pcall(function() ch = cell:getChunk(floor(x / 8), floor(y / 8)) end) end
-    return ch, sq
+    return ch
+end
+
+local function chunkFor(cell, x, y, z)
+    local sq = cell:getGridSquare(x, y, z)
+    return chunkOf(cell, sq, x, y), sq
 end
 
 -- One pass. Returns "on", "off", "unknown" or nil (nothing to do here).
@@ -108,18 +129,19 @@ function M.check()
         if isClient and isClient() then return end
         local cell = getCell and getCell()
         if not cell then return end
-        local tiles = M.baseTiles()
+        local tiles, tileSet = tilesAndSet()
         if not tiles then return end
         local d = store()
 
-        -- 1. Is a bank on a painted base tile running?
-        local tileSet, running, runAt = {}, false, nil
-        local banksNow = {}
-        for _, t in ipairs(tiles) do
-            tileSet[t[4]] = true
+        -- 1. Is a bank on a painted base tile running? Each tile's square and whether a generator stands there are
+        -- kept for step 2a (one look at each square a pass)
+        local running, runAt = false, nil
+        local banksNow, sqs, gens = {}, {}, {}
+        for i, t in ipairs(tiles) do
             local sq = cell:getGridSquare(t[1], t[2], t[3])
             if sq then
-                local _, bank = generatorOn(sq)
+                local has, bank = generatorOn(sq)
+                sqs[i], gens[i] = sq, has
                 if bank then
                     banksNow[t[4]] = true
                     local on = false
@@ -142,10 +164,11 @@ function M.check()
         if running then
             -- 2a. Power every painted tile (re-added each pass: addGeneratorPos skips a position it already has)
             local n, waiting = 0, 0
-            for _, t in ipairs(tiles) do
-                local ch, sq = chunkFor(cell, t[1], t[2], t[3])
+            for i, t in ipairs(tiles) do
+                local sq = sqs[i]
+                local ch = sq and chunkOf(cell, sq, t[1], t[2])
                 if sq and ch then
-                    if not generatorOn(sq) then
+                    if not gens[i] then
                         ch:addGeneratorPos(t[1], t[2], t[3])
                         d.added[t[4]] = true
                         n = n + 1
