@@ -224,6 +224,24 @@ Your calls: the crew's base should be the base you defined, it should reach some
 - **Your bed is yours.** The bed you sleep in becomes yours and the crew keeps off it. Sleep in another bed and that one is yours instead. Right-click a bed: "Empire: My bed (crew keep off)" marks it, "Empire: Let the crew use this bed" shares it. A crew member you gave your bed in the crew's window loses it and takes a free bed, so put enough beds in the crew quarters.
 - **Not seen in play yet.** The `[EmpireCrewBase]`, `[EmpireCrewFarm]` and `[EmpireKingsBed]` lines in console.txt say what happened each time.
 
+## The hourly stutter, while you sleep or fast-forward too (2 Dec)
+
+Your 2 Dec console log timed the hourly work at 450-580 ms most game hours (867 ms at worst), so every game hour froze the game for about half a second, most of all while you slept or fast-forwarded. Three files read your base storage each hour, each in a single frame: the crew's auto jobs (424 ms, mostly the restock reading the base), the crew pipelines (about 250 ms) and the auto label. The solar base check took about 50 ms every ten game minutes.
+
+- **Base storage is read once an hour, a small piece each frame.** The crew's auto jobs, restock, auto label and the food card all use that one read now. None of the hourly work reads the base inside a single frame any more.
+- **Every item counts.** The read used to stop at 6000 items, so on your base (about 23,000) the crew's counts were short. Now every item in every box is counted.
+- **The hourly jobs run a few milliseconds a frame** after the read is in, instead of all at once on the hour. They come out the same.
+- **While you sleep or fast-forward,** the crew's hourly jobs, pipelines and auto label run every 3 game hours instead of every hour. The day's goods come out the same (they are counted per day, and the first hour of the day and the evening report always run). A crew member without a job may wait up to 2 extra game hours for one, and a new box is labelled up to 2 hours later.
+- **The crew's crates are filed while you sleep.** Sleep used to count as busy, so nothing was filed all night.
+- **The solar base check** no longer re-reads your painted base every ten minutes, only when you paint.
+- **What's different:** the auto label no longer labels Ammo Maker's feeders, nitre beds and electrolysis setups (they are not storage). The restock no longer takes guarded items from a box marked keep, or anything from an Ammo Maker feeder. The food card's calories are as of the last hourly read.
+
+Not checked in the game yet: the real frame cost. The tests count work, not real milliseconds. In your next console log, compare these EventTimer lines with the 2 Dec ones:
+- EveryHours `63_CrewAutoJobs.lua:2309` (was `:1569`, 424 ms), `75_CrewWork.lua:4131` (was `:3590`, about 250 ms), `54_CrewQoL.lua:439` (was `:302`). They should be far lower.
+- EveryTenMinutes `73_SolarBase.lua:126` (was `:107`, about 50 ms).
+- New OnTick lines for a few frames after each hour: `75_CrewWork.lua:1597`, `63_CrewAutoJobs.lua:2233`, `54_CrewQoL.lua:346`, each about 4 ms.
+- `[EmpireCrewWork] base read took N ms over T ticks, worst tick W ms` shows only when a frame of the read passes 20 ms.
+
 ## The crew eat like people: 2 meals a day (2 Dec)
 
 Asked how much the crew should eat, you said: "Realistic, 2 a day".
@@ -314,7 +332,7 @@ Console lines start with `[EmpireWoodYard]`: when an area is cleared and how man
 You said: "do we really need produce crate? ... they just put things whereever appropraite best... like if food or meat needs fridge it puts into fridge space... and again atuomae as much as possible" and "i want to be as hands off as possible".
 
 What you no longer have to do:
-- **Empty the crew's crates.** What the crew drop in the collection crate, the produce crate and the fish crate is filed into your Empire boxes by the same rules as Sort all: fresh food to the fridge, raw meat and fish to the freezer, everything else to the box it belongs in. It happens every 10 game minutes while you are in the Empire base and not busy (no zombies close, not asleep, not driving).
+- **Empty the crew's crates.** What the crew drop in the collection crate, the produce crate and the fish crate is filed into your Empire boxes by the same rules as Sort all: fresh food to the fridge, raw meat and fish to the freezer, everything else to the box it belongs in. It happens every 10 game minutes while you are in the Empire base and not busy (no zombies close, not driving). It also happens while you sleep (2 Dec).
 - **What stays in the crew's crates, because a crew job reads it there:** seeds and seed packets (the farmer sows from them), up to 20 of a vegetable a field grows from vegetables, animal feed in the collection crate (the keeper feeds from it), the crew's tools in the collection crate (rake, scythe, shears, cleaning tools, dig, cut and felling tools: 3 of each; buckets and water carriers: 6; a butchering knife only while butchering is on), plant care supplies (spray, fertilizer, compost bags: 10 of each), a crew standing order's output up to its target (the crew count that stock only in their own crates; the rest is filed), favourites and rotten food. The manure crate is never emptied.
 - **Cheap.** One filing run per pass for the base you stand in, however many crew beacons share it. When nothing can move (no box with room, a bag with things in it), the next try waits longer each time, up to 2 game hours, until something new lands in a crate.
 - **No back and forth.** While this is on, the crew's crates belong to the crew: Sort all never puts anything into them, and the crew's hauler only takes out of them. Each box has one owner, so nothing moves back and forth. Workers still get their materials back through crew restock.

@@ -194,11 +194,22 @@ storage has parts for, or says why it can't ("... Base storage is counted on the
   object 1, a box 5, an item 20). Until it is in, every reader keeps the last complete read (picks, batch checks, the
   window); the new read replaces it in one step, with what the crew filed or took meanwhile applied to it, so nothing
   is lost or counted twice. The hourly pass (bird feeders, nitre beds, junk, rare finds) waits for the hour's read and
-  runs on it; the day's report waits for the pass. A base's first read after a load is done in one go (there is
-  nothing to serve meanwhile). The result is the same as a read in one go: the same boxes and items in the same order,
-  the same 6000-item cap. A read that holds a frame over 20 ms says so: `[EmpireCrewWork] base read took N ms in one
-  go (...)` or `... over T ticks, worst tick W ms (...)`. A read that stops on an error leaves the last complete read
-  for the rest of the hour (said once). Switching the pipelines off drops a read in progress.
+  runs on it; the day's report waits for the pass. A base's first read after a load runs a slice per tick too (2 Dec
+  2026); until it is in, a reader that needs it waits for it. The result is the same as a read in one go: the same
+  boxes and items in the same order. A read that holds a frame over 20 ms says so: `[EmpireCrewWork] base read took
+  N ms in one go (...)` or `... over T ticks, worst tick W ms (...)` (in the game every read is sliced; "in one go" is
+  the tests' read). A read that stops on an error leaves the last complete read for the rest of the hour (said once).
+  Switching the pipelines off drops a read in progress.
+- **Every item counted (2 Dec 2026).** King's base holds 6000-23000 items; the read used to stop at 6000, so the
+  counts were short on a big base. Now every item of every box is counted, and no box is dropped. To keep memory
+  bounded, an item's reference (what a batch, a restock or a catch-up takes) is kept for the first 500 items of each
+  type and 50000 in all; the rest count in the type's total without one, and stay counted until the next read.
+- **One read for everyone (2 Dec 2026).** King's 2 Dec log had base storage read three times a game hour, each in one
+  frame: 69's restock inside 63's hourly pass (the sorter's list, then up to 6000 items), 54's auto label (the sorter's
+  list again) and this read. Now 63_CrewAutoJobs, 69_CrewRestock and 54_CrewQoL use this read
+  (`EmpireCrewWork.storeOf`, `afterReads`), and 76's food calories (`foodKcal`, for 84_CrewHunger's food card and
+  Best jobs) are summed by this read as it goes (76's rule for what the crew eats), so 76 walks no box either.
+  See "The hourly cost" below.
 - **A count that is not a number.** King's 1 Dec log had "__mul not defined for operands in haveOf" about 40 times,
   from the hourly pass (junk breakdown) and from the window's chain and wanted lists, and each one stopped that pass or
   list. The reason is not in the log. Every count is now checked where it is written and where it is read: a count
@@ -216,6 +227,58 @@ storage has parts for, or says why it can't ("... Base storage is counted on the
   box), and only where there is room. Never a fridge or freezer, a "never salvage" box, a salvage bin or the manure
   crate. Without the sorter: the first such box with room. No room anywhere: the crew leaves it, and the console says
   so once. What junk breaks into stays in the box the junk was in.
+
+## The hourly cost: one read, slices, sleep (2 Dec 2026)
+
+King's 2 Dec log (the game's EventTimer): EveryHours took 867 ms in one game hour and 450-580 ms in most, so every
+game hour stuttered, most of all while he slept or ran the game fast. The slowest lines were `63_CrewAutoJobs.lua:1569`
+(424 ms), `75_CrewWork.lua:3590` (about 250 ms) and `54_CrewQoL.lua:302` (labelAll). EveryTenMinutes took 100-195 ms,
+`73_SolarBase.lua:107` about 50 ms of it. What changed:
+
+- **One storage read.** See "One read for everyone" above. Base storage is read once a game hour per crew base, a
+  slice a tick (about 4 ms), every item counted.
+- **63's hourly pass is a job.** The EveryHours handler only gathers the crew and starts it. The job waits for 75's
+  read of the members' bases, then runs its steps in the same order as before (each member's trade restock, the
+  gather, each site's jobs, each member's tools, the report) for about 4 ms a tick, on OnTick; the handler comes off
+  when it is done. "Auto jobs now" runs the same steps at once. The report still goes through `EmpireCrewJobs.run`,
+  so Best jobs (80) sees it. A pass still running after 3 game hours is dropped and that hour starts a new one.
+- **69's restock** takes 75's read (no read of its own). What differs from its old read is in its header: no GUARD
+  type taken from a box marked keep, nothing from an Ammo Maker feeder, at most 500 pieces of a type offered (the count
+  stays whole), a tool type tried on its first 4 pieces.
+- **54's auto label** takes 75's read: the boxes of each crew base inside the box the sorter sweeps, the sorter's
+  `rowOf` for each, about 4 ms of boxes a tick. Ammo Maker's feeders, nitre beds and electrolysis setups are not
+  storage in 75's read, so the auto label no longer labels them; a placed ammo can is never labelled (as before). The
+  Label button still reads the sorter's list.
+- **76's food calories** come from the reads (summed by food type as 75 reads), so they are as of the last read, at
+  most a game hour old. A favourite food item is not counted (75's read leaves favourites out).
+- **73's solar base** builds the painted tiles once per paint (EmpireZones.version) and looks at each square once a
+  pass, not twice.
+- **Asleep or running fast** (King asleep, or the game's true speed above 1, as NPC Crew's FastForward reads it): 63's
+  hourly jobs, 75's pipelines pass and 54's auto label run every 3 game hours, not every hour. 75's first hour of a day
+  and the report hour (while the day's report is not out) always run, and its feeders, beds, breakdowns and finds are
+  budgeted per day, so the day's work is the same. A relaxing member may wait up to 2 more game hours for a job, and a
+  box placed meanwhile is labelled up to 2 game hours later. Nothing is lost: each pass looks at the crew and boxes as
+  they are then. The read itself still runs when the crew pick or start a batch.
+- **Filing while asleep.** 79 files the crew's crates while King sleeps (13's `busy(p, true)`: sleep is not busy; a
+  vehicle, a timed action or zombies around still are). 13's own chores still wait while he sleeps.
+
+**The frame budget.** Each sliced job looks at the clock after each piece of work (75: every 64 work; 63: a member's
+trade, a site, a member's tools; 54: a box) and stops for the tick at 4 ms, so one piece that takes long by itself
+runs over. 63's job and 54's labels can tick in the same frame after the same read, so about 8 ms in the worst frame
+(12 if a crew pick starts a read of another base just then), by the mocks' count; the real numbers need the game.
+
+**What the next log should show** (EventTimer lines to compare with the 2 Dec log):
+
+- EveryHours `63_CrewAutoJobs.lua:2309` (was :1569, 424 ms), `75_CrewWork.lua:4131` (was :3590, about 250 ms) and
+  `54_CrewQoL.lua:439` autoLabel (was :302 labelAll): far lower, since each handler only gathers and starts the work
+  (75's still runs its crew loop and starts the read). The whole EveryHours should no longer reach 450 ms.
+- EveryTenMinutes `73_SolarBase.lua:126` (was :107, about 50 ms): lower; the tile list is not rebuilt and each square
+  is looked at once.
+- New OnTick lines, only for a few ticks after a game hour: `75_CrewWork.lua:1597` (the read), `63_CrewAutoJobs.lua:2233`
+  (the hourly job) and `54_CrewQoL.lua:346` (the labels), each about 4 ms a tick.
+- `[EmpireCrewWork] base read took N ms over T ticks, worst tick W ms` when a tick of the read passes 20 ms.
+- While asleep or fast, on two game hours of three: 63's and 54's EveryHours lines at almost nothing, 75's at its crew
+  loop only.
 
 ## Finders: scavenging, car salvage and rare finds
 
@@ -1092,5 +1155,10 @@ doesn't stay in storage) is NPC Crew's, and which of our movers triggers it in t
   (read in NPC Crew's notes on the jar, not seen), and that a part-eaten bag piece comes back from ConsumedUse "h" after
   a reload with its calories; NPC Crew taking the "refused" end for an empty crate as its source says; the hooks
   firing in the live mod (NPC Crew called through its tables); NeedsRateMult read once a second (a sandbox change
-  shows within a second); a member out of food staying hungry and kept from work at 90 as 75 says; the cost of
-  `foodKcal` over a large base (it walks the base index's food once per stock read).
+  shows within a second); a member out of food staying hungry and kept from work at 90 as 75 says.
+- The hourly cost (2 Dec 2026), which the mocks cannot measure: real getTimestampMs timings and Kahlua's speed, so the
+  4 ms slices and the EventTimer numbers above are expected, not seen; a real base of 23000 items; `instanceof(item,
+  "Food")` and 76's calories as 75 reads them (`foodKcal` from the reads, as of the last read); the sorter's `rowOf`
+  and `sweepBox` giving the same boxes and labels as its list (checked on a mock base); OnTick handlers coming off from
+  inside themselves and whether OnTick runs while the game is paused (the work then waits); `getTrueMultiplier` while
+  NPC Crew fast-forwards; the sorter filing the crew's crates while King sleeps.
