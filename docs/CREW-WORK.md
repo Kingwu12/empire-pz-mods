@@ -738,6 +738,14 @@ books, so the first day shows today's numbers only.
 
 ## The Economy tab's ledger (84_CrewLedger, 2 Dec 2026)
 
+**THE RULE, said three times (King, 1 Dec 2026: "the economy UI still arent good"; 1 Dec: "like it just doesnt look
+sright beacuse right now wit like over a dozen crew its showing consuming0.8 food a day"; 2 Dec 2026: "and also the
+economy still dont make sense... like a day shows zero... and i literally say someone fish up fish yet i checked in
+economy but shows no plus food... its so fucked... a lot is still so confusing like do you see it yourself?").** Every
+number on the tab matches what King just saw happen in the game: a fish caught shows as food coming in that day, and
+no day reads zero while the crew worked. The tab is not done until someone has looked at it in the real game, on a
+copy of King's save, next to what the crew actually did. Mock frames alone don't count.
+
 King: "i want to see what is consuming what is naturally generated for free from scavenging type crews". Every
 number on the tab is booked as NPC Crew hands a good over, never guessed afterwards. The wraps are on NPC Crew's
 public table fields, looked up at call time, each installed once; a second wrap books nothing twice. The console says
