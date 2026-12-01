@@ -858,6 +858,7 @@ function L.model(data)
         if real then
             -- the row counts pieces (what comes in, the stock, the bar), so its name says so, as water's says litres
             row.meals, row.kcal, row.label = real.meals, real, "All food (pieces)"
+            row.cans = num(f.cansShut)   -- sealed cans nobody can open: not in the figure (76's cansShut, 2 Dec 2026)
             if row.state ~= "up" then
                 local days = real.days
                 if days and days <= CFG.SHORT_DAYS then row.state, row.days = "short", days

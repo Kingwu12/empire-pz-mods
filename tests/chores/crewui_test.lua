@@ -1370,8 +1370,10 @@ for _, f in ipairs({"Medium", "Large"}) do
     table.concat(p, " | "))
 end
 -- sealed cans and no can opener (2 Dec 2026, 84_CrewHunger): one state through the real 76. The Food lasts tile, the
--- tab's food line, the Hands off food line and its "3 cans: needs a can opener." to-do all come from 76's foodDays
--- (crew x 2,200 kcal a day, 6 days of food the crew can eat; 3 sealed tins not counted)
+-- tab's food line, the Hands off food line and its to-do all come from 76's foodDays (crew x 2,200 kcal a day, 6 days of
+-- food the crew can eat; 3 sealed tins not counted). The frame check (2 Dec): "3 cans: needs a can opener." read as a
+-- status; the to-do says what to do and why, and every food figure says the cans are left out of it. At 1280x800 Medium
+-- and 800x600 Large (the to-do card must fit).
 do
   local keepH = EmpireCrewHunger
   local function cansState(win)
@@ -1389,16 +1391,29 @@ do
     ef.stockKcal, ef.needKcal, ef.crew, ef.daysLeft, ef.cansShut = fd.stockKcal, fd.needKcal, fd.crew, fd.days, fd.cansShut
     win:refresh(true)
   end
-  local name, p = runScene("Medium", 1280, 800, "demo", "hands", "cans", nil, cansState)
-  local crewN = #DATA.rows
-  local line = "for 6 days (" .. E.kcalText(crewN * 2200 * 6) .. " in storage, the crew of " .. crewN .. " eat "
-    .. E.kcalText(crewN * 2200) .. " a day)"
-  expect("B " .. name .. ": Hands off with sealed cans and no opener: the to-do \"3 cans: needs a can opener.\" and the food"
-    .. " line from the same 6 days, clean", #p == 0 and has("3 cans: needs a can opener.") ~= nil and has(line) ~= nil,
-    table.concat(p, " | ") .. " / " .. line)
-  name, p = runScene("Medium", 1280, 800, "demo", "production", "cans", nil, cansState)
-  expect("B " .. name .. ": the Economy tab: Food lasts 6 days, and the food line says \"3 cans: needs a can opener\", clean",
-    #p == 0 and has("3 cans: needs a can opener") ~= nil and has("6 days") ~= nil, table.concat(p, " | "))
+  -- a text wrapped over lines: the drawn texts joined
+  local function hasJoined(str)
+    local t = {}
+    for _, d in ipairs(drawn) do if d.k == "text" then t[#t + 1] = d.s end end
+    return table.concat(t, " "):find(str, 1, true) ~= nil
+  end
+  local todo = "3 cans the crew can't open: put a can opener or a sharp knife in a crew box. They aren't counted as food"
+    .. " until then."
+  for _, sc in ipairs({ { "Medium", 1280, 800 }, { "Large", 800, 600 } }) do
+    local name, p = runScene(sc[1], sc[2], sc[3], "demo", "hands", "cans", nil, cansState)
+    local crewN = #DATA.rows
+    local line = "for 6 days (" .. E.kcalText(crewN * 2200 * 6) .. " in storage, the crew of " .. crewN .. " eat "
+      .. E.kcalText(crewN * 2200) .. " a day; 3 sealed cans not counted: no can opener)"
+    -- at 800x600 Large the Needs you cards fill the view and the Food line is below it: the to-do is what must fit there
+    local wide = sc[2] >= 1280
+    expect("B " .. name .. ": Hands off with sealed cans and no opener: the to-do \"" .. todo .. "\" whole"
+      .. (wide and ", and the food line from the same 6 days naming the cans left out" or "") .. ", clean",
+      #p == 0 and hasJoined(todo) and (not wide or hasJoined(line)), table.concat(p, " | ") .. " / " .. line)
+    name, p = runScene(sc[1], sc[2], sc[3], "demo", "production", "cans", nil, cansState)
+    expect("B " .. name .. ": the Economy tab: Food lasts 6 days, the same to-do sentence, and the All food figure says"
+      .. " \"not counting 3 sealed cans\", clean", #p == 0 and hasJoined(todo) and has("not counting 3 sealed cans") ~= nil
+      and has("6 days") ~= nil, table.concat(p, " | "))
+  end
   EmpireCrewHunger = keepH
   E._forgetFoodDays()
 end

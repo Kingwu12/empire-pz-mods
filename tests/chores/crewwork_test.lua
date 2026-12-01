@@ -514,6 +514,40 @@ expect("E reasons in words, as of the grant", ms.why == "fed, rested" and ms.why
 expect("E nothing per frame: no OnTick / OnPlayerUpdate / OnRenderTick hook", handlers.OnTick == nil and handlers.OnPlayerUpdate == nil
   and handlers.OnRenderTick == nil)
 
+-- =========================== E2. "hungry" / "thirsty" start where NPC Crew eats (2 Dec 2026) ===========================
+-- King: what the windows say must match what the crew do. NPC Crew sends a member to eat or drink at Needs.GetCritical()
+-- (70; 40 while relaxing, shared/BanditsNPCRoutine.lua:685-695); from 50 a fed member read "hungry" 3 hours in 10.
+local function wordsAt(src, hunger, thirst, prog, crit)
+  boot(src)
+  if crit then BanditsNPC.Needs = {GetCritical = function() return crit end} end
+  local b, z = npc("Wes Hall", {prog = prog})
+  b.needs.hunger, b.needs.thirst = hunger, thirst or 0
+  local _, w = M.wellbeing(b, z)
+  return w or ""
+end
+local function firstWord(w) return (w or ""):match("^([^,]+)") end
+expect("E2 hunger 69, NPC Crew eats at 70: \"fed\"", firstWord(wordsAt(nil, 69)) == "fed", wordsAt(nil, 69))
+expect("E2 hunger 50: \"fed\" (it said \"hungry\" from 50)", firstWord(wordsAt(nil, 50)) == "fed")
+expect("E2 hunger 70, the eat point: \"hungry\"", firstWord(wordsAt(nil, 70)) == "hungry")
+expect("E2 hunger 90: \"starving\" (no work points)", firstWord(wordsAt(nil, 90)) == "starving")
+expect("E2 thirst 69: no thirst word; 70: \"thirsty\"; 90: \"parched\"", not wordsAt(nil, 0, 69):find("thirsty", 1, true)
+  and wordsAt(nil, 0, 70):find("thirsty", 1, true) ~= nil and wordsAt(nil, 0, 90):find("parched", 1, true) ~= nil)
+expect("E2 NPC Crew's own eat point is read (GetCritical 80): hunger 75 \"fed\", 80 \"hungry\"",
+  firstWord(wordsAt(nil, 75, 0, nil, 80)) == "fed" and firstWord(wordsAt(nil, 80, 0, nil, 80)) == "hungry")
+expect("E2 relaxing, NPC Crew eats from 40: hunger 45 \"hungry\", thirst 45 \"thirsty\"",
+  firstWord(wordsAt(nil, 45, 0, "NPCRelax")) == "hungry" and wordsAt(nil, 0, 45, "NPCRelax"):find("thirsty", 1, true) ~= nil)
+do
+  -- the day's grant words (the crew card and the 20:00 report) use the same point
+  boot()
+  at(30, 8)
+  local b, z = npc("Vera Hall", {st = "reloading", plan = {{name = "9x19mm (Marz)", target = 40}}})
+  M.member(b, z)
+  b.needs.hunger = 60
+  at(31, 1); fire("EveryHours")
+  local m = M.member(b, z)
+  expect("E2 the grant's words at hunger 60: \"fed\"", firstWord(m.why) == "fed", m.why)
+end
+
 -- =========================== F. the one-time switch, the 20:00 report ===========================
 boot()
 at(52, 8)
@@ -711,6 +745,27 @@ for _, mu in ipairs(MUT) do
   if not src then expect("J mutation '" .. mu[1] .. "': its code was not found", false)
   else expect("J mutation '" .. mu[1] .. "' is caught", miaDay2(src) == false) end
 end
+
+-- E2's checks catch words from another point
+expect("J the words probe passes unmutated", firstWord(wordsAt(nil, 50)) == "fed" and not wordsAt(nil, 0, 69):find("thirsty", 1, true)
+  and firstWord(wordsAt(nil, 45, 0, "NPCRelax")) == "hungry")
+expect("J mutation: \"hungry\" from 50 again -> the hunger-50 check fails",
+  firstWord(wordsAt(mutated('(nd.hunger >= at and "hungry")', '(nd.hunger >= 50 and "hungry")'), 50)) ~= "fed")
+expect("J mutation: \"thirsty\" from 50 again -> the thirst-69 check fails",
+  wordsAt(mutated("elseif nd.thirst >= at then", "elseif nd.thirst >= 50 then"), 0, 69):find("thirsty", 1, true) ~= nil)
+expect("J mutation: relaxing not read -> the relax check fails",
+  firstWord(wordsAt(mutated('if type(b) == "table" and type(b.program) == "table" and b.program.name == "NPCRelax" then at = math.min(at, 40) end', ""),
+    45, 0, "NPCRelax")) ~= "hungry")
+expect("J mutation: the grant's words from the default point -> the grant check fails",
+  (function()
+    boot(mutated("    m.why = wordsOf(nd, hurt, bed, loss, true, needPoint(b))", "    m.why = wordsOf(nd, hurt, bed, loss, true, 50)"))
+    at(30, 8)
+    local b, z = npc("Vera Hall", {st = "reloading", plan = {{name = "9x19mm (Marz)", target = 40}}})
+    M.member(b, z)
+    b.needs.hunger = 60
+    at(31, 1); fire("EveryHours")
+    return firstWord(M.member(b, z).why) ~= "fed"
+  end)())
 
 expect("no brain lookup for a crew member away from the map (King's 1 Dec log)", NIL_BRAIN_CALLS == 0)
 realprint(string.format("%d checks, %d failed", n, fails))

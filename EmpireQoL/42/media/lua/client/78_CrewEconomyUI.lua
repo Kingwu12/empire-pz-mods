@@ -453,7 +453,8 @@ function UI.tiles(d)
     local fw = M.foodWords and M.foodWords(f, crew) or ""
     tiles[2] = { label = L[2], value = fv, col = fc,
         tip = "Food items in base storage: " .. tostring(f.stock or "not read yet")
-            .. ((f.stockKcal and M.kcalText) and (" (" .. M.kcalText(f.stockKcal) .. ")") or "") .. ". The crew eat "
+            .. ((f.stockKcal and M.kcalText) and (" (" .. M.kcalText(f.stockKcal) .. ")") or "")
+            .. ((tonumber(f.cansShut) and M.cansWords) and (", " .. M.cansWords(f.cansShut)) or "") .. ". The crew eat "
             .. M.fmt1(f.avg or f.today or 0) .. " meals a day." .. (fw ~= "" and (" " .. fw) or "") }
     local first = nil
     for _, r in ipairs(d.stock or {}) do if r.daysLeft then first = r; break end end
@@ -1602,6 +1603,8 @@ function UI.prodHead(d, mdl)
     end
     local why = M.foodWhy and M.foodWhy(f) or nil
     if why then parts[#parts + 1] = "Food: " .. why .. "." end
+    -- sealed cans nobody can open (76's cansTodo): what to do, in a sentence (2 Dec 2026)
+    if tonumber(f.cansShut) and M.cansTodo then parts[#parts + 1] = M.cansTodo(f.cansShut) end
     local s = table.concat(parts, " ")
     local words = M.foodWords and M.foodWords(f, crew) or ""
     local tip = "Every number is a day: the average of the last whole days on the books, today's count small under it."
@@ -1716,7 +1719,14 @@ function UI.buildProd()
                     for _, l in ipairs(T.wrap(m.F, part, W, 2)) do lines[#lines + 1] = l end
                 end
             end
-            if #lines > 3 then lines = { lines[1], lines[2], T.fit(m.F, lines[3] .. " " .. lines[4], W) } end
+            -- three lines at most; one more when the sealed-cans to-do is there, so that sentence is never cut (2 Dec 2026)
+            local cap = tonumber((((d or {}).econ or {}).food or {}).cansShut) and 4 or 3
+            if #lines > cap then
+                local keep = {}
+                for i = 1, cap - 1 do keep[i] = lines[i] end
+                keep[cap] = T.fit(m.F, lines[cap] .. " " .. lines[cap + 1], W)
+                lines = keep
+            end
         end
         blocks[#blocks + 1] = { h = #lines * m.fh + m.gap, draw = function(p, y)
             for i, l in ipairs(lines) do p:text(l, 0, y + (i - 1) * m.fh, C.text, m.F) end
@@ -1859,6 +1869,7 @@ function UI.buildProd()
         end
         if tonumber(r.stock) then
             s = s .. " In stock: " .. T.num(r.stock) .. ((k and kcalWords(k.stock)) and (" pieces, " .. kcalWords(k.stock)) or "")
+            if r.kind == "foodall" and tonumber(r.cans) and M.cansWords then s = s .. ", " .. M.cansWords(r.cans) end
             if k and k.days then
                 s = s .. ", about " .. L_days(k.days) .. " for the crew of " .. T.num(k.crew or 0)
                     .. ((k and kcalWords(k.need)) and (" (" .. kcalWords(k.need) .. " a day)") or "")
@@ -1941,7 +1952,18 @@ function UI.buildProd()
         self:text(ts, c.inR - T.w(c.small, ts), y2, C.faint, c.small)
         bar(self, c.barX, y1 + 1, c.barW, m.fh - 2, r)
         local pw = (#(r.parts or {}) > 0) and partWords(r) or "nothing goes out yet"
-        self:text(T.fit(c.small, pw, c.barW), c.barX, y2, C.dim, c.small)
+        local pwW = c.barW
+        -- (2 Dec 2026) the food figure leaves out sealed cans nobody can open: said under it, right-aligned
+        local cn = (r.kind == "foodall") and tonumber(r.cans) or nil
+        if cn then
+            local cs = floor(cn) .. ((floor(cn) == 1) and " sealed can" or " sealed cans")
+            local note = "not counting " .. cs .. ": no can opener"
+            if T.w(c.small, note) > c.barW / 2 then note = "not counting " .. cs end
+            local nw = T.w(c.small, note)
+            self:text(note, c.stockR - nw, y2, C.warn, c.small)
+            pwW = math.max(20, c.stockR - nw - m.gap - c.barX)
+        end
+        self:text(T.fit(c.small, pw, pwW), c.barX, y2, C.dim, c.small)
         local st = tonumber(r.stock) and T.num(r.stock) or "-"
         self:text(st, c.stockR - T.w(m.F, st), y1, tonumber(r.stock) and C.text or C.faint, m.F)
         if r.state then self:text(stateText(m, r, c.stateW, c.stateShort), c.stateX, y1, toneCol(r.tone), m.F) end
