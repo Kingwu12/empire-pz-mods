@@ -2841,6 +2841,8 @@ function M.handsOff(player, econ)
                 v.sections = type(v.sections) == "table" and v.sections or {}
                 table.insert(v.sections, 1, { title = "Food", lines = { c.line } }); sAt = 2
             end
+            -- sealed cans, no opener: a to-do right after the food one
+            if type(c.cans) == "table" then table.insert(v.needs, nAt, c.cans); nAt = nAt + 1 end
         end
         -- 84_CrewThirst: how long the water lasts, right after the food
         local okW, cw = pcall(M.waterCard, player, type(econ) == "table" and econ.water or nil)
@@ -2850,7 +2852,6 @@ function M.handsOff(player, econ)
                 v.sections = type(v.sections) == "table" and v.sections or {}
                 table.insert(v.sections, math.min(sAt, #v.sections + 1), { title = "Water", lines = { cw.line } })
             end
-            if type(c.cans) == "table" then table.insert(v.needs, c.need and 2 or 1, c.cans) end   -- sealed cans, no opener
         end
     end
     return v
