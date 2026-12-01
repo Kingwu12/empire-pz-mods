@@ -743,6 +743,14 @@ books, so the first day shows today's numbers only.
 
 ## The Economy tab's ledger (84_CrewLedger, 2 Dec 2026)
 
+**THE RULE, said three times (King, 1 Dec 2026: "the economy UI still arent good"; 1 Dec: "like it just doesnt look
+sright beacuse right now wit like over a dozen crew its showing consuming0.8 food a day"; 2 Dec 2026: "and also the
+economy still dont make sense... like a day shows zero... and i literally say someone fish up fish yet i checked in
+economy but shows no plus food... its so fucked... a lot is still so confusing like do you see it yourself?").** Every
+number on the tab matches what King just saw happen in the game: a fish caught shows as food coming in that day, and
+no day reads zero while the crew worked. The tab is not done until someone has looked at it in the real game, on a
+copy of King's save, next to what the crew actually did. Mock frames alone don't count.
+
 King: "i want to see what is consuming what is naturally generated for free from scavenging type crews". Every
 number on the tab is booked as NPC Crew hands a good over, never guessed afterwards. The wraps are on NPC Crew's
 public table fields, looked up at call time, each installed once; a second wrap books nothing twice. The console says
@@ -1219,6 +1227,15 @@ and 600 x 440 at the least. It plans again at most every 3 s while open, never p
 King (1 Dec 2026): "i want to be as hands off as possible". Three gaps closed, single player only, all through NPC
 Crew's own doors. Console lines are tagged `[EmpireCrewPresence]`.
 
+**THE RULE, said twice (King, 1 Dec 2026, and again 2 Dec 2026: "and many npc are missing didn't we say we fix
+this").** Every crew member is in the world and where their job is whenever King is in the base. No member is left
+missing, and no member wanders far from the base without being sent. King, 2 Dec 2026, about a forester found about 190
+tiles west of the base: "i never sent hm out? he is the forester wtf?". A fix here is not done until King's console
+after a real session shows it: no "not rebuilt at their post" giving up after 5 tries, and no member whose post sits
+far outside the base unless King sent them. On 2 Dec the 1 Dec fix failed in the real game: NPC Crew refused every
+rebuild of members whose post was an upstairs bed (6116,5248,1, 6116,5250,1, 6083,5260,1), "no reason given", 5 tries
+each, then gave up.
+
 - **Missing at a loaded post.** NPC Crew rebuilds a missing member only when you stand within 25 tiles of their post
   (BanditsNPCPersistence.lua:9347 RESTORE_NEAR, a local in its sweep). While you are inside an Empire base, a member
   whose post is in that base, loaded, and more than 25 tiles from you is rebuilt after 30 real seconds missing: the
@@ -1337,3 +1354,11 @@ doesn't stay in storage) is NPC Crew's, and which of our movers triggers it in t
   and `sweepBox` giving the same boxes and labels as its list (checked on a mock base); OnTick handlers coming off from
   inside themselves and whether OnTick runs while the game is paused (the work then waits); `getTrueMultiplier` while
   NPC Crew fast-forwards; the sorter filing the crew's crates while King sleeps.
+
+## Common sense first (King, 2 Dec 2026)
+
+King, 2 Dec 2026, verbatim: "come on like why don't you designt his properly its so fucking frustrating i can't fucking play the game i basically am just debuggig but these are just comon sense". He said the same on 1 Dec: "can you not reason and spot all the needed thigsn?".
+- What the windows say must match what the crew do. No "food for 50 days" while members starve, no "wood yard full" with room left, no 0 for a day the crew worked.
+- Jobs stay put. A member keeps their job; nobody is shuffled into fishing because a bench ran out of work points or because fishing is the filler. A job gets more people only when the base is short of what it makes.
+- The crew open sealed cans and jars with a tool, as a player would (King: "they should be able to open cans with tools").
+- Before King plays a change, it is played in the real game on a copy of his save (standing yes) and every crew window is looked at next to what the crew are doing. King plays; he does not debug.
