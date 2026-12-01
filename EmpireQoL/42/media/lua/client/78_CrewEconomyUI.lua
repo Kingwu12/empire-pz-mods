@@ -1774,11 +1774,11 @@ function UI.buildProd()
     UI.partWords = partWords
 
     local function kcalWords(v) return (M.kcalText and tonumber(v)) and M.kcalText(v) or nil end
-    -- realistic hunger: the meals by calories (84_CrewHunger), on the food row's second line; in a width, the longest
-    -- of "16 meals a day (17,600 kcal)", "16 meals a day", "16 meals" that fits
+    -- the food row's second line: the meals a day (76's; by calories with realistic hunger, 84_CrewHunger); in a
+    -- width, the longest of "16 meals a day (17,600 kcal)", "16 meals a day", "16 meals" that fits
     local function mealWords(r, font, w)
-        local k = r.kcal
-        if not (k and r.meals and r.meals.avg) then return nil end
+        if not (r.meals and r.meals.avg) then return nil end
+        local k = r.kcal or {}
         local n = T.num(r.meals.avg)
         local kw = kcalWords(k.kcalAvg)
         local opts = { n .. " meals a day" .. (kw and (" (" .. kw .. ")") or ""), n .. " meals a day", n .. " meals" }
@@ -1806,6 +1806,8 @@ function UI.buildProd()
         s = s .. ". Where it goes, a day: " .. ((#(r.parts or {}) > 0) and partWords(r) or "nothing yet") .. "."
         local k = r.kind == "foodall" and r.kcal or nil
         if k then
+            s = s .. " Counted in pieces of food: a fish, an egg, a tin; a meal is " .. (kcalWords(k.meal) or "a meal's calories")
+                .. ", so several pieces can make one, and one stew several."
             s = s .. " The crew eat by calories: " .. (mealWords(r) or "no meals on the books yet")
                 .. ", " .. T.num((r.meals or {}).today or 0) .. " today."
         end
@@ -2061,12 +2063,14 @@ function UI.buildProd()
                     .. ", " .. T.num(l.v) .. " a day."))
             end }
         end
-        section("Comes in", det.inD)
+        -- each section's total is the sum of its lines, You / other included where it is listed
+        local otherOut = det.other and det.other < -0.05
+        local otherIn = (det.other and det.other > 0.05) and det.other or 0
+        section("Comes in", (det.inD or 0) + otherIn)
         if #det.ins == 0 then line({ label = "Nothing booked comes in" }, 1, "-", C.faint) end
         for i, l in ipairs(det.ins) do line(l, i) end
         local otherTip = "You / other: the change in stock since the day's first count, minus everything booked in and out."
             .. " It is what you haul in or take out, what spoils, and what nobody books."
-        local otherOut = det.other and det.other < -0.05
         if det.other and not otherOut then
             local v = det.other
             line({ label = "You / other" }, #det.ins + 1, ((v > 0.05) and "+" or "") .. T.num(v), C.text,
@@ -2078,7 +2082,7 @@ function UI.buildProd()
                 otherTip .. ((det.stock == nil) and " This good isn't kept in crates, so there is no count to compare."
                     or " The first count is taken on the next game hour; half a day after it, this line fills in."))
         end
-        section("Goes out", det.outD)
+        section("Goes out", (det.outD or 0) + (otherOut and -det.other or 0))
         if #det.outs == 0 and not otherOut then line({ label = "Nothing uses it yet" }, 1, "-", C.faint) end
         for i, l in ipairs(det.outs) do line(l, i) end
         if otherOut then

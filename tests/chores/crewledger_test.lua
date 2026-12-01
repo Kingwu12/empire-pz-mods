@@ -329,8 +329,9 @@ do
   local fr = L.model(data({econ = {food = realFood()}})).byKey.food
   expect("F2 meals a day from the calories (17,600 kcal: 16 meals; 8,800 today: 8)", fr and near(fr.meals.avg, 16)
     and near(fr.meals.today, 8) and fr.kcal and near(fr.kcal.kcalAvg, 17600), fr and fr.meals and fr.meals.avg)
-  expect("F2 the bar in pieces, as what comes in: 5 in (bass, lollipops), 30 pieces eaten", fr and near(fr.inD, 5)
-    and fr.parts[1].key == "eaten" and fr.parts[1].label == "pieces eaten" and near(fr.parts[1].v, 30))
+  expect("F2 the row in pieces, as what comes in: 5 in (bass, lollipops), 30 eaten, its name says pieces", fr and near(fr.inD, 5)
+    and fr.parts[1].key == "eaten" and fr.parts[1].label == "eaten" and near(fr.parts[1].v, 30) and fr.label == "All food (pieces)"
+    and near(fr.kcal.meal, 1100), fr and fr.label)
   expect("F2 days left from 76's foodDays: 1.4 days, short, red", fr and fr.state == "short" and near(fr.days, 1.4)
     and fr.tone == "bad" and fr.alarm, fr and (tostring(fr.state) .. " " .. tostring(fr.days)))
   fr = L.model(data({econ = {food = realFood({daysLeft = 12})}})).byKey.food
@@ -349,7 +350,7 @@ do
   EmpireCrewHunger = keepH
   local plain = L.model(data()).byKey.food
   expect("F2 the crew not on calories: as before (76's meals eaten, no calories)", plain.kcal == nil
-    and plain.parts[1].label == "eaten" and near(plain.parts[1].v, 5))
+    and plain.parts[1].label == "eaten" and near(plain.parts[1].v, 5) and plain.label == "Food (all kinds)")
 end
 
 -- ===================== G. the fold =====================

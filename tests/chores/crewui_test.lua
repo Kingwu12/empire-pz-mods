@@ -1748,7 +1748,8 @@ local function sectionJ(expect)
   expect("J the labels: food as a whole, water in drinks, milk in litres", textIs(pv, "Food (all kinds)") and textIs(pv, "Water (drinks)")
     and textIs(pv, "Milk (litres)") and textIs(pv, "Largemouth Bass"))
   expect("J where it comes from, small under the name", has("Fishing") and has("Scavenged (salvage)") and has("Animal keeping"))
-  expect("J food: 76's meals as eaten (13, the foods booked make 12), the rest banked", has("eaten 13, banked 3.3") ~= nil, texts(pv))
+  expect("J food: 76's meals as eaten (13, the foods booked make 12), the rest banked; 13 meals a day under its name",
+    has("eaten 13, banked 3.3") ~= nil and has("13 meals") ~= nil and not has("all food the"), texts(pv))
   -- one food the crew eat never counts days (King: a lollipop "used up in 2 days"); Food (all kinds) does for all of it
   expect("J states: eggs drawing down in amber with no days, scrap (a bench's) 42 days in amber, bass building up in green",
     textIs(pv, "drawing down", C.warn) and not has("2 days left") and textIs(pv, "drawing down, 42 days", C.warn)
@@ -1771,10 +1772,11 @@ local function sectionJ(expect)
     frame(wj)
     expect("J realistic hunger: the food row eats 16 meals a day by its calories, 1.4 days left in red (76's foodDays)",
       has("16 meals a day") and (textIs(pv, "short, 1.4 days left", C.bad) or textIs(pv, "1.4 days left", C.bad))
-      and has("pieces eaten 30"), texts(pv))
+      and textIs(pv, "All food (pieces)") and has("eaten 30"), texts(pv))
     local h = good(pv, "food")
     expect("J ... its hover: the calories, the storage and the crew", h and tostring(h.tip):find("16 meals a day (17,600 kcal)", 1, true)
-      and tostring(h.tip):find("24,640 kcal, about 1.4 days for the crew of 8", 1, true), h and h.tip)
+      and tostring(h.tip):find("24,640 kcal, about 1.4 days for the crew of 8", 1, true)
+      and tostring(h.tip):find("a meal is 1,100 kcal", 1, true), h and h.tip)
     for k in pairs(keep) do ef[k] = keep[k] end
     for k in pairs(ef) do if keep[k] == nil then ef[k] = nil end end
     EmpireCrewHunger = keepH
@@ -1843,9 +1845,11 @@ local function sectionJ(expect)
   end)(), texts(pv))
   -- less in the base than was booked (taken out, spoiled): You / other is listed with what goes out, in amber
   local realDetail = EmpireCrewLedger.detail
+  local seen = nil
   EmpireCrewLedger.detail = function(...)
     local dt = realDetail(...)
     if dt then dt.other = -2 end
+    seen = dt
     return dt
   end
   press(pv, hitOf(pv, "back"))
@@ -1858,6 +1862,8 @@ local function sectionJ(expect)
     local v = textIs(pv, "2", C.warn)
     return o ~= nil and go ~= nil and v ~= nil and o.y > go.y and math.abs(v.y - o.y) < 2
   end)(), texts(pv))
+  expect("J ... and the Goes out total counts it (the lines add up to the total)", seen ~= nil
+    and textIs(pv, UI.T.num((seen.outD or 0) + 2) .. " a day") ~= nil, texts(pv))
   press(pv, hitOf(pv, "back"))
   frame(wj)
   expect("J Back: the list again", has("Comes in free") and not has("< Back") and good(pv, "Base.Bass") ~= nil)

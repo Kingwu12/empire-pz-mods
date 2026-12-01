@@ -36,7 +36,7 @@
 -- REALISTIC HUNGER (84_CrewHunger): the crew eat by calories, so the Food row's meals a day are 76's calories over a
 --   meal's (EmpireCrewHunger.meals) and its days left are 76's foodDays (the calories in storage over the whole crew's
 --   need, read once by 76's economy()). Which way it goes is pieces in against pieces eaten (76's item count), so a
---   crate filling up is never red; otherwise 3 days or less is short.
+--   crate filling up is never red; otherwise 3 days or less is short. The row counts pieces: "All food (pieces)".
 -- PURE: L.model and L.detail turn the books into the tab's rows; the window (78) draws them. Nothing here runs per frame.
 -- SINGLE PLAYER ONLY, like the other crew features: in multiplayer every wrap passes straight through.
 -- NOT VERIFIED in the engine: the item checks (instanceof on a real item, the script item's type for "is it food"),
@@ -610,6 +610,12 @@ function L.foodKcal(f)
         meals = { avg = meals(f.kcalAvg) or num(f.avg), today = meals(f.kcalToday) or num(f.today) or 0 },
         kcalAvg = num(f.kcalAvg), kcalToday = num(f.kcalToday), stock = num(f.stockKcal), need = num(f.needKcal),
         crew = num(f.crew), days = num(f.daysLeft),
+        meal = (function()
+            if not isFn(H, "meals") then return nil end
+            local ok, v = pcall(H.meals, 1000)
+            v = ok and num(v) or nil
+            return (v and v > 0) and (1000 / v) or nil
+        end)(),
     }
 end
 
@@ -809,8 +815,8 @@ function L.model(data)
         row.group = "food"
         row.meals = { avg = num(f.avg), today = num(f.today) or 0 }
         if real then
-            row.meals, row.kcal = real.meals, real
-            if row.parts[1] and row.parts[1].key == "eaten" then row.parts[1].label = "pieces eaten" end
+            -- the row counts pieces (what comes in, the stock, the bar), so its name says so, as water's says drinks
+            row.meals, row.kcal, row.label = real.meals, real, "All food (pieces)"
             if row.state ~= "up" then
                 local days = real.days
                 if days and days <= CFG.SHORT_DAYS then row.state, row.days = "short", days

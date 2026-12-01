@@ -507,14 +507,15 @@ Empire menu > Crew economy. One wide window (1180 x 720), a header and two tabs.
     (76's hourly samples): NPC Crew only runs crew within about 70 tiles of you and stops their hunger while away, so a
     big crew with few here eats little. When that is why the food number is low, the line adds "Food: crew near you
     33% of the time." and its hover has the full reason (76's foodWhy and foodWords).
-  - **Comes in free:** one row per good the crew gather or scavenge: fishing, logging (the forester and the wood yard),
-    farming, animals (eggs, milk), carrying water, and each salvage trade's finds ("Scavenged (salvage)"). Each row:
-    the good and where it comes from, how many a day (today small under it), a bar split by where it goes (eaten,
+  - **Comes in free:** one row per good the crew gather or scavenge: fishing, logging (the forester and the wood
+    yard), farming, animals (eggs, milk), carrying water, and each salvage trade's finds ("Scavenged (salvage)"). Each
+    row: the good and where it comes from, how many a day (today small under it), a bar split by where it goes (eaten,
     drunk, each bench in its own shade, banked), stock, and its state. Each bar is scaled to that good's own flow,
     never to the biggest good. An amber mark on the bar: more goes out than comes in, the rest comes out of stock.
-    Order: "Food (all kinds)" first (eaten = 76's meal count, the number the header shows), then each food, water,
-    fuel, then the rest by flow. Past 8 lines the rest fold into "and N more, all building up" with **Show**; rows
-    that are short or drawing down always stay, and a sweet found once folds before the logs do.
+    Order: "Food (all kinds)" first (eaten = 76's meal count, the number the header shows, and "13 meals a day" under
+    its name), then each food, water, fuel, then the rest by flow. Past 8 lines the rest fold into "and N more, all
+    building up" with **Show**; rows that are short or drawing down always stay, and a sweet found once folds before
+    the logs do.
   - **States:** building up (green), steady (grey), drawing down with the days the stock lasts (amber), short at 3
     days or less (red). A surplus is never red. Days are counted only for food as a whole and for a good a bench or
     a job works: one food on its own never counts down, since the crew eat whatever food there is (a lollipop they
@@ -527,22 +528,23 @@ Empire menu > Crew economy. One wide window (1180 x 720), a header and two tabs.
     day (17,600 kcal)" or as much of it as fits (76's `kcalAvg` over `EmpireCrewHunger.meals`, 1,100 kcal a meal), and
     its days left are 76's `foodDays()` (the calories in storage over the whole crew's need, read once by 76's
     `economy()`, never again by the tab). Which way it goes is pieces in against pieces eaten (76's item count), so
-    the bar says "pieces eaten 30": a crate filling up is building up and never red; otherwise 3 days or less is short
-    (red), more is drawing down with the days. The hover has the calories in storage and the crew's need a day.
+    the row is named "All food (pieces)" (its a day, stock and bar count pieces; the hover says a meal is 1,100 kcal,
+    so several pieces can make one): a crate filling up is building up and never red; otherwise 3 days or less is
+    short (red), more is drawing down with the days. The hover has the calories in storage and the crew's need a day.
   - **Made at benches:** a stopped chain first, as a card: where it stopped, the reason in red, and its button when
     there is something to open (the Animals tab, Best jobs). Then one row per good a bench makes: "Log 4, Nails 2 ->
     8" a day (on a narrow window the materials are cut, "-> 8" never), stock, and the material that runs down first
-    ("Log: short, under a day left"). With the production
-    chains off the tab says so and still lists what each trade made.
-  - **A good's detail** (click a row; **< Back** returns): stock and state; COMES IN by job with who did it
-    ("Fishing  Charles"); **You / other**: the change in stock since the day's first count minus everything booked in
-    and out, a day (what you haul in or take out, what spoils, what nobody books; "not counted yet" for the first half
-    day, "not stored" for water and milk; more than was booked sits under COMES IN, less is listed in amber under GOES
-    OUT); GOES OUT: eaten, drunk, each trade and what it made ("Carpentry -> plank", with who); STANDING ORDERS: the
-    keep lines that pause a bench, each with whose order it is and, for a line that only uses this good, what it
-    uses ("Plank keep: 200, have 140 (Sam's order)", "Wooden Crate keep: 4, have 1; it uses plank (Sam's order)";
-    **Set keep** opens that member's standing order on the Crew tab with the line picked); and when it runs down,
-    "Short of egg? Add an animal keeper." with **Best jobs**.
+    ("Log: short, under a day left"). With the production chains off the tab says so and still lists what each trade
+    made.
+  - **A good's detail** (click a row; **< Back** returns): stock and state; COMES IN by job with who did it ("Fishing
+    Charles"); **You / other**: the change in stock since the day's first count minus everything booked in and out, a
+    day (what you haul in or take out, what spoils, what nobody books; "not counted yet" for the first half day, "not
+    stored" for water and milk; more than was booked sits under COMES IN, less is listed in amber under GOES OUT, and
+    each section's total counts it, so the lines add up); GOES OUT: eaten, drunk, each trade and what it made
+    ("Carpentry -> plank", with who); STANDING ORDERS: the keep lines that pause a bench, each with whose order it is
+    and, for a line that only uses this good, what it uses ("Plank keep: 200, have 140 (Sam's order)", "Wooden Crate
+    keep: 4, have 1; it uses plank (Sam's order)"; **Set keep** opens that member's standing order on the Crew tab
+    with the line picked); and when it runs down, "Short of egg? Add an animal keeper." with **Best jobs**.
 - **Hands off tab:** the switch (the same one as "Crew hands off" in the Empire menu) and one sentence on what it does.
   Amber cards are what only you can do, each with the button that helps: food for under 5 days ("Food for 3.4 days:
   ..."; red under 2 days, and the tab's badge turns red: Best jobs), no collection or manure crate, goods with no
