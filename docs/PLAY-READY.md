@@ -17,7 +17,7 @@ If a Workshop item ever needs subscribing again, `.\tools\open-workshop-pages.ps
 | Java mods or Lua? | **Lua only.** | The Indie Stone (21 Oct) support Lua only; Java mods break on updates, need a loader, and the Java NPC mod (Knox Survivors) was the one that froze 1-2 s. Java is faster per operation, but our lag is how often code runs, not the language. |
 | NPCs | **Bandits NPC + NPC Crew** (Lua, no loader). Alternative if it disappoints: Stay With Me. | Best colony features among Lua mods (beacon, zones, sorters, farmer, builder, hunter, loot runs). Cost grows with zombie count, so population is lowered below. |
 | Which pack | **`EmpirePlay`: 201 mods.** Fallback `EmpireB42-22-lean` (35 mods, the performance control). | Your 184-mod pack minus 20 (12 cut, 7 replaced, 1 Knox-only window), plus 7 maintained additions, the two libraries Evolving Traits World needs (Moodle Framework, Unified Carry Weight Framework) and the Louisville Shipping Port with the 4 tile packs its B42 version needs. |
-| Zombie population | **Low** (`Sandbox Presets\EmpirePlay.cfg`, a copy of your `empire.cfg` with `Zombies=5`). `empire.cfg` is untouched. | NPC mods cost frame time per zombie. Change it back in the sandbox screen if the run feels empty. |
+| Zombie population | **High** (1.2, set by you in game on 30 Nov). The **Low** preset from the start never took: the multiplier stayed at Normal (0.65). Respawn stays off for good (your call, 1 Dec). | Areas you had already visited keep the count they had then; High fills places you reach for the first time. |
 | JVM heap | **-Xms2048m -Xmx6144m**, applied. | Steam's update had reset it to stock 3 GB, probably the biggest cause of the old lag. Re-run the script after every game update. |
 | Sorting and chores | **Automatic** (`13_AutoChores`): corpse looting, base sort, park and unload, one 10-minute beat, no per-frame work. Numpad 5 turns it off. | "I love empire building but dont like the sorting and small things." |
 
@@ -231,6 +231,30 @@ You asked why survivors sometimes show "away" ("Out of range - waiting where you
 - **The case that looks like a bug:** if her body fails to load back in, NPC Crew rebuilds her at her post, but only when you are within 25 tiles of that post. Your base is about 87 by 72 tiles, so someone posted on the far side can stay missing while you're at the other end.
 - **What to do:** walk to where she was posted and wait about 10 seconds, or press "Bring here / unstick" on her card in the crew roster.
 - **To find the real cause:** our pack now writes one console line each time a crew member goes away or comes back (`[EmpireCrewAway]`): where her post is, how far you are, whether that spot is loaded, and whether you're in the base. It changes nothing in the game. I'll read these lines after you next play.
+
+## Horde nights: real zombies walk to your base (1 Dec)
+
+Your call: "we dont want randomly spawning zombies... if i cleared river side then those zombies to form that horde will need to basically start walking ages ago". No zombie is ever spawned.
+
+- **Every 4 to 6 days, at 16:00**, a red message says where it comes from: "A horde is gathering to the north-east. It should reach the base around midnight."
+- **How:** a noise only zombies hear starts 220 tiles out on that side and creeps toward the base. The real zombies living along that side follow it, including ones in areas you are nowhere near (the same thing the helicopter does). A side you have already cleared sends very few.
+- **An hour before** they arrive: "The horde is close: north-east side." From about 23:00 to 02:00 the noise sits 12 tiles outside your wall on that side and holds them there. Zombies can now break walls, so fortify that side.
+- **Each horde** comes from a different side than the last, and the noise reaches further each time (80 tiles, growing to 200).
+- **Empire menu (Numpad 0) > Base:** "Horde nights: ON/OFF" shows the day of the next one; "Horde night: tonight" calls one early.
+- The existing Cheats switch "Zombies attack my walls" must stay ON (it is ON in the save now). Turning it off makes walls safe again.
+- Not checked in the game: how far zombies in far-off areas really walk and how tightly they stay together. After the first horde, console.txt `[EmpireHordeNight]` lines say how many arrived, so the distance and loudness can be tuned.
+
+## A harder game: walls can break, darker nights, survival pressure (1 Dec)
+
+Your call: "make base able to be broken so i have to fortify more... no runners, we also want survival pressure... no bandit raids... power and water goes off maybe half at 120". Changed in the save while the game was closed (backup of the old settings: `C:\Users\user\claude-backups\map_sand-2026-12-01-before-difficulty.bin`):
+
+- **Zombies can damage what you build** (walls, gates, barricades). Before, they could not touch it at all.
+- **Nights are Normal dark** (were Bright). **Distant gunshots and screams happen Often** (were Sometimes): they move real zombies around the map.
+- **Zombies see and hear normally** (were "random between normal and poor"). Still no runners.
+- **Survival:** hunger and thirst Normal (were Very Slow), food rots at Normal speed (was Slow), injuries Normal (were Low), bones can break, hits from behind hurt more (High, the game's default), gas pumps run dry (were infinite).
+- **Power and water go off on day 120** (were about day 217 and 251).
+- Unchanged: no zombie respawn, no hostile bandits, crew cannot die.
+- Not checked in the game: that moving the shutoff day on a running save takes effect.
 
 ## Pack ammo button, and how ammo making works (1 Dec)
 

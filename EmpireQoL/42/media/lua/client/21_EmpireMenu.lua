@@ -10,6 +10,7 @@
 --               food store (its fridges and food shelves become main homes; 29 Nov 2026)     Find an item...
 --               Loot nearby corpses     Top off magazines
 --               Auto-chores ON/OFF (the 10-minute beat: unload the truck, sort, loot, farm, production)
+--               Horde nights ON/OFF and Horde night: tonight (real zombies drawn to the base by sound; 1 Dec 2026)
 --   Base zone   Set the base here (flood-fills the walled area you stand in)     Show / Hide the outline
 --               Base yard: 6 tiles / 10 / 3 / off (how far the base reaches outdoors; 30 Nov 2026)
 --   Vehicle     Unload it into the base   FIX it   Quick repair   Quick replace   Unstick   Check   Delete (press twice)
@@ -22,7 +23,8 @@
 --
 -- Everything it calls is a public entry the features already had or got for this menu: EmpireSortAll.run,
 -- EmpireSortAll.openOverview, EmpireQoL_Vacuum, EmpireQoL_TopOffMags, EmpireQoL_FindPrompt, EmpireBaseStorage.open, EmpireAutoChores.toggle, EmpireZonesPaint,
--- EmpireCheats, EmpireVehicleCheck, EmpireFurniture, EmpireWaypoints. A feature that is not installed shows its button greyed out.
+-- EmpireCheats, EmpireVehicleCheck, EmpireFurniture, EmpireWaypoints, EmpireHordeNight. A feature that is not installed shows its
+-- button greyed out.
 -- PERFORMANCE: nothing per frame; the window removes itself from the UI manager when closed.
 
 if not (ISCollapsableWindow and ISButton and ISLabel and getTextManager) then
@@ -160,6 +162,16 @@ local SECTIONS = {
         { label = function() return "Auto-chores: " .. (choresOn() and "ON" or "OFF") .. "   [Numpad 5]" end, keep = true,
           ok = function() return EmpireAutoChores ~= nil and EmpireAutoChores.toggle ~= nil end,
           run = function() EmpireAutoChores.toggle() end },
+        -- horde nights (1 Dec 2026, 74_HordeNight): every 4-6 days real zombies are drawn to the base by sound, never spawned.
+        -- The toggle re-labels in place (OFF stops a running horde at once); "tonight" closes the menu and warns in game.
+        { label = function()
+              return (EmpireHordeNight and EmpireHordeNight.menuLabel) and EmpireHordeNight.menuLabel() or "Horde nights"
+          end, keep = true,
+          ok = function() return EmpireHordeNight ~= nil and EmpireHordeNight.toggle ~= nil and EmpireHordeNight.ready() end,
+          run = function(p) EmpireHordeNight.toggle(p) end },
+        { label = "Horde night: tonight",
+          ok = function() return EmpireHordeNight ~= nil and EmpireHordeNight.tonight ~= nil and EmpireHordeNight.canTonight() end,
+          run = function(p) EmpireHordeNight.tonight(p) end },
     } },
     { title = "Base zone (stand inside a building or a walled yard first)", items = {
         { label = function()

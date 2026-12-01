@@ -46,7 +46,8 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   placed cans), retag buttons, highlight, and the no-home flow end to end (question names the nearest box that is not a fridge or
   PRIMARY, Yes tags it and re-sorts, No is remembered per set, no box gives a halo, auto sorts never ask, the window's own fix button).
 - `empiremenu_test.lua` (21_EmpireMenu): every button, its enable rule and what it calls; the Base yard button (6 / 10 / 3 /
-  off in place, the crew area re-synced, a failing re-sync caught).
+  off in place, the crew area re-synced, a failing re-sync caught); (1 Dec) Horde nights ON/OFF in place and Horde night:
+  tonight (greyed while OFF, while a horde runs or on an MP client).
 - `waypoints_test.lua` (18_Waypoints): seed, save/update/cap, chase and re-entry guards, truck carry (world-delta transform with physics offsets, relative layout vs saved truck spot, seat re-entry, missing truck, trailer refusal; long trips through the vehicle database: out of the seat, row written with no square, out of the world, jump after STASH_TICKS, found by database id under a new runtime id, trailer rows, no-sqlId and failed-write fallbacks, level height in metres), which vehicle qualifies, Numpad 1 home/back, blocked-arrival search, right-click menu, world-map right-click, the landing outline (a wall, a straddled fence or a parked vehicle under the truck moves it to the nearest clear spot; none in reach leaves it and points at Unstick), the vanilla exit and seat steps (outside/Idle before the jump, inside/idle seat anim/OnEnterVehicle on arrival). Engine behaviour of the real teleport is NOT covered: read the `[EmpireWaypoints]` lines in console.txt after the first trip.
 - `loothaul_test.lua` (53_LootHaul): haul a building into the truck value first (rotten food, clothes, junk, bags, held items, power boxes and worn bags left), floors, a refusing box, the 8-tile reach outside, which vehicle, moving a load, a hitched trailer, seats kept clear, the 600-a-click cap, and (1 Dec) a plank then 700 rounds through a copy of the game's quicksort with a depth guard (with a mutation showing the old sort overflows).
 - `cheats_test.lua` (50_Cheats): Numpad 4 / 6 and the right-click submenu open the vanilla item list and spawn-vehicle windows; one vehicle window at a time; a missing vanilla UI never throws.
@@ -149,6 +150,16 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   no duplicates on later passes; bank stopped -> exactly our positions removed (engine and fuel-generator positions kept),
   one OFF line; unloaded tiles wait and fill in, unloaded bank -> nothing changes, removal survives a reload (ModData),
   un-painted tiles go back; quiet on a client, without Empire Zones, or on a throwing world. Not checked: real lights.
+- `hordenight_test.lua` (74_HordeNight, 1 Dec): horde nights made only of zombies already on the map, pulled by a moving
+  world sound: the first horde 4-6 days out at 16:00 (never tonight), set off at 16:00 with the red halo, the player's line
+  and the console line, 220 tiles out and 12 tiles outside the base edge at 23:00 (north and a diagonal), even steps, one
+  "close" warning an hour out, the arrival and hour-later counts (dead, NPC Crew and far zombies left out), held at the wall
+  until 02:00 then the next horde 4-6 days later; never the same direction twice; radius 80 + 15 a horde, capped at 200; a
+  reload mid-horde with skipped ticks still arrives on time; no base skipped and rescheduled (the registered Main base as
+  fallback); a missing, dead or far player; OFF stops at once and ON schedules 4-6 days out; "tonight" before 16:00, at
+  18:00 and after 21:00; nothing on an MP client; a throwing or missing addSound, cell and clock caught; the source greps
+  clean of every zombie-spawning call and the sandbox. Mutations: a lure that does not move, a pick that ignores the last
+  direction, a fixed step. Not checked: how far unloaded zombies really walk, how they group, whether they break walls.
 - `keyclash_test.lua` (22_KeyClash): Proximity Inventory and engine keys moved off the Empire numpad, and (30 Nov) NPC Crew's
   "Open the crew window" moved off F6 when it shares a key with a game binding (Fast Forward x3 on King's mouse side button).
 - `unstick_test.lua` (41_VehicleUnstick): picks the nearest body (a long trailer's bed counts), frees the whole rig (unhitch,

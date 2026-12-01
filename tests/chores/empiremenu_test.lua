@@ -53,7 +53,8 @@ expect("Numpad 0 opens the menu", win and win:isVisible() and uiManager[win])
 expect("menu is centred and sized by its content", win.x > 300 and win.height > 300 and win.height < 900)
 local allOff = true
 for _, b in ipairs(win.buttons) do if b.enable then allOff = false end end
-expect("with no feature installed every button is greyed out", allOff and #win.buttons == 38)
+expect("with no feature installed every button is greyed out", allOff and #win.buttons == 40)
+expect("horde nights button reads plainly with 74_HordeNight missing", btn(win, "Horde nights").title == "Horde nights")
 fire("OnKeyPressed", 82)
 expect("Numpad 0 again closes it", not win:isVisible() and not uiManager[win] and UI.instance == nil)
 fire("OnKeyPressed", 12)
@@ -89,6 +90,13 @@ local baseExists = false
 EmpireZonesPaint = {baseZone = function() return baseExists and {} or nil end,
   autoDetect = function(p) baseExists = true; calls[#calls + 1] = "zone:" .. tostring(p) end,
   show = rec("show"), hide = rec("hide")}
+local hordeOn, hordeActive = true, false
+EmpireHordeNight = {ready = function() return true end,
+  menuLabel = function() if not hordeOn then return "Horde nights: OFF" end
+    return hordeActive and "Horde nights: ON (horde under way)" or "Horde nights: ON (next: day 9, in 4 days)" end,
+  toggle = function() hordeOn = not hordeOn; calls[#calls + 1] = "horde:" .. tostring(hordeOn); return hordeOn end,
+  canTonight = function() return hordeOn and not hordeActive end,
+  tonight = function() hordeActive = true; calls[#calls + 1] = "tonight"; return "now" end}
 local thump = true
 EmpireCheats = {openItems = rec("items"), openVehicles = rec("vehicles"), thumpOn = function() return thump end,
   toggleThump = function() thump = not thump; calls[#calls + 1] = "thump" end}
@@ -96,7 +104,7 @@ EmpireCheats = {openItems = rec("items"), openVehicles = rec("vehicles"), thumpO
 M.open(P); win = UI.instance
 local enabled = 0
 for _, b in ipairs(win.buttons) do if b.enable then enabled = enabled + 1 end end
-expect("with everything installed all but 'Show outline' are on", enabled == 26 and btn(win, "Show the outline").enable == false)
+expect("with everything installed all but 'Show outline' are on", enabled == 28 and btn(win, "Show the outline").enable == false)
 expect("no label is wider than its button", (function()
   for _, b in ipairs(win.buttons) do if #b.title * 7 + 12 > b.width then return false end end return true end)())
 
@@ -126,6 +134,27 @@ expect("crew farm auto shows ON", btn(win, "Crew farm").title == "Crew farm: aut
 click(btn(win, "Crew farm"))
 expect("crew farm auto turns off in place", calls[#calls] == "farmauto:false" and btn(win, "Crew farm").title == "Crew farm: auto OFF" and win:isVisible())
 expect("the old Arm button is gone (Gear up runs the arm step)", not pcall(btn, win, "Arm the crew"))
+-- horde nights (1 Dec 2026): the toggle re-labels in place, "tonight" is greyed while OFF or while a horde runs
+expect("horde nights shows ON with the next day", btn(win, "Horde nights").title == "Horde nights: ON (next: day 9, in 4 days)")
+expect("the two horde buttons share a row", btn(win, "Horde nights").y == btn(win, "Horde night: tonight").y
+  and btn(win, "Horde night: tonight").x > btn(win, "Horde nights").x)
+click(btn(win, "Horde nights"))
+expect("horde nights turns OFF in place, tonight greyed", calls[#calls] == "horde:false" and btn(win, "Horde nights").title == "Horde nights: OFF"
+  and btn(win, "Horde night: tonight").enable == false and win:isVisible())
+click(btn(win, "Horde nights"))
+expect("and ON again, tonight offered", calls[#calls] == "horde:true" and btn(win, "Horde nights").title:find("ON (next: day 9", 1, true)
+  and btn(win, "Horde night: tonight").enable == true)
+click(btn(win, "Horde night: tonight"))
+expect("tonight runs and closes the menu", calls[#calls] == "tonight" and not win:isVisible() and UI.instance == nil)
+M.open(P); win = UI.instance
+expect("while a horde runs: label says so, tonight greyed", btn(win, "Horde nights").title == "Horde nights: ON (horde under way)"
+  and btn(win, "Horde night: tonight").enable == false)
+hordeActive = false
+EmpireHordeNight.ready = function() return false end
+win:refresh()
+expect("multiplayer client: the horde toggle is greyed", btn(win, "Horde nights").enable == false)
+EmpireHordeNight.ready = function() return true end
+win:refresh()
 expect("walls button shows the live state", btn(win, "Zombies").title:find("attack my walls: ON"))
 click(btn(win, "Zombies"))
 expect("walls toggle flips the label", thump == false and btn(win, "Zombies").title:find("leave my walls alone"))
