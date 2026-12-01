@@ -2134,8 +2134,19 @@ end
 -- the tab's data: EmpireCrewHandsOff.status, read once (the window calls it with every refresh)
 function M.handsOff(player)
     local H = EmpireCrewHandsOff
-    if not isFn(H, "status") then return M.handsOffView(nil, player) end
-    return M.handsOffView(H.status(player), player)
+    local v
+    if not isFn(H, "status") then v = M.handsOffView(nil, player) else v = M.handsOffView(H.status(player), player) end
+    -- 82_CrewWoodYard: no rope for the wood yard, a full wood yard (only King can fix either)
+    local WY = EmpireWoodYard
+    if type(v) == "table" and type(v.needs) == "table" and isFn(WY, "kingNeeds") then
+        local ok, list = pcall(WY.kingNeeds)
+        if ok and type(list) == "table" then
+            for _, n in ipairs(list) do
+                if type(n) == "table" and type(n.text) == "string" then v.needs[#v.needs + 1] = n end
+            end
+        end
+    end
+    return v
 end
 
 -- the tab's switch: 79's toggle (its halo says ON / OFF)

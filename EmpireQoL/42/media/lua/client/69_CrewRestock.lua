@@ -31,6 +31,11 @@
 --   "digging by hand"), by the farmer's own tests. Never a favourite, a broken or worn-out tool, or anything in someone's
 --   bag. Not before NPC Crew has matched her bag to its save (its own gate). One console line per tool:
 --   "[EmpireCrewTools] Charles Davis: Axe from Crate at 6120,5230". No halo.
+--   Rope for the wood yard (82_CrewWoodYard): a forester with logs waiting for her wood yard (her clear area and the
+--   base's cleared areas, 82's ropeWant: 2 ropes per 4 logs, at most 16 like NPC Crew's own rope trip) and fewer ropes
+--   in her bag than that, with fewer than 2 in NPC Crew's own store, gets them from base storage, nearest box first,
+--   while her bag stays under 3/4 full. One line: "[EmpireWoodYard] Charles Davis: 6 ropes from Crate at 6120,5230 for
+--   the wood yard (2 ropes tie 4 logs)". None there: 82 notes it once for the crew window.
 --
 -- DESIGN (references, internal only): haulers bringing ingredients to a bill's stockpile, supply
 --   lines feeding a workshop. Ours: no new walking, the hourly pass moves the goods straight into her crate through NPC
@@ -470,6 +475,9 @@ end
 -- storage (the same read and the same NEVER list as fill) into the worker's bag, only when NPC Crew's own search
 -- finds none on the worker or in its own store. Each kind's test is NPC Crew's own (file:line in 3.14.93.1).
 local TLOG = "[EmpireCrewTools] "
+local RLOG = "[EmpireWoodYard] "
+local ROPES_PER_BUNDLE = 2   -- ForestJob.lua ROPES_PER_BUNDLE: 2 ropes tie 4 logs
+local ROPE_FULL_AT = 0.75    -- ForestJob.lua FULL_AT: her own rope trip stops at 3/4 of what she can carry (roomForMore)
 
 local function hasTag(it, name)
     local yes = false
@@ -542,6 +550,14 @@ local KINDS = {
                     pcall(function() yes = a.B.Farm.FellToolOk(it) == true end)
                     return yes
                 end },
+    -- the forester's rope for tying logs (ForestJob.lua:1380 isRope = BanditsNPC.IsRope, BanditsNPC.lua:4219: Rope or
+    -- Sheet Rope); asked for by 82_CrewWoodYard, several at once (ropesInto)
+    rope = { ok = function(a) return isFn(a.B, "IsRope") end,
+             fits = function(a, it)
+                 local yes = false
+                 pcall(function() yes = a.B.IsRope(it) == true end)
+                 return yes
+             end },
 }
 M.TOOL_KINDS = KINDS
 
@@ -576,19 +592,21 @@ local function holds(a, z, b, fits)
     return bagHas(a, z, fits)
 end
 
--- the forester's own store (ForestJob.lua:794 findInStore): the crew bins of Base.SiteFor(her) and the collection crate
-local function forestStoreHas(a, z, fits)
+-- the forester's own store (ForestJob.lua:794 findInStore): the crew bins of Base.SiteFor(her) and the collection crate;
+-- how many items there pass the test, counted up to cap
+local function forestStoreCount(a, z, fits, cap)
     local St, Base = a.St, a.B.Base
-    if not (isFn(Base, "SiteFor") and isFn(St, "BinsFor") and isFn(St, "ResolveBin")) then return false end
+    if not (isFn(Base, "SiteFor") and isFn(St, "BinsFor") and isFn(St, "ResolveBin")) then return 0 end
     local site = nil
     pcall(function() site = Base.SiteFor(z) end)
-    if type(site) ~= "table" then return false end
+    if type(site) ~= "table" then return 0 end
     local keys = {}
     pcall(function()
         for _, k in ipairs(St.BinsFor(site) or {}) do keys[#keys + 1] = k end
         local d = isFn(St, "Data") and St.Data(site) or nil
         if type(d) == "table" and type(d.intake) == "string" then keys[#keys + 1] = d.intake end
     end)
+    local n = 0
     for i = 1, #keys do
         local c = nil
         pcall(function()
@@ -599,10 +617,34 @@ local function forestStoreHas(a, z, fits)
         end)
         if c then
             local items = itemsOf(c)
-            for j = 1, #items do if fits(a, items[j]) then return true end end
+            for j = 1, #items do
+                if fits(a, items[j]) then
+                    n = n + 1
+                    if n >= cap then return n end
+                end
+            end
         end
     end
-    return false
+    return n
+end
+local function forestStoreHas(a, z, fits) return forestStoreCount(a, z, fits, 1) >= 1 end
+
+-- the top-level items of her bag that pass the test
+local function bagCount(a, z, fits)
+    local inv = nil
+    pcall(function() inv = z:getInventory() end)
+    if not inv then return 0 end
+    local n, items = 0, itemsOf(inv)
+    for i = 1, #items do if fits(a, items[i]) then n = n + 1 end end
+    return n
+end
+
+-- for 82_CrewWoodYard: the rope NPC Crew's own store holds for this forester (at most 2 counted: one bundle's worth)
+function M.forestRopes(z)
+    local a = api() or storeApi()
+    if not (a and KINDS.rope.ok(a)) then return 0 end
+    local ok, n = pcall(forestStoreCount, a, z, KINDS.rope.fits, 2)
+    return ok and (tonumber(n) or 0) or 0
 end
 
 -- one NPC Crew call that answers "has one" or "its store has one"; nil when the call is missing
@@ -632,6 +674,20 @@ local function needsOf(a, z, b, prog)
         for i = 1, #want do
             local fits = KINDS[want[i]].fits
             out[#out + 1] = { kind = want[i], has = holds(a, z, b, fits), store = forestStoreHas(a, z, fits) }
+        end
+        -- rope for the wood yard (82_CrewWoodYard.ropeWant: 2 per 4 logs waiting, at most 16): topped up to that while
+        -- her bag holds fewer and NPC Crew's own store can't tie a bundle (her own rope trip reads it, findInStore :794)
+        local WY = EmpireWoodYard
+        if isFn(WY, "ropeWant") and KINDS.rope.ok(a) then
+            local wantN = 0
+            pcall(function() wantN = tonumber(WY.ropeWant(z, b)) or 0 end)
+            if wantN > 0 then
+                local fits = KINDS.rope.fits
+                local bagN = bagCount(a, z, fits)
+                local storeN = (bagN < wantN) and forestStoreCount(a, z, fits, ROPES_PER_BUNDLE) or 0
+                out[#out + 1] = { kind = "rope", n = wantN - bagN, has = bagN >= wantN,
+                                  store = storeN >= ROPES_PER_BUNDLE }
+            end
         end
     elseif prog == "NPCFish" then
         -- Programs.lua:6588: FindRod (her bag), else RodInStore (fish crate, crew bins, collection crates)
@@ -701,6 +757,58 @@ local function placeOf(src)
     return t .. " at " .. tostring(src.x) .. "," .. tostring(src.y)
 end
 
+-- room for one more rope: the tool room check, and her bag under NPC Crew's 3/4 mark (as its own rope trip, :5199)
+local function ropeRoom(a, z, inv, it)
+    if not bagRoom(a, z, inv, it) then return false end
+    local cw, w, mw = 0, 0, 0
+    pcall(function() cw = tonumber(inv:getCapacityWeight()) or 0 end)
+    pcall(function() w = tonumber(it:getUnequippedWeight()) or 0 end)
+    if isFn(a.H, "MaxCarry") then pcall(function() mw = tonumber(a.H.MaxCarry(z)) or 0 end) end
+    if mw <= 0 then pcall(function() mw = tonumber(inv:getMaxWeight()) or 0 end) end
+    if mw <= 0 then return true end
+    return (cw + w) <= mw * ROPE_FULL_AT
+end
+
+-- up to `want` ropes from base storage into her bag, nearest box first (the tools' read and NEVER list); a rope already
+-- taken this pass (by another forester of the base) is not taken again. -> moved, places, why none
+local function ropesInto(a, z, inv, bs, want)
+    local list = bs.tools.rope
+    if not list then
+        list = {}
+        for i = 1, #bs.all do
+            local e = bs.all[i]
+            if KINDS.rope.fits(a, e.it) then list[#list + 1] = { e = e, i = i } end
+        end
+        bs.tools.rope = list
+    end
+    local zx, zy, zz = 0, 0, 0
+    pcall(function() zx, zy, zz = z:getX(), z:getY(), z:getZ() or 0 end)
+    local order = {}
+    for i = 1, #list do order[i] = list[i] end
+    local function far(c) local s = c.e.s; return math.abs(s.x - zx) + math.abs(s.y - zy) + math.abs((s.z or 0) - zz) * 20 end
+    table.sort(order, function(p, q) local fp, fq = far(p), far(q); return fp < fq or (fp == fq and p.i < q.i) end)
+    local n, places, seen, why = 0, {}, {}, "no rope in Empire storage"
+    for i = 1, #order do
+        if n >= want then break end
+        local e = order[i].e
+        local there = false
+        if not e.used then pcall(function() there = e.s.c:contains(e.it) == true end) end
+        if there then
+            if not ropeRoom(a, z, inv, e.it) then why = "no room for rope in the bag"; break end
+            local okM, ok2 = pcall(a.St.MoveItem, e.s.c, inv, e.it)                          -- Storage.lua:557
+            e.used = true
+            if okM and ok2 then
+                n = n + 1
+                local p = placeOf(e.s)
+                if not seen[p] then seen[p] = true; places[#places + 1] = p end
+            elseif not okM then
+                print(RLOG .. "rope move error " .. tostring(ok2))
+            end
+        end
+    end
+    return n, places, why
+end
+
 -- One crew member on a base job (prog = her NPC Crew program: NPCForest, NPCFish or NPCFarm) at the crew base site / sk
 -- (the base of her job). For each kind she needs and has none of, with none in NPC Crew's own store either, the nearest
 -- usable one in base storage goes into her bag through NPC Crew's item move. One console line per tool.
@@ -714,12 +822,18 @@ function M.tools(rp, z, b, prog, site, sk)
     if not (z and type(b) == "table" and type(site) == "table" and sk) then return 0, nil, "no crew base" end
     local ok, needs = pcall(needsOf, a, z, b, prog)
     if not ok then return 0, nil, "error " .. tostring(needs) end
-    local want = {}
+    local want, ropeN = {}, 0
     for i = 1, #needs do
         local n = needs[i]
         if not n.has and not n.store and KINDS[n.kind].ok(a) then want[#want + 1] = n.kind end
     end
-    if #want == 0 then return 0 end
+    for i = #want, 1, -1 do                                   -- rope goes several at once, after the tools (ropesInto)
+        if want[i] == "rope" then
+            table.remove(want, i)
+            for j = 1, #needs do if needs[j].kind == "rope" then ropeN = tonumber(needs[j].n) or 0 end end
+        end
+    end
+    if #want == 0 and ropeN <= 0 then return 0 end
     if not bagReady(a, z, b) then return 0, nil, "the bag isn't matched to its save yet" end
     local inv = nil
     pcall(function() inv = z:getInventory() end)
@@ -766,6 +880,19 @@ function M.tools(rp, z, b, prog, site, sk)
                 end
             end
         end
+    end
+    if ropeN > 0 then
+        local k, places, rwhy = ropesInto(a, z, inv, bs, ropeN)
+        if k > 0 then
+            moved = moved + k
+            got[#got + 1] = k .. ((k == 1) and " rope" or " ropes")
+            print(RLOG .. name .. ": " .. k .. ((k == 1) and " rope" or " ropes") .. " from " .. table.concat(places, " and ")
+                .. " for the wood yard (2 ropes tie 4 logs)")
+        else
+            why = rwhy
+        end
+        local WY = EmpireWoodYard
+        if isFn(WY, "ropeResult") then pcall(WY.ropeResult, sk, b, k, rwhy) end
     end
     if moved == 0 then return 0, nil, why end
     return moved, table.concat(got, ", ")

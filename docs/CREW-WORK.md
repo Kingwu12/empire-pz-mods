@@ -475,8 +475,10 @@ deleted. It drives NPC Crew's own tools and doors; nothing of ours goes into NPC
   Animals tab; a water run's places are picked in NPC Crew's water window. Fish crate (its Fishing tab) and Boil spot
   (its boil window) are buttons on their kinds. Pens and water runs still list here and get their worker here; water
   runs delete here, pens have no Delete.
-- **Wood yard:** no worker; every forester stacks logs there and the logs stay on the ground (nothing brings them into
-  storage). With no yard, logs go to the drop crate and into Empire storage.
+- **Wood yard:** no worker; every forester ties logs in fours (2 ropes) and stacks them there, the logs of Clear trees
+  areas too (82_CrewWoodYard, below), and the logs stay on the ground (nothing brings them into storage). With no yard, a
+  planting forester's logs go to the drop crate and into Empire storage; logs cut in a Clear trees area stay where they
+  fell. The Clear trees and Wood yard kinds carry a note when logs wait, rope is short or the yard is full.
 - A base job refused for want of an area (a forester with no clearing, a fisher with no spot...) gets a button that opens
   this tab on that kind, with that member first. A forester with no area gets "Draw where to clear trees".
 - Sorting is no longer offered in the job box (79 files the crew's goods).
@@ -488,6 +490,64 @@ clicked through on the real 63, 76 and 78), crewjobs_test section 15.
 then one game tick); NPC Crew's "start now?" question closing after our draw; RequestOrder's own question when a member
 is busy; the beacon window opening on its Fishing and Animals tabs; who works a forest area as NPC Crew's UsedBy reports
 it; pen names.
+
+## Wood yard (82_CrewWoodYard, 1 Dec 2026)
+
+King: "i defined a log zone but the workers arent bringing the logs there and packing it nicely". NPC Crew's clear-fell
+never picks anything up (ForestJob.lua:4078, "they lie where they fall") and deletes the area when the last tree is
+down. Its forester gathers, ties and stacks in the wood yard only inside a planting area, and a planting area plants.
+
+**How.** NPC Crew's own forester does the carrying. While a forester of the base works, the forester's planting area is, for that
+pass, the rectangle of a clear area whose logs need carrying. 82 wraps six public NPC Crew calls, looked up at call time:
+`ZombiePrograms.NPCForest.Main` (whose pass it is), `Forestry.Zone` (the carry area), `Forestry.ClearZone` (none in that
+pass: felling waits), `Forestry.Spots` (no planting spot in the carry area), `Forestry.IsFullGrown` (no ripe tree in that
+pass) and `ForestZones.FinishClear` (the finished area's rectangle and name, kept in ModData "EmpireWoodYard" before NPC
+Crew deletes it). Everything else is NPC Crew's own job: bundles to the first yard tile with room, rope from the forester's bag or
+its crew bins and collection crate, twigs and other litter by its per-item pick-up rules, the rest handed in.
+
+**Nothing is planted.** F.Plant has one caller in the job (ForestJob.lua:5047), inside step 4's `if spot then` (:4856);
+`spot` comes only from freeSpot (:2208), whose only list is F.Spots(zone) (:2218). For the carry area that list is empty,
+so step 4 is skipped whole. A carry area with the exact rectangle of a planting area is never used (freeSpot's memo is
+keyed by the rectangle). Planted trees standing in a carry area are not felled (IsFullGrown says no in that pass).
+
+**When.**
+- A clear area still being felled: a carry spell starts at 16 loose logs (4 bundles) when there is rope for a bundle and
+  a free yard tile. It ends when under 4 logs are left, rope or yard room runs out, after 2 game hours, or after 30
+  game minutes with nothing moved; felling goes on. A bundle in the bag or lying in the area is always carried first.
+- A finished clear area (up to 16 per base): carried until no log, bundle or litter NPC Crew would pick up is left and
+  every tile is loaded, then forgotten. 30 minutes of nothing moving rests it 30 minutes; 6 such rests in a row with all
+  of it loaded: forgotten, the logs stay.
+- No wood yard: nothing is carried; a yard drawn later starts it. A clear area King deletes is forgotten (deleting means
+  stop).
+
+**Rope.** 2 ropes tie 4 logs (NPC Crew's ROPES_PER_BUNDLE and LOGS_PER_BUNDLE). Carrying starts only with rope for a
+bundle: without it NPC Crew would send every log but one heap of 4 to the collection crate (FJ.holdLogs, FJ.logKeep).
+69's hourly tools pass tops the forester's bag up from Empire storage to what the logs need (2 per 4 logs waiting, at most 16, NPC
+Crew's MAX_ROPE_TRIP), nearest box first, while the bag stays under 3/4 of the carry limit and while NPC Crew's own
+store can't tie a bundle. Under 4 logs left in a finished area need no rope: NPC Crew hands them in to the collection
+crate. No rope in Empire storage: one console line, a note under Wood yard in Work areas, a Needs you card in Hands off.
+The rope run rides on 63's hourly pass, so it needs the Empire menu's "Crew auto jobs" switch (on by default); with it
+off and logs waiting for rope, the note and the card say so.
+
+**Situations.** Yard full: the bundle in hand goes to the collection crate (NPC Crew's rule), no more carrying
+starts, a note and a Needs you card ask for a bigger or second yard. Yard too far: NPC Crew refuses it when drawn. Two
+foresters: both carry the base's areas; NPC Crew's claims split the tiles; rope notes are kept per forester. No axe:
+carrying needs none. Unloaded part: the area is kept until it has loaded and is empty. Save and reload mid-haul: the
+finished areas are in ModData; spells and notes are worked out afresh; a bundle in the bag is still carried to the yard.
+
+**Console.** `[EmpireWoodYard]`: on at load; an area remembered ("Lakeside is clear: 22 logs to carry to the wood
+yard."); a spell started or ended with the reason; per batch, at most every 30 game minutes per area: "Lakeside -> wood
+yard: 3 bundles (12 logs) stacked in the wood yard, 10 logs left there (Hal). Short: nothing."; an area done or given
+up; rope short. 69 adds "[EmpireWoodYard] Hal: 6 ropes from Crate at 6120,5230 for the wood yard (2 ropes tie 4 logs)".
+
+Single player only. Tests: woodyard_test (13 scenarios on an NPC Crew forester stand-in, 13 mutations), crewtools_test
+SC.rope (69's rope run, 5 mutations).
+
+**Not checked in the game yet (Wood yard).** All of it against NPC Crew 3.14.93.1 in a real save: Bandits looking
+`ZombiePrograms.NPCForest.Main` up on every call; NPC Crew's job in a carry area with wild trees still standing (the
+stand-in walks its control flow, not its walking, claims or timing); a forester on a shift plan with a forest block
+(Schedule.Apply reads the areas itself); walking times with bundles to a far yard; old clear areas made before this
+version (spells only, no memory until they finish under 82).
 
 ## Changed from the design
 
