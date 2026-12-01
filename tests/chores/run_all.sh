@@ -75,6 +75,7 @@ run crewui     $Q/78_CrewEconomyUI.lua tests/chores/crewui_test.lua $Q/76_CrewEc
                tests/chores/npccrew_standin.lua
 run crewplanner $Q/80_CrewPlanner.lua tests/chores/crewplanner_test.lua $Q/63_CrewAutoJobs.lua $Q/76_CrewEconomy.lua \
     $Q/78_CrewEconomyUI.lua
+run crewsleep  $Q/81_CrewSleep.lua tests/chores/crewsleep_test.lua $Q/63_CrewAutoJobs.lua $Q/66_KingsBed.lua
 run kat1      $Q/70_Kat1Suspension.lua tests/chores/kat1_test.lua
 run solarconnect $Q/71_SolarMapBuildings.lua tests/chores/solarconnect_test.lua
 run crewaway   $Q/72_CrewAwayWatch.lua tests/chores/crewaway_test.lua

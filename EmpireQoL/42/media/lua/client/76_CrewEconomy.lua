@@ -820,6 +820,9 @@ function M.workerRows()
             if W and isFn(W, "wellbeing") then pcall(function() wb, words, off, nd, hurt = W.wellbeing(b, z) end) end
             row.wellbeing, row.why = wb, words or ""
             row.needs = type(nd) == "table" and nd or nil
+            if isFn(EmpireCrewSleep, "cardLine") then   -- 81: where they sleep (the card's "Sleeps in")
+                pcall(function() row.sleeps, row.sleepsOk, row.sleepsTip = EmpireCrewSleep.cardLine(b, z) end)
+            end
             -- status (1 Dec 2026, King: "right now it shows no one working"): working (at their job now), done for
             -- today (the day's work is done: counts with the working), needs you (can't work until King does
             -- something: the reason, and a button when there is one), resting, unwell, out of range; "no job" only
@@ -2135,7 +2138,11 @@ end
 function M.handsOff(player)
     local H = EmpireCrewHandsOff
     if not isFn(H, "status") then return M.handsOffView(nil, player) end
-    return M.handsOffView(H.status(player), player)
+    local v = M.handsOffView(H.status(player), player)
+    if type(v) == "table" and type(v.needs) == "table" and isFn(EmpireCrewSleep, "needs") then   -- 81: the Beds line
+        pcall(function() for _, n in ipairs(EmpireCrewSleep.needs()) do v.needs[#v.needs + 1] = n end end)
+    end
+    return v
 end
 
 -- the tab's switch: 79's toggle (its halo says ON / OFF)

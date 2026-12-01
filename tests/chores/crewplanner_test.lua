@@ -750,6 +750,26 @@ function SC.kept()
   return ok
 end
 
+-- 13. asleep on 81_CrewSleep's night plan (NPC Crew's shift plan, fish / fish / sleep): still the fisher, never "on a shift
+--     plan" (kept) and never "set by hand" (81's dayProg / onPlan, stubbed here as 81 answers them)
+function SC.asleep()
+  local ok = true
+  reset()
+  local S = site(100, 100, with(FIELDS, FISH))
+  WS.on = false
+  local rae, raeZ = npc("Rae", {site = S, prog = "NPCFish", skills = {fishing = 9}})
+  PL.plan(PLAYER)
+  rae.schedule = {enabled = true}; rae.night = "NPCFish"; setProg(raeZ, "NPCRoutine")
+  EmpireCrewSleep = {dayProg = function(b) return (b.schedule and b.schedule.enabled and b.night) or nil end,
+    onPlan = function(b) return (b.schedule and b.schedule.enabled and b.night) ~= nil end}
+  local okP, p = pcall(PL.plan, PLAYER)
+  EmpireCrewSleep = nil
+  ok = chk("13 asleep on the night plan: still the fisher, not kept on a shift plan, not set by hand", okP and row(p, "Rae").state ~= "kept"
+    and row(p, "Rae").state ~= "hand" and md.EmpireCrewPlanner.hand.Rae == nil and job(p, "Rae") == "fish",
+    okP and rowsText(p) or tostring(p)) and ok
+  return ok
+end
+
 -- ===================== the preview =====================
 local function overlaps(a, b) return a.x < b.x + b.w - 0.01 and b.x < a.x + a.w - 0.01 and a.y < b.y + b.h - 0.01 and b.y < a.y + a.h - 0.01 end
 local function inside(a, b) return a.x >= b.x - 0.01 and a.y >= b.y - 0.01 and a.x + a.w <= b.x + b.w + 0.01 and a.y + a.h <= b.y + b.h + 0.01 end
@@ -1014,7 +1034,7 @@ function SC.tool()
 end
 
 -- ===================== run =====================
-for _, k in ipairs({"food", "bottleneck", "fit", "keep", "hand", "todo", "apply", "morning", "away", "kept", "ui", "tool"}) do
+for _, k in ipairs({"food", "bottleneck", "fit", "keep", "hand", "todo", "apply", "morning", "away", "kept", "asleep", "ui", "tool"}) do
   local okR, err = pcall(SC[k])
   if not okR then expect("scenario " .. k .. " ran", false, err) end
 end
@@ -1077,6 +1097,10 @@ local MUTANTS = {
   {"pending never retried", "away", {{"    retryPending(player)\n    local d = store()", "    local d = store()"}}},
   {"kept members planned", "kept", {{"if m.locked or m.kept then return false end", "if m.locked then return false end"},
     {"    if m.kept then\n        r.job, r.jobWord, r.changed, r.state = m.cur, nowWord(m), false, \"kept\"", "    if false then\n        r.job, r.jobWord, r.changed, r.state = m.cur, nowWord(m), false, \"kept\""}}},
+  {"a sleeper on 81's night plan counts as on a shift plan", "asleep",
+    {{"if isFn(EmpireCrewSleep, \"onPlan\") and EmpireCrewSleep.onPlan(BanditBrain.Get(z)) then return end", ""}}},
+  {"a sleeper's job read as the routine (set by hand)", "asleep",
+    {{"local dp = isFn(EmpireCrewSleep, \"dayProg\") and EmpireCrewSleep.dayProg(brain) or nil; if dp then return dp end", ""}}},
   {"the preview plans every frame", "ui", {{"if not force and nowMs() - (self.lastMs or 0) < CFG.REPLAN_MS and nowMs() >= (self.lastMs or 0) then return end", ""}}},
   {"a heading left alone at the bottom", "ui", {{"if (it.kind == \"head\" or it.kind == \"base\") and nx and y + it.h + G + nx.h > H then break end", ""},
     {"if (it.kind == \"head\" or it.kind == \"base\") and nx and y + it.h + G + nx.h > Hh then break end", ""}}},

@@ -1032,7 +1032,8 @@ function UI.buildDetail()
         local tight = m.fh + 2
         local r = win.selRow
         local nLines = #(win.planRows or {})
-        local lab = math.max(T.w(m.F, "Made today"), T.w(m.F, "Short of"), T.w(m.F, "Rare finds"), T.w(m.F, "Last seen")) + 2 * G
+        local lab = math.max(T.w(m.F, "Made today"), T.w(m.F, "Short of"), T.w(m.F, "Rare finds"), T.w(m.F, "Last seen"),
+            T.w(m.F, "Sleeps in")) + 2 * G
         local made2 = r ~= nil and T.w(m.F, madeText(r)) > W - 2 * P - lab
         -- a refusal's reason and its button: one row, or the reason on lines of its own above the button when narrow
         local fixA, fixM, fixC = UI.fixNow(win)
@@ -1054,7 +1055,7 @@ function UI.buildDetail()
             L.lines = m.lh + G + beside * line
             L.S = clamp(math.min(L.lines - G, floor(W * 0.3)), m.lh * 2, 240)
             L.top = math.max(L.S, L.lines - G)
-            L.infoN = (L.made2 and 2 or 1) + (lv.short and 1 or 0) + 1 + awayN
+            L.infoN = (L.made2 and 2 or 1) + (lv.short and 1 or 0) + 1 + awayN + ((r and r.sleeps) and 1 or 0)
             L.queued = info.queued
             L.fixRow, L.fixW, L.fixLines, L.fixH, L.fixA, L.fixM, L.fixC = fixRow, fixW, fixLines, fixH, fixA, fixM, fixC
             L.msgOwn = lv.own and win.msg ~= nil and not fixRow
@@ -1349,6 +1350,10 @@ function UI.buildDetail()
         for _, f in ipairs(info.finds or {}) do finds[#finds + 1] = (f.name or f.label) .. ", " .. M.whenText(f.day, (win.data or {}).today) end
         self:infoLine(y, "Rare finds", (#finds > 0) and table.concat(finds, "; ") or "none yet", (#finds > 0) and C.gold or C.dim,
             (#finds > 0) and ("Rare finds on runs: " .. table.concat(finds, "; ") .. ".") or nil)
+        if r.sleeps then   -- 81_CrewSleep: where they sleep
+            y = y + L.tight
+            self:infoLine(y, "Sleeps in", r.sleeps, r.sleepsOk and C.text or C.warn, r.sleepsTip)
+        end
         -- out of range: the last status seen while they were loaded, and the orders waiting for them
         if r.away then
             y = y + L.tight
@@ -2419,10 +2424,10 @@ function UI.buildAreas()
             local who, whoS
             local names = ar.workers or {}
             if #names == 0 then
-                who = k.shared and "No forester at this base yet" or "Nobody works it yet"
+                who = k.nobody or (k.shared and "No forester at this base yet" or "Nobody works it yet")
                 whoS = who
             else
-                local pre = k.shared and "Logs from: " or "Worked by: "
+                local pre = k.whoPre or (k.shared and "Logs from: " or "Worked by: ")
                 who = pre .. table.concat(names, ", ")
                 whoS = who
                 for keep = #names - 1, 1, -1 do

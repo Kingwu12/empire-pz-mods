@@ -224,6 +224,24 @@ Your calls: the crew's base should be the base you defined, it should reach some
 - **Your bed is yours.** The bed you sleep in becomes yours and the crew keeps off it. Sleep in another bed and that one is yours instead. Right-click a bed: "Empire: My bed (crew keep off)" marks it, "Empire: Let the crew use this bed" shares it. A crew member you gave your bed in the crew's window loses it and takes a free bed, so put enough beds in the crew quarters.
 - **Not seen in play yet.** The `[EmpireCrewBase]`, `[EmpireCrewFarm]` and `[EmpireKingsBed]` lines in console.txt say what happened each time.
 
+## The crew go to bed at night, each in a bed of their own (1 Dec, night)
+
+You said: "NPCs arent going to bed and sleeping at night... coudl we have each NPC literally claims a bed and bed influences their happiness? so we need to build beds? and have rooms quaters?"
+
+Why they stayed up: NPC Crew only sends someone to bed while they stand around or relax and are already tired. Anyone with a job worked through the night until they dropped.
+
+What happens now, with nothing to click:
+- **Bed at 22:00, up at 6:00.** At 22:00 every crew member on a job at a crew base gets NPC Crew's own shift plan switched on: their job by day, Sleep at night. NPC Crew walks them to their bed and wakes them at 6:00, and then the plan is switched off again, so they go back to the job they had (and back on Auto if they were).
+- **Your own shift plans are never touched.** A plan you set up or switched on in NPC Crew's Orders tab stays yours, and so do followers, guards and crew you told to stay. Switch someone's plan off at night and they stay up that night.
+- **Each member takes a crew bed of their own.** Never your bed (the one you sleep in or marked "My bed"), never two in one bed. A bed you gave someone by hand in the Orders tab stays theirs. Pick a bed up, sleep in it yourself, or lose a member, and the bed goes to someone else within the hour.
+- **Crew quarters.** Crew economy window > Work areas > Crew quarters > "Draw crew quarters", then drag over the rooms. Beds in there are given out first, and by day someone sleeping elsewhere moves into a free one. The list shows who sleeps there.
+- **When beds run short,** the Hands off tab says "Beds: 4 of 6 crew have a bed. Build or bring 2 more beds." with a Crew quarters button. Until then the ones without a bed sleep in any free bed NPC Crew finds, or on the floor.
+- **Each crew card** says where they sleep: "Sleeps in: good bed, crew quarters", or "no bed of their own yet" in amber.
+
+Does a better bed make them happier? Honest answer: NPC Crew has no happiness, and it never looks at how good a crew member's bed is. What does count is ours: a member with a bed of their own gets a wellbeing bonus, and sleeping keeps tiredness down, so they earn more work points the next day. A good bed and a bad bed count the same for now. If you want a good bed to earn more, say so and it goes into the work points.
+
+Console lines start with `[EmpireCrewSleep]`: one per plan on or off and per bed taken or given up. Not seen in play yet: the crew really walking to bed for every kind of job, the 6:00 switch-off, and the night when you sleep through it.
+
 ## Why crew show as "away" (30 Nov, night)
 
 You asked why survivors sometimes show "away" ("Out of range - waiting where you left them") when they never left the base.

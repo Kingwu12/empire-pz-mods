@@ -489,6 +489,51 @@ then one game tick); NPC Crew's "start now?" question closing after our draw; Re
 is busy; the beacon window opening on its Fishing and Animals tabs; who works a forest area as NPC Crew's UsedBy reports
 it; pen names.
 
+## Sleep and beds (81_CrewSleep, 1 Dec 2026)
+
+King (1 Dec): "NPCs arent going to bed and sleeping at night... coudl we have each NPC literally claims a bed and bed
+influences their happiness?" Why they stayed up: NPC Crew sends a member to bed only while they stay or relax with
+fatigue 30+ (shared/BanditsNPCRoutine.lua:239-249, Routine.SleepCheck). Anyone on a job worked on until fatigue 90.
+
+- **Night = Sleep on NPC Crew's own shift plan.** From 22:00 (no new start from 5:00) a member at a crew base on a job
+  (bench, sorting, fields, animals, fishing, trees, water) or relaxing gets Morning and Evening = that job, Night = Sleep
+  (Schedule.SetType only where a block differs, then Schedule.SetEnabled(true); Schedule.lua:267, 184). NPC Crew's sleep
+  block walks them to their bed (Schedule.lua:1890-2005) and its shift wake gets them up at 6:00 (Programs.lua:5304).
+  At 6:00 81 switches the plan off instead of starting the morning block (a wrap of Schedule.Apply, Schedule.lua:2243):
+  SetEnabled(false) gives back the job they had, and a member who was on Auto gets Production.SetAuto back (the sleep
+  block clears it, Schedule.lua:557). A plan of ours still on by day (a reload) is switched off on the ten-minute look.
+- **Never touched:** a plan King switched on or whose blocks he changed (his from then on), followers, guards, crew
+  told to stay, the downed, anyone in a vehicle, crew not his to command (MayCommand), crew with no body loaded. A plan
+  switched off at night (Orders tab, or a new order) stays off that night.
+- **63 and 80 at night.** 63's busyWhy says "going to bed (up at 6:00)" from 22:00 to 5:00 before the plan is on (at
+  22:00 EveryHours runs before EveryTenMinutes), so a "done for today" bench worker is not moved to a base job;
+  tradePass leaves a sleeper as they are and keeps their move record; jobName reads a sleeper as their day job. 80's
+  keptWhy does not count our night plan as a shift plan King set.
+- **A bed each** (brain.spots.bed, set the way the Orders tab sets it, Interact.lua:6178-6182; given up through
+  Interact.ClearSpot, Interact.lua:6859). From Base.Spots (BanditsNPCBase.lua:1253) minus King's beds (66), minus a
+  scanned bed whose loaded square holds no bed now, minus one someone else is lying in; one member per bed; crew
+  quarters first. A bed King gave by hand in the home base is kept and shown "(given by hand)". Looked at every hour,
+  at game start, when the window opens (at most every 15 s) and when the quarters change. By day a member in a bed
+  outside the quarters moves into a free quarters bed. Followers and guards off a shift plan get none.
+- **Crew quarters:** a Work areas kind (63's area kinds) drawn with NPC Crew's zone tool on the kind "empire_quarters"
+  (Zones.Set and Zones.KindName wrapped for that kind only), kept in our ModData, not in NPC Crew's zones.
+- **Beds line** on the Hands off tab (76): "Beds: 4 of 6 crew have a bed. Build or bring 2 more beds." per base (the
+  base's name first when there are two), button Crew quarters. **Card line** (76 workerRows, 78 profile): "Sleeps in:
+  good bed, crew quarters", or "no bed of their own yet" in amber.
+- **Bed quality changes nothing.** NPC Crew has no mood; its needs have no effect inside NPC Crew
+  (BanditsNPCRoutine.lua:258-270) and it reads a bed's BedType only for the player (client/BanditsNPCSleep.lua:264-267).
+  In a bed fatigue falls 15 an hour, on the floor 10.5 (Programs.lua:5367, 5313); a shift night ends at 6:00 either
+  way. What counts is ours (75): fatigue is 0.3 of the needs score, and a bed of their own in the base (Base.HandState
+  "home") adds BED_BONUS 0.1 to wellbeing, which the claims switch on. "A good bed lowers fatigue faster, so more points"
+  is not true today; making quality count would be a new rule in 75.
+- Console: `[EmpireCrewSleep]`, one line per plan on or off, bed taken or given up, quarters drawn.
+
+Tests: crewsleep_test (81 + 63 + 66 on an NPC Crew stand-in), crewplanner_test scene 13, crewui_test (the card line).
+
+**Not checked in the game yet (sleep and beds).** That every job program calls Schedule.Apply often enough at night
+to start the sleep block; the 6:00 switch-off being clean for every job; a bed set this way used like one set in the
+Orders tab; the ten-minute and hourly events keeping up while King sleeps through the night; multiplayer (off).
+
 ## Changed from the design
 
 - Hunter hides are Base.DeerLeather_Fur.
