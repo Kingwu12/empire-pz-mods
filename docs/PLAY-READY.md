@@ -281,6 +281,19 @@ How the crew work now:
 
 Not checked in the game yet: the 3D picture in this window (NPC Crew's own windows show it the same way; when NPC Crew draws it, NPC Crew's framing is used), the real font widths and the resize corner, that meals and drinks really get counted in the live game, and Assign in the live game. The layout was tested with stand-in fonts at all three text sizes, at 800 x 600 and 1280 x 800, with long names everywhere, and with fonts 10-15% wider and at a 2x font scale. At a 2x font scale in a window narrower than 1440, the tab row is still too crowded. If a meal shows as "food (kind not seen)", the count is right but the food's name was not caught.
 
+## Crew who are stuck say so, downed crew get helped up (1 Dec, night)
+
+- **Crew economy window:** a member who is stuck no longer says "working". You see **Needs you** with one line: "no
+  saw", "the fish crate is full", "their bench has no power", "nowhere to put what they made"... A code the mod
+  doesn't know shows "paused: <code>". Where there is a fix, a button sits under the job (Turn work days on, Find a bench,
+  Help up).
+- **Tools:** when someone is missing a tool and base storage has none, Best jobs' to-do list says "Craft or find a saw
+  for <name>". If a working one is in storage and Auto jobs are on, the hourly restock hands it over and nothing is asked of
+  you.
+- **Downed crew:** helped up by themselves once no zombies are within 12 tiles and no horde is on, then back to work.
+  Crew who fell far away are brought to you when you are back at a base, awake and on foot. The row says what it waits
+  for, and **Help up** does it now. The console prints one `[EmpireCrewHelpUp]` line each time.
+
 ## New mods and house rules (1 Dec, evening)
 
 New mods (nothing is on the PC yet; steps in `docs/ADD-MODS-2026-12-01.md`):
