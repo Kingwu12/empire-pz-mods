@@ -10,7 +10,7 @@
 --      "Empire: Move the load into the <other>" + EmpireQoL_MoveVehicleLoad(player, from, to).
 --
 -- DESIGN (references, internal only): Project Zomboid's own "Loot All / Transfer All" buttons (one click, whole box), the
---   Diablo-style "stash to chest" button and Stardew's "Add to existing stacks" (value-first, say what did not fit).
+--   a "stash to chest" button and an "add to existing stacks" button (value-first, say what did not fit).
 --   Ours is the same one click, but across a whole building and into a vehicle.
 -- Same capacity rule as vanilla's ISTransferAction: ItemContainer:hasRoomFor(player, item) (weight) plus isItemAllowed.
 -- Cargo = every vehicle part with an item container except the glove box, gas tank, engine, battery and the SEATS. Trunk /

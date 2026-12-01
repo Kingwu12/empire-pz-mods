@@ -20,8 +20,8 @@
 --   again at game start (the crew mod may load after this file), never twice.
 -- The sleep itself is not wrapped (NPC Crew replaces the vanilla sleep gate and re-asserts it at game start): a check once
 -- per game minute asks whether you are asleep and in which bed (IsoPlayer isAsleep / getBed, jar 42.22.2).
--- DESIGN (references, internal only): RimWorld's bed owner (a bed assigned to one colonist is used by no one else) and
---   The Sims' claimed bed (sleeping in a bed makes it yours).
+-- DESIGN (references, internal only): a bed owner (a bed assigned to one colonist is used by no one else) and
+--   a claimed bed (sleeping in a bed makes it yours).
 -- UNVERIFIED IN THE GAME: that getBed answers the bed you lie in on King's save (sleeping pills, a bed in a vehicle); that a
 --   two-tile bed lists both tiles (getSpriteGridObjectsIncludingSelf); that the crew's bed scan is rebuilt soon after a mark
 --   (Base.Forget is called for every beacon); that the mark reaches other players in multiplayer (transmitModData).

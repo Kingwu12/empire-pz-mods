@@ -16,36 +16,36 @@
 --   * Her trade is NPC Crew's profession (brain.exp, Production.GetStationType :1337); the survivor window changes it
 --     with Production.SwitchTrade(zombie, Bandit.Expertise[name]) (:6855). Her standing order is Production.Plan /
 --     SetPlanTarget (:6677) / MovePlanItem (:6703). There was no screen with the whole crew, and nothing counted food.
--- WHAT THIS FILE DOES (single player; nothing per frame while the window is closed; books in ModData "EmpireCrewEconomy"):
+-- WHAT THIS FILE DOES (single player; nothing per frame; books in ModData "EmpireCrewEconomy"):
 --   1. THE BOOKS, per game day (7 days kept + today): food eaten by item (the item's full type, read from the
 --      TellServerRemoved call inside the eat call -- counted, not estimated; a meal whose item was not seen is booked
 --      as "food (kind not seen)"), drinks of water, materials used and goods made per trade (every batch that starts,
 --      handed over by 75_CrewWork's TakeInputs wrapper: EmpireCrewEconomy.noteJob), and what each worker made.
 --   2. DATA (pure, tested): workerRows() -- one row per crew member: job, trade and bench, trade skill and progress,
---      wellbeing and its reasons, work points, status (working / idle / unwell / away and why), made today and in 7
---      days; economy(days) -- inputs, outputs, net per item for today and a 7-day average, food eaten vs food in base
---      storage (days left); totals(); planRows / lineChoices / jobChoices.
+--      wellbeing and its reasons, work points, status (working / short / idle / resting / unwell / away and why), made
+--      today and in 7 days; economy(days) -- inputs, outputs, net per item for today and a 7-day average, food eaten vs
+--      food in base storage (days left); totals(); planRows / lineChoices / jobChoices.
+--      2b (1 Dec, the production chains): chains(player) -- 75's chainStatus cleaned up for the screen (plain labels,
+--      numbers, the bottleneck stage marked), or the reason there are none (pipelines off / an error, said once);
+--      fallbackChains() -- today's from-nothing work as one chain per trade when there are no chains; wantedList(),
+--      finds() -- 75's "bring back" list and rare finds; stockRows() -- one row per good, soonest to run out first;
+--      memberInfo() -- her job chip, status line and dot, what she is short of, her rare finds; lineUses().
 --   3. CONTROLS: assign(player, uid, job) -- a trade or a base job through 63_CrewAutoJobs.assignOne, the very doors
 --      "Give the crew jobs" uses (NPC Crew's profession switch, then bench, takeover, crate, standing order, Auto; or
 --      the base job's order), same console line and halo; setTarget / moveLine / addLine on her standing order through
 --      NPC Crew's own plan calls. A refusal comes back as the reason, never as an error.
---   4. THE WINDOW: EmpireCrewWork.openReport(player) (the Empire menu's button) opens it. A header like a city
---      builder's (crew count, working / idle / unwell, meals a day vs food in storage, top goods a day), then two tabs:
---      Workers (the list, and the selected worker's job and standing order on the right) and Economy (in / out / net).
+--   4. THE WINDOW is 78_CrewEconomyUI (Crew | Production | Stock). EmpireCrewWork.openReport(player) (the Empire menu's
+--      button) calls EmpireCrewEconomy.open, which 78 defines.
 --
--- DESIGN (references, internal only): RimWorld's Work and Needs tabs (one row per colonist, the job beside the needs,
---   change it in place), State of Decay 2's community screen (survivor cards: skills, morale, assigned facility, the
---   reason they are unhappy), Anno 1800 / Frostpunk statistics (each resource with production and consumption per
---   period and the balance; the header's "days of food left"). Strongest pattern followed: RimWorld's list-with-detail
---   (rows to scan, one selected worker to act on) and Anno's in / out / net table.
--- PERFORMANCE: the hooks add one table write per meal, drink or batch. The window rebuilds its rows at most once a
---   second while it is open (one Squad.Collect, a few table reads per worker, the plan of the selected worker; her
---   lines' stock is NPC Crew's StockOf, read at most every 5 s per item); food in storage reads the Empire base index
---   (31_BaseCache) without a rebuild, except one fresh read when the window opens.
--- NOT VERIFIED in the engine: the window's look and widths at 1920x1080 (laid out for 1180 x 720 at font size 1x);
---   that the eat / drink wrappers fire in the live mod (read in its source: the calls go through the tables); the
---   assign path in the live mod (63's giveTrade is played in its mock test only); food items the crew won't eat
---   (raw, marked) count in "food in storage"; a day with the game closed or the window never opened still counts.
+-- DESIGN: the references studied for the window are internal only and are never named in this repo.
+-- PERFORMANCE: the hooks add one table write per meal, drink or batch. The window reads this data on open, on a tab
+--   switch, after an action and at most every few game minutes while it is open (one Squad.Collect, a few table reads
+--   per worker, one chainStatus, the plan of the selected worker; her lines' stock is NPC Crew's StockOf, read at most
+--   every 5 s per item); food in storage reads the Empire base index (31_BaseCache) without a rebuild, except one fresh
+--   read when the window opens.
+-- NOT VERIFIED in the engine: that the eat / drink wrappers fire in the live mod (read in its source: the calls go
+--   through the tables); the assign path in the live mod (63's giveTrade is played in its mock test only); food items
+--   the crew won't eat (raw, marked) count in "food in storage"; a day with the game closed still counts.
 
 EmpireCrewEconomy = EmpireCrewEconomy or {}
 local M = EmpireCrewEconomy
@@ -57,11 +57,9 @@ local floor = math.floor
 M.CFG = {
     DAYS = 7,            -- the average is over the last DAYS whole days
     KEEP_DAYS = 8,       -- days kept in the books (today and the 7 before)
-    REFRESH_MS = 1000,   -- the window rebuilds at most this often, and only while open
     STOCK_MS = 5000,     -- "have N" in her standing order is read from base storage at most this often per item
     TOP = 3,             -- goods named in the header
     LOW_DAYS = 3,        -- food for fewer days than this shows red
-    W = 1180, H = 720,   -- the window (fits 1920 x 1080 at font size 1x)
 }
 local CFG = M.CFG
 
@@ -127,6 +125,19 @@ local function curDay()
 end
 M.today = curDay
 
+-- a key or an item id as plain words: "Base.GunPowder" -> "Gun Powder", "bullet_heads" -> "Bullet heads"
+function M.readable(v)
+    local s = tostring(v or "")
+    s = s:gsub("^%a[%w_]*%.", "")
+    s = s:gsub("[_%-]+", " ")
+    s = s:gsub("(%l)(%u)", "%1 %2")
+    s = s:gsub("%s+", " ")
+    s = s:gsub("^ ", "")
+    s = s:gsub(" $", "")
+    if s == "" then return "?" end
+    return string.upper(s:sub(1, 1)) .. s:sub(2)
+end
+
 -- an item's name as the game shows it
 local LABEL = {}
 function M.label(ft)
@@ -138,7 +149,7 @@ function M.label(ft)
         local si = getScriptManager():FindItem(ft)
         nm = si and si:getDisplayName()
     end)
-    if type(nm) == "string" and nm ~= "" then l = nm else l = (tostring(ft):gsub("^[^%.]*%.", "")) end
+    if type(nm) == "string" and nm ~= "" then l = nm else l = M.readable(ft) end
     LABEL[ft] = l
     return l
 end
@@ -509,6 +520,18 @@ function M.madeText(list, max)
     return table.concat(parts, ", ")
 end
 
+-- the dot a pause code gets: 75's own `kind` when it gives one, a meal or sleep is resting, no materials is short
+local KIND_OK = { working = true, short = true, idle = true, resting = true, unwell = true, away = true }
+local REST_PAUSE = { workhungry = true, worktired = true }
+local SHORT_PAUSE = { nomats = true }
+function M.pauseKind(code, rec, word)
+    if type(rec) == "table" and KIND_OK[rec.kind] then return rec.kind end
+    if REST_PAUSE[code] then return "resting" end
+    if SHORT_PAUSE[code] then return "short" end
+    if tostring(word or ""):lower():find("scaveng", 1, true) then return "working" end
+    return "idle"
+end
+
 -- one row per crew member, by name
 function M.workerRows()
     local rows = {}
@@ -525,7 +548,7 @@ function M.workerRows()
                           st = st, trade = tradeWord(st) or "no trade", bench = type(b.workstation) == "table" }
             -- job
             if prog == "NPCWork" then
-                row.job, row.jobKey = (tradeWord(st) or "trade") .. " at her bench", st
+                row.job, row.jobKey = (tradeWord(st) or "trade") .. " at the bench", st
             else
                 row.job = PROG_WORD[prog or ""] or (prog and tostring(prog):gsub("^NPC", ""):lower()) or "?"
                 row.jobKey = PROG_JOB[prog or ""]
@@ -549,6 +572,7 @@ function M.workerRows()
             local wb, words, off, nd, hurt = nil, nil, nil, nil, false
             if W and isFn(W, "wellbeing") then pcall(function() wb, words, off, nd, hurt = W.wellbeing(b, z) end) end
             row.wellbeing, row.why = wb, words or ""
+            row.needs = type(nd) == "table" and nd or nil
             -- status
             local pause = b.prodPause
             local PW = W and W.PAUSE or {}
@@ -567,9 +591,10 @@ function M.workerRows()
                 elseif b.prodDrop then
                     row.status, row.kind = "carrying goods to storage", "working"
                 elseif pause and (PW[pause] or NW[pause]) then
-                    row.status, row.kind = (PW[pause] and PW[pause].word) or NW[pause], "idle"
+                    local word = (PW[pause] and PW[pause].word) or NW[pause]
+                    row.status, row.kind = word, M.pauseKind(pause, PW[pause], word)
                 else
-                    row.status, row.kind = "at her bench", "working"
+                    row.status, row.kind = "at the bench", "working"
                 end
             elseif WORKING[prog or ""] then
                 row.status, row.kind = row.job, "working"
@@ -577,6 +602,17 @@ function M.workerRows()
                 row.status, row.kind = "no job (" .. row.job .. ")", "idle"
             end
             if st and not row.bench and prog ~= "NPCWork" then row.status = row.status .. "; no bench" end
+            if z and raw == "NPCRoutine" and row.kind ~= "unwell" then
+                row.status, row.kind = "resting: eating or sleeping", "resting"
+            end
+            -- 75's own words for her, when it has them (a scavenger out on a run says what she brings back)
+            if z and W and isFn(W, "statusOf") then
+                local okS, txt, kind = pcall(W.statusOf, b, z)
+                if okS and type(txt) == "string" and txt ~= "" then
+                    row.status = txt
+                    if KIND_OK[kind] then row.kind = kind end
+                end
+            end
             -- made today and in 7 days
             local per = d and d.who[uid] or nil
             row.today = today and madeList(per, today, today) or {}
@@ -591,7 +627,7 @@ end
 
 -- the header's counts
 function M.totals(rows, econ)
-    local t = { crew = #rows, working = 0, idle = 0, unwell = 0, away = 0 }
+    local t = { crew = #rows, working = 0, short = 0, idle = 0, resting = 0, unwell = 0, away = 0 }
     for _, r in ipairs(rows) do t[r.kind] = (t[r.kind] or 0) + 1 end
     econ = econ or {}
     t.food = econ.food or {}
@@ -620,10 +656,10 @@ function M.jobChoices(row)
     if not J then return list end
     for _, st in ipairs(J.TRADES or {}) do
         list[#list + 1] = { key = st, label = "Trade: " .. ((J.TRADE_WORD or {})[st] or st),
-            tip = "She works a " .. ((J.BENCH_LABEL or {})[st] or "bench") .. " in the base (a free one, or one taken over)." }
+            tip = "Works a " .. ((J.BENCH_LABEL or {})[st] or "bench") .. " in the base (a free one, or one taken over)." }
     end
     for _, job in ipairs(J.JOBS or {}) do
-        list[#list + 1] = { key = job.key, label = "Base job: " .. job.word, tip = "She leaves her bench and does " .. job.word .. "." }
+        list[#list + 1] = { key = job.key, label = "Base job: " .. job.word, tip = "Leaves the bench and does " .. job.word .. "." }
     end
     if row then
         for _, c in ipairs(list) do if c.key == row.jobKey then c.current = true; c.label = c.label .. " (now)" end end
@@ -636,8 +672,8 @@ function M.assign(player, uid, key)
     local J = Jobs()
     if not isFn(J, "assignOne") then return false, "Give the crew jobs (63_CrewAutoJobs) isn't loaded" end
     local z, b = find(uid)
-    if not b then return false, "she isn't in the crew any more" end
-    if not z then return false, tostring(b.fullname or "She") .. " isn't loaded (too far away)" end
+    if not b then return false, "not in the crew any more" end
+    if not z then return false, tostring(b.fullname or "This crew member") .. " isn't loaded (too far away)" end
     local ok, done, msg = pcall(J.assignOne, player, z, key)
     if not ok then
         print(TAG .. "assign error: " .. tostring(done))
@@ -662,7 +698,7 @@ end
 function M.planRows(uid)
     local z, b = find(uid)
     local P = Prod()
-    if not b then return {}, "she isn't in the crew any more" end
+    if not b then return {}, "not in the crew any more" end
     if not isFn(P, "Plan") then return {}, "NPC Crew's standing orders aren't available" end
     local st = stationOf(b)
     if not st then return {}, "no trade" end
@@ -732,8 +768,8 @@ end
 
 local function withBody(uid)
     local z, b = find(uid)
-    if not b then return nil, nil, "she isn't in the crew any more" end
-    if not z then return nil, nil, tostring(b.fullname or "She") .. " isn't loaded (too far away)" end
+    if not b then return nil, nil, "not in the crew any more" end
+    if not z then return nil, nil, tostring(b.fullname or "This crew member") .. " isn't loaded (too far away)" end
     local P = Prod()
     if not (isFn(P, "SetPlanTarget") and isFn(P, "MovePlanItem") and isFn(P, "Plan")) then
         return nil, nil, "NPC Crew's standing orders aren't available"
@@ -753,7 +789,7 @@ function M.setTarget(uid, name, target)
     local ok, res = pcall(Prod().SetPlanTarget, z, name, target)
     if not ok then return false, "NPC Crew refused: " .. tostring(res) end
     if res ~= true then
-        return false, (target > 0) and "her standing order is full -- take a line out first" or (name .. " isn't in her standing order")
+        return false, (target > 0) and "the standing order is full -- take a line out first" or (name .. " isn't in the standing order")
     end
     record(z)
     return true, (target > 0) and (name .. ": keep " .. target) or (name .. " taken out")
@@ -763,7 +799,7 @@ function M.moveLine(uid, name, delta)
     local z, b, why = withBody(uid)
     if not z then return false, why end
     local i, plan = planIndex(b, name)
-    if not i then return false, name .. " isn't in her standing order" end
+    if not i then return false, name .. " isn't in the standing order" end
     local j = i + delta
     if j < 1 or j > #plan then return false, (delta < 0) and "already first" or "already last" end
     local ok, res = pcall(Prod().MovePlanItem, z, i, delta)
@@ -776,12 +812,12 @@ end
 function M.addLine(uid, name)
     local z, b, why = withBody(uid)
     if not z then return false, why end
-    if planIndex(b, name) then return false, name .. " is already in her standing order" end
+    if planIndex(b, name) then return false, name .. " is already in the standing order" end
     local st = stationOf(b)
     local P = Prod()
     local r = nil
     if st and isFn(P, "RecipeByName") then pcall(function() r = P.RecipeByName(st, name) end) end
-    if not r then return false, name .. " isn't a line of her trade" end
+    if not r then return false, name .. " isn't a line of this trade" end
     local W = Work()
     local target = W and isFn(W, "keepOf") and W.keepOf(st, name) or nil
     if not target then
@@ -792,24 +828,390 @@ function M.addLine(uid, name)
     return M.setTarget(uid, name, target)
 end
 
--- ---------- 4. the window ----------
-local UI = {}
-M.UI = UI
-local GREEN = { 0.13, 0.42, 0.20 }        -- the Empire menu's "on" (21_EmpireMenu ON_BG)
-local RED = { 0.40, 0.10, 0.10 }          -- and its red
-local TXT_OK = { 0.55, 0.90, 0.60 }
-local TXT_BAD = { 0.95, 0.50, 0.45 }
-local TXT_MID = { 0.95, 0.85, 0.50 }
-local TXT_DIM = { 0.75, 0.75, 0.75 }
-local KIND_COL = { working = TXT_OK, idle = TXT_MID, unwell = TXT_BAD, away = TXT_DIM }
-
-local function wbCol(wb)
-    wb = tonumber(wb) or 0
-    if wb >= 0.8 then return TXT_OK end
-    if wb >= 0.5 then return TXT_MID end
-    return TXT_BAD
+-- ---------- 2b. data: production chains, what to bring back, rare finds, the stock table ----------
+-- 75_CrewWork's production chains (built in parallel; read defensively: every call in a pcall, any field may be
+-- missing). Everything here is cleaned for the screen: plain labels (never an item id or a key), numbers or nil.
+local said = {}
+local function sayOnce(key, line)
+    if said[key] then return end
+    said[key] = true
+    print(TAG .. line)
 end
 
+local function str(v)
+    if type(v) == "string" and v ~= "" then return v end
+    if type(v) == "number" then return tostring(v) end
+    return nil
+end
+
+local function num(v)
+    v = tonumber(v)
+    if v == nil or v ~= v or v == math.huge or v == -math.huge then return nil end
+    return v
+end
+
+local function looksId(s) return type(s) == "string" and s:find("^%a[%w_]*%.[%w_]+$") ~= nil end
+
+local function cap(s)
+    s = tostring(s or "")
+    if s == "" then return s end
+    return string.upper(s:sub(1, 1)) .. s:sub(2)
+end
+M.cap = cap
+
+-- a label for the screen: the label given (an item id becomes its display name), else the key in plain words
+function M.plain(label, key)
+    local s = str(label)
+    if s then return looksId(s) and M.label(s) or s end
+    local k = str(key)
+    if k then return looksId(k) and M.label(k) or M.readable(k) end
+    return nil
+end
+
+-- a short name for a card, a chip or a cell: the words before the first ", ", " - ", ": ", "; ", " from ", " for ",
+-- " with " or " using " ("Scrap metal sheets from pots and pans, stage 4" -> "Scrap metal sheets"). The long label
+-- stays in the tooltip. A label with no such break, or one that would leave under 4 letters, comes back whole.
+local CUTS = { ", ", " - ", ": ", "; ", " from ", " for ", " with ", " using " }
+function M.shortName(label)
+    local s = tostring(label or "")
+    local best = nil
+    for _, c in ipairs(CUTS) do
+        local i = s:find(c, 1, true)
+        if i and i > 4 and (not best or i < best) then best = i end
+    end
+    if best then return (s:sub(1, best - 1):gsub("%s+$", "")) end
+    return s
+end
+
+local KINDS = { good = true, work = true, station = true, loot = true }
+local GROUPS = { raw = true, goods = true, loot = true }
+M.LIMITS = { CHAINS = 12, STAGES = 12, WORKERS = 30, WANTED = 8, FINDS = 10 }
+local LIM = M.LIMITS
+
+local function names(v)
+    local out = {}
+    if type(v) == "string" and v ~= "" then out[1] = v; return out end
+    if type(v) ~= "table" then return out end
+    for i = 1, math.min(#v, LIM.WORKERS) do
+        local n = str(v[i]) or (type(v[i]) == "table" and str(v[i].name)) or nil
+        if n then out[#out + 1] = n end
+    end
+    return out
+end
+
+local function cleanStage(s, i, bn)
+    if type(s) ~= "table" then return nil end
+    local key = str(s.key) or ("stage" .. i)
+    local stn = nil
+    if type(s.stations) == "table" then
+        stn = { label = M.plain(s.stations.label, nil) or "station", count = num(s.stations.count) or 0 }
+    end
+    local label = M.plain(s.label, s.key) or ("Stage " .. i)
+    return { key = key, label = label, name = str(s.name) or M.shortName(label), kind = KINDS[s.kind] and s.kind or "good",
+             stock = num(s.stock), madePerDay = num(s.madePerDay) or 0, usedPerDay = num(s.usedPerDay) or 0,
+             workers = names(s.workers), stations = stn, short = str(s.short),
+             group = GROUPS[s.group] and s.group or nil, bottleneck = bn ~= nil and key == bn }
+end
+
+-- chainStatus's list as the window shows it; chain.bottleneck is the stage (not its key)
+function M.cleanChains(list)
+    local out = {}
+    if type(list) ~= "table" then return out end
+    for i = 1, #list do
+        local c = list[i]
+        if type(c) == "table" and #out < LIM.CHAINS then
+            local bn = str(c.bottleneck)
+            local ch = { key = str(c.key) or ("chain" .. i), label = M.plain(c.label, c.key) or ("Chain " .. i),
+                         advice = str(c.advice), stages = {}, bottleneck = nil }
+            if type(c.stages) == "table" then
+                for j = 1, #c.stages do
+                    if #ch.stages >= LIM.STAGES then break end
+                    local st = cleanStage(c.stages[j], j, bn)
+                    if st then
+                        ch.stages[#ch.stages + 1] = st
+                        if st.bottleneck then ch.bottleneck = st end
+                    end
+                end
+            end
+            out[#out + 1] = ch
+        end
+    end
+    return out
+end
+
+-- 75's production chains: chains, mode ("on" | "off" | "error"), why. A failing call is said once on the console.
+function M.chains(player)
+    local W = Work()
+    if not (W and isFn(W, "chainStatus")) then return nil, "off" end
+    if isFn(W, "pipelinesOn") then
+        local ok, on = pcall(W.pipelinesOn)
+        if not ok then
+            sayOnce("on|" .. tostring(on), "pipelinesOn failed: " .. tostring(on))
+            return nil, "error", tostring(on)
+        end
+        if on ~= true then return nil, "off" end
+    end
+    local ok, res = pcall(W.chainStatus, player)
+    if not ok then
+        sayOnce("chain|" .. tostring(res), "chainStatus failed: " .. tostring(res))
+        return nil, "error", tostring(res)
+    end
+    if type(res) ~= "table" then return nil, "off" end
+    local okC, list = pcall(M.cleanChains, res)
+    if not okC then
+        sayOnce("clean|" .. tostring(list), "chainStatus gave something unreadable: " .. tostring(list))
+        return nil, "error", tostring(list)
+    end
+    return list, "on"
+end
+
+-- the base index (31_BaseCache) as it stands, no rebuild: what a good's "in stock" reads when there are no chains
+function M.baseIndex()
+    local C = EmpireBaseCache
+    local idx = nil
+    if isFn(C, "peek") then pcall(function() idx = C.peek() end) end
+    return type(idx) == "table" and idx or nil
+end
+
+local function countIn(idx, ft)
+    local bt = type(idx) == "table" and type(idx.byType) == "table" and idx.byType or nil
+    local rec = bt and bt[ft] or nil
+    return type(rec) == "table" and num(rec.count) or nil
+end
+
+-- with no chains: today's from-nothing work, one chain per trade (who works it, then each good and how many a day)
+function M.fallbackChains(rows, econ, idx)
+    local out, byTrade = {}, {}
+    local function chainOf(st, trade)
+        local key = tostring(st or "other")
+        local c = byTrade[key]
+        if c then return c end
+        local workers = {}
+        for _, r in ipairs(rows or {}) do if r.st == st then workers[#workers + 1] = r.name end end
+        c = { key = key, label = cap(trade or M.readable(key)), stages = {}, fallback = true }
+        c.stages[1] = { key = key .. "|work", label = "Daily work", name = "Daily work", kind = "work", madePerDay = 0, usedPerDay = 0,
+                        workers = workers }
+        byTrade[key] = c
+        out[#out + 1] = c
+        return c
+    end
+    for _, o in ipairs(type(econ) == "table" and econ.outputs or {}) do
+        local c = chainOf(o.st, o.trade)
+        if #c.stages < LIM.STAGES then
+            c.stages[#c.stages + 1] = { key = tostring(o.ft), label = o.label, name = M.shortName(o.label), kind = "good",
+                stock = countIn(idx, o.ft),
+                madePerDay = num(o.avg or o.today) or 0, usedPerDay = 0, workers = {} }
+        end
+    end
+    for _, r in ipairs(rows or {}) do
+        if r.st and r.prog == "NPCWork" then chainOf(r.st, tradeWord(r.st)) end
+    end
+    return out
+end
+
+local function cleanWanted(w)
+    local u = num(w.urgency) or 0
+    if u < 0 then u = 0 elseif u > 1 then u = 1 end
+    local label = M.plain(w.label, w.key) or "Something"
+    return { label = label, name = M.shortName(label), examples = str(w.examples), feeds = str(w.feeds), urgency = u }
+end
+
+-- what the crew want brought back (75's wanted(); most urgent first, at most 8): {} when there is none
+function M.wantedList(player)
+    local W = Work()
+    local out = {}
+    if not (W and isFn(W, "wanted")) then return out end
+    local ok, res = pcall(W.wanted, player)
+    if not ok then
+        sayOnce("wanted|" .. tostring(res), "wanted failed: " .. tostring(res))
+        return out
+    end
+    if type(res) ~= "table" then return out end
+    for i = 1, #res do
+        if type(res[i]) == "table" and #out < LIM.WANTED then out[#out + 1] = cleanWanted(res[i]) end
+    end
+    return out
+end
+
+-- the crew's rare finds on their runs (75's recentFinds(); newest first, at most 10): {} when there is none
+function M.finds(player)
+    local W = Work()
+    local out = {}
+    if not (W and isFn(W, "recentFinds")) then return out end
+    local ok, res = pcall(W.recentFinds, player)
+    if not ok then
+        sayOnce("finds|" .. tostring(res), "recentFinds failed: " .. tostring(res))
+        return out
+    end
+    if type(res) ~= "table" then return out end
+    for i = 1, #res do
+        local f = res[i]
+        if type(f) == "table" and #out < LIM.FINDS then
+            local label = M.plain(f.label, f.item) or "something"
+            out[#out + 1] = { worker = str(f.worker) or "Someone", label = label, name = M.shortName(label),
+                              day = num(f.day), trade = str(f.trade) }
+        end
+    end
+    return out
+end
+
+-- "today", "yesterday", "3 days ago", or "day 12" when the day is not before today
+function M.whenText(day, today)
+    day, today = num(day), num(today)
+    if not day then return "" end
+    if not today then return "day " .. floor(day) end
+    local d = floor(today - day + 0.5)
+    if d == 0 then return "today" end
+    if d == 1 then return "yesterday" end
+    if d > 1 then return d .. " days ago" end
+    return "day " .. floor(day)
+end
+
+-- the first n words of s, without a small word at the end ("sorting the storage", 2 -> "sorting")
+local SMALL = { the = true, a = true, an = true, at = true, ["in"] = true, of = true, her = true, his = true, ["and"] = true,
+                on = true, to = true, by = true }
+function M.words(s, n)
+    local out = {}
+    for w in tostring(s or ""):gmatch("%S+") do
+        if #out >= n then break end
+        out[#out + 1] = w
+    end
+    while #out > 1 and SMALL[string.lower(out[#out])] do out[#out] = nil end
+    return table.concat(out, " ")
+end
+
+-- the same crew member? "Lucy" names "Lucy Grey" (the chains name workers by first name)
+function M.sameName(full, short)
+    if type(full) ~= "string" or type(short) ~= "string" then return false end
+    local a, b = full:lower(), short:lower()
+    if a == b then return true end
+    local fa, fb = a:match("^(%S+)"), b:match("^(%S+)")
+    return (fa == b) or (fb == a)
+end
+
+-- what the window says about her: job chip (her trade or base job in a word or two, never a chain stage), status
+-- line and its dot, the stages she works, what she is short of, her rare finds. The status words are 75's
+-- (row.status); only "short" is added, from the stage she works.
+function M.memberInfo(row, chains, finds)
+    local info = { stages = {}, short = {}, finds = {}, kind = "idle", text = "", chip = "No job" }
+    if type(row) ~= "table" then return info end
+    local seen = {}
+    for _, c in ipairs(chains or {}) do
+        for _, s in ipairs(c.stages or {}) do
+            for _, w in ipairs(s.workers or {}) do
+                if M.sameName(row.name, w) then
+                    info.stages[#info.stages + 1] = { chain = c.label, label = s.name or s.label, short = s.short,
+                                                      bottleneck = s.bottleneck, made = s.madePerDay, fallback = c.fallback }
+                    if s.short and not seen[s.short] then
+                        seen[s.short] = true
+                        info.short[#info.short + 1] = { why = s.short, stage = s.name or s.label }
+                    end
+                    break
+                end
+            end
+        end
+    end
+    for _, f in ipairs(finds or {}) do
+        if M.sameName(row.name, f.worker) then info.finds[#info.finds + 1] = f end
+    end
+    local job = tostring(row.job or ""):gsub(" %(.*%)$", "")
+    if row.prog == "NPCWork" and row.st and str(row.trade) and row.trade ~= "no trade" then
+        info.chip = cap(M.words(row.trade, 2))
+    elseif tostring(row.status or ""):find("^no job") then
+        info.chip = "No job"
+    elseif job ~= "" and job ~= "?" then
+        info.chip = cap(M.words(M.shortName(job), 2))
+    end
+    local kind, text = row.kind or "idle", tostring(row.status or "")
+    if info.short[1] and (kind == "working" or kind == "idle" or kind == "short") then
+        kind, text = "short", "short: " .. info.short[1].why
+    end
+    info.kind, info.text = kind, cap(text)
+    return info
+end
+
+-- what a line takes per batch, in words ("2 planks, 1 nails"), "" for a from-nothing line, nil when not known
+function M.lineUses(name)
+    local W = Work()
+    if not (W and isFn(W, "lineInputs")) then return nil end
+    local ok, res = pcall(W.lineInputs, name)
+    if not ok or type(res) ~= "table" then return nil end
+    local parts = {}
+    for i = 1, #res do
+        local e = res[i]
+        if type(e) == "table" then
+            parts[#parts + 1] = fmt1(num(e.n) or 1) .. " " .. (M.plain(e.label, e.item) or "?")
+        end
+    end
+    return table.concat(parts, ", ")
+end
+
+-- soonest to run out first (no end date last), then losing most, then by name
+local function stockBefore(a, b)
+    if a.daysLeft and b.daysLeft then
+        if a.daysLeft ~= b.daysLeft then return a.daysLeft < b.daysLeft end
+    elseif a.daysLeft then return true
+    elseif b.daysLeft then return false end
+    if a.net ~= b.net then return a.net < b.net end
+    return tostring(a.label) < tostring(b.label)
+end
+
+-- one row per good: { label, group = raw | goods | loot, stock (or nil), made, used, net (a day), daysLeft (or nil:
+-- not running out) }. From the chains (a good in two chains is one row) or, with none, from the books.
+function M.stockRows(chains, econ, idx)
+    local rows, by = {}, {}
+    local function get(key, label, group)
+        local r = by[key]
+        if not r then
+            r = { key = key, label = label, name = M.shortName(label), group = group, made = 0, used = 0 }
+            by[key] = r
+            rows[#rows + 1] = r
+        end
+        return r
+    end
+    if type(chains) == "table" and #chains > 0 then
+        for _, c in ipairs(chains) do
+            local last = nil
+            for i, s in ipairs(c.stages or {}) do if s.kind == "good" then last = i end end
+            for i, s in ipairs(c.stages or {}) do
+                if s.kind == "good" or s.kind == "loot" then
+                    local g = s.group or (s.kind == "loot" and "loot") or (i == last and "goods") or "raw"
+                    local r = get(s.key, s.label, g)
+                    if r.stock == nil then r.stock = s.stock end
+                    if (s.madePerDay or 0) > r.made then r.made = s.madePerDay end
+                    if (s.usedPerDay or 0) > r.used then r.used = s.usedPerDay end
+                    if g == "goods" and r.group == "raw" then r.group = "goods" end
+                end
+            end
+        end
+    elseif type(econ) == "table" then
+        for _, o in ipairs(econ.outputs or {}) do
+            local r = get(o.ft, o.label, "goods")
+            r.made = r.made + (num(o.avg or o.today) or 0)
+            if r.stock == nil then r.stock = countIn(idx, o.ft) end
+        end
+        for _, e in ipairs(econ.inputs or {}) do
+            if e.kind ~= "water" and e.ft ~= "?" then
+                local r = get(e.ft, e.label, "raw")
+                r.used = r.used + (num(e.avg or e.today) or 0)
+                if r.stock == nil then r.stock = countIn(idx, e.ft) end
+            end
+        end
+    end
+    for _, r in ipairs(rows) do
+        r.net = r.made - r.used
+        r.daysLeft = (r.net < -1e-9 and r.stock) and (math.max(0, r.stock) / -r.net) or nil
+    end
+    for i = 2, #rows do
+        local v = rows[i]
+        local j = i - 1
+        while j >= 1 and stockBefore(v, rows[j]) do rows[j + 1] = rows[j]; j = j - 1 end
+        rows[j + 1] = v
+    end
+    return rows
+end
+
+-- ---------- the header and row text (also what the tests read) ----------
 local function headerLines(t)
     local f = t.food or {}
     local l1 = "Crew " .. t.crew .. ":  " .. t.working .. " working,  " .. t.idle .. " idle,  " .. t.unwell .. " unwell"
@@ -836,453 +1238,6 @@ function M.rowText(r)
     local made = "Today: " .. (#r.today > 0 and M.madeText(r.today) or "nothing") .. "     7 days: "
         .. (#r.week > 0 and M.madeText(r.week) or "nothing")
     return { r.name, job, r.status, skill, pts, wb, made }
-end
-
--- the economy table's rows: { kind = "head" | "row", text..., col }
-function M.econRows(econ)
-    local out = {}
-    local function head(t, tip) out[#out + 1] = { kind = "head", label = t, tip = tip } end
-    local function row(label, where, tv, av, tip, signed)
-        out[#out + 1] = { kind = "row", label = label, where = where or "", today = tv, avg = av, tip = tip, signed = signed }
-    end
-    head("IN: what the crew used", "Food eaten by item (counted at each meal), drinks of water, and materials taken by"
-        .. " material lines. Work lines use no materials.")
-    for _, r in ipairs(econ.inputs or {}) do
-        row(r.label, r.kind, r.today, r.avg, r.kind == "food" and "Meals of this food" or nil)
-    end
-    head("OUT: what the crew made", "Goods of every batch that started, by trade (work lines and material lines).")
-    if #(econ.outputs or {}) == 0 then row("nothing yet", "", nil, nil) end
-    for _, r in ipairs(econ.outputs or {}) do row(r.label, r.trade, r.today, r.avg) end
-    head("NET: made minus used, per item", "Green: the base gains it. Red: the base loses it.")
-    for _, r in ipairs(econ.net or {}) do row(r.label, "", r.today, r.avg, nil, true) end
-    return out
-end
-
-local function fontH()
-    local h = 18
-    pcall(function() h = getTextManager():getFontHeight(UIFont.Small) end)
-    return h
-end
-
--- buttons read .tooltip on hover; combo boxes take one per option (their .tooltip is a map), so not through here
-local function setTip(w, tip)
-    if w and tip and not w.options then w.tooltip = tip end
-end
-
-local TAB_TIP = {
-    Workers = "Who does what: job, skill, wellbeing and why, work points, status, and what each made. Pick one to change her job.",
-    Economy = "What goes in (meals, water, materials) and what comes out (goods per trade), today and a day on average.",
-}
-M.TAB_TIP = TAB_TIP
-
-local function buildUI()
-    if UI.Window then return true end
-    if not (ISCollapsableWindow and ISPanel and ISTabPanel and ISScrollingListBox and ISButton and ISComboBox
-            and ISTextEntryBox and getTextManager and UIFont) then return false end
-    local FONT = UIFont.Small
-    local FH = fontH()
-    local PAD, BTN_H = 10, FH + 8
-    local HEAD_H = FH * 3 + 14
-
-    -- the workers list: three lines a row
-    local function drawWorker(list, y, item)
-        if not item.height then item.height = list.itemheight end
-        local r = item.item
-        local t = M.rowText(r)
-        local w = list:getWidth()
-        if list.selected == item.index then list:drawRect(0, y, w, item.height, 0.25, GREEN[1], GREEN[2], GREEN[3]) end
-        list:drawRectBorder(0, y, w, item.height, 0.5, 0.4, 0.4, 0.4)
-        local c = KIND_COL[r.kind] or TXT_DIM
-        list:drawText(t[1], 8, y + 4, 1, 1, 1, 1, FONT)
-        list:drawText(t[2], 170, y + 4, 0.85, 0.85, 0.85, 1, FONT)
-        list:drawTextRight(t[3], w - 12, y + 4, c[1], c[2], c[3], 1, FONT)
-        list:drawText(t[4], 8, y + 4 + FH, 0.85, 0.85, 0.85, 1, FONT)
-        list:drawText(t[5], 170, y + 4 + FH, 0.85, 0.85, 0.85, 1, FONT)
-        local wc = wbCol(r.wellbeing)
-        list:drawText(t[6], 360, y + 4 + FH, wc[1], wc[2], wc[3], 1, FONT)
-        list:drawText(t[7], 8, y + 4 + FH * 2, TXT_DIM[1], TXT_DIM[2], TXT_DIM[3], 1, FONT)
-        return y + item.height
-    end
-    UI.drawWorker = drawWorker
-
-    -- her standing order
-    local function drawLine(list, y, item)
-        if not item.height then item.height = list.itemheight end
-        local r = item.item
-        local w = list:getWidth()
-        if list.selected == item.index then list:drawRect(0, y, w, item.height, 0.25, GREEN[1], GREEN[2], GREEN[3]) end
-        local c = (r.missing or r.tierOk == false) and TXT_BAD or { 1, 1, 1 }
-        list:drawText(r.index .. ". " .. r.name, 6, y + 2, c[1], c[2], c[3], 1, FONT)
-        local tail = "keep " .. r.target .. (r.have and ("  (have " .. r.have .. ")") or "")
-            .. (r.work and ("  work line, " .. fmt1(r.cost) .. " pts a batch") or (r.missing and "  not in this game" or "  materials"))
-            .. ((r.tierOk == false) and ("  needs tier " .. tostring(r.minTier)) or "")
-        list:drawTextRight(tail, w - 18, y + 2, TXT_DIM[1], TXT_DIM[2], TXT_DIM[3], 1, FONT)
-        return y + item.height
-    end
-    UI.drawLine = drawLine
-
-    -- the economy table
-    local function drawEcon(list, y, item)
-        if not item.height then item.height = list.itemheight end
-        local r = item.item
-        local w = list:getWidth()
-        if r.kind == "head" then
-            list:drawRect(0, y, w, item.height, 0.35, GREEN[1], GREEN[2], GREEN[3])
-            list:drawText(r.label, 8, y + 2, 1, 1, 1, 1, FONT)
-            list:drawTextRight("today", w - 190, y + 2, 1, 1, 1, 1, FONT)
-            list:drawTextRight("a day (7-day)", w - 24, y + 2, 1, 1, 1, 1, FONT)
-            return y + item.height
-        end
-        list:drawText(r.label, 16, y + 2, 0.9, 0.9, 0.9, 1, FONT)
-        list:drawText(r.where, 330, y + 2, TXT_DIM[1], TXT_DIM[2], TXT_DIM[3], 1, FONT)
-        local function num(v)
-            if v == nil then return "-" end
-            local s = fmt1(v)
-            if r.signed and v > 0 then s = "+" .. s end
-            return s
-        end
-        local function col(v)
-            if not r.signed or v == nil or v == 0 then return { 0.9, 0.9, 0.9 } end
-            return v > 0 and TXT_OK or TXT_BAD
-        end
-        local ct, ca = col(r.today), col(r.avg)
-        list:drawTextRight(num(r.today), w - 190, y + 2, ct[1], ct[2], ct[3], 1, FONT)
-        list:drawTextRight(num(r.avg), w - 24, y + 2, ca[1], ca[2], ca[3], 1, FONT)
-        return y + item.height
-    end
-    UI.drawEcon = drawEcon
-
-    local Win = ISCollapsableWindow:derive("EmpireCrewEconomyUI")
-    UI.Window = Win
-
-    function Win:new(x, y, pn)
-        local o = ISCollapsableWindow.new(self, x, y, CFG.W, CFG.H)
-        o.playerNum = pn or 0
-        o.title = "Crew economy"
-        o.lastMs = 0
-        o.msg, o.msgOk = nil, true
-        o:setResizable(false)
-        return o
-    end
-
-    function Win:createChildren()
-        ISCollapsableWindow.createChildren(self)
-        local top = self:titleBarHeight() + PAD + HEAD_H
-        local w = self.width - PAD * 2
-        local h = self.height - top - PAD
-        self.tabs = ISTabPanel:new(PAD, top, w, h)
-        self.tabs:initialise()
-        self:addChild(self.tabs)
-        -- hover tips for the two tabs (ISTabPanel has none): drawn at the free end of the tab strip
-        local tabRender = self.tabs.render
-        self.tabs.render = function(tp)
-            if tabRender then tabRender(tp) end
-            pcall(function()
-                if not tp:isMouseOver() or tp:getMouseY() > (tp.tabHeight or FH + 6) then return end
-                local mx, x = tp:getMouseX(), 0
-                for _, v in ipairs(tp.viewList or {}) do
-                    local w2 = tonumber(v.tabWidth) or 0
-                    if mx >= x and mx < x + w2 and TAB_TIP[v.name] then
-                        tp:drawTextRight(TAB_TIP[v.name], tp.width - 6, 3, 0.85, 0.85, 0.85, 1, FONT)
-                        return
-                    end
-                    x = x + w2
-                end
-            end)
-        end
-        local th = self.tabs.tabHeight or (FH + 6)
-        local vh = h - th
-        -- Workers
-        local wv = ISPanel:new(0, th, w, vh)
-        wv:initialise()
-        wv:noBackground()
-        self.workersView = wv
-        local listW = floor(w * 0.58)
-        self.workers = ISScrollingListBox:new(0, 4, listW, vh - 8)
-        self.workers:initialise(); self.workers:instantiate()
-        self.workers.itemheight = FH * 3 + 12
-        self.workers.font = FONT
-        self.workers.drawBorder = true
-        self.workers.doDrawItem = drawWorker
-        self.workers:setOnMouseDownFunction(self, Win.onPick)
-        wv:addChild(self.workers)
-        local dx, dw = listW + PAD, w - listW - PAD
-        local y = 4
-        self.detailX, self.detailW, self.detailY = dx, dw, y
-        y = y + FH + 8
-        self.jobBox = ISComboBox:new(dx, y, dw - 110, BTN_H, self, nil)
-        self.jobBox:initialise()
-        wv:addChild(self.jobBox)
-        self.assignBtn = ISButton:new(dx + dw - 100, y, 100, BTN_H, "Assign", self, Win.onAssign)
-        self.assignBtn:initialise(); self.assignBtn:instantiate()
-        setTip(self.assignBtn, "Same as Give the crew jobs, for her alone: a new trade goes through NPC Crew's profession"
-            .. " change, then a free bench (or her parked one), her crate, a standing order and Auto.")
-        wv:addChild(self.assignBtn)
-        y = y + BTN_H + FH + 14
-        self.planTop = y - FH - 4
-        self.plan = ISScrollingListBox:new(dx, y, dw, (FH + 6) * 8)
-        self.plan:initialise(); self.plan:instantiate()
-        self.plan.itemheight = FH + 6
-        self.plan.font = FONT
-        self.plan.drawBorder = true
-        self.plan.doDrawItem = drawLine
-        wv:addChild(self.plan)
-        y = y + (FH + 6) * 8 + 6
-        self.keepEntry = ISTextEntryBox:new("", dx, y, 80, BTN_H)
-        self.keepEntry:initialise(); self.keepEntry:instantiate()
-        pcall(function() self.keepEntry:setOnlyNumbers(true) end)
-        setTip(self.keepEntry, "Keep this many in base storage; she stops when the shelves hold it.")
-        wv:addChild(self.keepEntry)
-        local bw = floor((dw - 90 - 30) / 4)
-        local bx = dx + 90
-        self.keepBtn = ISButton:new(bx, y, bw, BTN_H, "Set keep", self, Win.onKeep); bx = bx + bw + 10
-        self.upBtn = ISButton:new(bx, y, bw, BTN_H, "Up", self, Win.onUp); bx = bx + bw + 10
-        self.downBtn = ISButton:new(bx, y, bw, BTN_H, "Down", self, Win.onDown); bx = bx + bw + 10
-        self.removeBtn = ISButton:new(bx, y, bw, BTN_H, "Take out", self, Win.onRemove)
-        setTip(self.upBtn, "She makes the first line below its target first (work lines take turns).")
-        setTip(self.removeBtn, "Takes the line out of her standing order.")
-        for _, bt in ipairs({ self.keepBtn, self.upBtn, self.downBtn, self.removeBtn }) do
-            bt:initialise(); bt:instantiate(); wv:addChild(bt)
-        end
-        self.removeBtn.backgroundColor = { r = RED[1], g = RED[2], b = RED[3], a = 0.7 }
-        y = y + BTN_H + 8
-        self.addBox = ISComboBox:new(dx, y, dw - 110, BTN_H, self, nil)
-        self.addBox:initialise()
-        wv:addChild(self.addBox)
-        self.addBtn = ISButton:new(dx + dw - 100, y, 100, BTN_H, "Add line", self, Win.onAdd)
-        self.addBtn:initialise(); self.addBtn:instantiate()
-        wv:addChild(self.addBtn)
-        self.msgY = y + BTN_H + 8
-        wv.render = function(view)
-            ISPanel.render(view)
-            self:renderDetail(view)
-        end
-        self.tabs:addView("Workers", wv)
-        -- Economy
-        local ev = ISPanel:new(0, th, w, vh)
-        ev:initialise()
-        ev:noBackground()
-        self.econView = ev
-        self.econ = ISScrollingListBox:new(0, 4, w, vh - 8)
-        self.econ:initialise(); self.econ:instantiate()
-        self.econ.itemheight = FH + 6
-        self.econ.font = FONT
-        self.econ.drawBorder = true
-        self.econ.doDrawItem = drawEcon
-        ev:addChild(self.econ)
-        self.tabs:addView("Economy", ev)
-        self.toggleBtn = ISButton:new(self.width - PAD - 150, self:titleBarHeight() + PAD, 150, BTN_H, "", self, Win.onToggle)
-        self.toggleBtn:initialise(); self.toggleBtn:instantiate()
-        setTip(self.toggleBtn, "Crew work days: trade workers bring goods in from daily work points. Off: work lines stop.")
-        self:addChild(self.toggleBtn)
-        self:refresh(true)
-    end
-
-    function Win:renderDetail(view)
-        local r = self.sel and self.rowsBy and self.rowsBy[self.sel] or nil
-        local dx = self.detailX
-        if not r then
-            view:drawText("Pick a worker on the left.", dx, self.detailY, TXT_DIM[1], TXT_DIM[2], TXT_DIM[3], 1, FONT)
-            return
-        end
-        view:drawText(r.name .. ": " .. r.job, dx, self.detailY, 1, 1, 1, 1, FONT)
-        view:drawText("Standing order (" .. (r.trade or "no trade") .. ")" .. (self.planWhy and (": " .. self.planWhy) or ""),
-            dx, self.planTop, 0.85, 0.85, 0.85, 1, FONT)
-        if self.msg then
-            local c = self.msgOk and TXT_OK or TXT_BAD
-            view:drawText(self.msg, dx, self.msgY, c[1], c[2], c[3], 1, FONT)
-        end
-    end
-
-    function Win:prerender()
-        ISCollapsableWindow.prerender(self)
-        if not self.head then return end
-        local y = self:titleBarHeight() + PAD
-        local t = self.totals or {}
-        local f = t.food or {}
-        local fc = (f.daysLeft and f.daysLeft < CFG.LOW_DAYS) and TXT_BAD or TXT_OK
-        self:drawText(self.head[1], PAD, y, 1, 1, 1, 1, FONT)
-        self:drawText(self.head[2], PAD, y + FH + 2, fc[1], fc[2], fc[3], 1, FONT)
-        self:drawText(self.head[3], PAD, y + (FH + 2) * 2, 0.85, 0.85, 0.85, 1, FONT)
-    end
-
-    -- at most once a second, and only while the window is open
-    function Win:update()
-        ISCollapsableWindow.update(self)
-        if nowMs() - (self.lastMs or 0) >= CFG.REFRESH_MS then self:refresh(false) end
-    end
-
-    function Win:refresh(fresh)
-        self.lastMs = nowMs()
-        local rows = M.workerRows()
-        local econ = M.economy(CFG.DAYS, fresh)
-        self.rows, self.econData = rows, econ
-        self.totals = M.totals(rows, econ)
-        self.head = { headerLines(self.totals) }
-        self.rowsBy = {}
-        local keep = self.sel
-        self.workers:clear()
-        for i, r in ipairs(rows) do
-            self.rowsBy[r.uid] = r
-            self.workers:addItem(r.name, r, r.why ~= "" and ("Wellbeing: " .. r.why) or nil)
-            if r.uid == keep then self.workers.selected = i end
-        end
-        if keep and not self.rowsBy[keep] then self.sel = nil end
-        if not self.sel and rows[1] then self.sel = rows[1].uid; self.workers.selected = 1; self.jobFor = nil end
-        self.econ:clear()
-        for _, r in ipairs(M.econRows(econ)) do self.econ:addItem(r.label, r, r.tip) end
-        self:refreshDetail()
-        self.toggleBtn:setTitle((Work() and Work().isOn and Work().isOn()) and "Work days: ON" or "Work days: OFF")
-        local on = Work() and Work().isOn and Work().isOn()
-        local c = on and GREEN or { 0, 0, 0 }
-        self.toggleBtn.backgroundColor = { r = c[1], g = c[2], b = c[3], a = 0.9 }
-    end
-
-    function Win:refreshDetail()
-        local r = self.sel and self.rowsBy[self.sel] or nil
-        -- the job box is rebuilt only when the worker changes (so a pick isn't lost to the refresh)
-        if self.jobFor ~= self.sel then
-            self.jobFor = self.sel
-            self.jobBox:clear()
-            self.choices = r and M.jobChoices(r) or {}
-            local pick = 1
-            for i, c in ipairs(self.choices) do
-                self.jobBox:addOptionWithData(c.label, c.key, c.tip)
-                if c.current then pick = i end
-            end
-            self.jobBox.selected = (#self.choices > 0) and pick or 0
-            self.addBox:clear()
-            local lines = r and M.lineChoices(r.uid) or {}
-            for _, c in ipairs(lines) do
-                self.addBox:addOptionWithData(c.label, c.name, c.work and "A work line: paid by her daily work points, no materials."
-                    or "A material line: takes its materials from her crate, like before.")
-            end
-            self.addBox.selected = (#lines > 0) and 1 or 0
-        end
-        local keepLine = self.plan.selected
-        self.plan:clear()
-        self.planWhy = nil
-        if r then
-            local lines, why = M.planRows(r.uid)
-            self.planWhy = why
-            for _, l in ipairs(lines) do self.plan:addItem(l.name, l) end
-            if keepLine and keepLine >= 1 and keepLine <= #lines then self.plan.selected = keepLine end
-        end
-    end
-
-    function Win:say(ok, msg)
-        self.msg, self.msgOk = msg, ok and true or false
-    end
-
-    function Win:onPick(row)
-        if type(row) == "table" and row.uid then
-            if self.sel ~= row.uid then self.msg = nil end
-            self.sel = row.uid
-            self:refreshDetail()
-        end
-    end
-
-    local function selectedData(box)
-        local o = box.options and box.options[box.selected or 0]
-        return type(o) == "table" and o.data or nil
-    end
-
-    local function selectedLine(self)
-        local it = self.plan.items and self.plan.items[self.plan.selected]
-        return it and it.item or nil
-    end
-
-    function Win:onAssign()
-        local key = selectedData(self.jobBox)
-        if not (self.sel and key) then self:say(false, "Pick a worker and a job first."); return end
-        local ok, msg = M.assign(getSpecificPlayer(self.playerNum or 0), self.sel, key)
-        self:say(ok, msg)
-        self.jobFor = nil
-        self:refresh(false)
-    end
-
-    function Win:onKeep()
-        local l = selectedLine(self)
-        if not l then self:say(false, "Pick a line in her standing order first."); return end
-        local v = tonumber(self.keepEntry:getText() or "")
-        if not v then self:say(false, "Type how many to keep."); return end
-        self:say(M.setTarget(self.sel, l.name, v))
-        self:refresh(false)
-    end
-
-    function Win:onUp()
-        local l = selectedLine(self)
-        if not l then self:say(false, "Pick a line in her standing order first."); return end
-        local ok, msg = M.moveLine(self.sel, l.name, -1)
-        self:say(ok, msg)
-        if ok then self.plan.selected = math.max(1, (self.plan.selected or 1) - 1) end
-        self:refresh(false)
-    end
-
-    function Win:onDown()
-        local l = selectedLine(self)
-        if not l then self:say(false, "Pick a line in her standing order first."); return end
-        local ok, msg = M.moveLine(self.sel, l.name, 1)
-        self:say(ok, msg)
-        if ok then self.plan.selected = (self.plan.selected or 1) + 1 end
-        self:refresh(false)
-    end
-
-    function Win:onRemove()
-        local l = selectedLine(self)
-        if not l then self:say(false, "Pick a line in her standing order first."); return end
-        self:say(M.setTarget(self.sel, l.name, 0))
-        self.jobFor = nil
-        self:refresh(false)
-    end
-
-    function Win:onAdd()
-        local name = selectedData(self.addBox)
-        if not (self.sel and name) then self:say(false, "Pick a line to add first."); return end
-        self:say(M.addLine(self.sel, name))
-        self.jobFor = nil
-        self:refresh(false)
-    end
-
-    function Win:onToggle()
-        local W = Work()
-        if W and isFn(W, "toggle") then W.toggle(getSpecificPlayer(self.playerNum or 0)) end
-        self:refresh(false)
-    end
-
-    function Win:close()
-        self:setVisible(false)
-        self:removeFromUIManager()
-        if UI.instance == self then UI.instance = nil end
-    end
-    return true
-end
-
--- opens the window (the Empire menu's Crew economy button, through EmpireCrewWork.openReport). True when it opened.
-function M.open(player)
-    if mpClient() then return false end
-    if not buildUI() then return false end
-    if UI.instance then pcall(function() UI.instance:close() end) end
-    local pn = 0
-    pcall(function() pn = player:getPlayerNum() or 0 end)
-    local ok, err = pcall(function()
-        local win = UI.Window:new(0, 0, pn)
-        win:initialise()
-        win:addToUIManager()
-        local x, y = 100, 60
-        pcall(function()
-            x = getPlayerScreenLeft(pn) + math.max(0, (getPlayerScreenWidth(pn) - win.width) / 2)
-            y = getPlayerScreenTop(pn) + math.max(10, (getPlayerScreenHeight(pn) - win.height) / 2)
-        end)
-        win:setX(x); win:setY(y)
-        win:bringToTop()
-        UI.instance = win
-    end)
-    if not ok then
-        print(TAG .. "could not open the window: " .. tostring(err))
-        return false
-    end
-    return true
 end
 
 -- ---------- load ----------

@@ -160,7 +160,7 @@ local ANIMAL_WORDS = { "raccoon","fox","badger","beaver","bunny","rabbit","hedge
 -- materials") =====
 -- Vanilla files 383 items under DisplayCategory "Material" (plus Paint and the MaterialWeapon planks and pipes): wood
 -- and nails, hides and thread, ores and ingots all in one bucket. They are split by item type into three kinds, the
--- way RimWorld's storage filter splits raw resources into textiles / metals / stone and 7 Days to Die keeps Building
+-- way a storage filter splits raw resources into textiles / metals / stone and keeps Building
 -- apart from Resources. Rules are lowercase Lua patterns on the item type, first match wins; anything unmatched (and
 -- modded labels like CraftMisc) stays "Materials". A box tagged "Materials" (every box tagged before the split) still
 -- takes all three kinds: see expandTag. Checked against every vanilla 42.22 Material item.
@@ -853,8 +853,8 @@ local function collectStorages(player, boundsOverride)
     local sq = player:getCurrentSquare()
     if not sq then return out end
     local cell = getCell()
-    -- SCAN AREA: the WHOLE defined base when you're standing in one (Fallout-style
-    -- shared pool); otherwise a radius box around you (the old behaviour). Base sweep
+    -- SCAN AREA: the WHOLE defined base when you're standing in one (shared base
+    -- pool); otherwise a radius box around you (the old behaviour). Base sweep
     -- still runs on the floor you're on -- stand on each level and F9 for multi-floor.
     local bx1, bx2, by1, by2, bz1, bz2
     local _clampCx, _clampCy
@@ -1263,7 +1263,7 @@ local function smartSort(player, opts)
         return
     end
 
-    -- Fallout-style base pool: when you're standing in a defined base, F9 swept the
+    -- Shared base pool: when you're standing in a defined base, F9 swept the
     -- WHOLE base (collectStorages handled the area). Surface which base so it's visible.
     local _activeBase = (EmpireBases and EmpireBases.activeBase and EmpireBases.activeBase(player)) or nil
     if _activeBase and not quiet then
@@ -1649,7 +1649,7 @@ local function smartSort(player, opts)
     -- (1c) MAIN HOMES PULL (29 Nov 2026, King: "now that i placed all the food storage area with fridge and pressed 3
     -- to sort nothing is going in there"). Food already in ANY fridge counted as home, so a new basement food store
     -- never received what sat in the kitchen fridges. Now a home marked PRIMARY (main) also pulls its category out of
-    -- the other, non-main homes for it, while it has room: RimWorld's "Preferred" stockpile over a "Normal" one.
+    -- the other, non-main homes for it, while it has room: a "Preferred" stockpile over a "Normal" one.
     -- Main homes never pull from each other (no ping-pong), and a full main home leaves the rest where it is.
     -- Nothing is marked main unless you mark it (box right-click, the Storage overview, or "Make this room the
     -- food store"), so a base with no marks sorts exactly as before.
@@ -3009,9 +3009,9 @@ Events.OnFillInventoryObjectContextMenu.Add(onFillInventoryObjectContextMenu)
 -- Why Numpad 3 leaves copies apart: its consolidate only merges a kind INTO the box that already holds most of it,
 -- and when that box is full the rest stay where they are ("Home piles FULL"); deposits also spread across every box
 -- of a category, emptiest first. Neither ever moves other things out to make room.
--- This is the deliberate, heavier pass, done the way the big "sort everything" buttons work (Terraria's quick stack to
--- nearby chests puts an item where that item already is; Stardew Valley's chest Organize button; the Valheim Quick
--- Stack - Store - Sort mod's area sort): plan the whole base first, then move.
+-- This is the deliberate, heavier pass, done the way the big "sort everything" buttons work (a quick stack to
+-- nearby chests puts an item where that item already is; a chest Organize button; an area sort):
+-- plan the whole base first, then move.
 --   PLAN  every item in the base's boxes is laid out again: each kind goes WHOLE into one home box when one has room
 --         (the box already holding most of that kind first, so a tidy base barely moves), else it fills its homes in
 --         order. Homes per category, in order: boxes tagged for it, the narrowest tag first (an Ammo box, then All

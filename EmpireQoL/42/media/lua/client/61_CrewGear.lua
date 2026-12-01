@@ -28,9 +28,9 @@
 --   One console line per member (what she got, or why not), one summary halo.
 --   Skipped and said: not yours to command, a hand-over in flight, an old body (NPC Crew's own refusal), crew far away.
 --
--- DESIGN (references, internal only): State of Decay 2's locker "equip best" button (one press, best-for-them pick from the
---   base supply), RimWorld outfit policies (pawns swap into better apparel from the stockpile and drop the old piece back),
---   Dwarf Fortress squad uniforms, and the loot-compare green arrow of Diablo / Borderlands for "clearly better" (a margin,
+-- DESIGN (references, internal only): a locker "equip best" button (one press, best-for-them pick from the
+--   base supply), outfit policies (members swap into better apparel from the stockpile and drop the old piece back),
+--   squad uniforms, and the loot-compare green arrow for "clearly better" (a margin,
 --   so a 1-point gain never churns her outfit). Ours: one Empire menu button, a halo with the result, a console line each.
 -- PERFORMANCE: nothing per frame, per tick or on a timer. One pass on click: the base index (EmpireBaseCache) containers
 --   are walked once to list candidates (after the first click only the containers holding clothing, bags or melee
@@ -513,7 +513,7 @@ local function gearOne(api, player, m, cand, used, group)
         if e then
             local cur, locs = pushedOff(api, brain, e.info, group)
             if cur == nil then
-                r.notes[#r.notes + 1] = row.loc .. ": can't read what she wears"
+                r.notes[#r.notes + 1] = row.loc .. ": can't read what is worn"
             elseif e.score >= cur * CFG.BETTER and e.score - cur >= CFG.MIN_GAIN then
                 local rec = look(api, e.it, brain)
                 local before = invSet(z)
@@ -582,7 +582,7 @@ local function gearOne(api, player, m, cand, used, group)
     if meleeE and type(brain.weapons) ~= "table" then
         meleeE = nil; r.notes[#r.notes + 1] = "melee: no weapon slots"
     elseif meleeE and prog and TOOL_JOBS[prog] then
-        meleeE = nil; r.notes[#r.notes + 1] = "melee: left to her job (" .. tostring(prog) .. ")"
+        meleeE = nil; r.notes[#r.notes + 1] = "melee: left to the job (" .. tostring(prog) .. ")"
     end
     if meleeE then
         local old = brain.weapons.melee
@@ -720,7 +720,7 @@ function EmpireCrewGear.gearUp(player)
         if r.gun then parts[#parts + 1] = "gun " .. r.gun .. " (Arm the crew)" end
         for _, s in ipairs(r.notes) do parts[#parts + 1] = s end
         if r.back > 0 then parts[#parts + 1] = r.back .. " old piece" .. (r.back == 1 and "" or "s") .. " back in the crate" end
-        if r.kept > 0 then parts[#parts + 1] = r.kept .. " old piece" .. (r.kept == 1 and "" or "s") .. " stayed in her bag (crate full)" end
+        if r.kept > 0 then parts[#parts + 1] = r.kept .. " old piece" .. (r.kept == 1 and "" or "s") .. " stayed in the bag (crate full)" end
         if r.skip then parts[#parts + 1] = "skipped: " .. r.skip end
         print(LOG .. r.who .. ": " .. (#r.got > 0 and ("got " .. #r.got .. "; ") or "nothing new; ")
             .. (#parts > 0 and table.concat(parts, "; ") or "nothing better in the base"))

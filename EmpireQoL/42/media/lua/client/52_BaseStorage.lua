@@ -8,10 +8,8 @@
 --   Numpad 2 in the base     opens / closes this window (outside a base Numpad 2 is still the find-nearby prompt)
 --   Numpad 0 > Base          "Base storage: take, drop"
 --
--- PATTERN (proven designs; internal notes, never shown in game): the storage terminal of Minecraft's Refined Storage /
--- Applied Energistics 2, and the PZ Workshop's Storage Network Terminal (3800072114) and Base Inventory (3837021226).
--- A search box on top that filters as you type, one list with every kind of item and its total, the take buttons right
--- under the list. Ours needs no terminal to build and no area to draw: it reads the same base boxes Numpad 3 sorts
+-- PATTERN: a storage terminal. A search box on top that filters as you type, one list with every kind of item and its
+-- total, the take buttons right under the list. Ours needs no terminal to build and no area to draw: it reads the same base boxes Numpad 3 sorts
 -- into (EmpireBaseCache), and items move at once, no walking.
 --
 -- THE WINDOW
@@ -29,8 +27,8 @@
 -- CLEARING OUT (29 Nov 2026, evening): [Delete N] removes N of the picked row from the base for good, worst first
 -- (rotten food, then the most worn), and [Clear out all junk] removes every item the game files as Junk (empty cans,
 -- scraps, toys...). Both need a second press within 4 seconds; the first press says what will go. Favourites,
--- furniture and bags with something inside are never deleted. Pattern: Diablo IV's "mark as junk, then salvage all
--- junk" and Path of Exile's destroy-item confirmation (a destructive button always asks once, and says what it hits).
+-- furniture and bags with something inside are never deleted. Pattern: junk is marked first and then cleared in one
+-- go, and a destructive button always asks once and says what it hits.
 --
 -- MOVING AN ITEM: box:Remove(item) first, then inventory:addItem(item) or square:AddWorldInventoryItem(item, ...).
 -- That order matters: ItemContainer.Remove clears the item's container field (game jar), so removing after adding
@@ -317,43 +315,77 @@ local function rank(cands)
     end)
 end
 
+-- The boxes holding ft by the base index, nearest first (a take that came up short, after the index was rebuilt).
+local function freshWhere(player, ft)
+    local cache = nil
+    pcall(function()
+        if EmpireBaseCache.getNear then cache = EmpireBaseCache.getNear() else cache = EmpireBaseCache.get() end
+    end)
+    local rec = cache and cache.byType and cache.byType[ft]
+    if not rec then return nil end
+    local px, py = player:getX(), player:getY()
+    local where = {}
+    for _, c in ipairs(rec.containers or {}) do where[#where + 1] = { c = c, n = 0, d = distTo(c, px, py) } end
+    msort(where, function(a, b) return a.d < b.d end)
+    return where
+end
+
 -- Move up to n of row r out of the base boxes: into the main inventory, or onto the floor under the player.
 -- Returns how many moved.
+-- 1 Dec 2026: the base index is rebuilt a slice per tick in the background, so the boxes of a row can be a little
+-- behind. A take that finds fewer than asked rebuilds the index once, in one go (EmpireBaseCache.rebuildIfShort: only
+-- when it might be behind, once per item per index) and takes the rest from the boxes it finds then.
 function S.move(player, r, n, toFloor)
     if not (player and r) or not n or n <= 0 then return 0 end
     local inv, sq = nil, nil
     pcall(function() inv = player:getInventory(); sq = player:getCurrentSquare() end)
     if not inv or (toFloor and not sq) then return 0 end
     local farOnly = outsideBase(player)
-    local cands = {}
-    for _, w in ipairs(r.where) do
-        if not farOnly or boxLive(w.c) then pcall(function()
-            local items = w.c:getItems()
-            for k = 0, items:size() - 1 do
-                local it = items:get(k)
-                if it and it:getFullType() == r.ft then cands[#cands + 1] = { it = it, c = w.c, i = #cands + 1 } end
-            end
-        end) end
-    end
-    if n < #cands then rank(cands) end
     local hold = EmpireAutoChores and EmpireAutoChores.hold
     local moved, lost = 0, 0
-    for _, e in ipairs(cands) do
-        if moved >= n then break end
-        local removed = pcall(function() e.c:Remove(e.it) end)
-        if removed then
-            local ok = pcall(function()
-                if toFloor then
-                    sq:AddWorldInventoryItem(e.it, ZombRandFloat(0.2, 0.8), ZombRandFloat(0.2, 0.8), 0)
-                else
-                    inv:addItem(e.it)
+    local function pass()
+        local cands = {}
+        for _, w in ipairs(r.where) do
+            if not farOnly or boxLive(w.c) then pcall(function()
+                local items = w.c:getItems()
+                for k = 0, items:size() - 1 do
+                    local it = items:get(k)
+                    if it and it:getFullType() == r.ft then cands[#cands + 1] = { it = it, c = w.c, i = #cands + 1 } end
                 end
-            end)
-            if ok then
-                moved = moved + 1
-                if hold and not toFloor then pcall(hold, e.it) end
-            elseif not pcall(function() e.c:addItem(e.it) end) then
-                lost = lost + 1
+            end) end
+        end
+        if (n - moved) < #cands then rank(cands) end
+        for _, e in ipairs(cands) do
+            if moved >= n then break end
+            local removed = pcall(function() e.c:Remove(e.it) end)
+            if removed then
+                local ok = pcall(function()
+                    if toFloor then
+                        sq:AddWorldInventoryItem(e.it, ZombRandFloat(0.2, 0.8), ZombRandFloat(0.2, 0.8), 0)
+                    else
+                        inv:addItem(e.it)
+                    end
+                end)
+                if ok then
+                    moved = moved + 1
+                    if hold and not toFloor then pcall(hold, e.it) end
+                elseif not pcall(function() e.c:addItem(e.it) end) then
+                    lost = lost + 1
+                end
+            end
+        end
+    end
+    pass()
+    if moved < n and EmpireBaseCache and EmpireBaseCache.rebuildIfShort then
+        local again = false
+        pcall(function() again = EmpireBaseCache.rebuildIfShort("take:" .. r.ft) == true end)
+        if again then
+            local where = freshWhere(player, r.ft)
+            if where then
+                local before = moved
+                r.where = where
+                pass()
+                print(string.format("%sshort with the last base index: rebuilt it, %d more %s found", TAG, moved - before, r.ft))
             end
         end
     end

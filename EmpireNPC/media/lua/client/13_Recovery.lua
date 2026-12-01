@@ -54,6 +54,9 @@ local function onDeath(character)
     end)
 
     if moved > 0 then
+        -- 1 Dec 2026: the base index (EmpireQoL 31_BaseCache) does not see a move made this way. Mark it stale, or the
+        -- build window and the quartermaster go by the old contents of this box until the next rebuild.
+        pcall(function() if EmpireBaseCache and EmpireBaseCache.invalidate then EmpireBaseCache.invalidate() end end)
         local p = getSpecificPlayer(0)
         if p then pcall(function()
             HaloTextHelper.addText(p, "Recovered " .. moved .. " items from a fallen survivor", HaloTextHelper.getColorGreen())

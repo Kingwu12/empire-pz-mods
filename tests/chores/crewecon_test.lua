@@ -1,5 +1,5 @@
--- Mock test for 76_CrewEconomy.lua (1 Dec 2026): the Crew economy window -- books, worker rows, economy sums, the
--- controls and the window itself.
+-- Mock test for 76_CrewEconomy.lua and 78_CrewEconomyUI.lua (1 Dec 2026): the Crew economy window -- books, worker rows,
+-- economy sums, the controls, and what the window does with them (its layout has its own test, crewui_test.lua).
 -- NPC Crew is a stand-in with the installed mod's signatures (3.14.93.1): Routine.EatFromInventory / EatFromContainer
 -- (shared/BanditsNPCRoutine.lua:2298 / :2422 -- take one item, then Storage.TellServerRemoved(container, item), like
 -- :2353 / :2589), DrinkFromInventory (:1727) / DrinkAt (:1832, false + why or true), Squad.Collect -> {brain, zombie,
@@ -7,10 +7,10 @@
 -- StationTier / Plan / RecipeByName / StockOf / BatchOf / PlanMax, SetPlanTarget and MovePlanItem (copies of
 -- shared/BanditsNPCProduction.lua :6677 / :6703), Haul.FindSite, Persistence.RecordSoon.
 -- 75_CrewWork (EmpireCrewWork) and 63_CrewAutoJobs (EmpireCrewJobs) are stubs with their real export names; their own
--- tests cover them. The window is built with mock vanilla widgets (ISCollapsableWindow, ISTabPanel, ISScrollingListBox,
--- ISComboBox, ISButton, ISTextEntryBox, ISPanel) that keep the vanilla 42.22.2 call shapes.
+-- tests cover them. The window is built with mock vanilla widgets (ISCollapsableWindow, ISPanel, ISComboBox, ISButton,
+-- ISTextEntryBox) that keep the vanilla 42.22.2 call shapes.
 -- Run: NODE_PATH=$HOME/node_modules node tests/chores/runner.js EmpireQoL/42/media/lua/client/76_CrewEconomy.lua \
---          tests/chores/crewecon_test.lua
+--          tests/chores/crewecon_test.lua EmpireQoL/42/media/lua/client/78_CrewEconomyUI.lua
 local lines = {}
 local realprint = print
 function print(...) local t = {}; for i = 1, select("#", ...) do t[#t + 1] = tostring((select(i, ...))) end; lines[#lines + 1] = table.concat(t, " ") end
@@ -28,6 +28,8 @@ function getSpecificPlayer() return PLAYER end
 function instanceof(o, cls) return type(o) == "table" and o.class == cls end
 local NOW = 100000
 function getTimestampMs() return NOW end
+local GAMEH = 100                                   -- game hours since the world began
+function getGameTime() return {getWorldAgeHours = function() return GAMEH end} end
 
 -- ---- item names ----
 local NAMES = {["Base.CannedBeans"] = "Beans", ["Base.Soup"] = "Soup", ["Base.RippedSheets"] = "Ripped Sheets",
@@ -185,6 +187,11 @@ function Base:createChildren() end
 function Base:instantiate() if not self.made then self.made = true; self:createChildren() end end
 function Base:addChild(c) self.children[#self.children + 1] = c; c.parent = self; c:instantiate() end
 function Base:getWidth() return self.width end
+function Base:setWidth(w) self.width = w end
+function Base:setHeight(h) self.height = h end
+function Base:removeChild(c) for i, k in ipairs(self.children) do if k == c then table.remove(self.children, i); break end end; c.parent = nil end
+function Base:getMouseX() return 0 end
+function Base:getMouseY() return 0 end
 function Base:setVisible(v) self.visible = v end
 function Base:setX(x) self.x = x end
 function Base:setY(y) self.y = y end
@@ -205,14 +212,7 @@ function ISPanel:noBackground() self.background = false end
 ISCollapsableWindow = Base:derive("ISCollapsableWindow")
 function ISCollapsableWindow:titleBarHeight() return 16 end
 function ISCollapsableWindow:setResizable(r) self.resizable = r end
-ISTabPanel = Base:derive("ISTabPanel")
-function ISTabPanel.new(cls, x, y, w, h) local o = Base.new(cls, x, y, w, h); o.viewList = {}; o.tabHeight = 24; return o end
-function ISTabPanel:addView(name, view) self.viewList[#self.viewList + 1] = {name = name, view = view, tabWidth = 80}; view:setY(self.tabHeight); self:addChild(view) end
-ISScrollingListBox = Base:derive("ISScrollingListBox")
-function ISScrollingListBox.new(cls, x, y, w, h) local o = Base.new(cls, x, y, w, h); o.items = {}; o.selected = 1; o.itemheight = 20; o.count = 0; return o end
-function ISScrollingListBox:addItem(name, item, tip) local i = {text = name, item = item, tooltip = tip}; self.items[#self.items + 1] = i; i.index = #self.items; return i end
-function ISScrollingListBox:clear() self.items = {}; self.selected = 1 end
-function ISScrollingListBox:setOnMouseDownFunction(t, f) self.target, self.onmousedown = t, f end
+function ISCollapsableWindow:resizeWidgetHeight() return 10 end
 ISButton = Base:derive("ISButton")
 function ISButton.new(cls, x, y, w, h, title, target, onclick) local o = Base.new(cls, x, y, w, h); o.title, o.target, o.onclick = title, target, onclick; return o end
 function ISButton:setTitle(t) self.title = t end
@@ -226,16 +226,30 @@ function ISTextEntryBox:getText() return self.text end
 function ISTextEntryBox:setText(t) self.text = t end
 function ISTextEntryBox:setOnlyNumbers(v) self.onlyNumbers = v end
 UIFont = {Small = "Small"}
-function getTextManager() return {getFontHeight = function() return 18 end} end
+UIFont = {Small = "Small", Medium = "Medium", Large = "Large"}
+function getTextManager() return {getFontHeight = function() return 18 end, MeasureStringX = function(_, f, t) return #tostring(t) * 8 end} end
 local function click(btn) return btn.onclick(btn.target, btn) end
-local function pick(list, i) list.selected = i; return list.onmousedown(list.target, list.items[i].item) end
-local function drawList(list) for _, it in ipairs(list.items) do list:doDrawItem(0, it, false) end end
+-- a click on what a panel drew: the first hit of that kind (and data)
+local function hitOf(panel, kind, data)
+  for _, h in ipairs(panel.hits or {}) do if h.kind == kind and (data == nil or h.data == data) then return h end end
+  return nil
+end
+local function clickHit(panel, kind, data)
+  local h = hitOf(panel, kind, data)
+  if not h then return false end
+  panel:onMouseDown(h.x + 1, h.y + 1)
+  return true
+end
+local function tipHas(panel, pat)
+  for _, h in ipairs(panel.hits or {}) do if h.tip and h.tip:find(pat, 1, true) then return h.tip end end
+  return nil
+end
 local function drew(pat) for i = 1, #drawn do if drawn[i]:find(pat, 1, true) then return drawn[i] end end return nil end
 
 -- ---- the crew: Mia (reloader, working), Ruby (reloader, points spent), Charles (hunter, starving), Hal (hauler), Zoe (away),
 --      Nora (hunter, no bench, relaxing) ----
 local mia, ruby, charles, hal, zoe, nora
-local function reset(src)
+local function reset(src, src2)
   md, handlers, lines = {}, {}, {}
   members, wb, toggled = {}, {}, nil
   assignCalls, assignReply = {}, nil
@@ -259,6 +273,7 @@ local function reset(src)
   EmpireCrewWork, EmpireCrewJobs, EmpireBaseCache = newWork(), newJobs(), newCache()
   EmpireCrewEconomy = nil
   assert(load(src or SRC, "76_CrewEconomy"))()
+  assert(load(src2 or SRC2, "78_CrewEconomyUI"))()
 end
 local E
 
@@ -388,13 +403,13 @@ local by = {}
 for _, r in ipairs(rows) do by[r.name] = r end
 expect("E one row per crew member, by name", #rows == 6 and rows[1].name == "Charles" and rows[6].name == "Zoe", rows[1].name)
 local rm = by.Mia
-expect("E Mia: reloading at her bench, tier 1, working on her batch", rm.job == "reloading at her bench" and rm.bench and rm.tier == 1
+expect("E Mia: reloading at the bench, tier 1, working on her batch", rm.job == "reloading at the bench" and rm.bench and rm.tier == 1
   and rm.kind == "working" and rm.status == "working: 5.56x45mm (Marz)", rm.status)
 expect("E Mia: skill 3, 2 of 6 days to the next level", rm.skill == 3 and rm.skillDays == 2 and rm.skillNeed == 6)
 expect("E Mia: points and wellbeing words", near(rm.points, 7.92) and near(rm.left, 3.2) and rm.wellbeing == 0.9 and rm.why == "fed, rested, own bed")
 expect("E Mia: made today nothing, 7 days 60 x 5.56", #rm.today == 0 and rm.week[1].n == 60 and rm.week[1].label == "5.56 Round")
 local t = E.rowText(rm)
-expect("E row text: job, skill, points, wellbeing, made", t[2] == "reloading at her bench (bench tier 1)" and t[4] == "Skill 3 (2/6 days)"
+expect("E row text: job, skill, points, wellbeing, made", t[2] == "reloading at the bench (bench tier 1)" and t[4] == "Skill 3 (2/6 days)"
   and t[5] == "Points 7.9 today, 3.2 left" and t[6] == "Wellbeing 90%: fed, rested, own bed" and t[7] == "Today: nothing     7 days: 60 5.56 Round", t[7])
 expect("E Ruby: idle, points spent; made 10 x 7.62x51 today", by.Ruby.kind == "idle" and by.Ruby.status == "points spent"
   and by.Ruby.today[1].n == 10 and by.Ruby.tier == 3, by.Ruby.status)
@@ -405,7 +420,7 @@ expect("E Nora: hunter with no bench, relaxing", by.Nora.kind == "idle" and by.N
 ruby.prodPause = "done"
 expect("E NPC Crew's own pause words ('shelves full')", E.workerRows()[5].status == "shelves full", E.workerRows()[5].status)
 mia.program = {name = "NPCRoutine"}; mia.jobBack = {name = "NPCWork"}
-expect("E a meal break resolves to the job she goes back to", by.Mia and E.workerRows()[3].job == "reloading at her bench (eating or sleeping now)", E.workerRows()[3].job)
+expect("E a meal break resolves to the job she goes back to", by.Mia and E.workerRows()[3].job == "reloading at the bench (eating or sleeping now)", E.workerRows()[3].job)
 local tot = E.totals(rows, E.economy(7))
 expect("E totals: 6 crew, 2 working, 2 idle, 1 unwell, 1 away", tot.crew == 6 and tot.working == 2 and tot.idle == 2 and tot.unwell == 1 and tot.away == 1)
 h1, hf, h3 = E.headerLines(tot)
@@ -426,7 +441,7 @@ BanditsNPC.Squad.Collect = function() error("squad broke") end
 okF, rowsF = pcall(E.workerRows)
 expect("F a failing crew list: no rows, no error", okF and #rowsF == 0)
 local okA, msgA = E.assign(PLAYER, "u-mia", "hunting")
-expect("F assign with no crew list: a reason", okA == false and msgA == "she isn't in the crew any more", msgA)
+expect("F assign with no crew list: a reason", okA == false and msgA == "not in the crew any more", msgA)
 BanditsNPC = newNPC()
 BanditsNPC.Production.Plan = function() error("plan broke") end
 local okP, prow, pwhy = pcall(E.planRows, "u-mia")
@@ -482,7 +497,7 @@ mia.prodPlan[4] = nil
 BanditsNPC.Production.PlanMax = function() return 3 end
 mia.prodPlan = {{name = "Pistol Ammo", target = 1}, {name = "5.56x45mm (Marz)", target = 1}, {name = "x", target = 1}}
 okH, msgH = E.setTarget("u-mia", "7.62x51mm (Marz)", 5)
-expect("H a full standing order: the reason", okH == false and msgH == "her standing order is full -- take a line out first", msgH)
+expect("H a full standing order: the reason", okH == false and msgH == "the standing order is full -- take a line out first", msgH)
 okH, msgH = E.setTarget("u-mia", "x", 0)
 expect("H take a line out", okH and #mia.prodPlan == 2 and msgH == "x taken out")
 expect("H changes are saved (RecordSoon)", #recorded >= 3)
@@ -494,78 +509,120 @@ reset()
 E = EmpireCrewEconomy
 seedBooks()
 drawn = {}
+EmpireCrewWork.statusOf = function(b, zz) if b == hal then return "Out scavenging: brings back scrap", "working" end end
+EmpireCrewWork.recentFinds = function() return {{worker = "Mia", label = "Car battery", day = 9, trade = "reloading"}} end
 expect("I opens", E.open(PLAYER) == true)
 local win = E.UI.instance
-expect("I one window, titled, fits 1920x1080", win and win.title == "Crew economy" and win.width <= 1920 and win.height <= 1080 and UIM[win])
-expect("I two tabs: Workers | Economy", win.tabs.viewList[1].name == "Workers" and win.tabs.viewList[2].name == "Economy")
-expect("I a row per worker", #win.workers.items == 6 and win.workers.items[1].item.name == "Charles")
-expect("I the economy table: in, out, net", #win.econ.items >= 10 and win.econ.items[1].item.kind == "head" and win.econ.items[1].item.label:find("IN", 1, true) == 1)
+expect("I one window, titled, sized to the screen", win and win.title == "Crew economy" and win.width >= 800 and win.width <= 1280
+  and win.height >= 600 and win.height <= 800 and UIM[win] and win.resizable == true)
+expect("I three tabs: Crew | Production | Stock; Crew first", E.UI.TABS[1].label == "Crew" and E.UI.TABS[2].label == "Production"
+  and E.UI.TABS[3].label == "Stock" and win.tab == "crew" and win.crewView.visible and not win.prodView.visible and not win.stockView.visible)
+expect("I a card per worker", win.roster.total == 6 and #win.data.rows == 6 and win.data.rows[1].name == "Charles")
 win:prerender()
-expect("I the header shows crew, food days and top goods", drew("Crew 6:") and drew("about 4 days") and drew("Top goods a day: 30 5.56 Round"))
-drawList(win.workers); drawList(win.econ); drawList(win.plan)
-win.workersView:render()
-expect("I rows draw: name, status, wellbeing, made", drew("Mia") and drew("unwell: starving") and drew("Wellbeing 90%: fed, rested, own bed") and drew("7 days: 60 5.56 Round"))
-expect("I economy draws with signs", drew("+30") and drew("-2.5"))
+win.header:render()
+expect("I the top tiles: crew at work, days of food", drew("Crew at work") and drew("Food lasts") and drew("4 days"))
+win.roster:render(); win.detail:render()
+expect("I cards draw: name and status", drew("Mia") and drew("Unwell: starving"))
+expect("I 75's own status text shows (a scavenger out on a run)", drew("Out scavenging") and win.info["u-hal"].kind == "working")
 expect("I the first worker is picked, her job box filled", win.sel == "u-charles" and #win.jobBox.options == 5 and win.jobBox.options[win.jobBox.selected].data == "hunting")
+expect("I her detail: name, wellbeing and why", drew("Charles") and drew("Wellbeing 20%") and tipHas(win.detail, "starving, tired, no bed"))
 local calls0 = collectCalls
 win:update()
 expect("I no rebuild within a second", collectCalls == calls0)
-NOW = NOW + 1000
+NOW = NOW + 1500
 win:update()
-expect("I rebuild after a second", collectCalls > calls0)
-pick(win.workers, 3)                       -- Mia
-expect("I picking a row selects her; plan shown", win.sel == "u-mia" and #win.plan.items == 2 and win.plan.items[1].item.name == "5.56x45mm (Marz)")
+expect("I no rebuild while the game clock stands still", collectCalls == calls0)
+GAMEH = GAMEH + 3 / 60
+win:update()
+expect("I rebuild after a few game minutes", collectCalls > calls0)
+expect("I picking a card selects her; her order shown", clickHit(win.roster, "member", "u-mia") and win.sel == "u-mia"
+  and #win.planRows == 2 and win.planRows[1].name == "5.56x45mm (Marz)")
+drawn = {}
+win.detail:render()
+expect("I her week shows on the Made today line", tipHas(win.detail, "This week: 60 5.56 Round"))
+expect("I her rare finds, with when", drew("Car battery, yesterday"))
 win.jobBox.selected = 2                    -- Trade: hunting
 assignReply = function() return true, "Mia -> hunting (butcher's table)" end
 click(win.assignBtn)
 expect("I Assign calls 63 for her with the picked job", assignCalls[#assignCalls].key == "hunting" and assignCalls[#assignCalls].z == crew[1].z)
-win.workersView:render()
+drawn = {}
+win.detail:render()
 expect("I the result shows in the window", win.msg == "Mia -> hunting (butcher's table)" and drew("Mia -> hunting"))
-NOW = NOW + 1000; win:update()
+NOW = NOW + 1500; GAMEH = GAMEH + 0.1; win:update()
 expect("I her selection survives the refresh", win.sel == "u-mia")
-win.plan.selected = 1
+clickHit(win.detail, "line", 1)
 win.keepEntry:setText("250")
 click(win.keepBtn)
 expect("I Set keep", mia.prodPlan[1].target == 250 and win.msgOk)
-win.plan.selected = 2
+clickHit(win.detail, "line", 2)
+expect("I picking a line fills the keep box", win.planSel == 2 and win.keepEntry:getText() == "60")
 click(win.upBtn)
-expect("I Up", mia.prodPlan[1].name == "Pistol Ammo" and win.plan.selected == 1)
+expect("I Up", mia.prodPlan[1].name == "Pistol Ammo" and win.planSel == 1)
 win.addBox.selected = 1
 click(win.addBtn)
 expect("I Add line", #mia.prodPlan == 3 and mia.prodPlan[3].name == "7.62x51mm (Marz)")
-win.plan.selected = 3
+clickHit(win.detail, "line", 3)
 click(win.removeBtn)
 expect("I Take out", #mia.prodPlan == 2)
-win.plan.selected = 0
+win.planSel = nil
 click(win.upBtn)
 expect("I no line picked: a hint, not an error", win.msgOk == false and win.msg:find("Pick a line", 1, true) == 1)
-click(win.toggleBtn)
+click(win.workBtn)
 expect("I the work-days switch calls 75", toggled == 1)
+local calls1 = collectCalls
+expect("I a tab click switches and reads fresh data", clickHit(win.tabStrip, "tab", "production") and win.tab == "production"
+  and win.prodView.visible and not win.crewView.visible and collectCalls > calls1)
+drawn = {}
+win.prodView:render()
+expect("I Production with the chains off: what each trade makes", drew("Production chains are off") and drew("Daily work")
+  and drew("Reloading"))
+expect("I Production: what to bring back, and the finds with when and who", drew("Bring back (boosts output)")
+  and drew("Car battery") and drew("by Mia"))
+clickHit(win.tabStrip, "tab", "stock")
+drawn = {}
+win.stockView:render()
+expect("I Stock: the goods table", win.stockView.visible and drew("In stock") and drew("Days left") and drew("5.56 Round"))
+click(win.textBtn)
+local win2 = E.UI.instance
+expect("I Text size: Small -> Medium, saved, the window opens again on the same tab", win2 ~= win and E.UICFG.TEXT == "Medium"
+  and E.state().uiText == "Medium" and win2.tab == "stock" and not UIM[win] and UIM[win2])
+win = win2
+E.UICFG.TEXT = "Small"
 BanditsNPC.Squad.Collect = function() error("squad broke") end
-NOW = NOW + 1000
+NOW = NOW + 1500; GAMEH = GAMEH + 1
 local okU = pcall(win.update, win)
-expect("I a broken crew list doesn't break the window", okU and #win.workers.items == 0)
+expect("I a broken crew list doesn't break the window", okU and #win.data.rows == 0)
 win:close()
 expect("I closes", E.UI.instance == nil and not UIM[win])
 mp = true
 expect("I multiplayer: no window", E.open(PLAYER) == false)
 mp = false
-ISTabPanel = nil
+local keepCW = ISCollapsableWindow
+ISCollapsableWindow = nil
 E.UI.Window = nil
 expect("I no widgets (no UI yet): open says no", E.open(PLAYER) == false)
+ISCollapsableWindow = keepCW
 
 -- ===================== J. source checks =====================
-expect("J nothing per frame while closed: no OnTick / OnPlayerUpdate", not SRC:find("OnTick", 1, true) and not SRC:find("OnPlayerUpdate", 1, true))
-expect("J no table.sort (Kahlua order checks)", not SRC:find("table.sort(", 1, true))
-expect("J design references in the header", SRC:find("RimWorld", 1, true) and SRC:find("State of Decay 2", 1, true) and SRC:find("Anno", 1, true))
+expect("J nothing per frame while closed: no OnTick / OnPlayerUpdate", not (SRC .. SRC2):find("OnTick", 1, true)
+  and not (SRC .. SRC2):find("OnPlayerUpdate", 1, true))
+expect("J no table.sort (Kahlua order checks)", not (SRC .. SRC2):find("table.sort(", 1, true))
+-- this repo is public: the window's design references stay internal. The names are kept here shifted one letter
+-- (so this file names none either).
+local function unshift(t) return (t:gsub("%a", function(c) return string.char(c:byte() - 1) end)) end
+local REFS = {"SjnXpsme", "Tubuf pg Efdbz", "Gsptuqvol", "Gbdupsjp", "Cbojtife", "Exbsg Gpsusftt", "Pyzhfo Opu Jodmvefe"}
+local named = nil
+for _, r in ipairs(REFS) do
+  local w = unshift(r)
+  if SRC:find(w, 1, true) or SRC2:find(w, 1, true) then named = w end
+end
+expect("J no game named in 76 or 78", named == nil, named)
+expect("J the header says the references are internal", SRC:find("internal only", 1, true) and SRC2:find("internal only", 1, true))
 
 -- ===================== K. mutations =====================
-ISTabPanel = Base:derive("ISTabPanel")
-function ISTabPanel.new(cls, x, y, w, h) local o = Base.new(cls, x, y, w, h); o.viewList = {}; o.tabHeight = 24; return o end
-function ISTabPanel:addView(name, view) self.viewList[#self.viewList + 1] = {name = name, view = view, tabWidth = 80}; view:setY(self.tabHeight); self:addChild(view) end
-local function probe(src)
+local function probe(src, src2)
   local ok, res = pcall(function()
-    reset(src)
+    reset(src, src2)
     local Em = EmpireCrewEconomy
     local Rr = BanditsNPC.Routine
     local mz2 = z(mia)
@@ -584,8 +641,15 @@ local function probe(src)
     Em.open(PLAYER)
     local wn = Em.UI.instance
     local c0 = collectCalls
+    NOW = NOW + 1500
     wn:update()
     if collectCalls ~= c0 then return false end
+    GAMEH = GAMEH + 3 / 60
+    wn:update()
+    if collectCalls == c0 then return false end
+    local c1 = collectCalls
+    wn:showTab("stock")
+    if collectCalls == c1 then return false end
     wn:close()
     return true
   end)
@@ -598,12 +662,18 @@ local MUTANTS = {
   {"the eating context stays open", "        M._eat = prev\n        if not ok", "        if not ok"},
   {"the average over the window, not the days on the books", "return (tonumber(v) or 0) / nd end", "return (tonumber(v) or 0) / days end"},
   {"assign hands 63 the brain, not her body", "pcall(J.assignOne, player, z, key)", "pcall(J.assignOne, player, b, key)"},
-  {"the window rebuilds every frame", ">= CFG.REFRESH_MS then", ">= 0 then"},
+  {"the window reads its data every frame", "return gm - win.lastGm >= CFG.REFRESH_MIN or gm < win.lastGm", "return true", 2},
+  {"a tab switch shows stale data", "if opening then self:rebuild() else self:refresh(false) end", "self:rebuild()", 2},
 }
 for _, mu in ipairs(MUTANTS) do
-  local a, b2 = SRC:find(mu[2], 1, true)
+  local base = (mu[4] == 2) and SRC2 or SRC
+  local a, b2 = base:find(mu[2], 1, true)
   if not a then expect("K mutation '" .. mu[1] .. "' applies", false)
-  else expect("K mutation '" .. mu[1] .. "' is caught", probe(SRC:sub(1, a - 1) .. mu[3] .. SRC:sub(b2 + 1)) == false) end
+  else
+    local m = base:sub(1, a - 1) .. mu[3] .. base:sub(b2 + 1)
+    local res = (mu[4] == 2) and probe(SRC, m) or probe(m, SRC2)
+    expect("K mutation '" .. mu[1] .. "' is caught", res == false)
+  end
 end
 
 realprint(string.format("%d checks, %d failed", n, fails))
