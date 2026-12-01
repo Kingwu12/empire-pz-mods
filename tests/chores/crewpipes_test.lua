@@ -1917,8 +1917,52 @@ expect("B NaN for a count: the same", bn.ok and bn.have == 5, tostring(bn.have))
 local bp = scBad(nil, nil, "x")
 expect("B a good's per that is not a number: counted as 1, said once", bp.ok and bp.have == 5
   and lastLine("the good scrap has a per that is not a number (string x): counted as 1") ~= nil, tostring(bp.have))
-return {oneRead = scOneRead, slices = scSlices, mid = scMid, same = scSame, lost = scLost, bad = scBad, past = scPast}
+-- (2 Dec 2026) 84_CrewHunger's food card asked 76's foodKcal, which walked every food box of the base index every 5
+-- seconds while the window was open and once a game hour for Best jobs. Now 75's read sums each food type's calories
+-- by 76's rule (kcalIfEaten) as it reads (every piece, past the references kept), and foodKcal adds those up.
+local function scFood(src, src76)
+  boot(src)
+  local f76 = type(SRC3) == "string" and SRC3 ~= "" and load(src76 or SRC3, "76_CrewEconomy") or nil
+  local r = {loaded = f76 ~= nil and pcall(f76) and type(EmpireCrewEconomy) == "table"}
+  if not r.loaded then return r end
+  local E = EmpireCrewEconomy
+  local savedIdx = EmpireBaseCache
+  EmpireBaseCache = nil   -- the base index's walk can't answer: only 75's read can
+  local food = {cls = {Food = true}, cat = "Food"}
+  local function piece(c, ft, kcal, k, rotten)
+    for _ = 1, k do
+      local it = item(ft, food)
+      it.kcal, it.rot = kcal, rotten == true
+      it.getCalories = function(self) return self.kcal end
+      it.isRotten = function(self) return self.rot end
+      c:AddItem(it)
+    end
+  end
+  piece(BOX, "Base.CannedBeans", 560, 600)        -- past the 500 references kept for a type
+  piece(BOX2, "Base.Stew", 2000, 2)
+  piece(BOX2, "Base.Stew", 900, 1, true)          -- rotten: not eaten, not counted
+  put(BOX2, "Base.Nails", 50)                     -- not food
+  local _, z = npc("Sam Smith", {st = "smithing", plan = {{name = "Cut Small Sheets", target = 100}}})
+  at(3, 9)
+  local bc = settle(z) or M.baseFor(z)
+  local beans, stew = bc.byType["Base.CannedBeans"], bc.byType["Base.Stew"]
+  r.read = bc.kcal == true and beans.food == true and beans.kcal == 600 * 560 and #beans.refs == 500
+    and stew.food == true and stew.kcal == 4000 and bc.byType["Base.Nails"].food == nil
+  r.total = E.foodKcal(true)
+  r.sum = r.total == 600 * 560 + 4000
+  r.info = tostring(beans.kcal) .. " " .. tostring(stew.kcal) .. " " .. tostring(r.total)
+  EmpireBaseCache = savedIdx
+  return r
+end
+
+return {oneRead = scOneRead, slices = scSlices, mid = scMid, same = scSame, lost = scLost, bad = scBad, past = scPast,
+  food = scFood}
 end)()
+local fdr = R.food()
+expect("R food: 76 loads beside 75 (4th argument)", fdr.loaded)
+expect("R food: the read sums each food type's calories by 76's rule, every piece (600 cans past 500 references), the rotten stew left out",
+  fdr.read, fdr.info)
+expect("R food: 76's foodKcal adds up the reads' calories, no box walked (no base index at all)", fdr.sum, fdr.info)
 
 -- stations on a big base with several floors: only squares with something on them spend the budget
 local function scBigBase(src)
@@ -2069,6 +2113,12 @@ expect("L mutation: references for every item (no REFS_EACH) -> the references c
   not R.past(mutate("if #e.refs < PC.REFS_EACH and bc.refs < PC.MAX_REFS then", "if true then")).refs)
 expect("L mutation: a type checked again forgets what it counted without references -> the 6997 check fails",
   not R.past(mutate("e.n, e.items = sum + (num(e.cutN) or 0), #refs + (num(e.cutI) or 0)", "e.n, e.items = sum, #refs")).relive)
+expect("L mutation: the read sums no calories -> the food read check fails",
+  not R.food(mutate("e.food, e.kcal = true, (num(e.kcal) or 0) + k", "e.food = true")).read)
+expect("L mutation: calories only for the items with a reference -> the 600-can check fails",
+  not R.food(mutate("            if kcalOf then\n", "            if kcalOf and #e.refs < PC.REFS_EACH then\n")).read)
+expect("L mutation: 76's foodKcal walks the base index again (not the reads) -> the foodKcal check fails",
+  not R.food(nil, mutate("    if fromReads then KCAL.at, KCAL.v = now, fromReads; return fromReads end\n", "", SRC3)).sum)
 expect("L mutation: no work cap -> the frozen-clock check fails", (function()
   local r = R.slices(mutate("    if r.work >= PC.SLICE_WORK then\n        r.out = true\n    elseif", "    if false then\n        r.out = true\n    elseif"), 0)
   return not (r.ticks >= 8 and r.most <= 200) end)())

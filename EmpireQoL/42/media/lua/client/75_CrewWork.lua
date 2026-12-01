@@ -1200,11 +1200,17 @@ local READS, readQ = {}, {}   -- reads in progress by site key, and their keys i
 M._reads = READS
 local ticking, onTick = false, nil
 local replay   -- below (after indexAdd)
+-- food (2 Dec 2026, 84_CrewHunger): the read sums the calories the crew may eat of each food type (e.food, e.kcal), by
+-- 76_CrewEconomy's own rule (kcalIfEaten: NPC Crew's FoodRules.MayEat, then the piece's calories as it is now), so the
+-- Hands off food card and Best jobs read the food in calories from this read instead of walking the boxes again
+local FOODT = {}   -- full type -> is it food (instanceof Food), once known
 
 -- a read of a base: the crew part at once (a few members); the base area's squares, their boxes, the sorter's bins
 -- and the Ammo Maker places in step(). Nothing in it depends on where King stands.
 local function newRead(site, player, sync)
     M._scans = (M._scans or 0) + 1
+    local Ec = EmpireCrewEconomy
+    local kcalOf = (type(Ec) == "table" and type(Ec.kcalIfEaten) == "function") and Ec.kcalIfEaten or nil
     local B = BanditsNPC
     local St, Base = B and B.Storage, B and B.Base
     local P = pipeData() or { marks = {} }
@@ -1212,6 +1218,7 @@ local function newRead(site, player, sync)
         insects = {}, reads = 0, refs = 0, feeders = {}, beds = {}, electro = {}, powered = 0, need = {}, reloaders = 0, st = {} }
     local r = { bc = bc, site = site, player = player, sync = sync == true, phase = "done", cbs = {}, adds = {},
         took = {}, ms = 0, ticks = 0, worst = 0 }
+    bc.kcal = kcalOf ~= nil   -- food types carry e.food, e.kcal
     pcall(function() bc.zone = Base.Zone(site) end)
     if not bc.zone then return r end
     local claims, data = {}, {}
@@ -1302,6 +1309,19 @@ local function newRead(site, player, sync)
             local e = entryOf(bc, ft)
             local u = USES[ft] and usesOf(it) or 1
             e.n, e.items = e.n + u, e.items + 1
+            if kcalOf then
+                local fd = FOODT[ft]
+                if fd == nil then
+                    fd = false
+                    pcall(function() fd = instanceof(it, "Food") == true end)
+                    FOODT[ft] = fd
+                end
+                if fd then
+                    local k = 0
+                    pcall(function() k = tonumber(kcalOf(it)) or 0 end)
+                    e.food, e.kcal = true, (num(e.kcal) or 0) + k
+                end
+            end
             if #e.refs < PC.REFS_EACH and bc.refs < PC.MAX_REFS then
                 e.refs[#e.refs + 1] = { s = src, it = it, u = u }
                 bc.refs = bc.refs + 1
@@ -1639,6 +1659,12 @@ M.baseFor = baseFor
 function M.storeOf(site)
     if type(site) ~= "table" or site.x == nil or site.y == nil then return nil end
     return BC[siteKey(site)]
+end
+-- storeList(): the last complete read of every crew base read since loading (76_CrewEconomy: the food in calories)
+function M.storeList()
+    local out = {}
+    for _, bc in pairs(BC) do out[#out + 1] = bc end
+    return out
 end
 -- afterReads(sites, player, cb): cb(reads) once every base in sites ({ site } or { { site = site } }) has this hour's
 -- read in, keyed by the read's key; each read runs a slice per tick, one at a time. A read already in this hour is used
