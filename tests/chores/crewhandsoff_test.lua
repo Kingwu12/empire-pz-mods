@@ -120,9 +120,10 @@ EmpireSortAll = {
   end,
 }
 local base = {x1 = 80, y1 = 80, x2 = 160, y2 = 160}
-local inBase, busyP = true, false
+local inBase, busyP, asleepP = true, false, false
 EmpireBases = {activeBase = function() if inBase then return base end return nil end}
-EmpireAutoChores = {busy = function() return busyP end}
+-- 13's busy(p, sleepOk): asleep counts only without sleepOk (chores_test checks the real one)
+EmpireAutoChores = {busy = function(_, sleepOk) if asleepP and sleepOk ~= true then return true end return busyP end}
 
 -- ---- crew bases ----
 local sitesByKey = {}
@@ -480,7 +481,7 @@ M.auto()
 expect("outside the Empire base: nothing is filed (the sorter files into the base you stand in)", #runs == 0 and where(carrot) == yieldC)
 inBase = true; busyP = true
 M.auto()
-expect("busy (zombies around, asleep, in a vehicle): nothing is filed", #runs == 0)
+expect("busy (zombies around, a timed action, in a vehicle): nothing is filed", #runs == 0)
 busyP = false
 M.setAuto(false)
 M.auto()
@@ -1095,6 +1096,30 @@ expect("mutation: 54's words ignored -> the 54 check fails", (function()
 expect("mutation: 54's trough and compost taken as appliances -> the 54 check fails", (function()
   local r = mutant(mutate("and not NOT_APPLIANCE[w] and", "and"))
   return not r.q54 end)())
+
+-- 2 Dec 2026: asleep is not busy for filing (79 asks 13's busy(p, true)), so the crew's crates are filed while King
+-- sleeps; before, sleep counted as busy and nothing was filed all night
+local function scSleep()
+  reset()
+  local s = site(100, 100)
+  local y, fr = box(104, 100), box(110, 100, {kind = "fridge", title = "Fridge"})
+  s.storage.yieldCrate = y.key
+  C.crewClaimsChanged()
+  local c = item("Base.Carrot", {food = true}); put(y, c)
+  asleepP = true
+  M.auto()
+  local r = {filed = #runs == 1 and where(c) == fr}
+  asleepP = false
+  return r
+end
+expect("asleep: the crew's crates are still filed (sleep is not busy for filing)", scSleep().filed)
+expect("mutation: 79 asks busy(p) again -> asleep, nothing is filed", (function()
+  assert(load(mutate("EmpireAutoChores.busy(p, true)", "EmpireAutoChores.busy(p)"), "79_CrewHandsOff"))()
+  M = EmpireCrewHandsOff
+  local ok, r = pcall(scSleep)
+  assert(load(SRC, "79_CrewHandsOff"))()
+  M = EmpireCrewHandsOff
+  return ok and not r.filed end)())
 
 realprint(string.format("%d checks, %d failed", n, fails))
 if fails > 0 then os.exit(1) end
