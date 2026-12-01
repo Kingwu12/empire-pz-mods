@@ -70,9 +70,10 @@ run crewrestock $Q/69_CrewRestock.lua tests/chores/crewrestock_test.lua $Q/63_Cr
 run crewtools  $Q/69_CrewRestock.lua tests/chores/crewtools_test.lua $Q/63_CrewAutoJobs.lua
 run crewwork   $Q/75_CrewWork.lua tests/chores/crewwork_test.lua $Q/62_CrewReloader.lua
 run crewpipes  $Q/75_CrewWork.lua tests/chores/crewpipes_test.lua $Q/62_CrewReloader.lua $Q/76_CrewEconomy.lua
-run crewecon   $Q/76_CrewEconomy.lua tests/chores/crewecon_test.lua $Q/78_CrewEconomyUI.lua
+run crewecon   $Q/76_CrewEconomy.lua tests/chores/crewecon_test.lua $Q/78_CrewEconomyUI.lua $Q/84_CrewLedger.lua
 run crewui     $Q/78_CrewEconomyUI.lua tests/chores/crewui_test.lua $Q/76_CrewEconomy.lua $Q/63_CrewAutoJobs.lua \
-               tests/chores/npccrew_standin.lua
+               tests/chores/npccrew_standin.lua $Q/84_CrewLedger.lua
+run crewledger $Q/84_CrewLedger.lua tests/chores/crewledger_test.lua $Q/76_CrewEconomy.lua
 run crewplanner $Q/80_CrewPlanner.lua tests/chores/crewplanner_test.lua $Q/63_CrewAutoJobs.lua $Q/76_CrewEconomy.lua \
     $Q/78_CrewEconomyUI.lua
 run kat1      $Q/70_Kat1Suspension.lua tests/chores/kat1_test.lua

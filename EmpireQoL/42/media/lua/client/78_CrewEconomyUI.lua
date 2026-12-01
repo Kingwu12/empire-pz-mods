@@ -18,16 +18,21 @@
 --      of, her rare finds, her job (Assign) and her standing order: only the lines she has (Keep and Have columns),
 --      then one Add row, then the picked line and its Keep box with Set keep, Up, Down and Take out.
 --      With no crew: one message in the middle of the tab.
---   2. ECONOMY (1 Dec; King: "just have a what goes into the pipeline and what comes out... make things simple and
---      clear"). Goes in and Comes out, a day (the 7-day average, today small beside it): Food as one line (meals, and
---      how long the food the crew eat lasts), Water as one line, each chain's materials a line; one line per good made.
---      The ledger keeps to under half the tab and never pushes the first chain out of view: past that its last line
---      is "and N more:" with their names. Then each chain as one row of steps left to right with their rates, joined
---      by arrows (a long row goes on to a line that starts with an arrow); the slowest link red, its reason in red
---      under the row and, when King has something to do, its button at the end of that line. Bring back and the rare
---      finds (with when and who) close the tab, up to two lines each. With the chains off or unreadable: one plain
---      line, then each trade as a row: who works it, then what it makes a day. The tab's name counts the held-up
---      chains.
+--   2. ECONOMY (redesigned 2 Dec 2026, built from proven economy-game patterns; its rows come from 84_CrewLedger).
+--      One line on top: "A day, 7-day average (today small under it). 12 crew, 4 here most of the week." plus the food
+--      reason when there is one (76's foodWhy; the hover has 76's foodWords). Then COMES IN FREE: a row per good the
+--      crew gather or scavenge (fishing, logging, farming, animals, water, scavenging): its name and where it comes
+--      from, a day (today small under it), a bar split by where it goes (eaten, drunk, each bench, banked) scaled to
+--      that good's own flow, stock, and its state: building up green, steady grey, drawing down amber (days left when
+--      something uses it), short red at 3 days or less. Food (all kinds) first with 76's meals as eaten, then each
+--      food, water, fuel, the rest by flow. Past 8 lines: "and N more, all building up" and Show (the short and
+--      drawing-down rows always stay). Then MADE AT BENCHES: a stopped chain as a card (where it stopped, the reason in
+--      red, its button when King has something to open), then a row per good a bench makes: what it takes -> what it
+--      makes a day, stock, and the material that runs down first. A click on a row opens that good's detail in the
+--      list's place: Back, COMES IN by job with who, You / other (the count's change minus what was booked: what King
+--      hauls, what spoils), GOES OUT (eaten, drunk, each trade and what it made, with who), the keep lines that pause
+--      a bench (Set keep opens that member's order on the Crew tab with the line picked), and "Short of X? Add a ..."
+--      with Best jobs. Without 84 one plain line says so. The tab's name counts the stopped chains.
 --   3. STOCK. One table: good (its kind as a short tag), in stock, made, used and net a day, days left ("steady" when
 --      it neither grows nor shrinks, "growing" when it grows), soonest to run out first, net green or red; a filter
 --      for raw / goods / loot. "-" is the one empty mark: not counted, or nothing made or used.
@@ -228,17 +233,6 @@ end
 
 function D.diamond(p, x, y, d, col, a)
     for _, r in ipairs(rowsOf("d", d)) do p:fill(x + r[1], y + r[2], r[3], r[4], col, a) end
-end
-
--- an arrow pointing right, centred in (x, y, w, h)
-function D.arrow(p, x, y, w, h, col)
-    local head = math.max(3, math.min(floor(h / 2), floor(w / 2)))
-    local cy = y + floor(h / 2)
-    p:fill(x + 2, cy - 1, math.max(1, w - head - 2), 2, col, 0.9)
-    for i = 0, head - 1 do
-        local hh = 2 * (head - i)
-        p:fill(x + w - head + i, cy - floor(hh / 2), 1, hh, col, 0.9)
-    end
 end
 
 function D.bar(p, x, y, w, h, frac, col)
@@ -696,16 +690,17 @@ UI.TABS = { { key = "crew", label = "Crew" }, { key = "areas", label = "Work are
     { key = "production", label = "Economy", short = "Econ" }, { key = "stock", label = "Stock" },
     { key = "hands", label = "Hands off", short = "Hands" } }
 -- a short hint beside the tabs (a shorter one when it does not fit); the whole sentence is its hover
-UI.TAB_HINT = { crew = "Click a card for details.", areas = "Draw an area, then pick who works it.", production = "Red holds a chain up.", stock = "Soonest to run out first.",
+UI.TAB_HINT = { crew = "Click a card for details.", areas = "Draw an area, then pick who works it.", production = "Click a good for where it goes.", stock = "Soonest to run out first.",
     hands = "Amber needs you." }
-UI.TAB_HINT_SHORT = { crew = "Pick a card.", areas = "Draw, then pick.", production = "Red: held up.", stock = "Soonest first.", hands = "Amber: you." }
+UI.TAB_HINT_SHORT = { crew = "Pick a card.", areas = "Draw, then pick.", production = "Click a good.", stock = "Soonest first.", hands = "Amber: you." }
 UI.TAB_TIP = {
     crew = "Click a card for details. Assign changes the job; the standing order is what gets kept in stock.",
     areas = "Every place the crew work: trees to clear, trees to plant, the wood yard, fishing spots, farm fields, animal"
         .. " pens and water runs. Draw marks one out with NPC Crew's own tool; Who works it gives it to a crew member, who"
         .. " starts right away.",
-    production = "What goes into the pipeline and what comes out, a day (the 7-day average; today in small). Under it each"
-        .. " chain step by step: red holds it up, with the reason and the button that sets it right.",
+    production = "What the crew gather and scavenge for free and where each good goes (eaten, drunk, each bench, banked),"
+        .. " then what the benches make from what. A day: the average of the last whole days, today in small. Click a good"
+        .. " for who brings it in, where it goes and the keep that pauses a bench.",
     stock = "Everything the crew make or use, soonest to run out first. Net is made minus used, a day.",
     hands = "What the crew do without a click: their goods filed into your storage, their crates set up, and every pen"
         .. " given a keeper, trough roles and manure raking. Amber lines are what only you can do.",
@@ -1522,9 +1517,70 @@ end
 -- each chain as one row read left to right, step by step with its rate, the slowest link in red with its reason and,
 -- when there is something to open, its button at the end of the row. Bring back and the rare finds close it, a line
 -- each. Everything is scrolled a whole line or row at a time.
+-- the line under the tabs: what the numbers are, how many crew there are and how many were here to eat (NPC Crew stops
+-- a member's hunger while out of range, so that is why the meals can be low), and the food's reason when 76 has one.
+-- Returns the line and its hover.
+function UI.prodHead(d, mdl)
+    d = d or {}
+    local econ = d.econ or {}
+    local f = econ.food or {}
+    local nd = (mdl and mdl.nd) or tonumber(econ.days) or 0
+    -- its sentences, kept whole on a line where they fit (a narrow window puts each on its own line)
+    local parts = { (nd > 0) and ("A day, " .. nd .. "-day average (today small under it).")
+        or "So far today: no whole day on the books yet." }
+    local crew = tonumber((d.totals or {}).crew) or #(d.rows or {})
+    if crew > 0 then
+        local cs = crew .. " crew"
+        local here = mdl and mdl.hereAvg or (f.near and crew * f.near) or nil
+        if here then
+            local days = (mdl and mdl.hereDays) or nd
+            local when = (days >= 5) and "most of the week" or ((days >= 2) and "most of the time" or "today")
+            cs = cs .. ", " .. floor(here + 0.5) .. " here " .. when
+        end
+        parts[#parts + 1] = cs .. "."
+    else
+        parts[#parts + 1] = "No crew yet."
+    end
+    local why = M.foodWhy and M.foodWhy(f) or nil
+    if why then parts[#parts + 1] = "Food: " .. why .. "." end
+    local s = table.concat(parts, " ")
+    local words = M.foodWords and M.foodWords(f, crew) or ""
+    local tip = "Every number is a day: the average of the last whole days on the books, today's count small under it."
+        .. " \"Here\" is near you: the game only runs the world about 70 tiles around you, and NPC Crew stops a member's"
+        .. " hunger while out of range." .. (words ~= "" and (" " .. words) or "")
+    return s, tip, parts
+end
+
 function UI.buildProd()
     local Pd = UI.Panel:derive("EmpireCrewEconProd")
     UI.Prod = Pd
+
+    -- a bar's parts: what eats it, drinks it, each bench (three shades in turn), used elsewhere, banked
+    local PART = { eat = { 0.80, 0.58, 0.30 }, drink = { 0.36, 0.60, 0.88 }, used = { 0.52, 0.52, 0.56 },
+                   bank = { 0.30, 0.56, 0.36 }, bench = { { 0.56, 0.46, 0.80 }, { 0.28, 0.64, 0.64 }, { 0.70, 0.52, 0.66 } } }
+    UI.PART = PART
+    local function partCol(p)
+        if p.tone == "bench" then return PART.bench[p.shade or 1] end
+        return PART[p.tone] or C.dim
+    end
+    local function toneCol(t) return (t and C[t]) or C.dim end
+    local function plus(v)
+        v = tonumber(v) or 0
+        if v > 0.05 then return "+" .. T.num(v) end
+        return T.num(v)
+    end
+    -- the ledger's rows (84), worked out once for each read of the window's data; nil without 84
+    function Pd:model()
+        local Lg = EmpireCrewLedger
+        if not (type(Lg) == "table" and type(Lg.model) == "function") then return nil end
+        local d = self.win.data or {}
+        if self.modelFor ~= d then
+            self.modelFor = d
+            self.mdl = safe("economy ledger", nil, Lg.model, d)
+            self.det, self.detFor = nil, nil
+        end
+        return self.mdl
+    end
 
     function Pd:build()
         self:begin()
@@ -1532,15 +1588,25 @@ function UI.buildProd()
         local m = win.m
         local d = win.data or {}
         local W = self.width - m.sb - m.gap
-        local blocks, chains = {}, {}
-        self:notice(blocks, d, W)
-        self:chainBlocks(chains, d, W)
-        -- the ledger leaves room for the chains' heading and the first chain under it
-        local room = self.height - ((chains[1] and chains[1].h) or 0) - ((chains[2] and chains[2].h) or 0)
-        for _, b in ipairs(blocks) do room = room - b.h end
-        self:ledger(blocks, d, W, room)
-        for _, b in ipairs(chains) do blocks[#blocks + 1] = b end
-        self:extras(blocks, d, W)
+        local blocks = {}
+        local mdl = self:model()
+        if self.detailKey and not (mdl and (mdl.byKey or {})[self.detailKey]) then self.detailKey = nil end
+        if self.detailKey then
+            self:detailBlocks(blocks, d, mdl, W)
+        else
+            self:notice(blocks, d, W)
+            self:headBlock(blocks, d, mdl, W)
+            if mdl then
+                self:freeBlocks(blocks, d, mdl, W)
+                self:benchBlocks(blocks, d, mdl, W)
+            else
+                local lines = T.wrap(m.F, "The crew ledger (84_CrewLedger) isn't loaded, so what comes in and where it goes"
+                    .. " can't be shown.", W, 2)
+                blocks[#blocks + 1] = { h = #lines * m.fh + m.gap, draw = function(p, y)
+                    for i, l in ipairs(lines) do p:text(l, 0, y + (i - 1) * m.fh, C.dim, m.F) end
+                end }
+            end
+        end
         local h = self.height
         local acc, lastFirst = 0, #blocks
         for k = #blocks, 1, -1 do
@@ -1561,309 +1627,448 @@ function UI.buildProd()
         D.scrollbar(self, self.width - m.sb, 0, m.sb, h, self.first, #blocks - self.lastFirst + 1, #blocks)
     end
 
-    -- the answer of a button pressed here, and why there are no chains (off, or an error)
+    -- the answer of a button pressed here (a stopped chain's fix)
     function Pd:notice(blocks, d, W)
         local m = self.win.m
-        local G = m.gap
         local msg = self.win.prodMsg
         if msg and msg.text ~= "" then
             local lines = T.wrap(m.F, msg.text, W, 2)
-            blocks[#blocks + 1] = { h = #lines * m.fh + G, draw = function(p, y)
+            blocks[#blocks + 1] = { h = #lines * m.fh + m.gap, draw = function(p, y)
                 for i, l in ipairs(lines) do p:text(l, 0, y + (i - 1) * m.fh, msg.ok and C.ok or C.bad, m.F) end
                 p:hit(0, y, W, #lines * m.fh, "msg", nil, msg.text)
             end }
         end
+    end
+
+    function Pd:headBlock(blocks, d, mdl, W)
+        local m = self.win.m
+        local s, tip, parts = UI.prodHead(d, mdl)
+        local lines = {}
+        if T.w(m.F, s) <= W then
+            lines[1] = s
+        else
+            -- a sentence joins the line before when it fits whole, else starts its own (wrapped when it must be)
+            for _, part in ipairs(parts) do
+                local last = lines[#lines]
+                if last and T.w(m.F, last .. " " .. part) <= W then
+                    lines[#lines] = last .. " " .. part
+                else
+                    for _, l in ipairs(T.wrap(m.F, part, W, 2)) do lines[#lines + 1] = l end
+                end
+            end
+            if #lines > 3 then lines = { lines[1], lines[2], T.fit(m.F, lines[3] .. " " .. lines[4], W) } end
+        end
+        blocks[#blocks + 1] = { h = #lines * m.fh + m.gap, draw = function(p, y)
+            for i, l in ipairs(lines) do p:text(l, 0, y + (i - 1) * m.fh, C.text, m.F) end
+            p:hit(0, y, W, #lines * m.fh, "head", nil, tip)
+        end }
+    end
+
+    -- a section's heading: its name, then a few words on what it holds when they fit
+    local function heading(blocks, m, W, title, sub, tip, top)
+        blocks[#blocks + 1] = { h = m.hh + m.gap + (top or 0), draw = function(p, y)
+            local yy = y + (top or 0)
+            if (top or 0) > 0 then p:fill(0, y + floor((top or 0) / 2), W, 1, C.line, 0.8) end
+            p:text(T.fit(m.H, title, W), 0, yy, C.white, m.H)
+            local sx = T.w(m.H, title) + m.gap
+            if sub and sx + T.w(m.F, sub) <= W then p:text(sub, sx, yy + (m.hh - m.fh), C.dim, m.F) end
+            if tip then p:hit(0, yy, W, m.hh, "heading", nil, tip) end
+        end }
+    end
+
+    -- the columns of a row: name, a day, the bar (or what a bench takes), stock, state; each measured from what it holds
+    function Pd:cols(W, rows)
+        local m = self.win.m
+        local G, P = m.gap, m.pad
+        local small = T.font(DOWN[m.key])
+        local nameW = T.w(m.F, "wwwwww")
+        for _, r in ipairs(rows) do nameW = math.max(nameW, T.w(m.F, r.label or "")) end
+        nameW = math.min(nameW, floor(W * 0.24))
+        local inW = math.max(T.w(m.F, "+99.9"), T.w(small, "today 99"))
+        for _, r in ipairs(rows) do
+            inW = math.max(inW, T.w(m.F, plus(r.inD or r.madeD)), T.w(small, "today " .. T.num(r.inT or r.madeT or 0)))
+        end
+        local stockW = math.max(T.w(m.F, "999"), T.w(small, "stock"))
+        for _, r in ipairs(rows) do if tonumber(r.stock) then stockW = math.max(stockW, T.w(m.F, T.num(r.stock))) end end
+        local stW = T.w(m.F, "building up")
+        for _, r in ipairs(rows) do stW = math.max(stW, T.w(m.F, (EmpireCrewLedger.stateWords(r.state, r.days)))) end
+        stW = math.min(stW, math.max(T.w(m.F, "building up"), floor(W * 0.26)))
+        local c = { P = P, G = G, small = small, sh = T.h(small) }
+        c.nameX, c.nameW = P, nameW
+        c.inR = P + nameW + 2 * G + inW
+        c.barX = c.inR + 2 * G
+        c.stateX = W - P - stW
+        c.stateW = stW
+        c.stockR = c.stateX - 2 * G
+        c.barW = c.stockR - stockW - 2 * G - c.barX
+        -- a narrow window: the name gives way first, so the bar keeps at least 8 letters' room
+        local need = T.w(m.F, "wwwwwwww") - c.barW
+        if need > 0 then
+            local give = math.min(need, math.max(0, nameW - T.w(m.F, "wwww")))
+            c.nameW, c.inR, c.barX, c.barW = nameW - give, c.inR - give, c.barX - give, c.barW + give
+        end
+        c.rh = m.fh + c.sh + 2 * m.bp + 2
+        return c
+    end
+
+    -- a row's state words: in full, else short, else cut
+    local function stateText(m, r, w)
+        local full, short = EmpireCrewLedger.stateWords(r.state, r.days)
+        if T.w(m.F, full) <= w then return full end
+        if T.w(m.F, short) <= w then return short end
+        return T.fit(m.F, short, w)
+    end
+
+    -- the bar: each part of where the good goes, scaled to this good's own flow; when it is drawn down, an amber mark
+    -- where what comes in ends (the part past it comes out of stock)
+    local function bar(p, x, y, w, h, r)
+        if w <= 4 or h <= 2 then return end
+        p:fill(x, y, w, h, C.black, 0.8)
+        local scale = r.scale
+        local iw = w - 2
+        if (tonumber(scale) or 0) > 0 then
+            local cx = x + 1
+            for _, part in ipairs(r.parts or {}) do
+                local pw = math.min(floor(iw * part.v / scale + 0.5), x + 1 + iw - cx)
+                if pw > 0 then p:fill(cx, y + 1, pw, h - 2, partCol(part), 0.92) end
+                cx = cx + math.max(0, pw)
+            end
+            if (r.outD or 0) > (r.inD or 0) then
+                local tx = x + 1 + floor(iw * (r.inD or 0) / scale + 0.5)
+                p:fill(math.max(x, tx - 1), y - 1, 2, h + 2, C.amberLine, 1)
+            end
+        end
+        p:line(x, y, w, h, C.line, 0.8)
+    end
+
+    -- the bar's parts in words, for under it and its hover: "eaten 4, carpentry 2, banked 1"
+    local function partWords(r, sep)
+        local s = {}
+        for _, part in ipairs(r.parts or {}) do s[#s + 1] = part.label .. " " .. T.num(part.v) end
+        if (r.outD or 0) > (r.inD or 0) then s[#s + 1] = "from stock " .. T.num(r.outD - r.inD) end
+        return table.concat(s, sep or ", ")
+    end
+    UI.partWords = partWords
+
+    local function srcWords(r)
+        if r.kind == "foodall" then return "all food the crew eat" end
+        local s = {}
+        for _, x in ipairs(r.src or {}) do s[#s + 1] = x.label end
+        return table.concat(s, ", ")
+    end
+
+    local function rowTip(r)
+        local s = r.label .. ": " .. T.num(r.inD) .. " a day comes in (" .. T.num(r.inT) .. " today)"
+        if #(r.src or {}) > 0 and r.kind ~= "foodall" then
+            local p = {}
+            for _, x in ipairs(r.src) do p[#p + 1] = x.label .. " " .. T.num(x.v) end
+            s = s .. " from " .. table.concat(p, ", ")
+        end
+        s = s .. ". Where it goes, a day: " .. ((#(r.parts or {}) > 0) and partWords(r) or "nothing yet") .. "."
+        if tonumber(r.stock) then s = s .. " In stock: " .. T.num(r.stock) .. "." end
+        if r.state then s = s .. " " .. string.upper(EmpireCrewLedger.stateWords(r.state, r.days):sub(1, 1))
+            .. EmpireCrewLedger.stateWords(r.state, r.days):sub(2) .. "." end
+        if r.ft == "water" then
+            s = s .. " Water is counted in drinks (NPC Crew's 1.2 l each). What is not carried comes from wells, lakes and rain."
+        end
+        return s .. " Click for who brings it in and where it goes."
+    end
+
+    function Pd:freeBlocks(blocks, d, mdl, W)
+        local m = self.win.m
+        local Lg = EmpireCrewLedger
+        heading(blocks, m, W, "Comes in free", "what the crew gather and scavenge, and where it goes",
+            "What the crew bring in without materials: fishing, logging, farming, animals, water, scavenging. Each bar is"
+            .. " that good's own flow a day, split by where it goes: eaten, drunk, each bench, banked. An amber mark: more"
+            .. " goes out than comes in, the rest comes out of stock.")
+        local rows, more = Lg.fold(mdl.free, self.showAll)
+        if #rows == 0 then
+            local lines = T.wrap(m.F, "Nothing gathered yet. Fishers, foresters, farmers, animal keepers, water carriers and"
+                .. " scavengers bring goods in here.", W, 2)
+            blocks[#blocks + 1] = { h = #lines * m.fh + m.gap, draw = function(p, y)
+                for i, l in ipairs(lines) do p:text(l, 0, y + (i - 1) * m.fh, C.dim, m.F) end
+            end }
+            return
+        end
+        local c = self:cols(W, mdl.free)
+        -- the column words, small, over their columns
+        blocks[#blocks + 1] = { h = c.sh + 2, draw = function(p, y)
+            local ad = "a day"
+            p:text(ad, c.inR - T.w(c.small, ad), y, C.faint, c.small)
+            p:text(T.fit(c.small, "where it goes", c.barW), c.barX, y, C.faint, c.small)
+            p:text("stock", c.stockR - T.w(c.small, "stock"), y, C.faint, c.small)
+            p:text("state", c.stateX, y, C.faint, c.small)
+        end }
+        for i, r in ipairs(rows) do
+            blocks[#blocks + 1] = { h = c.rh, draw = function(p, y) p:freeRow(r, y, W, c, i) end }
+        end
+        if more or (self.showAll and #mdl.free > Lg.CFG.ROWS) then
+            local label = more and "Show" or "Show fewer"
+            local words = more and more.words or ""
+            local bw = T.w(m.F, label) + 2 * m.pad
+            blocks[#blocks + 1] = { h = m.btnH + m.gap, draw = function(p, y)
+                local tip = nil
+                if more then
+                    local names = {}
+                    for _, r in ipairs(more.rows) do names[#names + 1] = r.label end
+                    tip = "Also coming in: " .. table.concat(names, ", ") .. "."
+                end
+                p:text(T.fit(m.F, words, W - bw - 2 * m.gap - c.P), c.P, y + floor((m.btnH - m.fh) / 2), C.dim, m.F)
+                local bx = W - bw
+                p:fill(bx, y, bw, m.btnH, C.tab, 0.95)
+                p:line(bx, y, bw, m.btnH, C.line, 0.9)
+                p:text(label, bx + m.pad, y + floor((m.btnH - m.fh) / 2), C.white, m.F)
+                p:hit(bx, y, bw, m.btnH, "more", nil, tip)
+            end }
+        end
+    end
+
+    function Pd:freeRow(r, y, W, c, i)
+        local m = self.win.m
+        local bp = m.bp
+        self:fill(0, y, W, c.rh - 2, (i % 2 == 0) and C.zebra or C.card, 0.92)
+        if r.alarm then self:fill(0, y, 3, c.rh - 2, toneCol(r.tone), 0.95) end
+        local y1 = y + bp
+        local y2 = y1 + m.fh
+        self:text(T.fit(m.F, r.label, c.nameW), c.nameX, y1, C.text, m.F)
+        self:text(T.fit(c.small, srcWords(r), c.nameW), c.nameX, y2, C.faint, c.small)
+        local v = plus(r.inD)
+        self:text(v, c.inR - T.w(m.F, v), y1, ((r.inD or 0) > 0.05) and C.text or C.dim, m.F)
+        local ts = "today " .. T.num(r.inT or 0)
+        self:text(ts, c.inR - T.w(c.small, ts), y2, C.faint, c.small)
+        bar(self, c.barX, y1 + 1, c.barW, m.fh - 2, r)
+        local pw = (#(r.parts or {}) > 0) and partWords(r) or "nothing goes out yet"
+        self:text(T.fit(c.small, pw, c.barW), c.barX, y2, C.dim, c.small)
+        local st = tonumber(r.stock) and T.num(r.stock) or "-"
+        self:text(st, c.stockR - T.w(m.F, st), y1, tonumber(r.stock) and C.text or C.faint, m.F)
+        if r.state then self:text(stateText(m, r, c.stateW), c.stateX, y1, toneCol(r.tone), m.F) end
+        self:hit(0, y, W, c.rh - 2, "good", r.key, rowTip(r))
+    end
+
+    -- what the benches make, from what: stopped chains first (their reason and button), then a row per good made
+    function Pd:benchBlocks(blocks, d, mdl, W)
+        local m = self.win.m
+        local G = m.gap
+        heading(blocks, m, W, "Made at benches", "what each bench takes and makes, a day",
+            "Each good a bench makes: the materials it took and what came out, a day. Its state is the good's own, or the"
+            .. " state of a material that runs down first.", G)
         if d.mode ~= "on" then
-            local s = (d.mode == "error") and "The production chains can't be shown right now: below, what each trade makes"
-                .. " from its daily work points." or "Production chains are off: below, what each trade makes from its daily"
-                .. " work points."
+            local s = (d.mode == "error") and "The production chains can't be shown right now: below, what each trade made."
+                or "Production chains are off: below, what each trade made."
             local lines = T.wrap(m.F, s, W, 2)
             blocks[#blocks + 1] = { h = #lines * m.fh + G, draw = function(p, y)
                 for i, l in ipairs(lines) do p:text(l, 0, y + (i - 1) * m.fh, C.dim, m.F) end
             end }
         end
-    end
-
-    -- the ledger's lines: { name, value, today, note, noteCol, list, col, tip }
-    function Pd:ledgerLines(d)
-        local fl = d.flow or {}
-        local inL, outL = {}, {}
-        local f = fl.food or {}
-        local note, noteCol
-        if f.daysLeft then note, noteCol = "lasts " .. UI.daysText(f.daysLeft), daysCol(f.daysLeft)
-        elseif f.stock then note, noteCol = f.stock .. " in the base", C.dim
-        else note, noteCol = "storage not read yet", C.dim end
-        -- the reason beside it when there is room (crew mostly out of range), the whole of it in the hover
-        local why = M.foodWhy and M.foodWhy(f) or nil
-        local words = M.foodWords and M.foodWords(f, (d.totals or {}).crew) or ""
-        inL[1] = { name = "Food", value = M.fmt1(f.perDay or f.today or 0) .. " meals", today = f.today, note = note, noteCol = noteCol,
-            noteLong = why and (note .. "; " .. why) or nil,
-            tip = "Meals a day (7-day average): " .. M.fmt1(f.perDay or f.today or 0) .. "; " .. tostring(f.today or 0) .. " today."
-                .. " Food the crew eat in the base: " .. tostring(f.stock or "not read yet")
-                .. (f.daysLeft and (", about " .. UI.daysText(f.daysLeft) .. " at this rate") or "") .. "."
-                .. (words ~= "" and (" " .. words) or "") }
-        local w = fl.water or {}
-        inL[2] = { name = "Water", value = M.fmt1(w.perDay or w.today or 0) .. " drinks", today = w.today,
-            tip = "Drinks of water a day (7-day average): " .. M.fmt1(w.perDay or w.today or 0) .. "; " .. tostring(w.today or 0) .. " today." }
-        for _, mt in ipairs(fl.mats or {}) do
-            local parts, tips = {}, {}
-            for _, it in ipairs(mt.items or {}) do
-                parts[#parts + 1] = it.label .. " " .. T.num(it.perDay)
-                tips[#tips + 1] = it.label .. " " .. T.num(it.perDay) .. " a day" .. (it.today and (" (" .. T.num(it.today) .. " today)") or "")
-            end
-            inL[#inL + 1] = { name = mt.label, list = table.concat(parts, ", "),
-                tip = mt.label .. " takes in, a day (7-day average): " .. table.concat(tips, ", ") .. "." }
-        end
-        for _, o in ipairs(fl.out or {}) do
-            local v = tonumber(o.perDay) or 0
-            outL[#outL + 1] = { name = o.label, value = T.num(v), today = o.today, col = (v > 0.05) and C.ok or C.dim,
-                tip = o.label .. ": " .. T.num(v) .. " a day comes out (7-day average; made " .. T.num(o.made) .. ", used by the chains "
-                    .. T.num(o.used) .. ")" .. (o.today and (", " .. T.num(o.today) .. " today") or "") .. "." }
-        end
-        if #outL == 0 then outL[1] = { name = (d.mode == "on") and "Nothing comes out yet." or "Nothing made yet.", empty = true } end
-        return inL, outL
-    end
-
-    -- what goes in and what comes out: two columns side by side when each gets 26 letters, else one under the other
-    function Pd:ledger(blocks, d, W, room)
-        local win = self.win
-        local m = win.m
-        local G, P = m.gap, m.pad
-        local inL, outL = self:ledgerLines(d)
-        local small = T.font(DOWN[m.key])
-        local two = W >= 2 * T.w(m.F, string.rep("w", 26)) + 2 * G
-        local cw = two and floor((W - 2 * G) / 2) or W
-        local lh = m.fh + 6
-        local hh = m.hh + G
-        -- the ledger keeps to about half the tab so the chains show under it: past that, its last line says how many
-        -- more (their names on the line, the whole of each in its hover)
-        local cap = floor(self.height * 0.45 / lh) - 1
-        cap = two and cap or floor(cap / 2)
-        -- and never so long that the first chain is pushed out of view (Food and one more line stay)
-        local fit = floor(((room or self.height) - (two and hh or (2 * hh + G))) / lh)
-        cap = math.max(2, math.min(math.max(3, cap), two and fit or floor(fit / 2)))
-        local function capped(list)
-            if #list <= cap then return list end
-            local out, names, tips = {}, {}, {}
-            for i = 1, cap - 1 do out[i] = list[i] end
-            for i = cap, #list do
-                names[#names + 1] = list[i].name
-                tips[#tips + 1] = list[i].tip or list[i].name
-            end
-            out[cap] = { name = "and " .. (#list - cap + 1) .. " more:", list = table.concat(names, ", "), more = true,
-                tip = table.concat(tips, " ") }
-            return out
-        end
-        inL, outL = capped(inL), capped(outL)
-        -- each column's "today" as wide as its widest, the numbers right-aligned beside it
-        local function todayCol(list)
-            local w = T.w(small, "today 99")
-            for _, l in ipairs(list) do if l.today then w = math.max(w, T.w(small, "today " .. T.num(l.today))) end end
-            return w
-        end
-        local twIn, twOut = todayCol(inL), todayCol(outL)
-        local inTip = "What goes into the pipeline, a day (7-day average, today small beside it): what the crew eat and drink,"
-            .. " and what each chain takes in that no step makes."
-        local outTip = "What comes out of the pipeline, a day (7-day average, today small beside it): each good made that the"
-            .. " chains don't use up."
-        local function head(p, x, y, title, tip)
-            p:text(title, x, y, C.white, m.H)
-            local sub = "a day"
-            local sx = x + T.w(m.H, title) + G
-            if sx + T.w(m.F, sub) <= x + cw then p:text(sub, sx, y + (m.hh - m.fh), C.dim, m.F) end
-            p:hit(x, y, cw, m.hh, "ledger", nil, tip)
-        end
-        local function line(p, x, y, l, i, todayW)
-            p:fill(x, y, cw, lh, (i % 2 == 0) and C.zebra or C.card, 0.92)
-            local ty = y + 3
-            local right = x + cw - P
-            local nameMax = cw - 2 * P
-            -- a chain's materials: its name gets what it needs up to 60% of the line, the list the rest
-            if l.list then nameMax = math.min(nameMax, math.max(T.w(m.F, "wwwwwwww"), floor(cw * 0.6))) end
-            if l.value then
-                local ts = l.today and ("today " .. T.num(l.today)) or ""
-                if ts ~= "" then p:text(ts, right - T.w(small, ts), ty + m.fh - T.h(small), C.faint, small) end
-                local vx = right - todayW - G - T.w(m.F, l.value)
-                p:text(l.value, vx, ty, l.col or C.white, m.F)
-                nameMax = vx - G - x - P
-            end
-            local ns = T.fit(m.F, l.name, nameMax)
-            p:text(ns, x + P, ty, (l.empty or l.more) and C.dim or C.text, m.F)
-            local ex = x + P + T.w(m.F, ns) + 2 * G
-            local nt = (l.noteLong and ex + T.w(m.F, l.noteLong) <= x + P + nameMax) and l.noteLong or l.note
-            if nt and ex + T.w(m.F, nt) <= x + P + nameMax then p:text(nt, ex, ty, l.noteCol or C.dim, m.F) end
-            if l.list then p:text(T.fit(m.F, l.list, right - ex), ex, ty, C.dim, m.F) end
-            if l.tip then p:hit(x, y, cw, lh, "line", l, l.tip) end
-        end
-        if two then
-            blocks[#blocks + 1] = { h = hh, draw = function(p, y) head(p, 0, y, "Goes in", inTip); head(p, cw + 2 * G, y, "Comes out", outTip) end }
-            for i = 1, math.max(#inL, #outL) do
-                local a, b = inL[i], outL[i]
-                blocks[#blocks + 1] = { h = lh, draw = function(p, y)
-                    if a then line(p, 0, y, a, i, twIn) end
-                    if b then line(p, cw + 2 * G, y, b, i, twOut) end
-                end }
-            end
-        else
-            for _, part in ipairs({ { "Goes in", inTip, inL }, { "Comes out", outTip, outL } }) do
-                blocks[#blocks + 1] = { h = hh + ((part[3] == outL) and G or 0), draw = function(p, y)
-                    head(p, 0, y + ((part[3] == outL) and G or 0), part[1], part[2])
-                end }
-                local tw = (part[3] == outL) and twOut or twIn
-                for i, l in ipairs(part[3]) do
-                    blocks[#blocks + 1] = { h = lh, draw = function(p, y) line(p, 0, y, l, i, tw) end }
-                end
-            end
-        end
-    end
-
-    -- each chain as one row: its name, then its steps left to right with their rates (wrapping onto more lines when the
-    -- window is narrow); the slowest link in red, its reason under the steps, and its button at the end of that line
-    function Pd:chainBlocks(blocks, d, W)
-        local win = self.win
-        local m = win.m
-        local G, P = m.gap, m.pad
-        local rows = d.chainRows or {}
-        local title = (d.mode == "on") and "Chains" or "Trades"
-        local sub = (d.mode == "on") and "each step a day, red holds a chain up" or "who works each trade, then what it makes a day"
-        blocks[#blocks + 1] = { h = m.hh + 2 * G, draw = function(p, y)
-            p:fill(0, y + floor(G / 2), W, 1, C.line, 0.8)
-            p:text(title, 0, y + G, C.white, m.H)
-            local sx = T.w(m.H, title) + G
-            if sx + T.w(m.F, sub) <= W then p:text(sub, sx, y + G + (m.hh - m.fh), C.dim, m.F) end
-        end }
+        for _, s in ipairs(mdl.stopped or {}) do self:stoppedBlock(blocks, s, W) end
+        local rows = mdl.bench or {}
         if #rows == 0 then
-            local s = (d.mode == "on") and "No production chains yet." or "Nothing made yet. Give the crew trades (Crew tab, Assign)."
-            blocks[#blocks + 1] = { h = m.fh + G, draw = function(p, y) p:text(T.fit(m.F, s, W), 0, y, C.dim, m.F) end }
+            blocks[#blocks + 1] = { h = m.fh + G, draw = function(p, y)
+                p:text(T.fit(m.F, "Nothing made at benches yet.", W), 0, y, C.dim, m.F)
+            end }
             return
         end
-        local labW = 0
-        for _, r in ipairs(rows) do labW = math.max(labW, T.w(m.F, r.label)) end
-        labW = math.min(labW, floor(W * 0.22))
-        local inner = W - 2 * m.bp
-        local stacked = inner - labW - 2 * G < T.w(m.F, string.rep("w", 30))
-        local x0 = m.bp + (stacked and 0 or (labW + 2 * G))
-        local right = W - m.bp
-        local aw = math.max(10, floor(m.fh * 0.8))
-        local th = m.fh + 2 * m.bp
-        local maxName = T.w(m.F, string.rep("w", 16))
-        for _, r in ipairs(rows) do
-            local places = {}
-            local top = stacked and (m.fh + G) or 0
-            local lx, ly = x0, top
-            for i, n in ipairs(r.nodes) do
-                local name = T.fit(m.F, n.label, math.min(maxName, right - x0 - 2 * m.bp - G - T.w(m.F, n.value) - aw - G))
-                local tw = T.w(m.F, name) + ((n.value ~= "") and (G + T.w(m.F, n.value)) or 0) + 2 * m.bp
-                local lead = false
-                if i > 1 and lx + tw > right then
-                    lx, ly, lead = x0 + aw + G, ly + th + G, true
-                end
-                places[i] = { x = lx, y = ly, w = tw, name = name, lead = lead }
-                lx = lx + tw + G + aw + G
-            end
-            local nodesH = ly + th
-            local why, fixW = nil, 0
-            if r.slow and r.nodes[r.slow] then
-                fixW = r.fix and (T.w(m.F, r.fix.label) + 2 * P) or 0
-                why = T.wrap(m.F, r.nodes[r.slow].label .. ": " .. tostring(r.why), right - x0 - ((fixW > 0) and (fixW + 3 * G) or 0), 2)
-            end
-            local whyH = why and (math.max(#why * m.fh, (fixW > 0) and m.btnH or 0) + G) or 0
-            local h = m.bp + nodesH + G + whyH + m.bp + G
-            blocks[#blocks + 1] = { h = h, draw = function(p, y)
-                p:chainRow(r, y, W, h - G, { x0 = x0, right = right, labW = labW, stacked = stacked, places = places, th = th,
-                    aw = aw, why = why, fixW = fixW, nodesH = nodesH })
-            end }
+        local c = self:cols(W, rows)
+        for i, b in ipairs(rows) do
+            blocks[#blocks + 1] = { h = c.rh, draw = function(p, y) p:benchRow(b, y, W, c, i) end }
         end
     end
 
-    function Pd:chainRow(r, y, W, h, L)
+    -- "Logs 4, Nails 2 -> 8" (or "work points -> 8")
+    local function takesText(b)
+        local parts = {}
+        for _, i in ipairs(b.inputs or {}) do parts[#parts + 1] = i.label .. " " .. T.num(i.v) end
+        local takes = (#parts > 0) and table.concat(parts, ", ") or "work points"
+        return takes .. " -> " .. T.num(b.madeD)
+    end
+    UI.takesText = takesText
+
+    function Pd:benchRow(b, y, W, c, i)
+        local m = self.win.m
+        local bp = m.bp
+        self:fill(0, y, W, c.rh - 2, (i % 2 == 0) and C.zebra or C.card, 0.92)
+        if b.alarm then self:fill(0, y, 3, c.rh - 2, toneCol(b.alarmTone or b.tone), 0.95) end
+        local y1 = y + bp
+        local y2 = y1 + m.fh
+        self:text(T.fit(m.F, b.label, c.nameW), c.nameX, y1, C.text, m.F)
+        local tw = {}
+        for _, st in ipairs(b.trades or {}) do tw[#tw + 1] = EmpireCrewLedger.tradeWord(st) end
+        self:text(T.fit(c.small, table.concat(tw, ", "), c.nameW), c.nameX, y2, C.faint, c.small)
+        local v = plus(b.madeD)
+        self:text(v, c.inR - T.w(m.F, v), y1, ((b.madeD or 0) > 0.05) and C.text or C.dim, m.F)
+        local ts = "today " .. T.num(b.madeT or 0)
+        self:text(ts, c.inR - T.w(c.small, ts), y2, C.faint, c.small)
+        local tk = takesText(b)
+        self:text(T.fit(m.F, tk, c.barW), c.barX, y1, C.dim, m.F)
+        if b.worst then
+            local ws = b.worst.label .. ": " .. (EmpireCrewLedger.stateWords(b.worst.state, b.worst.days))
+            self:text(T.fit(c.small, ws, c.barW), c.barX, y2, toneCol(EmpireCrewLedger.TONE[b.worst.state]), c.small)
+        end
+        local stock = b.row and b.row.stock
+        local st = tonumber(stock) and T.num(stock) or "-"
+        self:text(st, c.stockR - T.w(m.F, st), y1, tonumber(stock) and C.text or C.faint, m.F)
+        if b.state then self:text(stateText(m, b, c.stateW), c.stateX, y1, toneCol(b.tone), m.F) end
+        local tip = b.label .. ": made " .. T.num(b.madeD) .. " a day (" .. T.num(b.madeT or 0) .. " today) from "
+            .. ((#(b.inputs or {}) > 0) and takesText(b):gsub(" %->.*$", "") or "daily work points") .. "."
+            .. (b.worst and (" " .. b.worst.label .. " runs down: " .. EmpireCrewLedger.stateWords(b.worst.state, b.worst.days) .. ".") or "")
+            .. " Click for where it goes."
+        self:hit(0, y, W, c.rh - 2, "good", b.key, tip)
+    end
+
+    -- a stopped chain: its name and the step it stopped at, the reason (up to two lines) and its button
+    function Pd:stoppedBlock(blocks, s, W)
+        local m = self.win.m
+        local G, P = m.gap, m.pad
+        local fixW = s.fix and (T.w(m.F, s.fix.label) + 2 * P) or 0
+        local title = T.fit(m.F, tostring(s.label) .. ": stopped at " .. tostring(s.step), W - 2 * P)
+        local why = T.wrap(m.F, tostring(s.why or "Holds the chain up"), W - 2 * P - ((fixW > 0) and (fixW + 2 * G) or 0), 2)
+        local h = m.bp + m.fh + math.max(#why * m.fh, (fixW > 0) and m.btnH or 0) + m.bp + G
+        blocks[#blocks + 1] = { h = h, draw = function(p, y)
+            p:fill(0, y, W, h - G, C.card, 0.92)
+            p:line(0, y, W, h - G, C.line, 0.7)
+            p:fill(0, y, 3, h - G, C.bad, 0.95)
+            local ty = y + m.bp
+            p:text(title, P, ty, C.white, m.F)
+            for i, l in ipairs(why) do p:text(l, P, ty + i * m.fh, C.bad, m.F) end
+            p:hit(0, y, W - fixW - G, h - G, "chain", s.row and s.row.key, tostring(s.label) .. ": stopped at " .. tostring(s.step)
+                .. ". " .. tostring(s.why or "") .. "." .. ((s.row and s.row.advice) and (" " .. s.row.advice) or ""))
+            if fixW > 0 then
+                local bx, by = W - P - fixW, ty + m.fh
+                p:fill(bx, by, fixW, m.btnH, C.on, 0.95)
+                p:line(bx, by, fixW, m.btnH, C.selLine, 0.9)
+                p:text(s.fix.label, bx + P, by + floor((m.btnH - m.fh) / 2), C.white, m.F)
+                p:hit(bx, by, fixW, m.btnH, "fix", s.row, s.fix.tip)
+            end
+        end }
+    end
+
+    -- a good's detail (it takes the list's place; Back returns): what comes in by job and who, You / other, what goes out
+    -- and to which trade, the keep lines that pause a bench, and what to add when it runs down
+    function Pd:detailBlocks(blocks, d, mdl, W)
         local win = self.win
         local m = win.m
         local G, P = m.gap, m.pad
-        local slow = r.slow ~= nil
-        self:fill(0, y, W, h, C.card, 0.92)
-        self:line(0, y, W, h, C.line, 0.7)
-        if slow then self:fill(0, y, 3, h, C.bad, 0.95) end
-        local top = y + m.bp
-        local lab = T.fit(m.F, r.label, L.stacked and (L.right - L.x0) or L.labW)
-        self:text(lab, m.bp + (slow and 3 or 0), top + (L.stacked and 0 or m.bp), C.white, m.F)
-        self:hit(0, top, L.stacked and W or (L.labW + m.bp), m.fh + 2 * m.bp, "chain", r.key,
-            r.label .. (slow and (": held up at " .. r.nodes[r.slow].label .. ". " .. tostring(r.why) .. ".") or ": running.")
-            .. (r.advice and (" " .. r.advice) or ""))
-        for i, n in ipairs(r.nodes) do
-            local pl = L.places[i]
-            local nx, ny = pl.x, top + pl.y
-            if pl.lead then D.arrow(self, nx - L.aw - G, ny, L.aw, L.th, C.dim) end
-            if n.slow then
-                self:fill(nx, ny, pl.w, L.th, C.redRow, 0.95)
-                self:line(nx, ny, pl.w, L.th, C.bad, 1)
-            else
-                self:fill(nx, ny, pl.w, L.th, C.tab, 0.95)
-            end
-            self:text(pl.name, nx + m.bp, ny + m.bp, n.slow and C.bad or C.text, m.F)
-            local vc = n.slow and C.bad or ((n.tone and C[n.tone]) or C.dim)
-            if n.value ~= "" then self:text(n.value, nx + m.bp + T.w(m.F, pl.name) + G, ny + m.bp, vc, m.F) end
-            self:hit(nx, ny, pl.w, L.th, "node", n, n.tip)
-            local nxt = L.places[i + 1]
-            if nxt and not nxt.lead then D.arrow(self, nx + pl.w + G, ny, L.aw, L.th, C.dim) end
+        local Lg = EmpireCrewLedger
+        if self.detFor ~= self.detailKey or not self.det then
+            self.det = safe("good detail", nil, Lg.detail, mdl, self.detailKey, d, Lg.keepRows)
+            self.detFor = self.detailKey
         end
-        if L.why then
-            local wy = top + L.nodesH + G
-            for i, l in ipairs(L.why) do self:text(l, L.x0, wy + (i - 1) * m.fh, C.bad, m.F) end
-            if L.fixW > 0 then
-                local bx = L.right - L.fixW
-                self:fill(bx, wy, L.fixW, m.btnH, C.on, 0.95)
-                self:line(bx, wy, L.fixW, m.btnH, C.selLine, 0.9)
-                local lw = T.w(m.F, r.fix.label)
-                self:text(r.fix.label, bx + floor((L.fixW - lw) / 2), wy + floor((m.btnH - m.fh) / 2), C.white, m.F)
-                self:hit(bx, wy, L.fixW, m.btnH, "fix", r, r.fix.tip)
-            end
-        end
-    end
-
-    -- Bring back and the rare finds, a line each (the whole list in the hover)
-    function Pd:extras(blocks, d, W)
-        local m = self.win.m
-        local G = m.gap
-        local list = d.wanted or {}
-        local names, tips = {}, {}
-        for _, it in ipairs(list) do
-            names[#names + 1] = it.name or it.label
-            tips[#tips + 1] = (it.tip or (it.label .. (it.examples and (": " .. it.examples) or ""))) .. (it.feeds and (", feeds " .. it.feeds) or "")
-        end
-        local b1 = "Bring back (boosts output):"
-        local v1 = (#names > 0) and table.concat(names, ", ")
-            or ((d.mode == "on") and "nothing needed from outside right now." or "shown when the chains are on.")
-        local tip1 = (#tips > 0) and ("Bring back: " .. table.concat(tips, "; ") .. ". The crew still work without it.") or nil
-        local finds = d.finds or {}
-        local fs, ftips = {}, {}
-        for _, f in ipairs(finds) do
-            local when = M.whenText(f.day, d.today)
-            fs[#fs + 1] = (f.name or f.label) .. " (" .. when .. ", by " .. tostring(f.worker) .. ")"
-            ftips[#ftips + 1] = f.label .. " (" .. when .. ", " .. tostring(f.worker) .. ")"
-        end
-        local b2 = "Rare finds:"
-        local v2 = (#fs > 0) and table.concat(fs, ", ") or "none yet. Scavengers sometimes bring back something rare."
-        local tip2 = (#ftips > 0) and ("Rare finds: " .. table.concat(ftips, "; ") .. ".") or nil
-        -- each a label, then its list on up to two lines beside it (cut with "..." past that, the whole in the hover)
-        local function one(label, labCol, value, valCol, kind, tip, top)
-            local x = math.min(T.w(m.F, label) + G, floor(W / 2))
-            local lines = T.wrap(m.F, value, W - x, 2)
-            blocks[#blocks + 1] = { h = top + #lines * m.fh + G, draw = function(p, y)
-                local yy = y + top
-                p:text(T.fit(m.F, label, x - G), 0, yy, labCol, m.F)
-                for i, l in ipairs(lines) do p:text(l, x, yy + (i - 1) * m.fh, valCol, m.F) end
-                if tip then p:hit(0, yy, W, #lines * m.fh, kind, nil, tip) end
+        local det = self.det
+        if not det then self.detailKey = nil; return end
+        self:notice(blocks, d, W)
+        -- Back, the good's name, its stock and state
+        local backW = T.w(m.F, "< Back") + 2 * P
+        local stateS = det.state and Lg.stateWords(det.state, det.days) or ""
+        local netS = det.net and (" (" .. ((det.net > 0.05) and "+" or "") .. T.num(det.net) .. " a day)") or ""
+        local right = ((tonumber(det.stock) and ("stock " .. T.num(det.stock))) or "not stored in crates")
+            .. ((stateS ~= "") and ("   " .. stateS .. netS) or "")
+        local x0 = backW + 2 * G
+        local titleW = T.w(m.H, det.label)
+        local oneLine = x0 + titleW + 2 * G + T.w(m.F, right) <= W
+        local hh = math.max(m.btnH, m.hh) + (oneLine and 0 or m.fh) + G
+        blocks[#blocks + 1] = { h = hh, draw = function(p, y)
+            p:fill(0, y, backW, m.btnH, C.tab, 0.95)
+            p:line(0, y, backW, m.btnH, C.line, 0.9)
+            p:text("< Back", P, y + floor((m.btnH - m.fh) / 2), C.white, m.F)
+            p:hit(0, y, backW, m.btnH, "back", nil, "Back to the list.")
+            p:text(T.fit(m.H, string.upper(det.label), W - x0), x0, y, C.white, m.H)
+            local ry = oneLine and (y + (m.hh - m.fh)) or (y + math.max(m.btnH, m.hh))
+            local rx = oneLine and (W - T.w(m.F, right)) or x0
+            p:text(T.fit(m.F, right, W - rx), rx, ry, toneCol(det.tone), m.F)
+        end }
+        local function section(title, total)
+            blocks[#blocks + 1] = { h = m.hh + G, draw = function(p, y)
+                p:fill(0, y + floor(G / 2), W, 1, C.line, 0.8)
+                p:text(title, 0, y + G, C.white, m.H)
+                local ts = T.num(total) .. " a day"
+                p:text(ts, W - P - T.w(m.F, ts), y + G + (m.hh - m.fh), C.dim, m.F)
             end }
         end
-        one(b1, C.white, v1, (#names > 0) and C.warn or C.dim, "want", tip1, G)
-        one(b2, C.gold, v2, (#fs > 0) and C.gold or C.dim, "finds", tip2, 0)
+        local lh = m.fh + 4
+        local function line(l, i, valText, valCol, tip)
+            blocks[#blocks + 1] = { h = lh, draw = function(p, y)
+                p:fill(0, y, W, lh, (i % 2 == 0) and C.zebra or C.card, 0.92)
+                local vs = valText or T.num(l.v)
+                local vx = W - P - T.w(m.F, vs)
+                p:text(vs, vx, y + 2, valCol or C.text, m.F)
+                local labMax = vx - 2 * G - 2 * P
+                local lab = T.fit(m.F, l.label, math.min(T.w(m.F, l.label), floor(labMax * 0.6)))
+                if #(l.names or {}) == 0 then lab = T.fit(m.F, l.label, labMax) end
+                p:text(lab, 2 * P, y + 2, C.text, m.F)
+                if #(l.names or {}) > 0 then
+                    local nx = 2 * P + T.w(m.F, lab) + 2 * G
+                    p:text(UI.namesText(l.names, m, vx - 2 * G - nx), nx, y + 2, C.dim, m.F)
+                end
+                p:hit(0, y, W, lh, "dline", nil, tip or (l.label .. ((#(l.names or {}) > 0) and (": " .. table.concat(l.names, ", ")) or "")
+                    .. ", " .. T.num(l.v) .. " a day."))
+            end }
+        end
+        section("Comes in", det.inD)
+        if #det.ins == 0 then line({ label = "Nothing booked comes in" }, 1, "-", C.faint) end
+        for i, l in ipairs(det.ins) do line(l, i) end
+        local otherTip = "You / other: the change in stock since the day's first count, minus everything booked in and out."
+            .. " It is what you haul in or take out, what spoils, and what nobody books."
+        if det.other then
+            local v = det.other
+            line({ label = "You / other" }, #det.ins + 1, ((v > 0.05) and "+" or "") .. T.num(v), (v < -0.05) and C.warn or C.text,
+                otherTip .. " Counted over " .. T.num(det.otherSpan) .. " days.")
+        else
+            line({ label = "You / other" }, #det.ins + 1, (det.stock == nil) and "not stored" or "not counted yet", C.faint,
+                otherTip .. ((det.stock == nil) and " This good isn't kept in crates, so there is no count to compare."
+                    or " The first count is taken on the next game hour; half a day after it, this line fills in."))
+        end
+        section("Goes out", det.outD)
+        if #det.outs == 0 then line({ label = "Nothing uses it yet" }, 1, "-", C.faint) end
+        for i, l in ipairs(det.outs) do line(l, i) end
+        -- the keep lines: a bench pauses its line once the base holds its keep
+        local function btnLine(text, col, label, kind, data, tip)
+            local bw = T.w(m.F, label) + 2 * P
+            local lines = T.wrap(m.F, text, W - bw - 3 * G, 2)
+            local h = math.max(#lines * m.fh, m.btnH) + G
+            blocks[#blocks + 1] = { h = h, draw = function(p, y)
+                for i, l in ipairs(lines) do p:text(l, 0, y + (i - 1) * m.fh, col, m.F) end
+                local bx = W - bw
+                p:fill(bx, y, bw, m.btnH, C.on, 0.95)
+                p:line(bx, y, bw, m.btnH, C.selLine, 0.9)
+                p:text(label, bx + P, y + floor((m.btnH - m.fh) / 2), C.white, m.F)
+                p:hit(bx, y, bw, m.btnH, kind, data, tip)
+                p:hit(0, y, bx - G, #lines * m.fh, "dline", nil, text)
+            end }
+        end
+        if #det.keeps > 0 then blocks[#blocks + 1] = { h = G, draw = function() end } end
+        for _, k in ipairs(det.keeps) do
+            btnLine(k.text .. " (" .. k.who .. ")", C.text, "Set keep", "keep", k,
+                "Opens " .. k.who .. "'s standing order on the Crew tab with this line picked.")
+        end
+        if det.short then
+            btnLine(det.short, C.warn, "Best jobs", "best", nil, "The job planner: who would do best at which job.")
+        end
     end
 
     function Pd:onHit(h, x, y)
         local win = self.win
         if h.kind == "fix" then
             win:onChainFix(h.data)
+        elseif h.kind == "good" then
+            self.detailKey, self.listFirst, self.first = h.data, self.first, 1
+            self.det, self.detFor = nil, nil
+            self:build()
+        elseif h.kind == "back" then
+            self.detailKey, self.first = nil, self.listFirst or 1
+            self:build()
+        elseif h.kind == "more" then
+            self.showAll = not self.showAll
+            self:build()
+        elseif h.kind == "keep" then
+            local k = h.data
+            win:showTab("crew")
+            win:select(k.uid)
+            win.planSel = k.index
+            local l = win.planRows and win.planRows[k.index]
+            if l then pcall(function() win.keepEntry:setText(tostring(l.target or "")) end) end
+            win.detail:build()
+        elseif h.kind == "best" then
+            win:onBestJobs()
         elseif h.kind == "scroll" then
             local d = h.data
             if y < d.ty then self.first = clamp((self.first or 1) - math.max(1, (self.fit or 1) - 1), 1, self.lastFirst or 1)
@@ -2743,8 +2948,7 @@ function UI.buildWindow()
         if not d.chains then d.at = safe("crew base", nil, M.crewBase) end
         d.stock = safe("stock", {}, M.stockRows, d.chains, d.econ, d.idx, d.at) or {}
         d.today = safe("today", nil, M.today)
-        -- the Economy tab: what goes in and comes out, and each chain as a row with its slowest link
-        d.flow = safe("flow", {}, M.flow, d.chains, d.econ) or {}
+        -- the Economy tab's stopped chains (84 builds its rows from the books, the econ numbers and these)
         d.chainRows = safe("chain rows", {}, M.chainRows, d.chains or d.fallback, d.rows, player) or {}
         -- the Hands off tab: what 79 has set up and what only King can do (its badge counts those)
         d.hands = safe("hands off", nil, M.handsOff, player)

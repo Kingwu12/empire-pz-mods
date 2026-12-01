@@ -9,25 +9,37 @@
 --   * no item id or key reaches the screen ("Base.Nails");
 --   * what a player reads is there: all five tiles with whole labels (and the days of the good that runs out first),
 --     each crew card's name (at least 12 letters before the "...") and status (at least 26 letters over its two
---     lines), her whole trade word (not a chain stage) on the chip, the Keep and Have columns, only her order lines with the Add row right under them, Bring back cards of
---     one width, every arrow pointing at a card, short stage names, a kind tag on every stock row, "steady" for a
---     good made as fast as it is used and "-" in every empty cell; one grey message and no profile with no crew.
+--     lines), her whole trade word (not a chain stage) on the chip, the Keep and Have columns, only her order lines with the Add row right under them,
+--     a kind tag on every stock row, "steady" for a good made as fast as it is used and "-" in every empty cell; one
+--     grey message and no profile with no crew;
+--   * the Economy tab (2 Dec 2026, 84_CrewLedger's rows): both sections, food as a whole first, at most 8 goods before
+--     the Show line, each row's a day and stock right-aligned with today's count under them, each state in its colour
+--     (a surplus never red), each bar filled by its own good's flow, a stopped chain's reason in red with its button.
+-- The Economy tab's books (76's day records, 84's ledger and the stock counts) are seeded per data set (seedBooks).
 -- Text is measured the way the mock engine does it: characters x a per-font width (Small 7, Medium 9, Large 12 px),
 -- heights 13 / 17 / 23. Scenes: Small / Medium / Large x 800x600 / 1280x800 x six data sets (demo: a believable base;
 -- hard: 20 crew with names up to 24 characters, 8 chains of 8 stages with long distinct descriptions, numbers up to
 -- 99999, 8 things to bring back, 10 rare finds with long names; finds0: the same with no finds; off: the production
 -- chains off; error: chainStatus failing; nocrew) x the
--- five tabs, plus scrolled-to-the-end, every chain open, a filter, a long message, an away member and the 3D portrait.
+-- five tabs, plus scrolled-to-the-end, a good's detail, every good shown, a filter, a long message, an away member and
+-- the 3D portrait.
 -- 76_CrewEconomy's books are stubbed (crewecon_test covers them); its chain, stock, finds and member logic is real.
 -- The Work areas tab (1 Dec 2026): its data is stubbed per scene (63's own kinds and words); section L runs it end to
 -- end on the real 63, 76 and 78 and the NPC Crew stand-in (tests/chores/npccrew_standin.lua), by clicks.
 -- Run: NODE_PATH=$HOME/node_modules node tests/chores/runner.js EmpireQoL/42/media/lua/client/78_CrewEconomyUI.lua \
 --          tests/chores/crewui_test.lua EmpireQoL/42/media/lua/client/76_CrewEconomy.lua \
---          EmpireQoL/42/media/lua/client/63_CrewAutoJobs.lua tests/chores/npccrew_standin.lua [CREWUI_DUMP]
+--          EmpireQoL/42/media/lua/client/63_CrewAutoJobs.lua tests/chores/npccrew_standin.lua \
+--          EmpireQoL/42/media/lua/client/84_CrewLedger.lua [CREWUI_DUMP]
 -- With CREWUI_DUMP the chosen preview scenes' draw lists are printed (@@SCENE / @@R / @@T / @@W lines) for
 -- tools/dev/crewui_preview.py.
 
-local DUMP = (SRC3 == "CREWUI_DUMP" or SRC4 == "CREWUI_DUMP" or SRC5 == "CREWUI_DUMP")
+local DUMP = (SRC5 == "CREWUI_DUMP" or SRC6 == "CREWUI_DUMP")
+assert(type(SRC5) == "string" and SRC5:find("EmpireCrewLedger", 1, true), "pass 84_CrewLedger.lua after npccrew_standin.lua")
+-- the Economy tab's data (84): loaded fresh after every load of 78
+local function loadLedger(src)
+  EmpireCrewLedger = nil
+  assert(load(src or SRC5, "84_CrewLedger"))()
+end
 assert(type(SRC3) == "string" and SRC3:find("EmpireCrewJobs", 1, true) and type(SRC4) == "string" and SRC4:find("BanditsNPC", 1, true),
   "pass 63_CrewAutoJobs.lua and tests/chores/npccrew_standin.lua after 76_CrewEconomy.lua")
 local realprint = print
@@ -372,6 +384,7 @@ end
 -- ---- load once; each scene sets its data ----
 assert(load(SRC2, "76_CrewEconomy"))()
 assert(load(SRC, "78_CrewEconomyUI"))()
+loadLedger()
 local E = EmpireCrewEconomy
 local UI = E.UI
 -- the Work areas tab's kinds, words and buttons, from the real 63 (each scene stubs the areas; section L runs 63 whole)
@@ -508,6 +521,119 @@ local function stubAreas(kind)
   end
 end
 
+-- ---- the Economy tab's books (76's day records, 84's ledger and its counts), per data set ----
+-- demo: a believable base (8 crew, 7 here): fish, the garden, eggs and milk, water, a salvager's scrap and a lollipop
+-- found twice, three benches (planks from logs King hauled, rounds from scrap, bandages from sheets); eggs run short,
+-- scrap draws down. hard: King's case and worse (20 crew, 9 here, 30 goods with long names, one at 99999 a day, 8
+-- benches). off / error / finds0: the hard books; nocrew: nothing booked.
+local ITEMS = {
+  ["Base.Bass"] = {"Largemouth Bass", "Food"}, ["Base.Carrots"] = {"Carrots", "Food"}, ["Base.Potato"] = {"Potato", "Food"},
+  ["Base.Egg"] = {"Egg", "Food"}, ["Base.Lollipop"] = {"Lollipop", "Food"}, ["Base.ScrapMetal"] = {"Scrap Metal", "Normal"},
+  ["Base.Log"] = {"Log", "Normal"}, ["Base.Nails"] = {"Nails", "Normal"}, ["Base.GunPowder"] = {"Gunpowder", "Normal"},
+  ["Base.Sheet"] = {"Sheet", "Normal"}, ["Base.Plank"] = {"Plank", "Normal"}, ["Base.Bullets556"] = {"5.56x45mm (Marz)", "Normal"},
+  ["Base.Bandage"] = {"Bandage", "Normal"}, ["Base.WoodenCrate"] = {"Wooden Crate", "Normal"},
+}
+local HARD_NAMES = {"Largemouth bass from the river behind the base", "Oak logs, split and stacked for the winter",
+  "Potatoes from the long garden by the fence", "Chicken eggs from the coop on the hill", "Scrap metal sheets from wrecked cars",
+  "Rainbow trout from the reservoir", "Birch branches and kindling", "Cabbages, washed and trimmed", "Goat milk cheese, aged",
+  "Copper wire stripped from appliances"}
+local HARD_JOBS = {"fish", "forest", "farm", "livestock", "salvage"}
+for i = 1, 30 do
+  local job = HARD_JOBS[(i - 1) % 5 + 1]
+  ITEMS["Base.Good" .. i] = {HARD_NAMES[(i - 1) % #HARD_NAMES + 1] .. " " .. i,
+    (job == "fish" or job == "farm" or job == "livestock") and "Food" or "Normal"}
+end
+for b = 1, 8 do ITEMS["Base.Made" .. b] = {FINALS[b], "Normal"} end
+function getScriptManager()
+  return {FindItem = function(_, ft)
+    local it = ITEMS[ft]
+    if not it then return nil end
+    return {getDisplayName = function() return it[1] end, getTypeString = function() return it[2] end}
+  end}
+end
+local STOCK, SEEDECON = {}, nil
+local function seedBooks(kind, crew)
+  md.EmpireCrewEconomy, md.EmpireCrewLedger = {days = {}, who = {}}, {days = {}, snap = {}}
+  STOCK, SEEDECON = {}, nil
+  if kind == "nocrew" then return end
+  local ed, ld = md.EmpireCrewEconomy, md.EmpireCrewLedger
+  local function sub(t, k) t[k] = t[k] or {}; return t[k] end
+  local function add(t, k, n) if n > 0 then t[k] = (t[k] or 0) + n end end
+  -- one day: whole (f = 1) or today so far (f = 0.5, whole numbers)
+  local function book(k, f, sp)
+    local function part(n) return (f == 1) and n or math.floor(n * f) end
+    local key = tostring(k)
+    local r = {ate = {}, drank = 0, used = {}, made = {}, got = {}}
+    local m = {free = {}, bench = {}}
+    ed.days[key], ld.days[key] = r, m
+    for _, g in ipairs(sp.got) do
+      add(sub(r.got, g[1]), g[2], part(g[3]))
+      if g[4] then add(sub(sub(ed.who, g[4]), key), g[2], part(g[3])) end
+    end
+    for _, g in ipairs(sp.scav) do add(sub(r.made, g[1]), g[2], part(g[3])); add(sub(m.free, g[1]), g[2], part(g[3])) end
+    for _, e in ipairs(sp.ate) do add(r.ate, e[1], part(e[2])) end
+    r.drank = part(sp.drank)
+    for _, b in ipairs(sp.bench) do
+      add(sub(r.made, b[1]), b[2], part(b[3]))
+      local used = {}
+      for ft, c in pairs(b[4]) do used[ft] = part(c); add(r.used, ft, part(c)) end
+      sub(m.bench, b[1])[b[2]] = {n = part(b[3]), i = used}
+    end
+    r.hrs, r.crewH, r.nearH = 24 * f, sp.crew * 24 * f, sp.here * 24 * f
+  end
+  local sp
+  if kind == "demo" then
+    sp = {crew = 8, here = 7, drank = 10,
+      got = {{"fish", "Base.Bass", 6, "d1"}, {"farm", "Base.Carrots", 5, "d5"}, {"farm", "Base.Potato", 3, "d5"},
+             {"livestock", "Base.Egg", 2, "d2"}, {"livestock", "milk", 4, "d2"}, {"water", "water", 10}},
+      scav = {{"salvage", "Base.ScrapMetal", 6}},
+      ate = {{"Base.Bass", 5}, {"Base.Carrots", 4}, {"Base.Egg", 3}},
+      bench = {{"carpentry", "Base.Plank", 8, {["Base.Log"] = 4, ["Base.Nails"] = 2}},
+               {"reloading", "Base.Bullets556", 36, {["Base.ScrapMetal"] = 7, ["Base.GunPowder"] = 2}},
+               {"medicine", "Base.Bandage", 4, {["Base.Sheet"] = 2}}}}
+    STOCK = {["Base.Bass"] = 30, ["Base.Carrots"] = 14, ["Base.Potato"] = 9, ["Base.Egg"] = 2, ["Base.Lollipop"] = 3,
+      ["Base.ScrapMetal"] = 42, ["Base.Log"] = 0, ["Base.Nails"] = 100, ["Base.GunPowder"] = 20, ["Base.Sheet"] = 12,
+      ["Base.Plank"] = 140, ["Base.Bullets556"] = 230, ["Base.Bandage"] = 18}
+  else
+    sp = {crew = crew, here = math.min(9, crew - 2), drank = 55, got = {{"water", "water", 60}, {"livestock", "milk", 12}},
+      scav = {}, ate = {}, bench = {}}
+    for i = 1, 30 do
+      local job, ft = HARD_JOBS[(i - 1) % 5 + 1], "Base.Good" .. i
+      local n = (i == 1) and 99999 or (40 - i)
+      if job == "salvage" then sp.scav[#sp.scav + 1] = {"salvage", ft, n} else sp.got[#sp.got + 1] = {job, ft, n} end
+      local food = job == "fish" or job == "farm" or job == "livestock"
+      -- four kinds of food: half eaten (building up), all eaten (steady), more eaten than comes in, none eaten
+      if food and i % 4 == 1 then sp.ate[#sp.ate + 1] = {ft, math.floor(n / 2)}
+      elseif food and i % 4 == 2 then sp.ate[#sp.ate + 1] = {ft, n}
+      elseif food and i % 4 == 0 then sp.ate[#sp.ate + 1] = {ft, n + 2} end
+      STOCK[ft] = (i % 6 == 0) and 3 or (i * 37)
+    end
+    for b = 1, 8 do
+      local a, c = "Base.Good" .. (b * 3 + 2), "Base.Good" .. ((b * 7) % 30 + 1)
+      sp.bench[#sp.bench + 1] = {TRADES[b], "Base.Made" .. b, (b == 1) and 99999 or (10 * b), {[a] = 3 + b, [c] = 2, ["Base.Nails"] = 2}}
+      STOCK["Base.Made" .. b] = 99999 - b
+    end
+    STOCK["Base.Nails"] = 40
+  end
+  for k = 33, 39 do book(k, 1, sp) end
+  book(40, 0.5, sp)
+  -- 76's food and water numbers: its meals a day are one more than the foods booked here (76 counts the meals its own
+  -- way: away meals, the days it keeps), so the Food row shows 76's number, never a sum of its own
+  local eatA, eatT = 0, 0
+  for _, e in ipairs(sp.ate) do eatA, eatT = eatA + e[2], eatT + math.floor(e[2] * 0.5) end
+  SEEDECON = {avg = eatA + 1, today = eatT, drank = sp.drank, drankT = math.floor(sp.drank * 0.5)}
+  if kind == "demo" then
+    -- a sweet the salvager found twice this week
+    for _, k in ipairs({35, 38}) do
+      local r, m = ed.days[tostring(k)], ld.days[tostring(k)]
+      add(sub(r.made, "salvage"), "Base.Lollipop", 1); add(sub(m.free, "salvage"), "Base.Lollipop", 1)
+    end
+    -- the count three days ago, for You / other
+    ld.snap["37"] = {at = GAMEH - 3 * 24, src = "bc", n = {["Base.Bass"] = 23, ["Base.Carrots"] = 10, ["Base.Egg"] = 5,
+      ["Base.ScrapMetal"] = 45, ["Base.Plank"] = 120, ["Base.Bullets556"] = 300, ["Base.Bandage"] = 10, ["Base.Potato"] = 0}, b = {}}
+  end
+end
+
 local function setData(kind)
   local d = {}
   stubAreas(kind)
@@ -517,6 +643,14 @@ local function setData(kind)
   if kind == "demo" then
     local rows, chains, wanted, finds, plan, econ = demoData()
     d.rows, d.econ = rows, econ
+    rows[1].jobKey, rows[2].jobKey, rows[5].jobKey = "fish", "livestock", "farm"
+    plan[1].out = "Base.Bullets556"
+    local planSam = {
+      {index = 1, name = "Plank", target = 200, have = 140, work = true, cost = 2, tierOk = true, minTier = 1, out = "Base.Plank"},
+      {index = 2, name = "Wooden Crate", target = 4, have = 1, work = true, cost = 3, tierOk = true, minTier = 1, out = "Base.WoodenCrate"}}
+    seedBooks("demo")
+    econ.food.avg, econ.food.today = SEEDECON.avg, SEEDECON.today
+    econ.water = {avg = SEEDECON.drank, today = SEEDECON.drankT}
     EmpireCrewWork = {today = function() return 40 end, pipelinesOn = function() return true end, isOn = function() return true end,
       chainStatus = function() CHAIN_CALLS = CHAIN_CALLS + 1; return chains end,
       pipeData = function() return {led = {[40] = {dung = {m = 0, u = 2}, nitre = {m = 2, u = 1}, grains = {m = 0, u = 2},
@@ -525,8 +659,14 @@ local function setData(kind)
       wanted = function() return wanted end, recentFinds = function() return finds end,
       lineInputs = function(name)
         if name == "Shotgun Shells" then return {{item = "Base.GunPowder", n = 1, label = "Gunpowder"}, {item = "Base.ShotgunShellsCasing", n = 1}} end
+        if name == "Plank" then return {{item = "Base.Log", n = 1, label = "Log"}} end
+        if name == "Wooden Crate" then return {{item = "Base.Plank", n = 4, label = "Plank"}, {item = "Base.Nails", n = 4, label = "Nails"}} end
         return {}
       end}
+    -- 75's chain stock read (its busiest base): what 84 counts the goods from
+    local byType = {}
+    for ft, n in pairs(STOCK) do byType[ft] = {n = n} end
+    EmpireCrewWork._bc = {base = {zone = {}, list = {}, byType = byType}}
     EmpireCrewJobs, EmpireBaseCache = {baseStep = function(player, job, setup)
       STEPS[#STEPS + 1] = tostring(job) .. "/" .. tostring(setup)
       if setup == "animals" then return {key = "animals", label = "Open the Animals tab", tip = "NPC Crew's Animals tab.",
@@ -538,7 +678,14 @@ local function setData(kind)
     E.find = function(uid) for _, r in ipairs(d.rows) do if r.uid == uid then return (not r.away) and {uid = uid} or nil, {uid = uid} end end end
     E.jobChoices = function() return {{key = "reloading", label = "Trade: reloading", current = true}, {key = "haul", label = "Job: sorting"}} end
     E.lineChoices = function() return {{name = "Rifle Ammo", work = true, label = "Rifle Ammo (work line)"}} end
-    E.planRows = function() return plan, nil, "reloading" end
+    E.planRows = function(uid)
+      if uid == "d7" then return planSam, nil, "carpentry" end
+      if uid == "d4" then return plan, nil, "reloading" end
+      local bare = {}
+      for i, l in ipairs(plan) do bare[i] = {index = l.index, name = l.name, target = l.target, have = l.have, work = l.work,
+        cost = l.cost, tierOk = l.tierOk, minTier = l.minTier} end
+      return bare, nil, "reloading"
+    end
     DATA = d
     return
   end
@@ -558,7 +705,13 @@ local function setData(kind)
   end
   EmpireCrewWork = W
   EmpireCrewJobs, EmpireCrewPlanner = nil, nil
-  EmpireBaseCache = {peek = function() return {byType = {["Base.Out1"] = {count = 99999}, ["Base.In1"] = {count = 5}}} end}
+  -- the books 84 reads; the header keeps mkEcon's long numbers (the tiles' hardest case), and the Food row still takes
+  -- 76's meals as eaten
+  seedBooks(kind, #d.rows)
+  -- the base index (31): what 84 counts the goods from here
+  local byType = {["Base.Out1"] = {count = 99999}, ["Base.In1"] = {count = 5}}
+  for ft, n in pairs(STOCK) do byType[ft] = {count = n} end
+  EmpireBaseCache = {peek = function() return {byType = byType} end}
   E.workerRows = function() return d.rows end
   E.economy = function() return d.econ end
   E.find = function(uid)
@@ -793,42 +946,131 @@ local function content(win, kind, tab)
     end
   elseif tab == "production" then
     local pv = win.prodView
-    need(has("Goes in") and has("Comes out"), "the Goes in and Comes out headings")
-    need(has("Food") and has(" meals") and has("Water") and has(" drinks"), "food and water, one line each")
-    need(not has("Raw material with a long name"), "no line per kind of food")
-    -- the ledger gives way: the chains start in the top 60% of the tab
-    local ch = nil
-    for _, d in ipairs(textsOf(pv)) do if d.s == "Chains" or d.s == "Trades" then ch = d end end
-    need(ch ~= nil and ch.y - pv:absY() <= pv.height * 0.6, "the chains under the ledger, in view")
-    -- and the first chain itself, not only its heading, at the top of the tab
-    if (pv.first or 1) == 1 and #((win.data or {}).chainRows or {}) > 0 then
-      local row = false
-      for _, h in ipairs(pv.hits) do if h.kind == "chain" then row = true end end
-      need(row, "the first chain in view under the ledger")
+    local LG = EmpireCrewLedger
+    local mdl = pv:model()
+    local pt = textsOf(pv)
+    need(mdl ~= nil, "the ledger's rows (84)")
+    -- a text anywhere in the list, scrolled to (a small window scrolls to the benches)
+    local function says(s)
+      local was, found = pv.first, false
+      for f = 1, pv.lastFirst or 1 do
+        pv.first = f
+        pv:build()
+        for _, op in ipairs(pv.ops or {}) do if op[1] == 1 and tostring(op[2]):find(s, 1, true) then found = true end end
+        if found then break end
+      end
+      pv.first = was
+      pv:build()
+      return found
     end
-    -- every slow step on screen in red with a red border; the reason in red under its row
-    local px, py = pv:absX(), pv:absY()
-    local slow = 0
-    for _, h in ipairs(pv.hits) do
-      if h.kind == "node" and h.data.slow then
-        slow = slow + 1
-        local red, border = false, false
-        for _, d in ipairs(drawn) do
-          if d.el == pv and d.x == px + h.x and d.y == py + h.y and d.w == h.w and d.h == h.h then
-            if d.k == "rect" and sameCol(d.col, C.redRow) then red = true end
-            if d.k == "border" and sameCol(d.col, C.bad) then border = true end
+    need(says("Comes in free") and says("Made at benches"), "the Comes in free and Made at benches headings")
+    need(not says("Raw material with a long name"), "no line for 76's list of materials")
+    if kind == "off" then need(says("Production chains are off"), "the chains-off line")
+    elseif kind == "error" then need(says("can't be shown right now"), "the chain-error line") end
+    if kind == "nocrew" then
+      need(has("No crew yet."), "'No crew yet.' on the top line")
+      need(has("Nothing gathered yet."), "the nothing-gathered words")
+      need(has("Nothing made at benches yet."), "the nothing-made words")
+    elseif mdl then
+      need(has(" here most of the week"), "how many were here, on the top line")
+      local px, py = pv:absX(), pv:absY()
+      local benchY = math.huge
+      for _, d in ipairs(pt) do if d.s == "Made at benches" then benchY = d.y end end
+      -- the rows in view, each with its box, its section and its texts
+      local rows = {}
+      for _, h in ipairs(pv.hits) do
+        if h.kind == "good" then
+          local box = {x = px + h.x, y = py + h.y, w = h.w, h = h.h}
+          local r = {key = h.data, box = box, bench = box.y > benchY, texts = {}}
+          for _, d in ipairs(pt) do if inside(d, box) then r.texts[#r.texts + 1] = d end end
+          rows[#rows + 1] = r
+        end
+      end
+      local free = 0
+      for _, r in ipairs(rows) do if not r.bench then free = free + 1 end end
+      need(free <= LG.CFG.ROWS, "at most " .. LG.CFG.ROWS .. " goods before the Show line (got " .. free .. ")")
+      if (pv.first or 1) == 1 and mdl.food then need(rows[1] and rows[1].key == "food", "Food (all kinds) the first good") end
+      if #mdl.free > LG.CFG.ROWS and benchY < math.huge then need(has(" more, all "), "the fold line ('and N more, all ...')") end
+      -- numbers right-aligned: in each section the "a day" numbers end at one x, the stocks at another
+      local ends = {}
+      for _, r in ipairs(rows) do
+        local nums = {}
+        for _, d in ipairs(r.texts) do
+          if d.font == win.m.F and (d.s:match("^[+%-]?%d[%d,%.]*[kKmM]?$") or d.s == "-") then nums[#nums + 1] = d end
+        end
+        need(#nums >= 2, "a day and stock in the row of " .. tostring(r.key))
+        if #nums >= 2 then
+          local lo, hi = nums[1], nums[1]
+          for _, d in ipairs(nums) do
+            if d.x < lo.x then lo = d end
+            if d.x > hi.x then hi = d end
+          end
+          local sec = r.bench and "bench" or "free"
+          ends[sec] = ends[sec] or {a = lo.x + lo.w, s = hi.x + hi.w}
+          need(math.abs(ends[sec].a - (lo.x + lo.w)) < 1 and math.abs(ends[sec].s - (hi.x + hi.w)) < 1,
+            "numbers right-aligned in the row of " .. tostring(r.key))
+        end
+        -- two lines: today's count under the day's, in the small text (the same text at Small)
+        local today, dayY = false, math.huge
+        for _, d in ipairs(r.texts) do
+          if d.font == win.m.F and d.s:match("^[+%-]?%d[%d,%.]*[kKmM]?$") then dayY = math.min(dayY, d.y) end
+        end
+        for _, d in ipairs(r.texts) do
+          if d.s:find("^today ") and d.y > dayY and (d.font ~= win.m.F or win.m.key == "Small") then today = true end
+        end
+        need(today, "today's count under the row of " .. tostring(r.key))
+      end
+      -- each state in its colour: building up green, steady grey, drawing down amber, short red; a surplus never red
+      local words = {}
+      local function addWords(r)
+        if r.state then
+          local full, short = LG.stateWords(r.state, r.days)
+          words[full], words[short] = r.state, r.state
+        end
+      end
+      for _, r in ipairs(mdl.free) do addWords(r) end
+      for _, b in ipairs(mdl.bench) do addWords(b) end
+      for _, d in ipairs(pt) do
+        local st = words[d.s]
+        if st and d.font == win.m.F then
+          need(sameCol(d.col, C[LG.TONE[st]]), "'" .. d.s .. "' in its colour")
+          need(st ~= "up" or not sameCol(d.col, C.bad), "a surplus never red")
+        end
+      end
+      -- each bar scaled to its own good's flow: its parts fill it (never a sliver beside the biggest good)
+      for _, r in ipairs(rows) do
+        local row = (not r.bench) and mdl.byKey[r.key] or nil
+        if row and (row.scale or 0) > 0 then
+          local bg = nil
+          for _, d in ipairs(drawn) do
+            if d.k == "rect" and d.el == pv and sameCol(d.col, C.black) and inside(d, r.box) then bg = d end
+          end
+          local sum = 0
+          if bg then
+            for _, d in ipairs(drawn) do
+              if d.k == "rect" and d.el == pv and d ~= bg and inside(d, bg) then sum = sum + d.w end
+            end
+          end
+          need(bg and sum >= bg.w - 2 - #(row.parts or {}) - 1 and sum <= bg.w - 2 + 1,
+            "the bar of " .. tostring(r.key) .. " filled by its own flow (" .. sum .. " of " .. (bg and bg.w or 0) .. ")")
+        end
+      end
+      -- a stopped chain in view: its reason in red, its button when King has something to open
+      for _, s in ipairs(mdl.stopped) do
+        local card = nil
+        for _, h in ipairs(pv.hits) do if h.kind == "chain" and s.row and h.data == s.row.key then card = h end end
+        if card then
+          local box = {x = px + card.x, y = py + card.y, w = pv.width, h = card.h}
+          local red = false
+          for _, d in ipairs(pt) do if inside(d, box) and sameCol(d.col, C.bad) then red = true end end
+          need(red, "the reason " .. tostring(s.label) .. " stopped, in red")
+          if s.fix then
+            local btn = false
+            for _, h in ipairs(pv.hits) do if h.kind == "fix" and h.data == s.row then btn = true end end
+            need(btn, "the button of " .. tostring(s.label))
           end
         end
-        need(red and border, "the slow step in red")
       end
-    end
-    if slow > 0 then
-      local reason = false
-      for _, d in ipairs(textsOf(pv)) do if sameCol(d.col, C.bad) and d.s:find(": ", 1, true) then reason = true end end
-      need(reason, "a held-up chain's reason in red")
-    end
-    if kind == "off" then need(has("Production chains are off"), "the chains-off line")
-    elseif kind == "error" then need(has("can't be shown right now"), "the chain-error line")
     end
   elseif tab == "stock" then
     need(has("Good"), "the Good column")
@@ -938,6 +1180,20 @@ expect("A 180 scenes laid out", count == 180, count)
 
 -- ===================== B. scrolled, opened, filtered, messages, away, portrait =====================
 local function toEnd(p) for _ = 1, 400 do p:onWheel(1, 0) end end
+-- the Economy tab: open a good's detail (the first good after food as a whole, or the last row: a bench good)
+local function openGood(win, last, key)
+  local pv = win.prodView
+  local pick = nil
+  -- scrolled to it, as King would (a big text puts the benches below the fold)
+  for _ = 1, 400 do
+    for _, h in ipairs(pv.hits) do
+      if h.kind == "good" and ((key and h.data == key) or (not key and h.data ~= "food" and (last or not pick))) then pick = h end
+    end
+    if pick or not key or (pv.first or 1) >= (pv.lastFirst or 1) then break end
+    pv:onWheel(1, 0)
+  end
+  if pick then pv:onMouseDown(pick.x + 1, pick.y + 1) end
+end
 local EXTRA = {
   {"crew", "rosterEnd", function(win) toEnd(win.roster) end},
   {"crew", "orderEnd", function(win)
@@ -953,14 +1209,13 @@ local EXTRA = {
   {"crew", "noskill", function(win) win:select("u3") end},
   {"crew", "nowellbeing", function(win) win:select("u4") end},
   {"production", "end", function(win) toEnd(win.prodView) end},
-  {"production", "chains", function(win)
+  {"production", "detail", function(win) openGood(win) end},
+  {"production", "detailEnd", function(win) openGood(win); toEnd(win.prodView) end},
+  {"production", "benchDetail", function(win) openGood(win, true); toEnd(win.prodView) end},
+  {"production", "all", function(win)
      local pv = win.prodView
-     for _ = 1, 400 do
-       local any = false
-       for _, h in ipairs(pv.hits) do if h.kind == "node" then any = true end end
-       if any or pv.first >= (pv.lastFirst or 1) then break end
-       pv:onWheel(1, 0)
-     end
+     for _, h in ipairs(pv.hits) do if h.kind == "more" then pv:onMouseDown(h.x + 1, h.y + 1); break end end
+     toEnd(pv)
    end},
   {"production", "message", function(win)
      win.prodMsg = {ok = false, text = "NPC Crew's Animals tab didn't open: the beacon window is closed and the base has no"
@@ -1052,13 +1307,13 @@ for _, sc in ipairs(FIXSIZES) do
   expect("B " .. name .. ": the refusal and its button, clear of everything", #p == 0 and has("draw a forest zone")
     and UI.instance and UI.instance.fixBtn.visible ~= false, table.concat(p, " | "))
 end
--- the Economy tab at full HD and in a narrow window, Medium and Large text (the previews), and the narrow one scrolled
--- to its chains
-local function toChains(win)
+-- the Economy tab at full HD and in a narrow window, Medium and Large text (the previews): the list, a good's detail,
+-- the stopped chains scrolled into view
+local function toStopped(win)
   local pv = win.prodView
   for _ = 1, 400 do
     local any = false
-    for _, h in ipairs(pv.hits) do if h.kind == "node" then any = true end end
+    for _, h in ipairs(pv.hits) do if h.kind == "fix" then any = true end end
     if any or pv.first >= (pv.lastFirst or 1) then break end
     pv:onWheel(1, 0)
   end
@@ -1068,8 +1323,18 @@ for _, f in ipairs({"Medium", "Large"}) do
     local name, p = runScene(f, 1920, 1080, k, "production")
     expect("B " .. name .. ": the Economy tab at full HD, clean and all there", #p == 0, table.concat(p, " | "))
   end
-  local name, p = runScene(f, 800, 600, "demo", "production", "chains", nil, toChains)
-  expect("B " .. name .. ": the Economy tab's chains in a narrow window, clean", #p == 0 and has("Open the Animals tab") ~= nil,
+  local name, p = runScene(f, 1920, 1080, "demo", "production", "detail", nil, function(win) openGood(win, false, "Base.Plank") end)
+  expect("B " .. name .. ": a bench good's detail at full HD, clean", #p == 0 and has("< Back") ~= nil and has("Set keep") ~= nil,
+    table.concat(p, " | ") .. " || " .. (function()
+      local o = {}
+      for _, d in ipairs(drawn) do if d.k == "text" and d.el == UI.instance.prodView then o[#o + 1] = d.s end end
+      return table.concat(o, " | ") .. " first " .. tostring(UI.instance.prodView.first) .. "/" .. tostring(UI.instance.prodView.lastFirst)
+    end)())
+  name, p = runScene(f, 800, 600, "demo", "production", "detail", nil, function(win) openGood(win, false, "Base.Egg") end)
+  expect("B " .. name .. ": a good's detail in a narrow window, clean", #p == 0 and has("< Back") ~= nil and has("Comes in") ~= nil,
+    table.concat(p, " | "))
+  name, p = runScene(f, 800, 600, "demo", "production", "stopped", nil, toStopped)
+  expect("B " .. name .. ": the stopped chains in a narrow window, clean", #p == 0 and has("Open the Animals tab") ~= nil,
     table.concat(p, " | "))
 end
 
@@ -1133,7 +1398,7 @@ wc:showTab("production")
 frame(wc)
 local hit = nil
 for _, h in ipairs(wc.prodView.hits) do
-  if (h.kind == "node" or h.kind == "line") and h.x + h.w > wc.prodView.width * 0.8 and #(h.tip or "") > 60 then hit = h end
+  if (h.kind == "good" or h.kind == "chain") and h.x + h.w > wc.prodView.width * 0.8 and #(h.tip or "") > 60 then hit = h end
 end
 HOVER, MX, MY = wc.prodView, (hit and hit.x + hit.w - 2) or 0, (hit and hit.y + hit.h - 2) or 0
 drawn = {}
@@ -1423,10 +1688,11 @@ local function sectionI(expect)
 end
 sectionI(expect)
 
--- ===================== J. the Economy tab: what goes in, what comes out, the chains =====================
--- King (1 Dec 2026): "just have a what goes into the pipeline and what comes out... make things simple and clear".
--- Food and water one line each (never a lollipop), the materials one line a chain, a line per product; each chain a
--- row left to right, the slowest link in red with its reason and, when King has something to open, its button.
+-- ===================== J. the Economy tab: what comes in free, what the benches make, a good's detail =====================
+-- The redesign (2 Dec 2026): one line on top (the average, the crew and how many were here), COMES IN FREE (a row per
+-- gathered or scavenged good: a day, a bar split by where it goes, stock, state), MADE AT BENCHES (takes -> makes, a
+-- stopped chain with its reason and button), and a good's detail in the list's place (who brings it in, You / other,
+-- where it goes, the keep lines, what to add when it runs down).
 local function sectionJ(expect)
   local function texts(el, col)
     local out = {}
@@ -1437,49 +1703,135 @@ local function sectionJ(expect)
     for _, h in ipairs(pv.hits) do if h.kind == kind and (not pred or pred(h)) then return h end end
     return nil
   end
+  local function textIs(el, s, col)
+    for _, d in ipairs(drawn) do if d.k == "text" and d.el == el and d.s == s and (not col or sameCol(d.col, col)) then return d end end
+    return nil
+  end
   local function press(pv, h) if h then pv:onMouseDown(h.x + 1, h.y + 1) end end
   local function click(b) b.onclick(b.target, b) end
+  local function good(pv, key) return hitOf(pv, "good", function(h) return h.data == key end) end
   STEPS, STEP_RUNS, PLANNER_OPENS = {}, {}, 0
   local wj = openScene("Medium", 1920, 1080, "demo", "production")
   frame(wj)
   local pv = wj.prodView
   local C = UI.C
-  expect("J the tab is called Economy, its badge counts the held-up chains in red", has("Economy") ~= nil
+  expect("J the tab is called Economy, its badge counts the stopped chains in red", has("Economy") ~= nil
     and wj.tabStrip:badge("production") ~= nil and wj.tabStrip:badge("production").n == "3"
     and sameCol(wj.tabStrip:badge("production").col, C.redBtn), wj.tabStrip:badge("production") and wj.tabStrip:badge("production").n)
-  expect("J food: one line, meals a day, how long the base's food lasts, today small", has("Food") and has("12 meals")
-    and has("lasts 5.3 days") and has("today 9"), texts(pv))
-  expect("J water: one line", has("Water") and has("10 drinks") and has("today 8"))
-  expect("J never a line per kind of food (no lollipop)", not has("Lollipop"))
-  expect("J goes in: what each chain takes in that no step makes, one line a chain", has("Animal dung 3") and has("Bed sheets 2")
-    and has("Pots and pans 3") and has("Logs 0") and not has("Scrap metal 4"), texts(pv))
-  local outs = {}
-  for _, h in ipairs(pv.hits) do if h.kind == "line" and h.data and not h.data.list and h.data.name ~= "Food" and h.data.name ~= "Water" then
-    outs[#outs + 1] = h.data.name .. " " .. h.data.value end end
-  expect("J comes out: a line per product, made minus used a day", table.concat(outs, ", ") == "5.56 rounds 36, Scrap metal 6, Planks 0, Bandages 4",
-    table.concat(outs, ", "))
-  expect("J ... with today small beside it (75's ledger)", has("today 40") ~= nil)
-  -- the chains
+  expect("J the top line: a 7-day average, the crew and how many were here", has("A day, 7-day average (today small under it).")
+    and has("8 crew, 7 here most of the week."), texts(pv))
+  local keys = {}
+  for _, h in ipairs(pv.hits) do if h.kind == "good" then keys[#keys + 1] = h.data end end
+  expect("J comes in free: food as a whole, each food, water, the rest; the alarms and the busiest kept; then the benches",
+    table.concat(keys, " ") == "food Base.Bass Base.Carrots Base.Egg water Base.ScrapMetal milk Base.Bullets556 Base.Plank Base.Bandage",
+    table.concat(keys, " "))
+  expect("J the rest in one line with Show (a potato and a lollipop, no row each)", has("and 2 more, all building up") ~= nil
+    and hitOf(pv, "more") ~= nil and not has("Lollipop") and not has("Potato"))
+  expect("J the labels: food as a whole, water in drinks, milk in litres", textIs(pv, "Food (all kinds)") and textIs(pv, "Water (drinks)")
+    and textIs(pv, "Milk (litres)") and textIs(pv, "Largemouth Bass"))
+  expect("J where it comes from, small under the name", has("Fishing") and has("Scavenged (salvage)") and has("Animal keeping"))
+  expect("J food: 76's meals as eaten (13, the foods booked make 12), the rest banked", has("eaten 13, banked 3.3") ~= nil, texts(pv))
+  -- one food the crew eat never counts days (King: a lollipop "used up in 2 days"); Food (all kinds) does for all of it
+  expect("J states: eggs drawing down in amber with no days, scrap (a bench's) 42 days in amber, bass building up in green",
+    textIs(pv, "drawing down", C.warn) and not has("2 days left") and textIs(pv, "drawing down, 42 days", C.warn)
+    and textIs(pv, "building up", C.ok) and not textIs(pv, "building up", C.bad), texts(pv))
+  expect("J a bench row keeps its own state; the material that runs out is the red line under it",
+    textIs(pv, "Log: short, under a day left", C.bad) and not textIs(pv, "short, under a day left") and not textIs(pv, "drawing down, 10 days"),
+    texts(pv))
+  expect("J water: no state (wells, lakes and rain are not counted)", (function()
+    local h = good(pv, "water")
+    if not h then return false end
+    local box = {x = pv:absX() + h.x, y = pv:absY() + h.y, w = h.w, h = h.h}
+    for _, d in ipairs(textsOf(pv)) do
+      if inside(d, box) and (d.s == "steady" or d.s == "building up" or d.s:find("drawing", 1, true)) then return false end
+    end
+    return true
+  end)())
+  -- the benches: what each takes and makes, and the material that runs down first
+  expect("J made at benches: takes -> makes, a day", has("Scrap Metal 7, Gunpowder 2 -> 36") and has("Log 4, Nails 2 -> 8")
+    and has("Sheet 2 -> 4"), texts(pv))
+  expect("J ... and the material that runs down first, in its colour", textIs(pv, "Gunpowder: drawing down, 10 days", C.warn)
+    and textIs(pv, "Log: short, under a day left", C.bad), texts(pv))
+  -- the stopped chains: name and step, the reason in red, a button where King has something to open
   local nit = hitOf(pv, "fix", function(h) return h.data.key == "nitre" end)
   local bld = hitOf(pv, "fix", function(h) return h.data.key == "build" end)
   local pow = hitOf(pv, "fix", function(h) return h.data.key == "powder" end)
   local red = texts(pv, C.bad)
-  expect("J the slowest link in red with its reason", red:find("Animal dung: ", 1, true) ~= nil and red:find("Charcoal kiln: Needs a charcoal pit", 1, true) ~= nil
-    and red:find("Logs: No forester: nobody cuts logs", 1, true) ~= nil, red)
+  expect("J stopped chains: where and why, the reason in red", has("Nitre: stopped at Animal dung") and has("Gunpowder: stopped at Charcoal kiln")
+    and has("Building materials: stopped at Logs") and red:find("Needs a charcoal pit", 1, true) ~= nil
+    and red:find("No forester: nobody cuts logs", 1, true) ~= nil, red)
   expect("J a button only where King has something to open (the Animals tab, Best jobs; none for a kiln to build)",
     nit ~= nil and nit.data.fix.label == "Open the Animals tab" and bld ~= nil and bld.data.fix.label == "Best jobs" and pow == nil
       and has("Open the Animals tab") and has("Best jobs"))
-  local okRows = hitOf(pv, "node", function(h) return h.data.label == "5.56 rounds" end)
-  expect("J a chain with nothing held up: its steps, no red", okRows ~= nil and not okRows.data.slow and okRows.data.value == "36")
-  -- the buttons
-  press(pv, nit)
+  -- Show and Show fewer
+  press(pv, hitOf(pv, "more"))
   frame(wj)
-  expect("J the Animals button opens NPC Crew's tab; the answer above the ledger, in green", STEP_RUNS[#STEP_RUNS] == "animals"
-    and UI.instance == wj and wj.prodMsg and wj.prodMsg.ok == true and has("NPC Crew's Animals tab is open.") ~= nil)
+  expect("J Show: every good, then Show fewer", good(pv, "Base.Potato") ~= nil and good(pv, "Base.Lollipop") ~= nil and has("Show fewer"))
+  expect("J ... the lollipop: building up, no days left (nobody uses it)", (function()
+    local h = good(pv, "Base.Lollipop")
+    if not h then return false end
+    local box = {x = pv:absX() + h.x, y = pv:absY() + h.y, w = h.w, h = h.h}
+    local up = false
+    for _, d in ipairs(textsOf(pv)) do
+      if inside(d, box) then
+        if d.s:find("days", 1, true) or d.s:find("left", 1, true) then return false end
+        if d.s == "building up" then up = true end
+      end
+    end
+    return up
+  end)())
+  press(pv, hitOf(pv, "more"))
+  frame(wj)
+  expect("J Show fewer: folded again", good(pv, "Base.Potato") == nil and has("and 2 more, all building up") ~= nil)
+  -- a good's detail: in the list's place, with Back
+  press(pv, good(pv, "Base.Bass"))
+  frame(wj)
+  expect("J a good's detail replaces the list: Back, its name, stock and state", has("< Back") and has("LARGEMOUTH BASS")
+    and has("stock 30   building up (+1 a day)") and not has("Comes in free"), texts(pv))
+  expect("J comes in: by job, with who", has("Comes in") and textIs(pv, "Fishing") and has("Charles"), texts(pv))
+  expect("J You / other: the count's change minus what was booked (3 fish nobody booked in 3 days)", (function()
+    local h = hitOf(pv, "dline", function(x) return tostring(x.tip):find("^You / other") ~= nil end)
+    return h ~= nil and textIs(pv, "You / other") ~= nil and textIs(pv, "+1") ~= nil
+  end)(), texts(pv))
+  expect("J goes out: eaten", has("Goes out") and textIs(pv, "Eaten"))
+  press(pv, hitOf(pv, "back"))
+  frame(wj)
+  expect("J Back: the list again", has("Comes in free") and not has("< Back") and good(pv, "Base.Bass") ~= nil)
+  -- a bench good: what made it and who, the keep lines that pause the bench, Set keep opens the order
+  press(pv, good(pv, "Base.Plank"))
+  frame(wj)
+  expect("J a bench good: made by which trade and who", has("PLANK") and textIs(pv, "Made (carpentry)") and has("Sam"), texts(pv))
+  expect("J ... the keep lines: its own and the line it feeds", has("Plank keep: 200, have 140 (Sam)")
+    and has("Wooden Crate keep: 4, have 1 (Sam)") and hitOf(pv, "keep") ~= nil, texts(pv))
+  press(pv, hitOf(pv, "keep", function(h) return h.data.makes end))
+  frame(wj)
+  expect("J Set keep: the Crew tab, Sam's order, the Plank line picked with its keep", wj.tab == "crew" and wj.sel == "d7"
+    and wj.planSel == 1 and wj.keepEntry:getText() == "200", tostring(wj.tab) .. " " .. tostring(wj.sel) .. " " .. tostring(wj.planSel))
+  wj:showTab("production")
+  frame(wj)
+  pv = wj.prodView
+  expect("J back on the Economy tab: the detail where King left it", hitOf(pv, "back") ~= nil and has("PLANK") ~= nil)
+  press(pv, hitOf(pv, "back"))
+  frame(wj)
+  -- running short: what to add, and Best jobs
+  press(pv, good(pv, "Base.Egg"))
+  frame(wj)
   local opens = PLANNER_OPENS
+  expect("J short: what to add", has("Short of egg? Add an animal keeper.") and has("drawing down (-1 a day)") and hitOf(pv, "best") ~= nil,
+    texts(pv))
+  press(pv, hitOf(pv, "best"))
+  expect("J ... its Best jobs opens the job planner", PLANNER_OPENS == opens + 1)
+  press(pv, hitOf(pv, "back"))
+  frame(wj)
+  -- the stopped chains' buttons
+  press(pv, hitOf(pv, "fix", function(h) return h.data.key == "nitre" end))
+  frame(wj)
+  expect("J the Animals button opens NPC Crew's tab; the answer above the list, in green", STEP_RUNS[#STEP_RUNS] == "animals"
+    and UI.instance == wj and wj.prodMsg and wj.prodMsg.ok == true and textIs(pv, "NPC Crew's Animals tab is open.", C.ok) ~= nil)
+  opens = PLANNER_OPENS
   pv = wj.prodView
   press(pv, hitOf(pv, "fix", function(h) return h.data.key == "build" end))
-  expect("J the Best jobs button on a row opens the job planner", PLANNER_OPENS == opens + 1)
+  expect("J the Best jobs button on a stopped chain opens the job planner", PLANNER_OPENS == opens + 1)
   -- a drag tool: the window steps aside, the answer opens it again on this tab
   local rows = wj.data.chainRows
   for _, r in ipairs(rows) do if r.key == "nitre" then r.fix.run = function() return true, "Drag out the area, then press Finish.", "tool" end end end
@@ -1512,30 +1864,22 @@ local function sectionJ(expect)
   expect("J Best jobs: greyed, with why, without the planner", wh.jobsBtn.enable == false
     and tostring(wh.jobsBtn.tooltip):find("isn't loaded", 1, true) ~= nil)
   click(wh.jobsBtn)
+  -- King's case: 20 crew, 9 here, 30 goods (one at 99999 a day): 8 lines, the rest folded; each bar its own good's
+  expect("J King's case: the top line, 8 lines and the fold", has("20 crew, 9 here most of the week.") and has(" more, all ")
+    and (function() local n = 0; for _, h in ipairs(wh.prodView.hits) do if h.kind == "good" then n = n + 1 end end; return n >= 8 end)(),
+    texts(wh.prodView))
   wh:close()
-  local wo = openScene("Medium", 1280, 800, "hard", "production")
-  wo.prodView.first = wo.prodView.lastFirst
-  wo.prodView:build()
-  frame(wo)
-  expect("J at the end: Bring back and the rare finds, a line each", has("Bring back (boosts output):") ~= nil and has("Rare finds:") ~= nil)
-  wo:close()
-  local wd = openScene("Medium", 1280, 800, "demo", "production")
-  wd.prodView.first = wd.prodView.lastFirst
-  wd.prodView:build()
-  frame(wd)
-  local gold = {}
-  for _, d in ipairs(textsOf(wd.prodView)) do if sameCol(d.col, C.gold) then gold[#gold + 1] = d.s end end
-  local gs = table.concat(gold, " ")
-  expect("J the rare finds whole on a 1280 window (a second line, not cut)", gs:find("Night vision goggles (", 1, true) ~= nil
-    and gs:find("by Lucy)", 1, true) ~= nil and not gs:find("...", 1, true), gs)
-  wd:close()
   local wf = openScene("Medium", 1280, 800, "off", "production")
   frame(wf)
-  expect("J chains off: says so, the trades instead", has("Production chains are off") ~= nil)
+  expect("J chains off: says so, the trades' benches instead", has("Production chains are off: below, what each trade made.") ~= nil)
   wf:showTab("stock")
   frame(wf)
   expect("J chains off, the Stock tab: no row per kind of food", not has("Raw material"))
   wf:close()
+  local wn = openScene("Medium", 1280, 800, "nocrew", "production")
+  frame(wn)
+  expect("J no crew: the words, no rows", has("No crew yet.") and has("Nothing gathered yet.") and hitOf(wn.prodView, "good") == nil)
+  wn:close()
   -- the tab row at a 2x font scale (game fonts doubled): the tabs never run under Best jobs, Work days or Text size
   fontScale({14, 18, 24}, {26, 34, 46})
   local bad = {}
@@ -1728,6 +2072,7 @@ local function sectionL(expect, src, src2, src3)
     EmpireCrewEconomy, EmpireCrewJobs = nil, nil
     assert(load(src2, "76_CrewEconomy"))()
     assert(load(src, "78_CrewEconomyUI"))()
+    loadLedger()
     E, UI = EmpireCrewEconomy, EmpireCrewEconomy.UI
     assert(load(src3, "63_CrewAutoJobs"))()
     local J = EmpireCrewJobs
@@ -1933,17 +2278,19 @@ local function sectionL(expect, src, src2, src3)
   EmpireCrewEconomy = nil
   assert(load(SRC2, "76_CrewEconomy"))()
   assert(load(SRC, "78_CrewEconomyUI"))()
+  loadLedger()
   E, UI = EmpireCrewEconomy, EmpireCrewEconomy.UI
 end
 sectionL(expect)
 
 -- ===================== D. mutations =====================
-local function probe(src, src2)
+local function probe(src, src2, src5)
   local ok, res = pcall(function()
     if UI.instance then UI.instance:close() end
     EmpireCrewEconomy = nil
     assert(load(src2 or SRC2, "76_CrewEconomy"))()
     assert(load(src or SRC, "78_CrewEconomyUI"))()
+    loadLedger(src5)
     E, UI = EmpireCrewEconomy, EmpireCrewEconomy.UI
     for _, sc in ipairs({{"Large", 800, 600, "hard"}, {"Small", 1280, 800, "hard"}, {"Medium", 1280, 800, "demo"}}) do
       for _, t in ipairs(TABS) do
@@ -1961,15 +2308,21 @@ expect("D the probe passes on the real source", probe(SRC, SRC2) == true)
 local MUTANTS = {
   {"a hard-coded width for the good's name", "local ns = T.fit(m.F, label, nameAvail)", "local ns = T.fit(m.F, label, 400)"},
   {"text not cut to fit", "if T.w(font, s) <= maxW then return s end", "if true then return s end"},
-  {"the slow step not red", "self:fill(nx, ny, pl.w, L.th, C.redRow, 0.95)", "self:fill(nx, ny, pl.w, L.th, C.tab, 0.95)"},
-  {"the today column a fixed width", "if l.today then w = math.max(w, T.w(small, \"today \" .. T.num(l.today))) end", ""},
-  {"the ledger never gives way to the chains", "        inL, outL = capped(inL), capped(outL)\n", ""},
+  {"a bar scaled past its own good's flow", "local scale = r.scale", "local scale = (r.scale or 0) * 3"},
+  {"a surplus shown red", "if r.state then self:text(stateText(m, r, c.stateW), c.stateX, y1, toneCol(r.tone), m.F) end",
+   "if r.state then self:text(stateText(m, r, c.stateW), c.stateX, y1, (r.state == \"up\") and C.bad or toneCol(r.tone), m.F) end"},
+  {"a day's number left-aligned", "self:text(v, c.inR - T.w(m.F, v), y1, ((r.inD or 0) > 0.05) and C.text or C.dim, m.F)",
+   "self:text(v, c.inR - T.w(m.F, \"+99.9\"), y1, ((r.inD or 0) > 0.05) and C.text or C.dim, m.F)"},
+  {"the stock left-aligned", "self:text(st, c.stockR - T.w(m.F, st), y1, tonumber(r.stock) and C.text or C.faint, m.F)",
+   "self:text(st, c.stockR - T.w(m.F, \"999\"), y1, tonumber(r.stock) and C.text or C.faint, m.F)"},
+  {"today's count dropped", "        self:text(ts, c.inR - T.w(c.small, ts), y2, C.faint, c.small)\n        bar(", "        bar("},
+  {"the list never folds (84)", "if all or #rows <= CFG.ROWS then return rows, nil end", "if true then return rows, nil end", 5},
+  {"food as a whole not first (84)", "if r.kind == \"foodall\" then return 0 end", "if r.kind == \"foodall\" then return 9 end", 5},
+  {"the top line wrapped mid-sentence", "        if T.w(m.F, s) <= W then\n            lines[1] = s\n",
+   "        if true then\n            lines = T.wrap(m.F, s, W, 2)\n"},
   {"net colours swapped", "netS, netC = T.signed(net), (net > 0) and C.ok or C.bad", "netS, netC = T.signed(net), (net > 0) and C.bad or C.ok"},
   {"days left shown when not running out", "r.daysLeft = (r.net < -1e-9 and r.stock) and", "r.daysLeft = (r.stock) and", 2},
   {"her profile never gives up lines on a short window", "if L.need <= H then break end", "break"},
-  {"a chain's steps never wrap", "if i > 1 and lx + tw > right then", "if false then"},
-  {"the ledger pushes the first chain out of view", "two and fit or floor(fit / 2)", "99"},
-  {"a step's name not cut", "local name = T.fit(m.F, n.label, math.min(maxName,", "local name = n.label or T.fit(m.F, n.label, math.min(maxName,"},
   {"the tab row runs under the buttons", "if not fits then by = ty + tabH + G end", "if false then by = ty + tabH + G end"},
   {"the chip pushes the name to a third of the card", "local nameW = math.min(T.w(m.F, r.name), tw - G - chipW)",
    "local nameW = math.min(T.w(m.F, r.name), floor(tw * 0.3))"},
@@ -1983,12 +2336,13 @@ local MUTANTS = {
   {"tile labels cut instead of a smaller font or a second row", "if T.w(lf, l) > inner then return nil end", "if false then return nil end"},
 }
 for _, mu in ipairs(MUTANTS) do
-  local base = (mu[4] == 2) and SRC2 or SRC
+  local base = (mu[4] == 2) and SRC2 or ((mu[4] == 5) and SRC5 or SRC)
   local a, b2 = base:find(mu[2], 1, true)
   if not a then expect("D mutation '" .. mu[1] .. "' applies", false)
   else
     local m = base:sub(1, a - 1) .. mu[3] .. base:sub(b2 + 1)
-    local res = (mu[4] == 2) and probe(SRC, m) or probe(m, SRC2)
+    local res
+    if mu[4] == 2 then res = probe(SRC, m) elseif mu[4] == 5 then res = probe(SRC, SRC2, m) else res = probe(m, SRC2) end
     expect("D mutation '" .. mu[1] .. "' is caught", res == false)
   end
 end
@@ -2000,6 +2354,7 @@ local function probeI(src)
     EmpireCrewEconomy = nil
     assert(load(SRC2, "76_CrewEconomy"))()
     assert(load(src, "78_CrewEconomyUI"))()
+    loadLedger()
     E, UI = EmpireCrewEconomy, EmpireCrewEconomy.UI
     sectionI(function(nm, c, dt) if not c then bad = bad + 1; if DEBUGI then realprint("I-probe: " .. nm .. " " .. tostring(dt)) end end end)
   end)
@@ -2025,13 +2380,14 @@ for _, mu in ipairs(MUTANTS_I) do
   else expect("D mutation '" .. mu[1] .. "' is caught", probeI(SRC:sub(1, a - 1) .. mu[3] .. SRC:sub(b2 + 1)) == false) end
 end
 -- the Economy tab (section J) on a mutated window or 76
-local function probeJ(src, src2)
+local function probeJ(src, src2, src5)
   local bad = 0
   local ok, err = pcall(function()
     if UI and UI.instance then UI.instance:close() end
     EmpireCrewEconomy = nil
     assert(load(src2 or SRC2, "76_CrewEconomy"))()
     assert(load(src or SRC, "78_CrewEconomyUI"))()
+    loadLedger(src5)
     E, UI = EmpireCrewEconomy, EmpireCrewEconomy.UI
     sectionJ(function(nm, c, dt) if not c then bad = bad + 1; if DEBUGI then realprint("J-probe: " .. nm .. " " .. tostring(dt)) end end end)
   end)
@@ -2047,7 +2403,16 @@ local MUTANTS_J = {
    "self:close()\n            return\n        end\n        self.prodMsg = { ok = ok", "return\n        end\n        self.prodMsg = { ok = ok"},
   {"the later answer not on the Economy tab", "    if win.tab ~= \"production\" then win:showTab(\"production\") end\n", ""},
   {"the answer stays after a tab switch", "if key ~= self.tab then self.prodMsg, self.handsMsg, self.areasMsg, self.areaArm = nil, nil, nil, nil end", ""},
-  {"the rare finds cut on one line", "local lines = T.wrap(m.F, value, W - x, 2)", "local lines = T.wrap(m.F, value, W - x, 1)"},
+  {"a stopped chain's reason not red", "for i, l in ipairs(why) do p:text(l, P, ty + i * m.fh, C.bad, m.F) end",
+   "for i, l in ipairs(why) do p:text(l, P, ty + i * m.fh, C.text, m.F) end"},
+  {"a good's detail without Back", "p:hit(0, y, backW, m.btnH, \"back\", nil, \"Back to the list.\")", "local _ = 0"},
+  {"Set keep on whoever was selected", "            win:select(k.uid)\n", ""},
+  {"Show does nothing", "self.showAll = not self.showAll", "local _ = 0"},
+  {"the detail without who", "p:text(UI.namesText(l.names, m, vx - 2 * G - nx), nx, y + 2, C.dim, m.F)", "local _ = 0"},
+  {"the top line without how many were here", "cs = cs .. \", \" .. floor(here + 0.5) .. \" here \" .. when", "local _ = 0"},
+  {"the food row's eaten from the books, not 76's meals (84)", "    local eat = opts.eatD or eatBooked\n", "    local eat = eatBooked\n", 5},
+  {"a bench row shows its material's state as its own (84)", "            b.state, b.days = row.state, row.days\n",
+   "            b.state, b.days = row.state, row.days\n            if worst then b.state, b.days = worst.state, worst.days end\n", 5},
   {"Best jobs never opens the planner", "local ok, err = pcall(P.open, player(self))", "local ok, err = true, nil"},
   {"Best jobs never greyed", "self.jobsBtn:setEnable(has) else", "self.jobsBtn:setEnable(true) else"},
   {"a tab runs out of its strip at big fonts", "if total(hf, short, tp) <= self.width then break end", "break"},
@@ -2056,12 +2421,13 @@ local MUTANTS_J = {
    "if e.ft ~= \"?\" then", 2},
 }
 for _, mu in ipairs(MUTANTS_J) do
-  local base = (mu[4] == 2) and SRC2 or SRC
+  local base = (mu[4] == 2) and SRC2 or ((mu[4] == 5) and SRC5 or SRC)
   local a, b2 = base:find(mu[2], 1, true)
   if not a then expect("D mutation '" .. mu[1] .. "' applies", false)
   else
     local m = base:sub(1, a - 1) .. mu[3] .. base:sub(b2 + 1)
-    local res = (mu[4] == 2) and probeJ(SRC, m) or probeJ(m, SRC2)
+    local res
+    if mu[4] == 2 then res = probeJ(SRC, m) elseif mu[4] == 5 then res = probeJ(SRC, SRC2, m) else res = probeJ(m, SRC2) end
     expect("D mutation '" .. mu[1] .. "' is caught", res == false)
   end
 end
@@ -2073,6 +2439,7 @@ local function probeK(src, src2)
     EmpireCrewEconomy = nil
     assert(load(src2 or SRC2, "76_CrewEconomy"))()
     assert(load(src or SRC, "78_CrewEconomyUI"))()
+    loadLedger()
     E, UI = EmpireCrewEconomy, EmpireCrewEconomy.UI
     sectionK(function(nm, c, dt) if not c then bad = bad + 1; if DEBUGI then realprint("K-probe: " .. nm .. " " .. tostring(dt)) end end end)
   end)
@@ -2148,6 +2515,7 @@ end
 EmpireCrewEconomy = nil
 assert(load(SRC2, "76_CrewEconomy"))()
 assert(load(SRC, "78_CrewEconomyUI"))()
+loadLedger()
 E, UI = EmpireCrewEconomy, EmpireCrewEconomy.UI
 DUMP = wasDump
 
