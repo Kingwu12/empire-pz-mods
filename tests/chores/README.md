@@ -251,7 +251,7 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   reserve and guard, the dung-only composter, insect reserve and weight, shorts forgotten or kept only 12 hours, the
   live gate never short, Scavenge Gunpowder not offered, metal junk by category, no kit check, protective clothing not
   kept, empty squares spending the station budget). 213 checks, about 45 s.
-- `crewecon_test.lua` (76_CrewEconomy + 78_CrewEconomyUI): the Crew economy window's books and controls. Meals booked by
+- `crewecon_test.lua` (76_CrewEconomy + 78_CrewEconomyUI, 84_CrewLedger): the Crew economy window's books and controls. Meals booked by
   item from the TellServerRemoved inside NPC Crew's eat calls (a refused meal, a removal outside a meal, an unseen item),
   drinks from bottle and tap; batches booked per trade and per worker; economy: food / water / materials in, goods out per
   trade, net per item, today and the 7-day average over days on the books, days of food left from base storage (food
@@ -293,7 +293,8 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   damage-check dice (condition with the fraction carried between trees, head condition breaking the axe, sharpness making
   more blows), Axeman, NoGearWear, a break mid-tree (the tree keeps its lost health; a spare from the bag finishes it).
   102 checks, 21 mutations.
-- `crewui_test.lua` (78_CrewEconomyUI + 76_CrewEconomy): the Crew economy window's layout. Every drawText / drawRect /
+- `crewui_test.lua` (78_CrewEconomyUI + 76_CrewEconomy, 63_CrewAutoJobs, npccrew_standin, 84_CrewLedger): the Crew
+  economy window's layout. Every drawText / drawRect /
   drawRectBorder, button, box and the portrait recorded with its absolute rect, text measured as characters x a per-font
   width (Small 7, Medium 9, Large 12; heights 13 / 17 / 23). In 108 scenes (Small / Medium / Large x 800x600 / 1280x800 x
   six data sets: a believable base; 20 crew with 24-character names, 8 chains of 8 stages, numbers to 99999, 8 things to
@@ -303,9 +304,11 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   stays inside the window, buttons don't overlap and their titles fit, no item id on screen, and each tab shows its parts:
   all five tiles with whole labels and the days of the good that runs out first; each crew card's name (12+ letters before
   "...") and status (26+ letters over two lines) and her whole trade word on the chip; the Keep and Have columns; only her
-  order lines with the Add row right under them; on the Economy tab the Goes in / Comes out headings, Food and Water a
-  line each (no line per kind of food), the chains starting in the top 60% with the first chain in view, every slow
-  step red with a red border and its reason in red; net green / red; a kind tag on every stock row; "steady" and "-" for still and
+  order lines with the Add row right under them; on the Economy tab (2 Dec 2026, 84's rows from books seeded per data
+  set) the Comes in free and Made at benches headings, the top line with how many were here, Food (all kinds) first,
+  at most 8 goods before the fold line, each row's a day and stock right-aligned with today's count under them, each
+  state in its colour and a surplus never red, each bar filled by its own good's flow, a stopped chain in view with its
+  red reason and its button; a kind tag on every stock row; "steady" and "-" for still and
   empty cells; with no crew one grey message, no profile and no "click a card". One 3D model for every member and window,
   hidden on another tab and for an away member; each card's "Sleeps in" line (81's bed, long and amber) in the busy
   scenes; no chain read per frame; the hover tip stays inside its panel. Fonts
@@ -317,18 +320,38 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   content. A refresh opens one squad read and builds only the shown tab; a stock wheel notch words and measures no cell
   again. With
   CREWUI_DUMP as a 4th argument it prints the draw lists for `tools/dev/crewui_preview.py` (mutations, each caught by a
-  probe of three scenes a tab: a hard-coded name width, no "..." cut, the slow step not red, net colours swapped, days
-  left when not running out, the profile never shortened on a small window, a fixed-width today column, the ledger never
-  giving way, the ledger pushing the first chain out of view, steps that never wrap, step names not cut, the tab row
-  under the buttons, the name squeezed by the chip, the chip cut for the name, the card status on one line, the chip
-  showing a chain stage, empty rows under her lines, the kind tag dropped, tile labels cut). Section J, the Economy tab
-  on demo data (75's chain shape, day 40): the tab badge counts the held-up chains in red; Food "12 meals", "lasts 5.3
-  days", "today 9", Water "10 drinks", no lollipop; one materials line per chain, one line per good out (a good made by
-  two steps on one line); the red reasons; the Open the Animals tab and Best jobs buttons (and none where there is
-  nothing to do), their answer in green or red on the tab, a drag tool closing the window and its later answer
-  reopening it on the Economy tab; the answer gone after a tab switch; Best jobs on the tab row lit and opening the
-  planner, greyed with why without it; the rare finds whole on a 1280 window; chains off: one line and the trades; and
-  at a 2x font scale the tab row clear of its buttons from 800 to 1920 wide (9 more mutations, one in 76).
+  probe of three scenes a tab and the crew cards at Small in 800x600: a hard-coded name width, no "..." cut, a bar
+  scaled past its good's flow, a surplus shown red, a day's number or the stock left-aligned, today's count dropped,
+  the list never folding and food as a whole not first (84), the top line wrapped mid-sentence, net colours swapped,
+  days left when not running out, steps that never wrap, step names not cut, the tab row under the buttons, the name
+  squeezed by the chip, the chip cut for the name, the card status on one line, the chip showing a chain stage, empty
+  rows under her lines, the kind tag dropped). Section J, the Economy tab on demo data (8 crew, 7 here, day 40): the
+  tab badge counts the stopped chains in red; the top line; the goods in order (food as a whole, each food, water, the
+  rest), the fold line with Show and Show fewer; the labels and where each comes from; 76's meals as the food row's
+  eaten (13 where the foods booked make 12); eggs drawing down with no days (one food never counts down), scrap 42
+  days amber, bass building up green; a bench row keeping its own state with its material's line in red; what each
+  bench takes; the stopped chains' red reasons and buttons, their answer on the tab, a drag tool closing the window;
+  a good's detail (Back, who brings it in, You / other, where it goes, the keep lines, Set keep opening that member's
+  order with the line picked, "Short of egg? Add an animal keeper." with Best jobs); King's case (20 crew, 9 here) and
+  no crew; and at a 2x font scale the tab row clear of its buttons from 800 to 1920 wide (more mutations: the
+  stopped reason not red, a detail without Back, Set keep on whoever was selected, Show doing nothing, the detail
+  without who, the top line without how many were here, the food row eaten from the books (84), a bench row showing
+  its material's state (84)).
+- `crewledger_test.lua` (84_CrewLedger + 76_CrewEconomy; 2 Dec 2026): the Economy tab's books against a stand-in of
+  NPC Crew's tables. Storage.MoveItem into the fish, yield, intake and dung crates (a hauler sorting, a crew bin,
+  seeds, tools, vessels and a failed move book nothing; a crate's role asked once), Fishing.Deposit, Persistence.Consumed
+  "holzplatz" (each kind in a bundle), Water.PourInto (drinks measured in the barrel; milk in litres),
+  Livestock.NestCollect; all through 76's noteGathered (without it nothing is booked); a second wrap books nothing
+  twice; multiplayer passes straight through; NPC Crew's own answers pass back unchanged. 76's noteJob decorated:
+  scavenging lines booked as free, batches with materials by trade. The rows: each bar scaled to its own flow, the
+  sinks, the states, the fold (food as a whole and the alarms kept, the biggest flows next, the order kept), a bench
+  good's materials and its own state; under realistic hunger the Food row's meals by calories, its days from 76's
+  foodDays, its bar in pieces, building up never red, and without 84_CrewHunger 76's meals. The daily count from 75's or 31's read (60 busiest goods), You / other (King
+  hauling 50 logs, spoilage), a good's detail (who, where it goes, the keep that pauses a bench, what to add). The
+  lifecycle: first day, no crew, no 76, King away 3 days, a reload, a good first seen today, logging stopped, water
+  off, 400+ goods, multiplayer (mutations: a bar scaled to the largest good, a surplus shown red, days left on an
+  unused good, a delivery booked twice, the food's days from the pieces and not foodDays, 76's meal count and not the
+  calories).
 - `crewplanner_test.lua` (80_CrewPlanner + 63_CrewAutoJobs, 76_CrewEconomy, 78_CrewEconomyUI; 75 stubbed): "Best jobs",
   318 checks. Bottom-up: with food under 3 days the free member and a levelled reloader both farm and the reloader rung
   waits for crew; with 30 days the reloader stays and the free member takes the forester rung. The ammo chain: one medic,

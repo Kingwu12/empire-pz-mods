@@ -461,7 +461,8 @@ missed days are settled in one go when the body is back at the base.
   only its calories, `noItem`), so the window's "near you" figure leaves it out. Members who are not settled (below)
   have nothing on those days.
   `noteGathered(brain, jobKey, fullType, n, day)` books goods gathered for free by base job (water as "water", in
-  drinks); 84 books a forester's away logs with it (below).
+  drinks); 84_CrewAwayWork books a forester's away logs with it (below), and 84_CrewLedger calls it as NPC Crew's live
+  deliveries happen.
 - **Never twice:** the member is stamped to today before anything is paid. The days to settle and the progress (the day
   reached, the points left, what was made) are saved with the member's record and moved on a batch at a time, so a save
   and a reload in the middle carry on. Settled days join the granted days, so no grant pays them again. 75 never grants
@@ -610,9 +611,50 @@ Empire menu > Crew economy. One wide window (1180 x 720), a header and two tabs.
   Assign uses the same doors as "Give the crew jobs": NPC Crew's own profession change for a new trade, then a free
   bench (or one taken over from an old, parked trade), her crate, a standing order and Auto; or the base job's order.
   When it can't, the window says why in her words (mid-craft, busy, outside a base, no free bench...).
-- **Economy tab:** IN (food eaten by item, water, materials used), OUT (goods made per trade) and NET (made minus used,
-  per item), each for today and as a day on the 7-day average. Green is a gain, red a loss. A pipeline batch is booked
-  with the items it took from storage.
+- **Economy tab** (redesigned 2 Dec 2026; the rows come from `84_CrewLedger.lua`, see "The Economy tab's ledger"
+  below): what the crew bring in for free, where each good goes, and what the benches make from what.
+  - **Top line:** "A day, 7-day average (today small under it). 12 crew, 4 here most of the week." "Here" is near you
+    (76's hourly samples): NPC Crew only runs crew within about 70 tiles of you and stops their hunger while away, so a
+    big crew with few here eats little. When that is why the food number is low, the line adds "Food: crew near you
+    33% of the time." and its hover has the full reason (76's foodWhy and foodWords).
+  - **Comes in free:** one row per good the crew gather or scavenge: fishing, logging (the forester and the wood
+    yard), farming, animals (eggs, milk), carrying water, and each salvage trade's finds ("Scavenged (salvage)"). Each
+    row: the good and where it comes from, how many a day (today small under it), a bar split by where it goes (eaten,
+    drunk, each bench in its own shade, banked), stock, and its state. Each bar is scaled to that good's own flow,
+    never to the biggest good. An amber mark on the bar: more goes out than comes in, the rest comes out of stock.
+    Order: "Food (all kinds)" first (eaten = 76's meal count, the number the header shows, and "13 meals a day" under
+    its name), then each food, water, fuel, then the rest by flow. Past 8 lines the rest fold into "and N more, all
+    building up" with **Show**; rows that are short or drawing down always stay, and a sweet found once folds before
+    the logs do.
+  - **States:** building up (green), steady (grey), drawing down with the days the stock lasts (amber), short at 3
+    days or less (red). A surplus is never red. Days are counted only for food as a whole and for a good a bench or
+    a job works: one food on its own never counts down, since the crew eat whatever food there is (a lollipop they
+    snack on shows "drawing down", never "used up in 2 days"; the Food row counts the days for all of it). Water has
+    no state: wells, lakes and rain are not counted. A bench row's state is its own good's; the material that runs
+    down first is the coloured line under it, and that row moves to the top with a stripe in the material's colour.
+    One wording per list: when one row's "drawing down, 12 days" does not fit the column, every row says "12 days
+    left".
+  - **Food under realistic hunger (84_CrewHunger):** the Food row's second line is the meals by calories, "16 meals a
+    day (17,600 kcal)" or as much of it as fits (76's `kcalAvg` over `EmpireCrewHunger.meals`, 1,100 kcal a meal), and
+    its days left are 76's `foodDays()` (the calories in storage over the whole crew's need, read once by 76's
+    `economy()`, never again by the tab). Which way it goes is pieces in against pieces eaten (76's item count), so
+    the row is named "All food (pieces)" (its a day, stock and bar count pieces; the hover says a meal is 1,100 kcal,
+    so several pieces can make one): a crate filling up is building up and never red; otherwise 3 days or less is
+    short (red), more is drawing down with the days. The hover has the calories in storage and the crew's need a day.
+  - **Made at benches:** a stopped chain first, as a card: where it stopped, the reason in red, and its button when
+    there is something to open (the Animals tab, Best jobs). Then one row per good a bench makes: "Log 4, Nails 2 ->
+    8" a day (on a narrow window the materials are cut, "-> 8" never), stock, and the material that runs down first
+    ("Log: short, under a day left"). With the production chains off the tab says so and still lists what each trade
+    made.
+  - **A good's detail** (click a row; **< Back** returns): stock and state; COMES IN by job with who did it ("Fishing
+    Charles"); **You / other**: the change in stock since the day's first count minus everything booked in and out, a
+    day (what you haul in or take out, what spoils, what nobody books; "not counted yet" for the first half day, "not
+    stored" for water and milk; more than was booked sits under COMES IN, less is listed in amber under GOES OUT, and
+    each section's total counts it, so the lines add up); GOES OUT: eaten, drunk, each trade and what it made
+    ("Carpentry -> plank", with who); STANDING ORDERS: the keep lines that pause a bench, each with whose order it is
+    and, for a line that only uses this good, what it uses ("Plank keep: 200, have 140 (Sam's order)", "Wooden Crate
+    keep: 4, have 1; it uses plank (Sam's order)"; **Set keep** opens that member's standing order on the Crew tab
+    with the line picked); and when it runs down, "Short of egg? Add an animal keeper." with **Best jobs**.
 - **Hands off tab:** the switch (the same one as "Crew hands off" in the Empire menu) and one sentence on what it does.
   Amber cards are what only you can do, each with the button that helps: food for under 5 days ("Food for 3.4 days:
   ..."; red under 2 days, and the tab's badge turns red: Best jobs), no collection or manure crate, goods with no
@@ -630,6 +672,39 @@ meal); a day booked before 84 (pieces, no calories) is left out of the calorie a
 Routine.DrinkFromInventory and DrinkAt. Goods and materials are booked when each batch starts (75's TakeInputs hook).
 The books keep today and the 7 days before (ModData "EmpireCrewEconomy"). The average is over the whole days on the
 books, so the first day shows today's numbers only.
+
+## The Economy tab's ledger (84_CrewLedger, 2 Dec 2026)
+
+King: "i want to see what is consuming what is naturally generated for free from scavenging type crews". Every
+number on the tab is booked as NPC Crew hands a good over, never guessed afterwards. The wraps are on NPC Crew's
+public table fields, looked up at call time, each installed once; a second wrap books nothing twice. The console says
+once which are on: "5 of 5 NPC Crew deliveries booked (catch, harvest, eggs, logs, water)".
+
+| What | NPC Crew call (file:line) | Booked as |
+| --- | --- | --- |
+| A fisher, farmer, animal keeper or forester putting a good into the fish, yield, intake or dung crate | `BanditsNPC.Storage.MoveItem` (Storage.lua:557); the crate's role from `Production.CrateRole` (Production.lua:6068) | that job's good, 1 per item moved. Tools, bags, vessels and seeds are not counted |
+| Fish the catch-up puts straight into the crate | `BanditsNPC.Fishing.Deposit` (Fishing.lua:2181) | fishing |
+| A bundle of logs stacked in the wood yard ("holzplatz") | `BanditsNPC.Persistence.Consumed` (ForestJob.lua:4574, :4613) | logging, each kind in the bundle. Covers the forester's own trip and the wood yard's carry spells (82) alike |
+| The water carrier filling a barrel; the animal keeper's milk barrel | `BanditsNPC.Water.PourInto` (Programs.lua:7609, Water.lua:3141) | water in drinks (NPC Crew's 1.2 l, Routine.lua:1848), measured in the barrel; milk in litres |
+| Eggs put straight into the crate or left at its door | `BanditsNPC.Livestock.NestCollect` (LivestockEggs.lua:918) | animal keeping. Eggs carried in the bag are counted when they go into the crate |
+| A batch with no materials on a scavenging line (75's SCAV) | `EmpireCrewEconomy.noteJob`, wrapped (its body untouched) | scavenged, by trade |
+| A batch with materials | the same wrap | which trade used which material for what |
+
+Gathered goods go into 76's day records (`got[job][item]`) through 76's own `EmpireCrewEconomy.noteGathered`; 84
+never writes 76's records (an older 76 without it: nothing gathered is booked, and the console line says so). The
+rest is kept in ModData "EmpireCrewLedger" per day and pruned with 76's 8 days.
+
+**The daily count:** on the first game hour of a day the ledger notes what the base holds of the 60 busiest goods
+and the food the crew eat. It uses the reads already made (75's crew-base read, else 31's base index), never a
+storage read of its own. "You / other" compares against it.
+
+**Not booked** (they show in "You / other"): milk in buckets, eggs picked off the ground
+(`Livestock.GroundCollect`), foraging (NPC Crew has no forage job), anything you haul by hand.
+
+Tests: `tests/chores/crewledger_test.lua` (the hooks against a stand-in of NPC Crew's tables, the rows, the fold,
+the snapshot and You / other, a good's detail, the lifecycle cases, and mutation probes: a bar scaled to the biggest
+good, a surplus shown red, days left on an unused good, a delivery booked twice), `crewui_test.lua` (the tab laid out
+at every text size and window size, by clicks), `crewecon_test.lua` (the top line's food reason).
 
 ## Realistic hunger: 2 meals a day (84_CrewHunger, 2 Dec 2026)
 
@@ -1083,6 +1158,9 @@ doesn't stay in storage) is NPC Crew's, and which of our movers triggers it in t
 - EmpireSortAll's `Storage.homeFor` and vanilla's effective capacity choosing the box for a new item (tested against
   mocks), and NPC Crew dropping an auto job whose TakeInputs says no (read in its source).
 - NPC Crew's livestock reads (the Animals tab rule "manure" per zone and the base default, the manure crate key).
+- The Economy tab's ledger (84) in a real save: NPC Crew calling each wrapped field through its table (read in its
+  source), a real item's type checks (is it food, a tool, a bag, a seed), the milk barrel's amount read, and the
+  console line saying 5 of 5 deliveries are booked.
 - The catch-up (81) in the real game: that a save keeps the member's record and the base boxes from the same moment
   (a reload mid-settle); Squad.Collect's cost once a tick while a settle runs; NPC Crew's FoodRules, water spots
   (Base.SpotsCached right after a load), Water.IsVessel / IsEndless / HasFluid, moveFluidToTemporaryContainer, useFluid

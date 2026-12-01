@@ -58,11 +58,19 @@ PICKS = {
     "crew_1920x1080_Medium_demo_fix": "29-crew-refusal-button-1920x1080-medium.png",
     "crew_800x600_Large_demo_fix": "30-crew-refusal-button-800x600-large.png",
     "production_1920x1080_Medium_demo": "31-economy-1920x1080-medium.png",
+    # the Economy tab (84's ledger): empty, a small base, King's case (20 crew, 9 here, 30 goods: 10; at full HD: 35), a
+    # good's detail, the stopped chains, large text (at full HD: 32), every good shown
+    "production_1280x800_Medium_nocrew": "e1-economy-empty-1280x800-medium.png",
+    "production_1920x1080_Medium_demo_detail": "e4-economy-detail-plank-1920x1080-medium.png",
+    "production_800x600_Large_demo_detail": "e5-economy-detail-egg-800x600-large.png",
+    "production_800x600_Large_demo_stopped": "e6-economy-stopped-chains-800x600-large.png",
+    "production_1280x800_Medium_hard_all": "e8-economy-show-all-scrolled-1280x800-medium.png",
+    "production_1280x800_Medium_hard_detail": "e9-economy-detail-long-name-1280x800-medium.png",
+    "production_800x600_Small_demo": "e10-economy-800x600-small.png",
     "production_1920x1080_Large_demo": "32-economy-1920x1080-large.png",
-    "production_800x600_Medium_demo_chains": "33-economy-800x600-medium-chains.png",
-    "production_800x600_Large_demo_chains": "34-economy-800x600-large-chains.png",
     "production_1920x1080_Medium_hard": "35-economy-long-names-1920x1080-medium.png",
     "production_800x600_Medium_hard_message": "36-economy-answer-800x600-medium.png",
+    "production_1280x800_Medium_demo_kcal": "e11-economy-realistic-hunger-1280x800-medium.png",
     "hands_1280x800_Medium_demo": "37-hands-off-1280x800-medium.png",
     "hands_800x600_Large_hard": "38-hands-off-long-names-800x600-large.png",
     "hands_800x600_Large_hard_end": "39-hands-off-long-names-scrolled-to-the-end.png",
@@ -121,7 +129,8 @@ def run_dump(planner=False):
     env.setdefault("NODE_PATH", os.path.expanduser("~/node_modules"))
     cmd = ["node", os.path.join(ROOT, "tests", "chores", "runner.js"), os.path.join(Q, "78_CrewEconomyUI.lua"),
            os.path.join(ROOT, "tests", "chores", "crewui_test.lua"), os.path.join(Q, "76_CrewEconomy.lua"),
-           os.path.join(Q, "63_CrewAutoJobs.lua"), os.path.join(ROOT, "tests", "chores", "npccrew_standin.lua"), "CREWUI_DUMP"]
+           os.path.join(Q, "63_CrewAutoJobs.lua"), os.path.join(ROOT, "tests", "chores", "npccrew_standin.lua"),
+           os.path.join(Q, "84_CrewLedger.lua"), "CREWUI_DUMP"]
     if planner:
         cmd = ["node", os.path.join(ROOT, "tests", "chores", "runner.js"), os.path.join(Q, "80_CrewPlanner.lua"),
                os.path.join(ROOT, "tests", "chores", "crewplanner_test.lua"), os.path.join(Q, "63_CrewAutoJobs.lua"),

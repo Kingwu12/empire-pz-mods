@@ -276,6 +276,8 @@ local function reset(src, src2)
   EmpireCrewEconomy = nil
   assert(load(src or SRC, "76_CrewEconomy"))()
   assert(load(src2 or SRC2, "78_CrewEconomyUI"))()
+  EmpireCrewLedger = nil
+  if SRC3 then assert(load(SRC3, "84_CrewLedger"))() end
 end
 local E
 
@@ -654,10 +656,8 @@ expect("I a tab click switches and reads fresh data", clickHit(win.tabStrip, "ta
   and win.prodView.visible and not win.crewView.visible and collectCalls > calls1)
 drawn = {}
 win.prodView:render()
-expect("I Production with the chains off: what each trade makes", drew("Production chains are off") and not drew("Daily work")
-  and drew("Reloading"))
-expect("I Economy: what to bring back, and the finds with when and who", drew("Bring back (boosts output)")
-  and drew("Car battery") and drew("by Mia"))
+expect("I Economy with the chains off: says so, then what comes in and what the benches make", drew("Production chains are off")
+  and not drew("Daily work") and drew("Comes in free") and drew("Made at benches"))
 clickHit(win.tabStrip, "tab", "stock")
 drawn = {}
 win.stockView:render()
@@ -1251,7 +1251,7 @@ local function foodCases(src, src2, report)
     clickHit(wn.tabStrip, "tab", "production")
     drawn = {}
     wn.prodView:render()
-    report("the Economy tab's food line: the reason beside it", drew("crew near you 33% of the time") ~= nil, table.concat(drawn, " | "))
+    report("the Economy tab's top line: the food reason on it", drew("Food: crew near you 33% of the time.") ~= nil, table.concat(drawn, " | "))
     report("... and in its hover", tipHas(wn.prodView, "This week they were near you 33% of the time.") ~= nil)
     wn:close()
   end)
@@ -1400,11 +1400,12 @@ local MUTANTS = {
   {"NeedsRateMult left out", "local perDay = rate * mult * 24 / crit", "local perDay = rate * 24 / crit", 7},
   {"NPC Crew's world rule ignored", 'if isFn(B, "OptStore") then', "if false then", 7},
   {"the header food line without the reason", '" a day (7-day" .. (why and ("; " .. why) or "") .. ")")', '" a day (7-day)")', 7},
-  {"the Economy tab's food line loses the reason", "daysLeft = f.daysLeft, near = f.near,", "daysLeft = f.daysLeft, near = nil,", 7},
+  {"the food numbers lose who was near you", "fd.near = crewH > 0 and (nearH / crewH) or nil", "fd.near = nil", 7},
   {"the hunger line said every hour", "        M._saidHunger = true\n", "", 7},
   {"the Food lasts hover without the reason", '" meals a day." .. (fw ~= "" and (" " .. fw) or "") }', '" meals a day." }', 8},
-  {"no reason beside the food line", 'noteLong = why and (note .. "; " .. why) or nil,', "noteLong = nil,", 8},
-  {"the food line's hover without the reason", '                .. (words ~= "" and (" " .. words) or "") }', "                }", 8},
+  {"no food reason on the Economy tab's top line", 'if why then parts[#parts + 1] = "Food: " .. why .. "." end', "local _ = why", 8},
+  {"the top line's hover without the reason", '" hunger while out of range." .. (words ~= "" and (" " .. words) or "")',
+   '" hunger while out of range."', 8},
 }
 for _, mu in ipairs(MUTANTS) do
   local base = (mu[4] == 2 or mu[4] == 8) and SRC2 or SRC
