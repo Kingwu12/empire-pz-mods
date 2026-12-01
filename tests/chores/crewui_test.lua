@@ -445,14 +445,19 @@ local function inside(a, b) return a.x >= b.x - 0.01 and a.y >= b.y - 0.01 and a
 local function rectOf(el) return {x = el:absX(), y = el:absY(), w = el.width, h = el.height} end
 local function where(d) return string.format("'%s' at %d,%d %dx%d", tostring(d.s or d.wt or d.k), d.x, d.y, d.w, d.h) end
 
-local function problems(win)
+local function under(el, root)
+  while el do if el == root then return true end; el = el.parent end
+  return false
+end
+-- within: only what that element and its children draw
+local function problems(win, within)
   local out = {}
   local function bad(s) if #out < 4 then out[#out + 1] = s end end
   local th = win:titleBarHeight()
   local winR = {x = win:absX(), y = win:absY() + th, w = win.width, h = win.height - th}
   local texts, widgets = {}, {}
   for _, d in ipairs(drawn) do
-    if d.w > 0 and d.h > 0 then
+    if d.w > 0 and d.h > 0 and (not within or under(d.el, within)) then
       if not inside(d, winR) then bad("outside the window: " .. where(d)) end
       if d.k == "text" then
         texts[#texts + 1] = d
@@ -584,7 +589,7 @@ local function content(win, kind, tab)
       local L = win.detail.lay
       local n = #(win.planRows or {})
       need(L and L.shown == math.max(1, math.min(n, L.fit))
-        and math.abs(win.addBox.y - (L.listY + L.shown * L.rowH + win.m.gap)) < 1, "the Add row right under her lines")
+        and math.abs(win.addBox.y - (L.listY + L.shown * L.rowH + win.detail:met().gap)) < 1, "the Add row right under the lines")
     end
   elseif tab == "production" then
     need(has("Bring back (boosts output)"), "the Bring back strip")
@@ -838,6 +843,209 @@ for _, d in ipairs(drawn) do if not inside(d, rectOf(wc.prodView)) then tipOk = 
 expect("C a long hover tip wraps inside its panel", hit ~= nil and tipOk, #drawn)
 HOVER = nil
 wc:close()
+
+-- ===================== E. wider fonts and big font scales =====================
+-- The stand-in widths are a guess: the game's fonts run 10-15% wider, and a 2x font scale doubles them. At those the
+-- profile must still fit its panel, every box and button inside it and clear of the text: it drops to a smaller text
+-- size when even its leanest level would not fit, and scrolls when not even Small fits, so nothing is out of reach.
+local function fontScale(cw, fh) for i, k in ipairs(FONTS) do CW[k], FH[k] = cw[i], fh[i] end end
+local SCALES = {
+  {"wider", {8, 10, 13}, {16, 19, 26}, {{800, 600}, {1280, 800}}},
+  {"2x", {14, 18, 24}, {26, 34, 46}, {{1440, 900}, {1280, 800}, {800, 600}}},
+}
+-- every profile control in view at some scroll position (all at once when the profile does not scroll), and the crew
+-- tab clean at each position (the tab row above is not part of this: at 2x below 1440 wide it is its own problem)
+local function reach(win)
+  local out, seen = {}, {}
+  local det = win.detail
+  if not win.selRow then return {"nobody selected"} end
+  for _ = 1, 80 do
+    frame(win)
+    for _, p in ipairs(problems(win, win.crewView)) do if #out < 4 then out[#out + 1] = p end end
+    for _, wd in ipairs(det.widgets) do if wd.visible ~= false then seen[wd] = true end end
+    if not det.sc then break end
+    local before = det.sc
+    det.sc = before + 25
+    det:build()
+    if det.sc == before then break end
+  end
+  for _, wd in ipairs(det.widgets) do
+    if not seen[wd] then out[#out + 1] = "never in view: " .. tostring(wd.title or wd.widget) end
+  end
+  return out
+end
+local E_EXTRA = {
+  {nil, nil},
+  {"message", function(win)
+     win.planSel = 3
+     win:say(false, "Mia could not take the reloading bench: someone else is using it and the crate is full of scrap")
+     win.detail:build()
+   end},
+  {"orderEnd", function(win) for _ = 1, 50 do win.detail:onWheel(1, win.detail.lay.listY + 1 - (win.detail.sc or 0)) end end},
+}
+for _, sc in ipairs(SCALES) do
+  fontScale(sc[2], sc[3])
+  for _, f in ipairs(FONTS) do
+    for _, sz in ipairs(sc[4]) do
+      for _, k in ipairs({"hard", "demo"}) do
+        for _, x in ipairs(E_EXTRA) do
+          local p = {}
+          local name, rp = runScene(f, sz[1], sz[2], k, "crew", sc[1] .. (x[1] and ("_" .. x[1]) or ""), nil, function(win)
+            if x[2] then x[2](win) end
+            p = reach(win)
+          end)
+          for _, e in ipairs(rp) do if e:find("^error") or e:find("did not open") then p[#p + 1] = e end end
+          expect("E " .. name .. ": the profile fits, every control in reach", #p == 0, table.concat(p, " | "))
+        end
+      end
+    end
+  end
+end
+-- the scrolling profile: the wheel over it scrolls it, over a scrolling order list the list; its bar pages
+do
+  local ws = openScene("Large", 800, 600, "hard", "crew")
+  local det = ws.detail
+  local sc0 = det.sc
+  det:onWheel(1, 2)
+  local sc1 = det.sc
+  expect("E 2x in 800x600: the profile scrolls, the wheel moves it", det.lay.scroll == true and sc0 == 0 and (sc1 or 0) > 0,
+    tostring(sc0) .. " -> " .. tostring(sc1))
+  det.sc = 0; det:build()
+  local first0 = det.orderFirst
+  det:onWheel(1, det.lay.listY + 1)
+  expect("E the wheel over the order list scrolls its lines, not the profile", det.sc == 0 and det.orderFirst == (first0 or 1) + 1,
+    tostring(det.sc) .. " " .. tostring(det.orderFirst))
+  local bar = nil
+  for _, h in ipairs(det.hits) do if h.kind == "pscroll" then bar = h end end
+  if bar then det:onHit(bar, bar.x + 1, bar.y + bar.h - 1) end
+  expect("E a click low on the profile's bar pages down", bar ~= nil and (det.sc or 0) > 0, det.sc)
+  ws:close()
+end
+fontScale({7, 9, 12}, {13, 17, 23})
+
+-- ===================== F. a member who leaves takes the picked line along =====================
+-- The selected member left the crew: the next refresh selects the first one, and nothing of the last one's carries
+-- over (a picked line, the answer, the Keep box), so a Set keep or Take out click right after changes nothing.
+do
+  local wf = openScene("Medium", 1280, 800, "hard", "crew")
+  local SET = {}
+  local realSet = E.setTarget
+  E.setTarget = function(uid, name, v) SET[#SET + 1] = {uid, name, v}; return true, "ok" end
+  wf:select("u5")
+  wf.planSel = 3
+  wf.keepEntry:setText("77")
+  wf:say(false, "could not do that")
+  for i, r in ipairs(DATA.rows) do if r.uid == "u5" then table.remove(DATA.rows, i); break end end
+  wf:refresh(false)
+  expect("F the selected member left: the first one selected, no line picked, no answer, an empty Keep box",
+    wf.sel == DATA.rows[1].uid and wf.planSel == nil and wf.msg == nil and wf.keepEntry:getText() == "",
+    tostring(wf.sel) .. " " .. tostring(wf.planSel) .. " " .. tostring(wf.msg) .. " '" .. tostring(wf.keepEntry:getText()) .. "'")
+  wf.keepEntry:setText("5")
+  wf:onKeep()
+  wf:onRemove()
+  expect("F Set keep and Take out right after change nothing", #SET == 0, #SET)
+  -- the same on a click: the Keep box of the last member is emptied
+  wf.planSel = 2
+  wf.keepEntry:setText("40")
+  wf:select("u3")
+  expect("F a click on another member empties the Keep box and the picked line", wf.planSel == nil and wf.keepEntry:getText() == "")
+  E.setTarget = realSet
+  wf:close()
+end
+
+-- ===================== G. the tab row's hint tip shows whole =====================
+-- The hint's tip is ~100 letters; the strip is one line tall. Hovering it shows every word, on a few lines under the
+-- strip, inside the window, drawn after (over) the tab's content.
+do
+  local shownTabs = 0
+  for _, tab in ipairs(TABS) do
+    local wg = openScene("Medium", 1280, 800, "demo", tab)
+    frame(wg)
+    local strip = wg.tabStrip
+    local hit = nil
+    for _, h in ipairs(strip.hits) do if h.kind == "hint" then hit = h end end
+    if hit then
+      shownTabs = shownTabs + 1
+      local own = 0                                   -- what the strip draws without the tip
+      for _, d in ipairs(drawn) do if d.el == strip then own = own + 1 end end
+      HOVER, MX, MY = strip, hit.x + 2, hit.y + 2
+      frame(wg)
+      local words, lastContent, firstTip, inWin, k = {}, 0, nil, true, 0
+      local th = wg:titleBarHeight()
+      local winR = {x = wg:absX(), y = wg:absY() + th, w = wg.width, h = wg.height - th}
+      for i, d in ipairs(drawn) do
+        if d.el == strip then
+          k = k + 1
+          if k > own then
+            firstTip = firstTip or i
+            if d.k == "text" then words[#words + 1] = d.s end
+            if not inside(d, winR) then inWin = false end
+          end
+        elseif under(d.el, wg.crewView) or under(d.el, wg.prodView) or under(d.el, wg.stockView) then
+          lastContent = i
+        end
+      end
+      local tip = table.concat(words, " ")
+      expect("G " .. tab .. ": the hint's tip shows whole", tip == UI.TAB_TIP[tab], tip)
+      expect("G " .. tab .. ": on several lines, inside the window, over the content", #words >= 2 and inWin
+        and firstTip ~= nil and firstTip > lastContent, #words .. " " .. tostring(firstTip) .. " " .. lastContent)
+      HOVER = nil
+    end
+    wg:close()
+  end
+  expect("G a hint on at least two tabs", shownTabs >= 2, shownTabs)
+end
+
+-- ===================== H. one squad read a refresh, only the shown tab built, no re-measuring on a scroll ==========
+do
+  local wh = openScene("Medium", 1280, 800, "hard", "crew")
+  -- 76 reads NPC Crew's squad once for every lookup between readBegin and readEnd: the refresh opens one read
+  local depth, begins, outside = 0, 0, 0
+  local rb, re, wr, fd, pr = E.readBegin, E.readEnd, E.workerRows, E.find, E.planRows
+  E.readBegin = function() begins = begins + 1; depth = depth + 1 end
+  E.readEnd = function() depth = depth - 1 end
+  local function inRead(fn) return function(...) if depth == 0 then outside = outside + 1 end; return fn(...) end end
+  E.workerRows, E.find, E.planRows = inRead(wr), inRead(fd), inRead(pr)
+  local builds = {}
+  for _, k in ipairs({"prodView", "stockView", "roster", "detail"}) do
+    local el = wh[k]
+    local real = el.build
+    el.build = function(self) builds[k] = (builds[k] or 0) + 1; return real(self) end
+  end
+  wh:refresh(false)
+  expect("H a refresh: one squad read for all its lookups", begins == 1 and depth == 0 and outside == 0,
+    begins .. " " .. depth .. " " .. outside)
+  wh:select("u3")
+  expect("H a click on a member: one squad read", begins == 2 and depth == 0 and outside == 0, begins .. " " .. outside)
+  expect("H a refresh builds the shown tab only", (builds.roster or 0) >= 1 and (builds.detail or 0) >= 1
+    and not builds.prodView and not builds.stockView, tostring(builds.prodView) .. " " .. tostring(builds.stockView))
+  wh:showTab("stock")
+  expect("H the stock tab is built when shown", (builds.stockView or 0) >= 1)
+  E.readBegin, E.readEnd, E.workerRows, E.find, E.planRows = rb, re, wr, fd, pr
+  -- a wheel notch on the stock table moves the rows: no cell is worded or measured again
+  local st = wh.stockView
+  frame(wh)
+  local cellsCalls, measures = 0, 0
+  local realCells, realTM = UI.stockCells, getTextManager
+  UI.stockCells = function(r) cellsCalls = cellsCalls + 1; return realCells(r) end
+  getTextManager = function()
+    local tm = realTM()
+    local mx = tm.MeasureStringX
+    tm.MeasureStringX = function(...) measures = measures + 1; return mx(...) end
+    return tm
+  end
+  st:onWheel(1)
+  local notch, notchCells = measures, cellsCalls
+  measures = 0
+  st.colCache = nil                                   -- the same view built from scratch
+  st:build()
+  UI.stockCells, getTextManager = realCells, realTM
+  local nRows = #(wh.data.stock or {})
+  expect("H a stock wheel notch: no cell worded or measured again", nRows > 8 and (st.first or 1) > 1
+    and notchCells == 0 and measures - notch >= nRows * #UI.COLS,
+    nRows .. " rows, " .. notchCells .. " cells, notch " .. notch .. " vs fresh " .. measures .. " measures")
+  wh:close()
+end
 
 -- ===================== D. mutations =====================
 local function probe(src, src2)

@@ -503,6 +503,15 @@ expect("H take a line out", okH and #mia.prodPlan == 2 and msgH == "x taken out"
 expect("H changes are saved (RecordSoon)", #recorded >= 3)
 okH, msgH = E.setTarget("u-zoe", "Soup", 3)
 expect("H away worker: the reason", okH == false and msgH == "Zoe isn't loaded (too far away)")
+-- 75's keep target failing: the Add button still adds the line, with the usual 4 batches
+BanditsNPC.Production.PlanMax = function() return 8 end
+mia.prodPlan = {{name = "5.56x45mm (Marz)", target = 1}}
+local keepOf0 = EmpireCrewWork.keepOf
+EmpireCrewWork.keepOf = function() error("keep table broke") end
+local okCall, okK, msgK = pcall(E.addLine, "u-mia", "7.62x51mm (Marz)")
+EmpireCrewWork.keepOf = keepOf0
+expect("H a failing keep target: no error, the line added with a default keep", okCall and okK == true
+  and mia.prodPlan[2] and mia.prodPlan[2].name == "7.62x51mm (Marz)" and (mia.prodPlan[2].target or 0) >= 4, tostring(okK) .. " " .. tostring(msgK))
 
 -- ===================== I. the window =====================
 reset()
@@ -535,6 +544,16 @@ expect("I no rebuild while the game clock stands still", collectCalls == calls0)
 GAMEH = GAMEH + 3 / 60
 win:update()
 expect("I rebuild after a few game minutes", collectCalls > calls0)
+-- one refresh reads NPC Crew's squad once for all its lookups (the rows, the body, the standing order, the boxes)
+calls0 = collectCalls
+win:refresh(false)
+expect("I a refresh reads the squad once", collectCalls == calls0 + 1, collectCalls - calls0)
+calls0 = collectCalls
+win:select("u-mia"); win:select("u-charles")
+expect("I a click on a card reads it once", collectCalls == calls0 + 2, collectCalls - calls0)
+calls0 = collectCalls
+E.workerRows(); E.workerRows()
+expect("I outside a refresh every call reads it fresh", collectCalls == calls0 + 2, collectCalls - calls0)
 expect("I picking a card selects her; her order shown", clickHit(win.roster, "member", "u-mia") and win.sel == "u-mia"
   and #win.planRows == 2 and win.planRows[1].name == "5.56x45mm (Marz)")
 drawn = {}

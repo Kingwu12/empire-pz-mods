@@ -466,11 +466,24 @@ local function liveBrain(e)
     return type(b) == "table" and b or nil
 end
 
+-- NPC Crew's squad list. Between M.readBegin() and M.readEnd() (one window refresh or click) it is read once and
+-- shared by every lookup (the rows, the member's body, the standing order); outside one, every call reads it fresh.
+local READ, readDepth = nil, 0
 local function entries()
+    if READ and READ.list then return READ.list end
     local list = {}
     local Q = BanditsNPC and BanditsNPC.Squad
     if isFn(Q, "Collect") then pcall(function() list = Q.Collect(nil) or {} end) end
+    if READ then READ.list = list end
     return list
+end
+function M.readBegin()
+    readDepth = readDepth + 1
+    if readDepth == 1 then READ = {} end
+end
+function M.readEnd()
+    readDepth = math.max(0, readDepth - 1)
+    if readDepth == 0 then READ = nil end
 end
 
 -- the program she really holds (a meal resolves to the job she goes back to): NPC Crew's HoldsPost / ResolvedProgram
@@ -819,7 +832,8 @@ function M.addLine(uid, name)
     if st and isFn(P, "RecipeByName") then pcall(function() r = P.RecipeByName(st, name) end) end
     if not r then return false, name .. " isn't a line of this trade" end
     local W = Work()
-    local target = W and isFn(W, "keepOf") and W.keepOf(st, name) or nil
+    local target = nil
+    if isFn(W, "keepOf") then pcall(function() target = tonumber(W.keepOf(st, name)) end) end
     if not target then
         local batch = tonumber(r.outCount) or 1
         if isFn(P, "BatchOf") then pcall(function() batch = tonumber(P.BatchOf(r, 1)) or batch end) end

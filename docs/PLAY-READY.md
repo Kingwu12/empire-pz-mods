@@ -253,8 +253,9 @@ How the crew work now:
 - **Stock tab:** every good the crew make or use, with a raw / goods / loot tag, in stock, made, used and net a day, and days left. The goods that run out soonest are at the top (red under 3 days). Net is green when stock grows and red when it shrinks; a good made as fast as it is used says "steady", one that grows says "growing" under days left, and "-" means nothing there. You can filter to raw, goods or loot.
 - With no crew yet, the Crew tab is one message saying how to recruit.
 - Lists scroll a card or a row at a time with the mouse wheel, or with a click on the bar. Hover anything cut short with "..." to read all of it.
+- With big text in a small window, the profile on the right uses a smaller text size so every box and button fits. If even the smallest size does not fit (a 2x game font scale), the profile scrolls with the wheel or its bar.
 
-Not checked in the game yet: the 3D picture in this window (NPC Crew's own windows show it the same way; when NPC Crew draws it, NPC Crew's framing is used), the real font widths and the resize corner, that meals and drinks really get counted in the live game, and Assign in the live game. The layout was tested with stand-in fonts at all three text sizes, at 800 x 600 and 1280 x 800, with long names everywhere. If a meal shows as "food (kind not seen)", the count is right but the food's name was not caught.
+Not checked in the game yet: the 3D picture in this window (NPC Crew's own windows show it the same way; when NPC Crew draws it, NPC Crew's framing is used), the real font widths and the resize corner, that meals and drinks really get counted in the live game, and Assign in the live game. The layout was tested with stand-in fonts at all three text sizes, at 800 x 600 and 1280 x 800, with long names everywhere, and with fonts 10-15% wider and at a 2x font scale. At a 2x font scale in a window narrower than 1440, the tab row is still too crowded. If a meal shows as "food (kind not seen)", the count is right but the food's name was not caught.
 
 ## New mods and house rules (1 Dec, evening)
 

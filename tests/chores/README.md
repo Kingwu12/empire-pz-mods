@@ -198,7 +198,8 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   body; standing-order rows, add / move / keep / take out; a failing NPC Crew or 75 / 63 call gives a reason, never an
   error. The window: three tabs, a card per worker, a click selects her, the Assign / keep / Up / Add / Take out buttons,
   her rare finds, the chains-off Production view, the Stock table, the text-size button reopens on the same tab, data read
-  only after a few game minutes and at least a second, or on a tab switch, and the selection kept; no game named in 76 or
+  only after a few game minutes and at least a second, or on a tab switch, and the selection kept; NPC Crew's squad read
+  once a refresh or a click (fresh outside one); a failing 75 keep target still adds the line; no game named in 76 or
   78 (mutations: refused meal booked, unseen meal dropped, context left open, wrong average, brain instead of body, data
   read every frame, a tab switch showing stale data).
 - `crewui_test.lua` (78_CrewEconomyUI + 76_CrewEconomy): the Crew economy window's layout. Every drawText / drawRect /
@@ -214,7 +215,14 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   order lines with the Add row right under them; Bring back cards of one width; every arrow pointing at a card; short
   stage names; the amber bottleneck card; net green / red; a kind tag on every stock row; "steady" and "-" for still and
   empty cells; with no crew one grey message, no profile and no "click a card". One 3D model for every member and window,
-  hidden on another tab and for an away member; no chain read per frame; the hover tip stays inside its panel. With
+  hidden on another tab and for an away member; no chain read per frame; the hover tip stays inside its panel. Fonts
+  10-15% wider (800x600, 1280x800) and a 2x font scale (1440x900, 1280x800, 800x600): the profile fits at every text
+  size, a smaller one when needed and scrolling when not even Small fits, every box and button inside it and in view at
+  some scroll position (the wheel and its bar scroll it, the wheel over a scrolling order list scrolls the list). The
+  selected member leaving the crew (or a click on another) clears the picked line, the answer and the Keep box, so Set
+  keep and Take out right after change nothing. The tab row's hint tip shows whole, on a few lines over the tab's
+  content. A refresh opens one squad read and builds only the shown tab; a stock wheel notch words and measures no cell
+  again. With
   CREWUI_DUMP as a 4th argument it prints the draw lists for `tools/dev/crewui_preview.py` (mutations, each caught by a
   probe of three scenes a tab: a hard-coded name width, no "..." cut, bottleneck not amber, net colours swapped, days
   left when not running out, the profile never shortened on a small window, fixed-width stage cards, a row ending in an

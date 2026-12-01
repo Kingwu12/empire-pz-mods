@@ -279,13 +279,13 @@ function D.chip(p, x, y, w, m, s, fillCol, textCol)
 end
 
 -- a scroll bar for whole-item scrolling: first shown, how many fit, how many there are
-function D.scrollbar(p, x, y, w, h, first, fit, total)
+function D.scrollbar(p, x, y, w, h, first, fit, total, kind)
     if total <= fit or h <= 4 then return end
     p:fill(x, y, w, h, C.track, 0.7)
     local th = math.max(math.min(h, w * 3), floor(h * fit / total))
     local ty = y + floor((h - th) * (first - 1) / math.max(1, total - fit))
     p:fill(x + 1, ty, w - 2, th, C.thumb, 0.9)
-    p:hit(x, y, w, h, "scroll", { y = y, h = h, ty = ty, th = th })
+    p:hit(x, y, w, h, kind or "scroll", { y = y, h = h, ty = ty, th = th })
 end
 
 -- the first item that a page down from `first` would show, kept so the last item still fits
@@ -600,7 +600,7 @@ function UI.buildPanel()
         if y > d.ty + d.th then return UI.pageFirst(first, fit, total, 1) end
         return first
     end
-    -- the hover box: the hit's tip, wrapped, kept inside the panel
+    -- the hover box: the hit's tip, wrapped, kept inside the panel (or the area its tipArea gives, in its coordinates)
     function Pn:drawTip()
         local over = false
         pcall(function() over = self:isMouseOver() end)
@@ -608,21 +608,23 @@ function UI.buildPanel()
         local mx, my = 0, 0
         pcall(function() mx, my = self:getMouseX(), self:getMouseY() end)
         local h = self:hitAt(mx, my)
-        local m = self.win and self.win.m
+        local m = (self.met and self:met()) or (self.win and self.win.m)
         if not (h and h.tip and m) then return end
+        local ax, ay, aw, ah = 0, 0, self.width, self.height
+        if self.tipArea then ax, ay, aw, ah = self:tipArea() end
         if self.tipFor ~= h then
-            local maxW = math.max(40, math.min(self.width - 2 * m.bp - 2, math.max(T.w(m.F, string.rep("w", 40)), floor(self.width * 0.5))))
-            local lines = T.wrap(m.F, h.tip, maxW, math.max(1, floor((self.height - 2 * m.bp) / m.fh)))
+            local maxW = math.max(40, math.min(aw - 2 * m.bp - 2, math.max(T.w(m.F, string.rep("w", 40)), floor(aw * 0.5))))
+            local lines = T.wrap(m.F, h.tip, maxW, math.max(1, floor((ah - 2 * m.bp) / m.fh)))
             local w = 0
             for _, l in ipairs(lines) do w = math.max(w, T.w(m.F, l)) end
             self.tipFor, self.tipLines, self.tipW = h, lines, w + 2 * m.bp
         end
         local lines, w = self.tipLines, self.tipW
         local hh = #lines * m.fh + 2 * m.bp
-        local x = clamp(mx + 14, 0, math.max(0, self.width - w))
+        local x = clamp(mx + 14, ax, math.max(ax, ax + aw - w))
         local y = my + m.fh + 4
-        if y + hh > self.height then y = my - hh - 4 end
-        y = clamp(y, 0, math.max(0, self.height - hh))
+        if y + hh > ay + ah then y = my - hh - 4 end
+        y = clamp(y, ay, math.max(ay, ay + ah - hh))
         self:drawRect(x, y, w, hh, 0.96, 0.04, 0.04, 0.05)
         self:drawRectBorder(x, y, w, hh, 1, C.line[1], C.line[2], C.line[3])
         for i, l in ipairs(lines) do self:drawText(l, x + m.bp, y + m.bp + (i - 1) * m.fh, 0.92, 0.92, 0.92, 1, m.F) end
@@ -731,6 +733,13 @@ function UI.buildTabs()
     end
     function Tb:onHit(h)
         if h.kind == "tab" then self.win:showTab(h.data) end
+    end
+    -- its hover box may hang below the strip, over the tab's content, as wide as the window: the strip is the window's
+    -- last panel, so it draws on top, and the hint's long tip shows whole on a few lines
+    function Tb:tipArea()
+        local win = self.win
+        local P = win.m.pad
+        return P - self.x, 0, win.width - 2 * P, math.max(self.height, win.height - self.y - P)
     end
     return Tb
 end
@@ -848,6 +857,37 @@ function UI.buildDetail()
         return b
     end
 
+    -- while the profile scrolls (self.sc set), everything it draws moves up by the scroll and is cut at the panel's
+    -- top and bottom edges: a text or an outline only when whole, a fill or a hit area cut to fit
+    local Pn = UI.Panel
+    local function cut(self, y, h)
+        y = y - self.sc
+        local y0, y1 = math.max(0, y), math.min(self.height, y + h)
+        return y0, y1 - y0
+    end
+    function Dt:text(s, x, y, col, font, a)
+        if self.sc then
+            y = y - self.sc
+            if y < 0 or y + T.h(font) > self.height then return end
+        end
+        Pn.text(self, s, x, y, col, font, a)
+    end
+    function Dt:fill(x, y, w, h, col, a)
+        if self.sc then y, h = cut(self, y, h) end
+        Pn.fill(self, x, y, w, h, col, a)
+    end
+    function Dt:line(x, y, w, h, col, a)
+        if self.sc then
+            y = y - self.sc
+            if y < 0 or y + h > self.height then return end
+        end
+        Pn.line(self, x, y, w, h, col, a)
+    end
+    function Dt:hit(x, y, w, h, kind, data, tip)
+        if self.sc then y, h = cut(self, y, h) end
+        if h > 0 then Pn.hit(self, x, y, w, h, kind, data, tip) end
+    end
+
     function Dt:createWidgets()
         local win = self.win
         local m = win.m
@@ -894,12 +934,14 @@ function UI.buildDetail()
         return (#(r and r.today or {}) > 0) and M.madeText(r.today) or "nothing yet today"
     end
 
-    -- where everything goes, from the panel size, the fonts and her data (how many order lines, a message, how long
-    -- "made today" is). Called on every build; it also places the boxes and buttons.
-    function Dt:layout()
+    -- the profile's own text size: the window's, or smaller when even the leanest profile would not fit (big fonts in a
+    -- small window). Set by layout(); every part of the profile draws with it, so every box and button stays clickable.
+    function Dt:met() return self.dm or self.win.m end
+
+    -- the fullest level that fits at text size m: its sizes, and whether the panel holds it (height, and the order and
+    -- job rows across with the short button titles)
+    local function plan(self, m, W, H)
         local win = self.win
-        local m = win.m
-        local W, H = self.width, self.height
         local P, G = m.pad, m.gap
         local rowH = m.fh + 2 * m.bp
         local line = m.fh + G
@@ -924,39 +966,105 @@ function UI.buildDetail()
             if L.need <= H then break end
         end
         L.rowH, L.line, L.tight, L.lab = rowH, line, tight, lab
+        L.rowLab = math.max(T.w(m.F, "Job"), T.w(m.F, "Add"), T.w(m.F, "Keep")) + 2 * G
+        L.entryW = T.w(m.F, "99999") + 2 * m.pad
+        local across = L.rowLab + L.entryW + 4 * G
+        for _, t in ipairs({ "Set", "Up", "Down", "Out" }) do across = across + T.w(m.F, t) + 2 * m.pad end
+        L.aw = math.max(T.w(m.F, "Assign"), T.w(m.F, "Add line")) + 2 * m.pad
+        local comboW = W - 2 * P - L.rowLab - L.aw - G
+        L.fits = L.need <= H and across <= W - 2 * P and comboW >= T.w(m.F, "Trade: wwww") + 2 * m.pad
+        -- too wide even with the short titles: Up, Down and Out on a row of their own under the box and Set
+        L.rows2 = across > W - 2 * P
+        return L
+    end
+
+    -- the text sizes the profile may use: the window's, then a size down, then Small (its name a size above it)
+    local function sizes(m)
+        local out = { m }
+        for _, k in ipairs({ DOWN[m.key], "Small" }) do
+            if k ~= out[#out].key then
+                local s = UI.metrics(k)
+                s.L = T.font(NEXT[k]); s.lh = T.h(s.L)
+                out[#out + 1] = s
+            end
+        end
+        return out
+    end
+
+    -- where everything goes, from the panel size, the fonts and the member's data (how many order lines, a message, how long
+    -- "made today" is). Called on every build; it also places the boxes and buttons.
+    function Dt:layout()
+        local win = self.win
+        local W, H = self.width, self.height
+        local L, m
+        for _, mm in ipairs(sizes(win.m)) do
+            m = mm
+            L = plan(self, m, W, H)
+            if L.fits then break end
+        end
+        -- not even Small fits (a big font scale in a small window): the leanest profile at Small scrolls, with a bar on
+        -- the right, so every box and button can still be reached
+        if not L.fits then
+            W = W - m.sb - m.gap
+            L = plan(self, m, W, -1)
+            L.scroll = true
+            if L.rows2 then L.below, L.need = L.below + m.btnH + m.gap, L.need + m.btnH + m.gap end
+        else
+            L.rows2 = false
+        end
+        L.W, L.VH = W, L.scroll and L.need or H
+        self.sc = L.scroll and clamp(self.sc or 0, 0, math.max(0, L.VH - H)) or nil
+        self.dm = m
+        for _, wd in ipairs(self.widgets or {}) do
+            if wd.font ~= m.F then
+                wd.font = m.F
+                if wd.setFont then pcall(wd.setFont, wd, m.F) end
+            end
+        end
+        local P, G = m.pad, m.gap
+        local rowH, line, tight = L.rowH, L.line, L.tight
+        local nLines = #(win.planRows or {})
+        local VH = L.VH
         L.infoY = P + L.top + G
         L.jobY = L.infoY + L.infoN * tight + G
         L.titleY = L.jobY + m.btnH + G
         L.listY = L.titleY + line
         -- the order list: only her lines (scrolling when there are more than fit), then the Add row right under them
-        L.fit = math.max(1, floor((H - L.below - L.listY) / rowH))
+        L.fit = math.max(1, floor((VH - L.below - L.listY) / rowH))
         L.shown = math.max(1, math.min(nLines, L.fit))
         L.listH = L.shown * rowH
         L.addY = L.listY + L.listH + G
         L.selY = L.addY + m.btnH + G
         L.keepY = L.selY + line
-        L.msgY = L.msgOwn and (L.keepY + m.btnH + G) or L.selY
-        -- the row labels (Job, Add, Keep) and the widgets
-        L.rowLab = math.max(T.w(m.F, "Job"), T.w(m.F, "Add"), T.w(m.F, "Keep")) + 2 * G
+        local keep2 = L.rows2 and (m.btnH + G) or 0
+        L.msgY = L.msgOwn and (L.keepY + keep2 + m.btnH + G) or L.selY
+        -- the row labels (Job, Add, Keep) and the widgets (moved up by the scroll; one scrolled out of view is hidden)
+        local sc, on = self.sc or 0, win.selRow ~= nil
+        local function put(el, x, y, w, h)
+            set(el, x, y - sc, w, h)
+            el:setVisible(on and y - sc >= 0 and y - sc + h <= H)
+        end
         local function bw(b) return T.w(m.F, b.title) + 2 * m.pad end
         local x = P + L.rowLab
-        local entryW = T.w(m.F, "99999") + 2 * m.pad
+        local entryW = L.entryW
         win.keepBtn:setTitle("Set keep"); win.removeBtn:setTitle("Take out")
         local need = L.rowLab + entryW + bw(win.keepBtn) + bw(win.upBtn) + bw(win.downBtn) + bw(win.removeBtn) + 4 * G
         if need > W - 2 * P then win.keepBtn:setTitle("Set"); win.removeBtn:setTitle("Out") end
-        set(win.keepEntry, x, L.keepY, entryW, m.btnH); x = x + entryW + G
-        for _, b in ipairs({ win.keepBtn, win.upBtn, win.downBtn, win.removeBtn }) do
+        put(win.keepEntry, x, L.keepY, entryW, m.btnH); x = x + entryW + G
+        local ky = L.keepY
+        for i, b in ipairs({ win.keepBtn, win.upBtn, win.downBtn, win.removeBtn }) do
+            if i == 2 and L.rows2 then x, ky = P + L.rowLab, ky + m.btnH + G end
             local w = bw(b)
-            set(b, x, L.keepY, w, m.btnH)
+            put(b, x, ky, w, m.btnH)
             x = x + w + G
         end
-        local aw = math.max(bw(win.assignBtn), bw(win.addBtn))
+        local aw = L.aw
         local comboX = P + L.rowLab
         local comboW = W - P - aw - G - comboX
-        set(win.jobBox, comboX, L.jobY, comboW, m.btnH)
-        set(win.assignBtn, W - P - aw, L.jobY, aw, m.btnH)
-        set(win.addBox, comboX, L.addY, comboW, m.btnH)
-        set(win.addBtn, W - P - aw, L.addY, aw, m.btnH)
+        put(win.jobBox, comboX, L.jobY, comboW, m.btnH)
+        put(win.assignBtn, W - P - aw, L.jobY, aw, m.btnH)
+        put(win.addBox, comboX, L.addY, comboW, m.btnH)
+        put(win.addBtn, W - P - aw, L.addY, aw, m.btnH)
         self.lay = L
         return L
     end
@@ -964,16 +1072,16 @@ function UI.buildDetail()
     -- a labelled info line: the label on the common left edge, the value (one or more lines) cut to fit, its tip when cut
     function Dt:infoLine(y, label, value, col, tip, maxLines)
         local win = self.win
-        local m = win.m
+        local m = self:met()
         local L = self.lay
         local P = m.pad
         self:text(label, P, y, C.dim, m.F)
         local x = P + L.lab
-        local avail = self.width - P - x
+        local avail = L.W - P - x
         local lines = T.wrap(m.F, value, avail, maxLines or 1)
         for i, l in ipairs(lines) do self:text(l, x, y + (i - 1) * m.fh, col, m.F) end
         local cut = table.concat(lines, " ") ~= value
-        if cut or tip then self:hit(P, y, self.width - 2 * P, #lines * m.fh, "info", nil, tip or value) end
+        if cut or tip then self:hit(P, y, L.W - 2 * P, #lines * m.fh, "info", nil, tip or value) end
         return math.max(1, #lines)
     end
 
@@ -994,10 +1102,15 @@ function UI.buildDetail()
             return
         end
         local L = self:layout()
+        m = self:met()
+        P, G, W = m.pad, m.gap, L.W
         local info = (win.info and win.info[r.uid]) or {}
-        -- the portrait frame; her initials badge (the card's style) is drawn whenever the 3D picture is not
+        -- the portrait frame; the initials badge (the card's style) is drawn whenever the 3D picture is not, and while
+        -- the profile scrolls (the 3D picture cannot be cut at the panel's edge)
         local S = L.S
-        self.port = { x = P, y = P, s = S }
+        if L.scroll and not self.flat then UI.portraitHide(self) elseif self.flat and not L.scroll then UI.portraitClaim(self, "tab") end
+        self.flat = L.scroll
+        self.port = { x = P, y = P - (self.sc or 0), s = S, flat = L.scroll }
         self:line(P - 1, P - 1, S + 2, S + 2, C.line, 0.9)
         local keep = self.ops
         self.ops = {}
@@ -1149,16 +1262,23 @@ function UI.buildDetail()
             self:text(s, P, L.msgY, win.msgOk and C.ok or C.bad, m.F)
             if s ~= win.msg then self:hit(P, L.msgY, W - 2 * P, m.fh, "msg", nil, win.msg) end
         end
+        -- the profile's own scroll bar (drawn where it is, not moved by the scroll)
+        if L.scroll then
+            local sc = self.sc
+            self.sc = nil
+            D.scrollbar(self, self.width - m.sb, 0, m.sb, self.height, sc + 1, self.height, L.VH, "pscroll")
+            self.sc = sc
+        end
     end
 
     -- her standing order: a title with the Keep and Have columns, then only the lines she has
     function Dt:orderList()
         local win = self.win
-        local m = win.m
+        local m = self:met()
         local L = self.lay
         local P, G = m.pad, m.gap
         local rows = win.planRows or {}
-        local W = self.width
+        local W = L.W
         local r = win.selRow
         local scroll = #rows > L.fit
         local lw = W - 2 * P - (scroll and (m.sb + G) or 0)
@@ -1213,7 +1333,7 @@ function UI.buildDetail()
         if not p then return end
         local win = self.win
         local shown = false
-        if win.selZ and not win.closed then shown = UI.portraitShow(self, win.selZ, p.x, p.y, p.s, p.s) end
+        if win.selZ and not win.closed and not p.flat then shown = UI.portraitShow(self, win.selZ, p.x, p.y, p.s, p.s) end
         if not shown then self:replay(self.avatarOps or {}) end
     end
 
@@ -1225,16 +1345,27 @@ function UI.buildDetail()
             if l then pcall(function() win.keepEntry:setText(tostring(l.target or "")) end) end
             self:build()
         elseif h.kind == "scroll" then
-            self.orderFirst = self:scrollClick(h, y, self.orderFirst or 1, self.orderFit or 1, #(win.planRows or {}))
+            self.orderFirst = self:scrollClick(h, y + (self.sc or 0), self.orderFirst or 1, self.orderFit or 1, #(win.planRows or {}))
+            self:build()
+        elseif h.kind == "pscroll" and self.lay then
+            self.sc = self:scrollClick(h, y, (self.sc or 0) + 1, self.height, self.lay.VH) - 1
             self:build()
         end
     end
 
+    -- the wheel over the order list scrolls its lines; anywhere else it scrolls the profile when it scrolls
     function Dt:onWheel(dir, my)
         local L = self.lay
-        if not (L and my >= L.listY and my < L.listY + L.listH) then return end
+        if not L then return end
+        local vy = my + (self.sc or 0)
         local n = #(self.win.planRows or {})
-        self.orderFirst = clamp((self.orderFirst or 1) + dir, 1, math.max(1, n - (self.orderFit or 1) + 1))
+        if vy >= L.listY and vy < L.listY + L.listH and n > (self.orderFit or 1) then
+            self.orderFirst = clamp((self.orderFirst or 1) + dir, 1, math.max(1, n - (self.orderFit or 1) + 1))
+        elseif L.scroll then
+            self.sc = clamp((self.sc or 0) + dir * 2 * L.line, 0, math.max(0, L.VH - self.height))
+        else
+            return
+        end
         self:build()
     end
     return Dt
@@ -1725,9 +1856,21 @@ function UI.buildStock()
         local rows = {}
         for _, r in ipairs(all) do if filter == "all" or r.group == filter then rows[#rows + 1] = r end end
         -- every cell's words first: "-" is the one empty mark (not counted, nothing made or used); "steady" when
-        -- the stock neither grows nor shrinks, "growing" when it grows
-        local cells = {}
-        for i, r in ipairs(rows) do cells[i] = UI.stockCells(r) end
+        -- the stock neither grows nor shrinks, "growing" when it grows. The words and each column's widest cell are
+        -- kept until the data, the filter or the font changes, so a wheel notch only moves the rows.
+        local wc = self.colCache
+        if not (wc and wc.all == all and wc.filter == filter and wc.F == m.F) then
+            local cells, widest = {}, {}
+            for i, r in ipairs(rows) do cells[i] = UI.stockCells(r) end
+            for i = 1, #UI.COLS do
+                local w = 0
+                for _, c in ipairs(cells) do w = math.max(w, T.w(m.F, c[i][1])) end
+                widest[i] = w
+            end
+            wc = { all = all, filter = filter, F = m.F, cells = cells, widest = widest }
+            self.colCache = wc
+        end
+        local cells = wc.cells
         -- the columns: the good's name gets its room first (with its kind as a tag under All); the numbers take
         -- what their words need, with short headings and less padding when the table is narrow
         local tw = W - m.sb - G
@@ -1735,9 +1878,7 @@ function UI.buildStock()
         local nameNeed = T.w(m.F, string.rep("w", 18)) + 2 * P + ((tagW > 0) and (tagW + G) or 0)
         local short, cp = false, P
         local function colW(i)
-            local w = T.w(m.F, UI.COLS[i][short and 2 or 1])
-            for _, c in ipairs(cells) do w = math.max(w, T.w(m.F, c[i][1])) end
-            return w + 2 * cp
+            return math.max(T.w(m.F, UI.COLS[i][short and 2 or 1]), wc.widest[i]) + 2 * cp
         end
         local function sum() local n = 0; for i = 1, #UI.COLS do n = n + colW(i) end; return n end
         local numW = sum()
@@ -1850,7 +1991,6 @@ function UI.buildWindow()
         self.textBtn.tooltip = "Bigger or smaller text in this window (Small, Medium, Large)."
         self.textBtn:initialise(); self.textBtn:instantiate()
         self:addChild(self.textBtn)
-        self.tabStrip = add(self, UI.Tabs:new(0, 0, 10, 10, self))
         self.crewView = ISPanel:new(0, 0, 10, 10)
         self.crewView:initialise()
         self.crewView:noBackground()
@@ -1860,6 +2000,8 @@ function UI.buildWindow()
         self.detail:createWidgets()
         self.prodView = add(self, UI.Prod:new(0, 0, 10, 10, self))
         self.stockView = add(self, UI.Stock:new(0, 0, 10, 10, self))
+        -- the tab row last: its hover box hangs over the content below it and must draw on top
+        self.tabStrip = add(self, UI.Tabs:new(0, 0, 10, 10, self))
         self:layout()
         self:refresh(true)
         self:showTab(self.tab, true)
@@ -1930,7 +2072,11 @@ function UI.buildWindow()
         self.workBtn:setTitle(on and "Work days: ON" or "Work days: OFF")
         local c = on and C.on or C.off
         self.workBtn.backgroundColor = { r = c[1], g = c[2], b = c[3], a = 0.9 }
-        for _, p in ipairs({ self.header, self.tabStrip, self.roster, self.detail, self.prodView, self.stockView }) do
+        -- the header, the tab row and the shown tab only: a hidden tab is built when it is shown (showTab refreshes)
+        local shown = { crew = { self.roster, self.detail }, production = { self.prodView }, stock = { self.stockView } }
+        local list = { self.header, self.tabStrip }
+        for _, p in ipairs(shown[self.tab] or shown.crew) do list[#list + 1] = p end
+        for _, p in ipairs(list) do
             local ok, err = pcall(p.build, p)
             if not ok then
                 if not UI.buildErr then UI.buildErr = true; print(TAG .. "drawing error: " .. tostring(err)) end
@@ -1938,8 +2084,19 @@ function UI.buildWindow()
         end
     end
 
+    -- fn with NPC Crew's squad list read once for all its lookups (76 shares it until the read ends, even on an error)
+    local function oneRead(fn, ...)
+        pcall(M.readBegin)
+        local ok, err = pcall(fn, ...)
+        pcall(M.readEnd)
+        if not ok then error(err, 0) end
+    end
+
     -- everything the window shows, read once (on open, a tab switch, an action, or every few game minutes)
     function Win:refresh(fresh)
+        oneRead(self.refreshNow, self, fresh)
+    end
+    function Win:refreshNow(fresh)
         self.lastMs, self.lastGm = UI.nowMs(), UI.gameMin()
         local player = nil
         pcall(function() player = getSpecificPlayer(self.playerNum or 0) end)
@@ -1963,7 +2120,8 @@ function UI.buildWindow()
         self.rowsBy = {}
         for _, r in ipairs(d.rows) do self.rowsBy[r.uid] = r end
         if keep and not self.rowsBy[keep] then self.sel = nil end
-        if not self.sel and d.rows[1] then self.sel = d.rows[1].uid; self.jobFor = nil end
+        if not self.sel and d.rows[1] then self.sel = d.rows[1].uid end
+        if self.sel ~= keep then self:selectionChanged() end
         self:refreshDetail()
         if UI.tilePlan(self.m, self.header.width, self.tileList).h ~= self.header.height then self:layout()
         elseif (#d.rows == 0) ~= self.crewEmpty then self:layoutCrew() end
@@ -2005,14 +2163,25 @@ function UI.buildWindow()
         if self.planSel and not self.planRows[self.planSel] then self.planSel = nil end
     end
 
-    function Win:select(uid)
-        if self.sel ~= uid then
-            self.msg = nil
-            self.planSel = nil
-            if self.detail then self.detail.orderFirst = 1 end
+    -- a different member selected, by a click or because the selected one left the crew: nothing of the last one's
+    -- carries over (the picked line, the last answer, the Keep box, the list and profile scroll, the job boxes), so a
+    -- Set keep or Take out click right after can never act on the new member's line by mistake
+    function Win:selectionChanged()
+        self.msg = nil
+        self.planSel = nil
+        self.jobFor = nil
+        if self.keepEntry then pcall(function() self.keepEntry:setText("") end) end
+        if self.detail then
+            self.detail.orderFirst = 1
+            if self.detail.sc then self.detail.sc = 0 end
         end
+    end
+
+    function Win:select(uid)
+        local changed = self.sel ~= uid
         self.sel = uid
-        self:refreshDetail()
+        if changed then self:selectionChanged() end
+        oneRead(self.refreshDetail, self)
         UI.portraitClaim(self.detail, "click")
         self.roster:build()
         self.detail:build()
