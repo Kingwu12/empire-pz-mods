@@ -2143,4 +2143,47 @@ expect("L mutation: haveOf as it was (e.n * a.per) -> the bad-count check fails"
 expect("L mutation: a good's per used as it is -> the bad-per check fails",
   not R.bad(mutate("local function perOf(key, a)\n", "local function perOf(key, a)\n    do return a.per end\n"), nil, "x").ok)
 expect("no brain lookup for a crew member away from the map (King's 1 Dec log)", NIL_BRAIN_CALLS == 0)
+
+-- (2 Dec 2026) King's log: sleeping or running fast stuttered on every game hour. While he sleeps or the game runs
+-- fast the pipelines pass rests: it runs every PC.SLEEP_EVERY (3) game hours; the first hour of a day and the report
+-- hour (today's report not out) always run; awake at normal speed, every hour.
+local function restProbe(src)
+  local ok, r = pcall(function()
+    local Mw = boot(src)
+    local savedGT, savedAsleep, savedHN = getGameTime, PLAYER.isAsleep, Mw._pipe.hourNow
+    local H, mult, asleep = 100, 1, false
+    getGameTime = function() local g = savedGT(); g.getTrueMultiplier = function() return mult end; return g end
+    PLAYER.isAsleep = function() return asleep end
+    Mw._pipe.hourNow = function() return H end
+    local r = {}
+    r.awake = Mw.sleepy(nil) == false
+    asleep = true; r.asleep = Mw.sleepy(nil) == true; asleep = false
+    mult = 3; r.fast = Mw.sleepy(nil) == true
+    local d = {pipeAt = 100, pipeDay = 4}
+    H = 101; r.rest1 = Mw.restHour(d, 4, 10) == true
+    H = 102; r.rest2 = Mw.restHour(d, 4, 11) == true
+    H = 103; r.run3 = Mw.restHour(d, 4, 12) == false
+    H = 101; r.newDay = Mw.restHour(d, 5, 0) == false
+    r.report = Mw.restHour(d, 4, 20) == false
+    d.reported = 4; r.reportOut = Mw.restHour(d, 4, 20) == true
+    mult = 1; r.awakeRuns = Mw.restHour(d, 4, 10) == false
+    getGameTime, PLAYER.isAsleep, Mw._pipe.hourNow = savedGT, savedAsleep, savedHN
+    r.ok = r.awake and r.asleep and r.fast and r.rest1 and r.rest2 and r.run3 and r.newDay and r.report and r.reportOut
+      and r.awakeRuns
+    return r
+  end)
+  if not ok then return {ok = false, err = tostring(r)} end
+  return r
+end
+local rp = restProbe()
+expect("S asleep or fast: the pipelines pass rests 2 game hours and runs the 3rd; a new day and the report hour always run; awake, every hour",
+  rp.ok, rp.err)
+expect("S mutation: never rests -> the rest check fails",
+  not restProbe(mutate("    return M._pipe.hourNow() - last < M._pipe.PC.SLEEP_EVERY\n", "    return false\n")).ok)
+expect("S mutation: a new day not run at once -> the rest check fails",
+  not restProbe(mutate("if not last or d.pipeDay ~= today then return false end", "if not last then return false end")).ok)
+expect("S mutation: the report hour rests -> the rest check fails",
+  not restProbe(mutate("    if hour and hour + EPS >= CFG.REPORT_HOUR and d.reported ~= today then return false end\n    return M._pipe", "    return M._pipe")).ok)
+expect("S mutation: running fast not counted -> the rest check fails",
+  not restProbe(mutate("> 1.01 end)", "> 99 end)")).ok)
 realprint(n .. " checks, " .. fails .. " failed")
