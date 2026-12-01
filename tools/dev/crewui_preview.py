@@ -98,6 +98,10 @@ PICKS = {
     "areas_800x600_Large_nocrew": "60-areas-no-base-800x600-large.png",
     "areas_800x600_Large_hard_fish": "61-areas-fishing-800x600-large.png",
     "areas_800x600_Large_demo_pen": "62-areas-pens-800x600-large.png",
+    # a member not back at their post after five tries (82, 2 Dec 2026): why, what to do, Bring here
+    "crew_1920x1080_Medium_demo_stuck": "s1-crew-not-back-bring-here-1920x1080-medium.png",
+    "crew_800x600_Large_demo_stuck": "s2-crew-not-back-bring-here-800x600-large.png",
+    "crew_1280x800_Small_demo_stuck": "s3-crew-not-back-bring-here-1280x800-small.png",
 }
 # crops of her profile panel
 # Best jobs (--planner): scene name -> file name
@@ -121,6 +125,7 @@ DETAILS = [
     ("crew_1280x800_Medium_demo", "18-detail-panel-medium.png"),
     ("crew_800x600_Large_demo", "27-detail-panel-800x600-large.png"),
     ("crew_1280x800_Medium_demo_portrait", "28-detail-portrait-stand-in.png"),
+    ("crew_1280x800_Large_demo_stuck", "s4-detail-not-back-1280x800-large.png"),
 ]
 
 

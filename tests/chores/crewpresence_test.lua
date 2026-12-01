@@ -1,12 +1,18 @@
 -- Mock test for 82_CrewPresence.lua (SRC) (1 Dec 2026): crew posted in the base come back while King is in the base,
 -- "Bring here" doesn't cost a worker their job, new recruits get a job, and the window row for Follow / Stay.
--- SRC2 = 76_CrewEconomy.lua (only its one hook line is checked here).
+-- 2 Dec 2026: posts on a bed (King's console: six members posted on upstairs beds never came back), the plain reason for a
+-- refusal, one try a minute after five, the card's Bring here, Bring here on a sleeper.
+-- SRC2 = 76_CrewEconomy.lua (only its hook lines are checked here).
 -- Mocks follow NPC Crew 3.14.93.1: roster = ModData "TrueCompanionsRoster"[uid] = { brain, post, ... };
--- Persistence.LoadedOf(set) -> { uid = { zombie } }, BeginRestore(uid, entry) -> true | false, why, Unstuck(uid, opts)
--- (a body in the world: set to follow you and moved, :10282; no body: rebuilt, program kept), pending / awaiting,
--- IsRidingOrParking, TakenAtSave, InWarmup; Interact.SetOrder / ApplyOrder (falls back to SetOrder through the table,
--- as :2555 does) / SendHome(z, site, say) -> ok, why; Production.SetAuto(z, on) -> ok, msg; BanditsNPC.AtBase(z) ->
--- site, ok; Base.SiteFor; ResolvedProgram (transient programs resolve to jobBack / prevProgram).
+-- Persistence.LoadedOf(set) -> { uid = { zombie } }, BeginRestore(uid, entry) -> true | false, why (as the real one: a
+-- post square that is not safe is a bare false, Persistence:5668-5677), Unstuck(uid, opts) (a body in the world: set to
+-- follow you and moved, :10282; no body: rebuilt next to you, program kept), pending / awaiting, IsRidingOrParking,
+-- TakenAtSave, InWarmup; Nav.IsSafeSquare (BanditsNPCNav.lua:68: isFree(false) and a floor); Interact.SetOrder /
+-- ApplyOrder (falls back to SetOrder through the table, as :2555 does) / SendHome(z, site, say) -> ok, why;
+-- Production.SetAuto(z, on) -> ok, msg; BanditsNPC.AtBase(z) -> site, ok; Base.SiteFor; ResolvedProgram (transient
+-- programs resolve to jobBack / prevProgram); Schedule.BlockForHour / ApplyBlock (the sleep block: NPCRoutine to bed).
+-- Squares as the game's IsoGridSquare: isFree(false) is false on a bed or furniture (solidtrans) and on open air,
+-- isFree(true) also when someone stands there, canReachTo only to a neighbour on the same level with no wall between.
 -- Run: NODE_PATH=$HOME/node_modules node tests/chores/runner.js EmpireQoL/42/media/lua/client/82_CrewPresence.lua \
 --          tests/chores/crewpresence_test.lua EmpireQoL/42/media/lua/client/76_CrewEconomy.lua
 -- The whole suite is one function, so the mutations at the end can run it again on a broken copy of the source.
@@ -14,8 +20,8 @@ local realPrint = print
 local SRCP, SRC76 = SRC, SRC2
 
 local function suite(src, expect)
-  local ms, hours, mp, warm, inBase
-  local handlers, lines, calls, md, roster, world, squares, answer, riding
+  local ms, hours, hod, mp, warm, inBase
+  local handlers, lines, calls, md, roster, world, squares, walls, answer, bare, riding, cool
   local player = { getX = function() return 6088.5 end, getY = function() return 5227.5 end, getZ = function() return 0 end }
   local RECT = { x1 = 6040, x2 = 6130, y1 = 5200, y2 = 5275 }
   local SITE = { x = 6085, y = 5230, z = 0 }
@@ -28,25 +34,51 @@ local function suite(src, expect)
   local function copy(t) local c = {}; for k, v in pairs(t) do c[k] = (type(v) == "table") and copy(v) or v end return c end
   local function fire(name, ...) for _, f in ipairs(handlers[name] or {}) do f(...) end end
 
-  local function mkBody(uid, b)
+  -- a body in the world at x, y, z
+  local function mkBody(uid, b, x, y, z)
     local nb = copy(b)
-    local z = { brain = nb, atBase = true }
-    world[uid] = z
-    return z
+    local zb = { brain = nb, atBase = true, x = x, y = y, z = z }
+    world[uid] = zb
+    return zb
+  end
+
+  -- a square as the game has it: squares[key] = true (floor), "bed", "furn" (solidtrans furniture) or "air" (no floor)
+  local function sqAt(x, y, z)
+    local kind = squares[x .. "," .. y .. "," .. z]
+    if not kind then return nil end
+    local s = {}
+    function s.getX() return x end
+    function s.getY() return y end
+    function s.getZ() return z end
+    function s.getFloor() if kind == "air" then return nil end return {} end
+    function s.isFree(_, moving)
+      if kind ~= true then return false end
+      if moving then
+        for _, zb in pairs(world) do if zb.x == x and zb.y == y and zb.z == z then return false end end
+        if math.floor(player.getX()) == x and math.floor(player.getY()) == y and player.getZ() == z then return false end
+      end
+      return true
+    end
+    function s.canReachTo(_, o)
+      local ox, oy, oz = o:getX(), o:getY(), o:getZ()
+      if oz ~= z or math.abs(ox - x) + math.abs(oy - y) ~= 1 then return false end
+      return not (walls[x .. "," .. y .. "|" .. ox .. "," .. oy .. "," .. z] or walls[ox .. "," .. oy .. "|" .. x .. "," .. y .. "," .. z])
+    end
+    return s
   end
 
   local function fresh(keepSave)
     ms = (keepSave and ms) or 1000000          -- the real clock is wall time: it carries on over a reload
-    hours, mp, warm, inBase = 100, false, false, true
-    handlers, lines, calls, world, squares, answer, riding = {}, {}, {}, {}, {}, {}, {}
-    if not keepSave then md = {}; roster = {}; md.TrueCompanionsRoster = roster end
+    hours, hod, mp, warm, inBase = 100, 12, false, false, true
+    handlers, lines, calls, world, answer, bare, riding, cool = {}, {}, {}, {}, {}, {}, {}, {}
+    if not keepSave then md = {}; roster = {}; md.TrueCompanionsRoster = roster; squares = {}; walls = {} end
     print = function(...) local t = {}; for i = 1, select("#", ...) do t[#t + 1] = tostring((select(i, ...))) end; lines[#lines + 1] = table.concat(t, " ") end
     function getTimestampMs() return ms end
-    function getGameTime() return { getWorldAgeHours = function() return hours end } end
+    function getGameTime() return { getWorldAgeHours = function() return hours end, getHour = function() return hod end } end
     function isClient() return mp end
     function isServer() return false end
     function getSpecificPlayer() return player end
-    function getCell() return { getGridSquare = function(_, x, y, z) return squares[x .. "," .. y .. "," .. z] and {} or nil end } end
+    function getCell() return { getGridSquare = function(_, x, y, z) return sqAt(x, y, z) end } end
     ModData = { exists = function(k) return md[k] ~= nil end, get = function(k) return md[k] end,
                 getOrCreate = function(k) md[k] = md[k] or {}; return md[k] end }
     EmpireBases = { activeBase = function() return inBase and copy(RECT) or nil end }
@@ -64,7 +96,14 @@ local function suite(src, expect)
     function P.BeginRestore(uid, entry)
       log("BeginRestore " .. uid)
       if answer[uid] then return false, answer[uid] end
-      mkBody(uid, entry.brain)
+      if P.pending[uid] then return false end
+      local p = entry.post
+      local sq = getCell():getGridSquare(p.x, p.y, p.z or 0)
+      -- the real one asks vanilla AdjacentFreeTileFinder for one tile beside it first; on King's 2 Dec console that
+      -- found nothing safe for any of the six bed posts, so here: a bare false
+      if not BanditsNPC.Nav.IsSafeSquare(sq) then return false end
+      if bare[uid] then return false end                   -- createZombie failed, or id 0 / an id taken (:5690-5754)
+      mkBody(uid, entry.brain, sq:getX(), sq:getY(), sq:getZ())
       return true
     end
     function P.IsRidingOrParking(uid) return riding[uid] == true end
@@ -72,16 +111,18 @@ local function suite(src, expect)
     function P.InWarmup() return warm end
     function P.Unstuck(uid, opts)
       log("Unstuck " .. uid)
+      if cool[uid] then return false, "cooldown", 30 end
       local z = world[uid]
       if z then
         z.brain.tasks = {}
         z.brain.program = { name = "NPCCompanion", stage = "Prepare" }
+        z.brain.routineTask, z.brain.sleeping = false, false
         return true, "moved"
       end
       local e = roster[uid]
       e.brain.jobBack = nil
       e.post = { x = 6088, y = 5228, z = 0 }
-      mkBody(uid, e.brain)
+      mkBody(uid, e.brain, 6088, 5228, 0)
       return true, "respawned"
     end
     local I = {}
@@ -108,6 +149,18 @@ local function suite(src, expect)
       AtBase = function(z) return SITE, z.atBase == true end,
       Base = { SiteFor = function(z) return SITE end },
       Persistence = P, Interact = I,
+      Nav = { IsSafeSquare = function(sq) if sq == nil then return false end return sq:isFree(false) and sq:getFloor() ~= nil end },
+      Schedule = {
+        BlockForHour = function(h) if h >= 6 and h < 14 then return 1 elseif h >= 14 and h < 22 then return 2 end return 3 end,
+        ApplyBlock = function(z, idx)
+          log(z.brain.fullname .. ":ApplyBlock " .. idx)
+          local blk = z.brain.schedule.blocks[idx]
+          if blk.type == "sleep" then
+            z.brain.prevProgram, z.brain.routineTask = { name = "NPCStay" }, { spotKey = "bed", mode = "shift" }
+            z.brain.program = { name = "NPCRoutine", stage = "Prepare" }
+          end
+        end,
+      },
       Production = { SetAuto = function(z, on)
         log(z.brain.fullname .. ":SetAuto")
         if not z.brain.workstation then return false, "Pick their workstation first" end
@@ -126,6 +179,10 @@ local function suite(src, expect)
       end
       return out
     end }
+    -- 76's card for a member out of range (the real one also sets the distance, the last status and the queue)
+    EmpireCrewEconomy = { awayRow = function(row, uid)
+      row.where, row.status = "Out of range, 40 tiles east of you", "out of range"
+    end }
     EmpireCrewPresence = nil
     assert(load(src, "crewpresence"))()
     fire("OnGameStart")
@@ -139,24 +196,47 @@ local function suite(src, expect)
     local uid = "u-" .. name:gsub(" ", "")
     local b = { fullname = name, npcUid = uid, recruited = true, id = nextId, program = { name = o.prog or "NPCHaul" },
                 downed = o.downed, mine = o.mine, tcRecruitHour = o.rh or 50, workstation = o.workstation,
-                stayPos = o.stayPos, fishSite = o.fishSite }
+                stayPos = o.stayPos, fishSite = o.fishSite, prevProgram = o.prev and { name = o.prev } or nil,
+                schedule = o.schedule }
     local e = { brain = b, post = o.post or { x = 6116, y = 5250, z = 0 }, bsTaken = o.bsTaken, dismissed = o.dismissed }
     roster[uid] = e
-    if o.loaded ~= false then squares[e.post.x .. "," .. e.post.y .. "," .. e.post.z] = true end
-    if o.live then mkBody(uid, b) end
+    local key = e.post.x .. "," .. e.post.y .. "," .. e.post.z
+    if o.loaded ~= false and squares[key] == nil then squares[key] = true end
+    if o.live then mkBody(uid, b, e.post.x, e.post.y, e.post.z) end
     return uid, e
   end
   local function pass(n) for _ = 1, (n or 1) do ms = ms + 5000; fire("EveryOneMinute") end end
+  local function floorRect(x1, y1, x2, y2, z) for x = x1, x2 do for y = y1, y2 do squares[x .. "," .. y .. "," .. z] = true end end end
+  local function wallX(x, y1, y2, z) for y = y1, y2 do walls[(x - 1) .. "," .. y .. "|" .. x .. "," .. y .. "," .. z] = true end end
+  local function postOf(uid) local p = roster[uid].post; return p.x .. "," .. p.y .. "," .. p.z end
+  local function at(uid) local zb = world[uid]; return zb and (zb.x .. "," .. zb.y .. "," .. zb.z) or "none" end
+  local function noShe(s) s = " " .. s:lower() .. " "; return not (s:find("[^%a]she[^%a]") or s:find("[^%a]her[^%a]")) end
+  local function plainLines() for _, l in ipairs(lines) do if not noShe(l) then return false, l end end return true end
   local M
   local function store() return md.EmpireCrewPresence end
+
+  -- King's upstairs (level 1) as the 2 Dec console has it: two beds side by side against the west wall of a room, a
+  -- dresser beside the first, a hallway behind the wall; a second room with one bed. Each bed is two tiles.
+  local function upstairs()
+    floorRect(6116, 5245, 6120, 5253, 1)              -- room A
+    floorRect(6115, 5245, 6115, 5253, 1)              -- the hallway behind its west wall
+    wallX(6116, 5245, 5253, 1)
+    squares["6116,5248,1"], squares["6116,5249,1"] = "bed", "bed"
+    squares["6116,5250,1"], squares["6116,5251,1"] = "bed", "bed"
+    squares["6117,5248,1"] = "furn"                   -- a dresser
+    floorRect(6080, 5256, 6086, 5262, 1)              -- room B
+    squares["6083,5260,1"], squares["6083,5261,1"] = "bed", "bed"
+    floorRect(6117, 5253, 6121, 5257, 0)              -- downstairs, by the door
+  end
 
   -- ===== A. install =====
   fresh()
   M = EmpireCrewPresence
-  expect("A wraps Unstuck and SetOrder", BanditsNPC.Persistence.Unstuck == M._unstuck and BanditsNPC.Interact.SetOrder == M._setOrder)
-  local u1 = M._unstuck
+  expect("A wraps Unstuck, SetOrder and 76's awayRow", BanditsNPC.Persistence.Unstuck == M._unstuck
+    and BanditsNPC.Interact.SetOrder == M._setOrder and EmpireCrewEconomy.awayRow == M._awayRow)
+  local u1, a1 = M._unstuck, M._awayRow
   M.install()
-  expect("A install twice keeps one wrapper", BanditsNPC.Persistence.Unstuck == u1)
+  expect("A install twice keeps one wrapper", BanditsNPC.Persistence.Unstuck == u1 and EmpireCrewEconomy.awayRow == a1)
 
   -- ===== B. start delay and the timer =====
   fresh()
@@ -181,18 +261,17 @@ local function suite(src, expect)
   expect("C old id parked first, as the sweep does", type(eC.parkedIds) == "table" and eC.parkedIds[1] == oldId)
   expect("C one line: name, post, distance, why",
     said("[EmpireCrewPresence] Charles Mitchell: rebuilt at their post 6116,5250,0 (36 tiles from you, inside the base, post loaded, missing 30 s); NPC Crew rebuilds only within 25 tiles") == 1, lastLine())
+  expect("C a post on open floor is not moved", said("moved to") == 0 and postOf(uC) == "6116,5250,0")
   pass(10)
   expect("C back in the world: no more rebuilds", count("BeginRestore") == 1)
 
   -- ===== D. left alone =====
   local cases = {
-    { "near post (NPC Crew's own sweep)", { post = { x = 6085, y = 5224, z = 0 } } },
     { "post outside the base", { post = { x = 6200, y = 5250, z = 0 } } },
     { "post square not loaded", { loaded = false } },
     { "a follower", { prog = "NPCCompanion" } },
     { "on a loot run", { prog = "NPCLoot" } },
     { "downed", { downed = true } },
-    { "taken at save (NPC Crew's sweep)", { bsTaken = { w = 1 } } },
     { "dismissed", { dismissed = true } },
     { "someone else's", { mine = false } },
   }
@@ -214,6 +293,16 @@ local function suite(src, expect)
   expect("D left alone: multiplayer", count("BeginRestore") == 0 and count("LoadedOf") == 0)
   fresh(); member("Ann Case"); BanditsNPC.Persistence.LoadedOf = nil; pass(30)
   expect("D no NPC Crew doors: quiet", count("BeginRestore") == 0 and #lines == 0)
+  -- NPC Crew's own sweep has them first: within its 25 tiles (it builds after 8 s), or taken at save (any distance)
+  for _, c in ipairs({ { "near post", { post = { x = 6085, y = 5224, z = 0 } } }, { "taken at save", { bsTaken = { w = 1 } } } }) do
+    fresh()
+    member("Ann Case", c[2])
+    pass(23)                -- missing 85 s (counted from the first pass at +30 s)
+    expect("D " .. c[1] .. ": NPC Crew's sweep first, no try of ours in 85 s", count("BeginRestore") == 0)
+    pass(1)                 -- 90 s: the sweep has not brought them, so it is failing
+    expect("D " .. c[1] .. ": our try after 90 s missing", count("BeginRestore") == 1
+      and said("Ann Case: rebuilt at their post") == 1 and lastLine():find("NPC Crew's own sweep had not brought them back in 90 s", 1, true) ~= nil, lastLine())
+  end
 
   -- ===== E. bounded: two a pass =====
   fresh()
@@ -225,16 +314,42 @@ local function suite(src, expect)
   pass(1)
   expect("E then the last", count("BeginRestore") == 5)
 
-  -- ===== F. tries capped =====
+  -- ===== F. refused: the reason in plain words, five quick tries, then one a minute =====
   fresh()
   member("Noah Nelson", { post = { x = 6080, y = 5260, z = 0 } })
-  answer["u-NoahNelson"] = "notsafe"
+  answer["u-NoahNelson"] = "neutralhere"
   pass(12)
-  expect("F refused: a line with NPC Crew's answer", said("Noah Nelson: not rebuilt at their post 6080,5260,0 (34 tiles from you") == 1
-    and lastLine():find("NPC Crew said notsafe (try 1 of 5)", 1, true) ~= nil, lastLine())
-  pass(60)
-  expect("F five tries, then no more", count("BeginRestore") == 5, tostring(count("BeginRestore")))
-  expect("F one give-up line", said("no more rebuild tries this session") == 1)
+  expect("F refused: NPC Crew's answer in plain words", said("Noah Nelson: not rebuilt at their post 6080,5260,0 (34 tiles from you") == 1
+    and lastLine():find(": a copy of them that left your crew stands there (NPC Crew's answer: neutralhere; try 1)", 1, true) ~= nil, lastLine())
+  pass(4)
+  expect("F five quick tries, one a pass", count("BeginRestore") == 5, tostring(count("BeginRestore")))
+  expect("F then one line: not back, what happens next, what King can do",
+    said("Noah Nelson: not back after 5 tries (a copy of them that left your crew stands there). Trying again every 60 s while you are in the base; Bring here on their card in the crew window builds them next to you") == 1, lastLine())
+  pass(11)
+  expect("F no try for the next 55 s", count("BeginRestore") == 5)
+  pass(1)
+  expect("F a try after a minute", count("BeginRestore") == 6)
+  pass(48)
+  expect("F one a minute after that, never giving up", count("BeginRestore") == 10, tostring(count("BeginRestore")))
+  expect("F the same reason is not said again", said("not rebuilt at their") == 5 and said("not back after") == 1, tostring(said("not rebuilt at their")))
+  answer["u-NoahNelson"] = "warmup"
+  pass(12)
+  expect("F a new reason is said once", said("the game is still loading the crew (NPC Crew's answer: warmup; try 11)") == 1, lastLine())
+  answer["u-NoahNelson"] = nil
+  pass(12)
+  expect("F back at last: one line with the tries", world["u-NoahNelson"] ~= nil
+    and said("Noah Nelson: rebuilt at their post 6080,5260,0") == 1 and lastLine():find("after 12 tries", 1, true) ~= nil, lastLine())
+  fresh()
+  member("Una Known", { post = { x = 6080, y = 5260, z = 0 } })
+  answer["u-UnaKnown"] = "brandnew"
+  pass(12)
+  expect("F a reason we don't know: NPC Crew's own word", lastLine():find(": NPC Crew said brandnew (NPC Crew's answer: brandnew; try 1)", 1, true) ~= nil, lastLine())
+  fresh()
+  member("Bo Body", { post = { x = 6080, y = 5260, z = 0 } })
+  bare["u-BoBody"] = true
+  pass(12)
+  expect("F a bare false on a good tile: NPC Crew could not make the body",
+    lastLine():find(": NPC Crew could not make their body (NPC Crew's answer: no, with no reason; try 1)", 1, true) ~= nil, lastLine())
 
   -- ===== G. the wait restarts when King leaves the base =====
   fresh()
@@ -434,14 +549,204 @@ local function suite(src, expect)
   M.row(row, world[uNr].brain, world[uNr], "NPCCompanion", "NPCCompanion")
   expect("O a new recruit: says when they get a job", row.status == "new, following you: relaxes at the base after 30 min there, then gets a job"
     and row.fix.label == "Give a job")
-  local function noShe(s) s = " " .. s:lower() .. " "; return not (s:find("[^%a]she[^%a]") or s:find("[^%a]her[^%a]")) end
-  local allWords = true
-  for _, l in ipairs(lines) do if not noShe(l) then allWords = false end end
-  expect("O no she or her in any line", allWords)
+  expect("O no she or her in any line", (plainLines()))
 
-  -- ===== P. 76 calls the row =====
+  -- ===== P. 76 calls the row and the away card =====
   expect("P 76 workerRows has the one hook line", type(SRC76) == "string"
     and SRC76:find("if isFn(EmpireCrewPresence, \"row\") then pcall(EmpireCrewPresence.row, row, b, z, prog, raw) end", 1, true) ~= nil)
+  expect("P 76 calls the away card through its table (so the wrapper is used)", type(SRC76) == "string"
+    and SRC76:find("M.awayRow(row, uid, m, d, today, px, py)", 1, true) ~= nil)
+
+  -- ===== Q. King's 2 Dec console: six members posted on upstairs beds come back, each on a free tile of their own =====
+  fresh()
+  M = EmpireCrewPresence
+  upstairs()
+  local bedCrew = {
+    { "Lincoln Gray", { x = 6116, y = 5248, z = 1 }, "6116,5247,1" },
+    { "Mia Ramos", { x = 6116, y = 5248, z = 1 }, "6116,5246,1" },
+    { "Luca Bennett", { x = 6116, y = 5248, z = 1 }, "6117,5247,1" },
+    { "Charles Mitchell", { x = 6116, y = 5250, z = 1 }, "6117,5250,1" },
+    { "Noah Nelson", { x = 6116, y = 5250, z = 1 }, "6118,5250,1" },
+    { "Gabriel Jackson", { x = 6083, y = 5260, z = 1 }, "6084,5260,1" },
+  }
+  for _, c in ipairs(bedCrew) do member(c[1], { post = c[2] }) end
+  member("Wyatt Peterson", { post = { x = 6119, y = 5255, z = 0 } })   -- open floor: came back before too
+  member("Lucy Price", { post = { x = 6084, y = 5258, z = 1 } })
+  local origBR = BanditsNPC.Persistence.BeginRestore
+  local refused = 0
+  for _, c in ipairs(bedCrew) do
+    local e = roster["u-" .. c[1]:gsub(" ", "")]
+    local okR = origBR("probe", { brain = { fullname = "probe" }, post = copy(e.post) })
+    if okR == false then refused = refused + 1 end
+  end
+  world["probe"] = nil
+  expect("Q the mock refuses a bed post with a bare false, as the game did", refused == 6)
+  calls = {}
+  pass(6)                                     -- the first pass that counts (+30 s)
+  local movedOk, distinct, seenAt = true, true, {}
+  for _, c in ipairs(bedCrew) do
+    local uid = "u-" .. c[1]:gsub(" ", "")
+    if postOf(uid) ~= c[3] then movedOk = false; realPrint("   " .. c[1] .. " at " .. postOf(uid) .. ", wanted " .. c[3]) end
+  end
+  expect("Q each bed post moved to the nearest free floor, inside the room (never through the wall, never the dresser)", movedOk)
+  expect("Q one line per move, with the old and new post", said("Lincoln Gray: post 6116,5248,1 is not free floor (a bed or other furniture); moved to 6116,5247,1, the nearest free floor, so NPC Crew can rebuild them there") == 1
+    and said("moved to") == 6, tostring(said("moved to")))
+  expect("Q posts on open floor stay", postOf("u-WyattPeterson") == "6119,5255,0" and postOf("u-LucyPrice") == "6084,5258,1")
+  pass(6)                                     -- 30 s missing: two a pass
+  pass(3)
+  for uid in pairs(roster) do
+    local k = at(uid)
+    if k == "none" or seenAt[k] or squares[k] ~= true then distinct = false; realPrint("   " .. uid .. " at " .. k) end
+    seenAt[k] = true
+  end
+  expect("Q all eight back within four passes, none refused", count("BeginRestore") == 8 and said("not rebuilt") == 0,
+    count("BeginRestore") .. " / " .. said("not rebuilt"))
+  expect("Q each on a free floor tile of their own (no one on a bed, no two on one tile)", distinct)
+  expect("Q the rebuild line names the new post", said("Lincoln Gray: rebuilt at their post 6116,5247,1 (") == 1)
+  pass(20)
+  expect("Q back in the world: no more moves, no more rebuilds", said("moved to") == 6 and count("BeginRestore") == 8)
+  expect("Q no she or her in any line", (plainLines()))
+
+  -- the same, reloaded after the posts were moved and before they were back: the moved posts are kept
+  fresh()
+  upstairs()
+  for _, c in ipairs(bedCrew) do member(c[1], { post = copy(c[2]) }) end
+  pass(6)
+  fresh(true)
+  pass(6 + 6 + 3)
+  expect("Q a reload keeps the moved posts: no second move, all six back", said("moved to") == 0 and count("BeginRestore") == 6
+    and at("u-LincolnGray") == "6116,5247,1")
+
+  -- a crew member standing beside the bed, and a safe post two members share
+  fresh()
+  upstairs()
+  member("Wes Stand", { post = { x = 6084, y = 5260, z = 1 }, live = true, prog = "NPCWork" })
+  member("Gabriel Jackson", { post = { x = 6083, y = 5260, z = 1 } })
+  member("Ann Twin", { post = { x = 6119, y = 5255, z = 0 } })
+  member("Wyatt Peterson", { post = { x = 6119, y = 5255, z = 0 } })
+  pass(6)
+  expect("Q the tile someone stands on is skipped", postOf("u-GabrielJackson") == "6082,5260,1", postOf("u-GabrielJackson"))
+  expect("Q a shared post: the first keeps it, the other moves", postOf("u-AnnTwin") == "6119,5255,0"
+    and postOf("u-WyattPeterson") == "6120,5255,0"
+    and said("Wyatt Peterson: post 6119,5255,0 is also Ann Twin's post; moved to 6120,5255,0") == 1, postOf("u-WyattPeterson"))
+  pass(9)
+  expect("Q all three back, none on another", at("u-GabrielJackson") == "6082,5260,1" and at("u-WyattPeterson") == "6120,5255,0"
+    and at("u-AnnTwin") == "6119,5255,0")
+
+  -- ===== R. no free floor anywhere near: says why, one try a minute, the card's Bring here =====
+  fresh()
+  M = EmpireCrewPresence
+  squares["6125,5265,1"] = "bed"                -- a bed on a landing with no floor around it
+  local uIv = member("Ivy Isolated", { post = { x = 6125, y = 5265, z = 1 } })
+  pass(12)
+  expect("R the post stays (nowhere to move it)", postOf(uIv) == "6125,5265,1" and said("moved to") == 0)
+  expect("R refused: why in plain words and NPC Crew's answer", lastLine():find("Ivy Isolated: not rebuilt at their post 6125,5265,1 (", 1, true) ~= nil
+    and lastLine():find(": no free floor by their post (NPC Crew's answer: no, with no reason; try 1)", 1, true) ~= nil, lastLine())
+  pass(4)
+  expect("R after five tries: one line, and the card knows", said("Ivy Isolated: not back after 5 tries (no free floor by their post)") == 1
+    and type(M.stuck[uIv]) == "table")
+  row = { uid = uIv, away = true, status = "out of range" }
+  EmpireCrewEconomy.awayRow(row, uIv, nil, nil, 10, 6088.5, 5227.5)
+  expect("R the card: not back, why, what to do, and Bring here (works out of range)", row.where == "Not back: no free floor by their post"
+    and row.status == "not back: no free floor by their post. Clear a spot by their post, or press Bring here."
+    and row.missing == true and type(row.fix) == "table" and row.fix.label == "Bring here" and row.fix.anyRange == true, tostring(row.status))
+  local rowN = { uid = "u-Nobody", away = true }
+  EmpireCrewEconomy.awayRow(rowN, "u-Nobody")
+  expect("R a member who is only out of range: 76's card as it was", rowN.where == "Out of range, 40 tiles east of you" and rowN.fix == nil)
+  local helpUp = { key = "helpup", label = "Help up" }
+  local rowH = { uid = uIv, away = true, fix = helpUp }
+  EmpireCrewEconomy.awayRow(rowH, uIv)
+  expect("R a card with its own button (Help up) keeps it", rowH.fix == helpUp)
+  cool[uIv] = true
+  local okBh, msgBh = row.fix.run()
+  expect("R Bring here just used: says to wait", okBh == false and msgBh == "Bring here was just used on Ivy Isolated: try again in a minute", tostring(msgBh))
+  cool[uIv] = nil
+  okBh, msgBh = row.fix.run()
+  expect("R Bring here: NPC Crew's own, they are back next to you", okBh == true and msgBh == "Ivy Isolated is back, next to you"
+    and count("Unstuck " .. uIv) == 2 and world[uIv] ~= nil and M.stuck[uIv] == nil, tostring(msgBh))
+  row = { uid = uIv, away = true }
+  EmpireCrewEconomy.awayRow(row, uIv)
+  expect("R once back, the card has no Bring here", row.fix == nil)
+  -- King clears a spot instead: the next pass moves the post, the next minute's try brings them
+  fresh()
+  M = EmpireCrewPresence
+  squares["6125,5265,1"] = "bed"
+  uIv = member("Ivy Isolated", { post = { x = 6125, y = 5265, z = 1 } })
+  pass(16)
+  squares["6125,5264,1"] = true
+  pass(1)
+  expect("R a spot cleared: the post moves there", postOf(uIv) == "6125,5264,1" and count("BeginRestore") == 5)
+  pass(11)
+  expect("R and the next minute's try brings them", at(uIv) == "6125,5264,1" and said("after 6 tries") == 1 and M.stuck[uIv] == nil, lastLine())
+  expect("R no she or her in any line", (plainLines()))
+
+  -- ===== S. King leaves while they sleep, comes back by day or by night; outside the base; downed in bed =====
+  -- coming back: a bed post (P.Record wrote it while they slept) is moved even when King is just outside the base, so
+  -- NPC Crew's own sweep can use it; our own try waits for the base
+  fresh()
+  upstairs()
+  inBase = false
+  local uOut = member("Olga Out", { post = { x = 6116, y = 5248, z = 1 } })
+  pass(20)
+  expect("S outside the base: the bed post is still moved, no rebuild of ours", postOf(uOut) == "6116,5247,1" and count("BeginRestore") == 0)
+  inBase = true
+  pass(7)
+  expect("S then inside the base: back", at(uOut) == "6116,5247,1")
+  -- taken at save on a bed (a reload while they slept): moved for NPC Crew's sweep, our try only after 90 s
+  fresh()
+  upstairs()
+  local uTk = member("Tom Taken", { post = { x = 6116, y = 5250, z = 1 }, bsTaken = { w = 1 } })
+  pass(6)
+  expect("S taken at save: the post moved at once", postOf(uTk) == "6117,5250,1")
+  pass(17)
+  expect("S taken at save: NPC Crew's sweep first (85 s)", count("BeginRestore") == 0)
+  pass(1)
+  expect("S taken at save: our try after 90 s", at(uTk) == "6117,5250,1")
+  -- downed in bed: NPC Crew and 83 (Help up, Bring here) handle them; the post is left as it is
+  fresh()
+  upstairs()
+  local uDn = member("Dan Down", { post = { x = 6116, y = 5248, z = 1 }, downed = true })
+  pass(40)
+  expect("S downed in bed: post untouched, not rebuilt by us", postOf(uDn) == "6116,5248,1" and count("BeginRestore") == 0)
+
+  -- ===== T. Bring here on a sleeper =====
+  local NIGHT = { enabled = true, blocks = { { type = "work" }, { type = "work" }, { type = "sleep" } } }
+  fresh()
+  M = EmpireCrewPresence
+  hod = 23
+  local uZz = member("Sid Sleep", { live = true, prog = "NPCRoutine", prev = "NPCStay", schedule = copy(NIGHT) })
+  pass(7)
+  BanditsNPC.Persistence.Unstuck(uZz)
+  expect("T a sleeper brought: noted to go back to bed", store().brought[uZz] and store().brought[uZz].prog == "sleep"
+    and said("Sid Sleep: Bring here set them to follow you; back to bed once they stand in a crew base") == 1, lastLine())
+  row = { uid = uZz, status = "no job (following you)", kind = "idle" }
+  M.row(row, world[uZz].brain, world[uZz], "NPCCompanion", "NPCCompanion")
+  expect("T the card: back to bed, with Back to bed", row.status == "following you after Bring here: back to bed once they stand in the base"
+    and row.fix.label == "Back to bed", tostring(row.status))
+  pass(3)
+  expect("T within 20 s: still with you", world[uZz].brain.program.name == "NPCCompanion" and count("ApplyBlock") == 0)
+  pass(1)
+  expect("T after 20 s in the base at night: NPC Crew's sleep block again", count("Sid Sleep:ApplyBlock 3") == 1
+    and world[uZz].brain.program.name == "NPCRoutine" and said("Sid Sleep: back to bed after Bring here") == 1, lastLine())
+  -- brought late at night, the morning comes before the 20 s: not sent to bed, their day block takes over
+  fresh()
+  hod = 5
+  local uMo = member("Mo Morning", { live = true, prog = "NPCRoutine", prev = "NPCStay", schedule = copy(NIGHT) })
+  pass(7)
+  BanditsNPC.Persistence.Unstuck(uMo)
+  hod = 6
+  pass(5)
+  expect("T morning came: not put back to bed, says so once", count("ApplyBlock") == 0 and store().brought[uMo] == nil
+    and said("Mo Morning: morning came, so not put back to bed; their shift plan's day block gives the job back") == 1, lastLine())
+  -- no shift plan: a member sleeping on their own (Stay, tired) is put back to staying put as before
+  fresh()
+  hod = 23
+  local uOwn = member("Ola Own", { live = true, prog = "NPCRoutine", prev = "NPCStay", stayPos = { x = 6090, y = 5230, z = 0 } })
+  pass(7)
+  BanditsNPC.Persistence.Unstuck(uOwn)
+  pass(4)
+  expect("T no shift plan: back to staying put", world[uOwn].brain.program.name == "NPCStay" and count("ApplyBlock") == 0)
+  expect("T no she or her in any line", (plainLines()))
 end
 
 local n, fails = 0, 0
@@ -454,20 +759,42 @@ print = realPrint
 expect("the suite ran to the end" .. (okRun and "" or (": " .. tostring(errRun))), okRun)
 
 -- ===== mutations: each must make the suite fail =====
+local quiet = function() end
 local function probe(src)
   local bad = 0
+  local keep = realPrint
+  realPrint = quiet
   local ok = pcall(suite, src, function(_, cond) if not cond then bad = bad + 1 end end)
+  realPrint = keep
   print = realPrint
   return ok and bad == 0
 end
 expect("M the probe passes on the real source", probe(SRCP) == true)
 local MUTANTS = {
-  { "rebuilds inside NPC Crew's 25 tiles too", "ok = d > CFG.NEAR and inRect(x, y, rect) and loaded", "ok = inRect(x, y, rect) and loaded" },
-  { "rebuilds posts outside the base", "ok = d > CFG.NEAR and inRect(x, y, rect) and loaded", "ok = d > CFG.NEAR and loaded" },
-  { "no 30 s wait", "m.seen >= 2 and now - m.since >= CFG.MISSING_MS and built < CFG.PER_PASS", "built < CFG.PER_PASS" },
+  { "rebuilds inside NPC Crew's 25 tiles at once", "sweep = d <= CFG.NEAR or takenAtSave(a, entry)", "sweep = takenAtSave(a, entry)" },
+  { "taken at save rebuilt at 30 s", "sweep = d <= CFG.NEAR or takenAtSave(a, entry)", "sweep = d <= CFG.NEAR" },
+  { "rebuilds posts outside the base", "ok = inRect(x, y, rect) and loaded", "ok = loaded" },
+  { "no 30 s wait", "local due = m.seen >= 2 and now - m.since >= (sweep and CFG.NEAR_MS or CFG.MISSING_MS)", "local due = true" },
   { "no cap per pass", "built < CFG.PER_PASS then", "true then" },
-  { "tries never capped", "if m.tries >= CFG.TRIES then", "if false then" },
+  { "no minute between tries after five", "local slow = m.tries < CFG.TRIES or now - (m.lastTry or 0) >= CFG.SLOW_MS", "local slow = true" },
+  { "gives up after five tries", "local slow = m.tries < CFG.TRIES or now - (m.lastTry or 0) >= CFG.SLOW_MS", "local slow = m.tries < CFG.TRIES" },
+  { "never says they are not back", "if not m.saidStuck then", "if false then" },
+  { "the card never learns", "M.stuck[uid] = { why = plain, what = WHAT[key] or \"Press Bring here.\", tries = m.tries }", "" },
+  { "every slow try said again", "if m.tries <= CFG.TRIES or plain ~= m.lastWhy then", "if true then" },
+  { "a bare false on a bed reads as a body problem", "if not safe(a, sq) then return \"no, with no reason\", WHY.notile, \"notile\" end", "" },
   { "rebuilds followers", "if FOLLOW[prog or \"NPCCompanion\"] then return true end", "" },
+  { "downed members' posts moved and rebuilt", "if entry.dismissed or entry.riding or entry.loggedOut or b.downed then return true end",
+    "if entry.dismissed or entry.riding or entry.loggedOut then return true end" },
+  { "a bed post is never moved", "c.entry.post = { x = nx, y = ny, z = nz }", "" },
+  { "posts moved only inside the base", "if not warm then fixPosts(a, mine, live) end\n    local rect = activeBase(player)",
+    "local rect = activeBase(player)\n    if rect and not warm then fixPosts(a, mine, live) end" },
+  { "a shared post stays shared", "if not taken[k] and free(a, c.sq) then", "if free(a, c.sq) then" },
+  { "two moved members get one tile", "taken[keyOf(nx, ny, nz)] = c.uid", "" },
+  { "the free tile goes through walls", "if n then pcall(function() reach = sq:canReachTo(n) == true end) end", "if n then reach = true end" },
+  { "a tile someone stands on counts as free", "if not taken[k] and empty(n) then return n end", "if not taken[k] then return n end" },
+  { "the card has no Bring here", "pcall(M.awayStuck, row, uid)", "" },
+  { "a sleeper brought goes back to their day job", "if sleepTime(a, b) then return { prog = \"sleep\", name = nameOf(b, uid) } end   -- asleep (or due): back to bed", "" },
+  { "a sleeper put back to bed after the morning", "if rec.prog == \"sleep\" and b and not sleepTime(a, b) then", "if false then" },
   { "no start delay", "if now - M.startMs < CFG.START_MS then return end", "" },
   { "a Follow by hand is ignored", "if not M._ours then pcall(M.handOrder, z, prog) end", "" },
   { "our own order counts as King's", "M._ours = true\n    local ok, r1, r2 = pcall(f, ...)", "M._ours = false\n    local ok, r1, r2 = pcall(f, ...)" },

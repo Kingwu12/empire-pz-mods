@@ -1310,6 +1310,25 @@ for _, sc in ipairs(FIXSIZES) do
   expect("B " .. name .. ": the refusal and its button, clear of everything", #p == 0 and has("draw a forest zone")
     and UI.instance and UI.instance.fixBtn.visible ~= false, table.concat(p, " | "))
 end
+-- a member not back at their post after five tries (82_CrewPresence's card, 2 Dec 2026): why, what King can do, and NPC
+-- Crew's Bring here, which works out of range. The row as 82's M.awayStuck sets it on 76's away card.
+local STUCKSIZES = {{"Medium", 1920, 1080}, {"Large", 800, 600}, {"Small", 1280, 800}, {"Large", 1280, 800}}
+for _, sc in ipairs(STUCKSIZES) do
+  local name, p = runScene(sc[1], sc[2], sc[3], "demo", "crew", "stuck", nil, function(win)
+    local r = DATA.rows[8]
+    r.missing, r.kind = true, "missing"
+    r.where = "Not back: no free floor by their post"
+    r.status = "not back: no free floor by their post. Clear a spot by their post, or press Bring here."
+    r.tip = "Tried 5 times to bring them back at their post. Tries again every minute while you're in the base."
+    r.fix = {key = "presence", label = "Bring here", anyRange = true,
+      tip = "NPC Crew's Bring here: builds them next to you. They keep their job.", run = function() return true end}
+    win:refresh(false)
+    win:select("d8")
+  end)
+  expect("B " .. name .. ": not back, why, what to do and Bring here, clear of everything", #p == 0
+    and has("Not back: no free floor by their post") ~= nil and has("Clear a spot") ~= nil and UI.instance and UI.instance.fixBtn.visible ~= false
+    and UI.instance.fixBtn.title == "Bring here", table.concat(p, " | "))
+end
 -- the Economy tab at full HD and in a narrow window, Medium and Large text (the previews): the list, a good's detail,
 -- the stopped chains scrolled into view
 local function toStopped(win)
