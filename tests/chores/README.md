@@ -188,15 +188,37 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   the 20:00 report; crew deaths lower wellbeing for a week; MP / late load / fail-closed; every started batch handed to the
   crew economy books (76); openReport falls back to the console (mutations: no deduction, no rotation, no hunger gate,
   plan not restored, Produce not capped, running batch charged).
-- `crewecon_test.lua` (76_CrewEconomy): the Crew economy window. Meals booked by item from the TellServerRemoved inside
-  NPC Crew's eat calls (a refused meal, a removal outside a meal, an unseen item), drinks from bottle and tap; batches
-  booked per trade and per worker; economy: food / water / materials in, goods out per trade, net per item, today and the
-  7-day average over days on the books, days of food left from base storage (food only); worker rows (job, bench tier,
-  skill progress, points, wellbeing words, working / idle / unwell / away and why, made today and in 7 days); totals and
-  header; Assign calls 63's assignOne with her body; standing-order rows, add / move / keep / take out; a failing NPC Crew
-  or 75 / 63 call gives a reason, never an error; the window builds with mock widgets, refreshes at most once a second,
-  keeps the selection (mutations: refused meal booked, unseen meal dropped, context left open, wrong average, brain
-  instead of body, refresh every frame).
+- `crewecon_test.lua` (76_CrewEconomy + 78_CrewEconomyUI): the Crew economy window's books and controls. Meals booked by
+  item from the TellServerRemoved inside NPC Crew's eat calls (a refused meal, a removal outside a meal, an unseen item),
+  drinks from bottle and tap; batches booked per trade and per worker; economy: food / water / materials in, goods out per
+  trade, net per item, today and the 7-day average over days on the books, days of food left from base storage (food
+  only); worker rows (job, bench tier, skill progress, points, wellbeing words, working / idle / unwell / away and why, 75's
+  own status words for a scavenger, made today and in 7 days); totals and header; Assign calls 63's assignOne with her
+  body; standing-order rows, add / move / keep / take out; a failing NPC Crew or 75 / 63 call gives a reason, never an
+  error. The window: three tabs, a card per worker, a click selects her, the Assign / keep / Up / Add / Take out buttons,
+  her rare finds, the chains-off Production view, the Stock table, the text-size button reopens on the same tab, data read
+  only after a few game minutes and at least a second, or on a tab switch, and the selection kept; no game named in 76 or
+  78 (mutations: refused meal booked, unseen meal dropped, context left open, wrong average, brain instead of body, data
+  read every frame, a tab switch showing stale data).
+- `crewui_test.lua` (78_CrewEconomyUI + 76_CrewEconomy): the Crew economy window's layout. Every drawText / drawRect /
+  drawRectBorder, button, box and the portrait recorded with its absolute rect, text measured as characters x a per-font
+  width (Small 7, Medium 9, Large 12; heights 13 / 17 / 23). In 108 scenes (Small / Medium / Large x 800x600 / 1280x800 x
+  six data sets: a believable base; 20 crew with 24-character names, 8 chains of 8 stages, numbers to 99999, 8 things to
+  bring back and 10 rare finds with long names; no finds; chains off; chainStatus failing; no crew x the three tabs) plus
+  78 more (scrolled to the end, every chain open or shut, the Raw filter, a long message, an away member, no skill, no
+  wellbeing, the 3D portrait): no text overlaps text or runs under a button, text stays inside its panel, everything
+  stays inside the window, buttons don't overlap and their titles fit, no item id on screen, and each tab shows its parts:
+  all five tiles with whole labels and the days of the good that runs out first; each crew card's name (12+ letters before
+  "...") and status (26+ letters over two lines) and her whole trade word on the chip; the Keep and Have columns; only her
+  order lines with the Add row right under them; Bring back cards of one width; every arrow pointing at a card; short
+  stage names; the amber bottleneck card; net green / red; a kind tag on every stock row; "steady" and "-" for still and
+  empty cells; with no crew one grey message, no profile and no "click a card". One 3D model for every member and window,
+  hidden on another tab and for an away member; no chain read per frame; the hover tip stays inside its panel. With
+  CREWUI_DUMP as a 4th argument it prints the draw lists for `tools/dev/crewui_preview.py` (mutations, each caught by a
+  probe of three scenes a tab: a hard-coded name width, no "..." cut, bottleneck not amber, net colours swapped, days
+  left when not running out, the profile never shortened on a small window, fixed-width stage cards, a row ending in an
+  arrow, the name squeezed by the chip, the chip cut for the name, the card status on one line, the chip showing a chain
+  stage, empty rows under her lines, the kind tag dropped, tile labels cut).
 - `homebags_test.lua` (64_HomeBags + 13_AutoChores): what you take out of a kept bag goes back after two idle looks (not during
   a timed action, not from your hands, belt, worn or favourites), an ejected mag goes to the pouch holding that kind, a kept bag
   inside a plain backpack, a bag you moved it to on purpose makes it forget, full or refusing bags, the bag off you, the 2 s
