@@ -932,6 +932,8 @@ local PAUSE_STATUS = {
     done       = { "done", "done for today: the shelves hold what they should" },
     workhungry = { "resting", "resting: too hungry to work, needs a meal" },
     workthirsty = { "resting", "resting: too thirsty to work, needs water" },
+    workeat    = { "resting", "resting: eating before the next batch" },     -- 84_CrewHunger's hold (2 Dec 2026)
+    workdrink  = { "resting", "resting: drinking before the next batch" },
     worktired  = { "resting", "resting: too tired to work, needs sleep" },
     workoff    = { "needs", "needs you: crew work days are off" },
     workshort  = { "needs", "needs you: short of materials" },
@@ -2872,7 +2874,17 @@ function M.cansShut()
     local ok, c = pcall(H.cansShut)
     return (ok and type(c) == "table" and (tonumber(c.n) or 0) > 0) and floor(c.n) or nil
 end
-function M.cansWords(n) n = floor(tonumber(n) or 0); return n .. ((n == 1) and " can" or " cans") .. ": needs a can opener" end
+-- (2 Dec 2026, the frame check: "3 cans: needs a can opener." read as a status) next to a food figure, short: "3 sealed
+-- cans not counted: no can opener"; and what to do, a sentence: the Hands off to-do and the Economy tab's line
+function M.cansWords(n)
+    n = floor(tonumber(n) or 0)
+    return n .. ((n == 1) and " sealed can" or " sealed cans") .. " not counted: no can opener"
+end
+function M.cansTodo(n)
+    n = floor(tonumber(n) or 0)
+    return n .. ((n == 1) and " can" or " cans") .. " the crew can't open: put a can opener or a sharp knife in a crew box. "
+        .. ((n == 1) and "It isn't" or "They aren't") .. " counted as food until then."
+end
 
 -- ---------- the food line's reason (1 Dec 2026) ----------
 -- short, for the header and the Economy tab's food line, or nil: NPC Crew's needs are off, or the crew were mostly out
@@ -2881,7 +2893,7 @@ function M.foodWhy(f)
     f = type(f) == "table" and f or {}
     local m = f.model
     if type(m) == "table" and (tonumber(m.perDay) or 0) <= 0 then return "NPC Crew's needs are off" end
-    if tonumber(f.cansShut) then return M.cansWords(f.cansShut) end   -- 2 Dec 2026: never count food they can't open
+    -- sealed cans nobody can open: said at the figures (cansWords) and as a to-do (cansTodo), not here
     if f.near and f.near < CFG.NEAR_LOW and (tonumber(f.away) or 0) == 0 then
         return "crew near you " .. floor(f.near * 100 + 0.5) .. "% of the time"
     end
@@ -2933,10 +2945,7 @@ function M.kcalWords(f, m, crew)
         if f.near then s[#s + 1] = "This week they were near you " .. floor(f.near * 100 + 0.5) .. "% of the time." end
     end
     if f.each then s[#s + 1] = "Measured near you: " .. fmt1(f.each) .. " meals a day each." end
-    if tonumber(f.cansShut) then
-        s[#s + 1] = M.cansWords(f.cansShut) .. ": they are not counted as food. The crew open cans with a can opener or a"
-            .. " sharp knife in a crew base box; jars and pull-tab cans open by hand."
-    end
+    if tonumber(f.cansShut) then s[#s + 1] = M.cansTodo(f.cansShut) .. " Jars and pull-tab cans open by hand." end
     crew = tonumber(f.crew) or tonumber(crew)
     if crew and crew > 0 then
         local day = crew * (tonumber(m.kcalDay) or 0)
@@ -2968,9 +2977,9 @@ function M.foodCard(player)
     end
     local d = tonumber(fd.days) or 0
     local cn = fd.cansShut   -- the same snapshot as the days
-    local cans = cn and { text = M.cansWords(cn) .. ".", key = "cans",
-        tip = "The crew open cans the game's way: a can opener or a sharp knife in a crew base box or in their bag. Until"
-            .. " there is one, these cans aren't counted as food. Jars and pull-tab cans open by hand." } or nil
+    local cans = cn and { text = M.cansTodo(cn), key = "cans",
+        tip = "The crew open cans the game's way: with a can opener or a sharp knife in a crew base box or in their own"
+            .. " bag. Jars and pull-tab cans open by hand." } or nil
     local eat = "the crew of " .. crew .. " eat " .. M.kcalText(fd.needKcal) .. " a day"
     local text
     if fd.stockKcal <= 0 then text = "No food for the crew in storage: " .. eat .. "."
@@ -2983,7 +2992,7 @@ function M.foodCard(player)
                           key = "food" }, cans = cans }
     end
     return { line = { label = "Food", value = "for " .. daysWord(d) .. " (" .. M.kcalText(fd.stockKcal) .. " in storage, "
-        .. eat .. ")", tone = "text" }, cans = cans }
+        .. eat .. (cn and ("; " .. M.cansWords(cn)) or "") .. ")", tone = "text" }, cans = cans }
 end
 
 -- ---------- the Hands off water card (2 Dec 2026, 84_CrewThirst) ----------
@@ -3049,7 +3058,8 @@ local function headerLines(t)
             .. (f.avg and (" (7-day" .. tail .. ")") or (" (today so far" .. tail .. ")"))
             .. ((f.stockKcal == nil) and ",  storage not read yet"
                 or (",  " .. (f.daysLeft and ("food for about " .. fmt1(f.daysLeft) .. " days ") or "")
-                    .. "(" .. M.kcalText(f.stockKcal) .. " in storage)"))
+                    .. "(" .. M.kcalText(f.stockKcal) .. " in storage"
+                    .. (tonumber(f.cansShut) and ("; " .. M.cansWords(f.cansShut)) or "") .. ")"))
     else
         food = "Food: " .. (f.today or 0) .. " meals today"
             .. (f.avg and (", " .. fmt1(f.avg) .. " a day (7-day" .. (why and ("; " .. why) or "") .. ")")

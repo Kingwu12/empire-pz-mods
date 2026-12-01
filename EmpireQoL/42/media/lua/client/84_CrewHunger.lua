@@ -43,6 +43,10 @@
 --      the jar and its lid (Routine giveBackLeftover, FoodRules.SealedLeftover). A sealed piece is always eaten whole.
 --      76 counts sealed food only while it can be opened; with no opener its Economy line and Hands off say
 --      "N cans: needs a can opener" (M.cansShut).
+--   5. A MEAL BEFORE THE NEXT BATCH (2 Dec 2026, King: "npc are starving apparantly"; Luca sat at a bench all day,
+--      hungry). NPC Crew never sends a bench worker to eat mid-batch (Routine.MidJob), and between batches it starts the
+--      next one at once, so a meal had one tick to start in. Production.PickNext is wrapped: a member past the eat point
+--      with food they may eat gets no new batch until they have eaten. A batch is never cut. See section 5 below.
 --   Single player only (as 76): in multiplayer the server eats (Storage.CrateUse) and nothing here is installed.
 -- The numbers are in this file only: 76 (the books, the Hands off food card), 80 (Best jobs) and 81 (days away) read
 -- them from here. Console, once a session: "[EmpireCrewHunger] realistic: 2 meals a day (2200 kcal), 5.83 a game hour,
@@ -68,6 +72,9 @@ M.CFG = {
     CRUMB = 0.01,       -- vanilla's crumb rule: a rest worth less hunger than this is eaten too
     OPEN_MS = 5000,     -- the answer "is there a can opener in the crew's storage" is kept this long
     HUNGRY_OVER = 10,   -- the "hungry:" console line: this many points past the eat point
+    HOLD_PICKS = 3,     -- 5.: a bench worker past the eat point gets "workeat" from PickNext this many times at most
+                        -- (NPC Crew asks every 12 s, Production.SCAN_MS): about half a minute free for NPC Crew to send them
+    COOL_H = 1,         -- a hold that brought no meal (the food is out of reach): not again for that member for a game hour
 }
 local CFG = M.CFG
 
@@ -700,6 +707,98 @@ function M.wrapEatCrate(orig)
     end
 end
 
+-- ---------- 5. a meal before the next batch (2 Dec 2026) ----------
+-- A person finishes the batch in hand, then eats. NPC Crew sends a member to eat from Routine.MaybeStart, at the top of
+-- every NPCWork tick (shared/BanditsNPCPrograms.lua:3177), but never mid-batch: Routine.MidJob says yes while
+-- prodJob.finishHour is set or a finished batch is on its way to storage (shared/BanditsNPCRoutine.lua:523, :528), and
+-- MaybeStart then returns false (:660). Once the batch is in, NPCWork asks Production.PickNext for the next line
+-- (Programs.lua:3862; Production.lua:7063) and starts it at once (AutoStart, Programs.lua:3889): one tick for a meal.
+-- Production.PickNext is wrapped (the outermost wrap: 75_CrewWork's gate loads first). A recruited member on NPCWork with
+-- no batch in hand, at or past NPC Crew's eat point (Needs.GetCritical: the number MaybeStart compares, Routine.lua:685)
+-- and with food they may eat (in their bag: Routine.FoodInInventory, NPC Crew's own pick; or in the crew's storage: 76's
+-- foodKcal, the food the crew may eat) gets no line and the code "workeat". NPCWork writes it to prodPause and waits at
+-- the bench (Programs.lua:3893), where MidJob is false, so MaybeStart on the next tick sends them to eat. Thirst the
+-- same ("workdrink"): MaybeStart uses one point for every need (84_CrewThirst reads it as its drink point); water is
+-- their bottle (Routine.DrinkInInventory) or 84_CrewThirst's stock (barrels, sinks, bottles in storage, taps, a well).
+-- 84_CrewThirst's wraps are not touched. Hunger first, NPC Crew's NeedSpots order (Routine.lua:212).
+-- Never stuck: no food (or water) they may use -> no hold, the batch starts; the Hands off food card and the "no meal:"
+-- line say why. A hold gives HOLD_PICKS answers; if no meal came of it (the food is out of reach), the batch starts and
+-- that member isn't held again for COOL_H game hours. 63_CrewAutoJobs asks PickNext too: "workeat" is no code it moves a
+-- member for (BENCH_IDLE), and a member on another job is never held. Console: "hold: <name> ...", once a game hour.
+local function thirstOf(b)
+    local N, n = (NPC() or {}).Needs, nil
+    if isFn(N, "Get") then pcall(function() n = N.Get(b) end) end
+    if type(n) ~= "table" then n = b.needs end
+    return type(n) == "table" and (tonumber(n.thirst) or 0) or 0
+end
+-- NPC Crew's drink point, as 84_CrewThirst reads it (its model().crit); the eat point without it (the same number)
+local function drinkPoint()
+    local Th, at = EmpireCrewThirst, nil
+    if isFn(Th, "model") then pcall(function() at = tonumber(Th.model().crit) end) end
+    return at or eatPoint()
+end
+-- food this member may eat: true + where ("bag", "storage", "unread": storage not read yet, the hold is short), or false
+function M.foodFor(zombie)
+    local R, it = (NPC() or {}).Routine, nil
+    if zombie and isFn(R, "FoodInInventory") then pcall(function() it = R.FoodInInventory(zombie) end) end
+    if it then return true, "bag" end
+    local E, k = EmpireCrewEconomy, nil
+    if isFn(E, "foodKcal") then pcall(function() k = E.foodKcal(false) end) end
+    if k == nil then return true, "unread" end
+    return (tonumber(k) or 0) > 0, "storage"
+end
+-- water this member may drink: the same answers ("endless": taps or a well)
+function M.waterFor(zombie)
+    local R, it = (NPC() or {}).Routine, nil
+    if zombie and isFn(R, "DrinkInInventory") then pcall(function() it = R.DrinkInInventory(zombie) end) end
+    if it then return true, "bag" end
+    local Th, st = EmpireCrewThirst, nil
+    if isFn(Th, "stock") then pcall(function() st = Th.stock(false) end) end
+    if type(st) ~= "table" then return true, "unread" end
+    if st.endless then return true, "endless" end
+    if (tonumber(st.litres) or 0) > 0 then return true, "storage" end
+    if not st.read then return true, "unread" end
+    return false, "none"
+end
+local HOLD = {}   -- uid -> { kind = "eat" | "drink", n = answers given, cool = the game hour it may hold again }
+M._hold = function() return HOLD end
+-- true + "workeat" / "workdrink" when this member eats or drinks before starting the next batch; false otherwise
+function M.holdBatch(zombie, b)
+    if not (mine(b) and type(b.program) == "table" and b.program.name == "NPCWork") then return false end
+    if b.routineTask or (b.prodJob and b.prodJob ~= false) or type(b.prodDrop) == "string" then return false end
+    local uid = uidOf(b)
+    local kind, h, at = nil, nil, eatPoint()
+    if hungerOf(b) >= at and M.foodFor(zombie) then kind, h = "eat", hungerOf(b)
+    elseif thirstOf(b) >= drinkPoint() and M.waterFor(zombie) then kind, h, at = "drink", thirstOf(b), drinkPoint() end
+    local hold = HOLD[uid]
+    if not kind then HOLD[uid] = nil; return false end   -- fed and watered (or nothing to eat): the next batch
+    local hr = worldHours()
+    if hold and hold.cool then
+        if hr and hr >= hold.cool - CFG.COOL_H and hr < hold.cool then return false end
+        hold = nil
+    end
+    if hold and hold.kind ~= kind then hold = nil end
+    if not hold then hold = { kind = kind, n = 0 }; HOLD[uid] = hold end
+    local what = (kind == "eat") and "hunger" or "thirst"
+    if hold.n >= CFG.HOLD_PICKS then
+        hold.cool = (hr or 0) + CFG.COOL_H
+        M.say(b, "holdoff", "hold: " .. who(b) .. " " .. what .. " " .. math.floor(h + 0.5) .. ": no "
+            .. ((kind == "eat") and "meal" or "drink") .. " came of the wait (out of reach?), starts the next batch")
+        return false
+    end
+    hold.n = hold.n + 1
+    M.say(b, "hold", "hold: " .. who(b) .. " " .. what .. " " .. math.floor(h + 0.5) .. " (" .. ((kind == "eat") and "eats" or "drinks")
+        .. " at " .. math.floor(at + 0.5) .. "): " .. ((kind == "eat") and "eats" or "drinks") .. " before the next batch")
+    return true, (kind == "eat") and "workeat" or "workdrink"
+end
+function M.wrapPickNext(orig)
+    return function(zombie, brain, ...)
+        local ok, hold, why = pcall(M.holdBatch, zombie, brain)
+        if ok and hold then return nil, why end
+        return orig(zombie, brain, ...)
+    end
+end
+
 -- ---------- load ----------
 -- wraps each NPC Crew call once (a second load finds its own wrapper); the names hooked and the names missing
 function M.installHooks()
@@ -725,6 +824,7 @@ function M.installHooks()
     wrap(B.Routine, "Routine", "FoodInInventory", M.wrapFoodInInv)
     wrap(B.Storage, "Storage", "TellServerRemoved", M.wrapRemoved)
     wrap(B.FoodRules, "FoodRules", "MayEat", M.wrapMayEat)
+    wrap(B.Production, "Production", "PickNext", M.wrapPickNext)
     return hooked, missing
 end
 

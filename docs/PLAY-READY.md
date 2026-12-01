@@ -308,15 +308,18 @@ You said: "they should be able to open cans with tools". NPC Crew never let the 
 What happens now, with nothing to click:
 - **A can opener or a sharp knife in a crew base box, or in their own bag,** and a hungry crew member opens and eats tinned food. The empty can is left behind. A dull or broken one opens nothing.
 - **Jars and pull-tab cans** (sardines and the like) open by hand, no tool needed.
-- **No can opener anywhere:** the cans are not counted as food. The Economy tab's food line says "3 cans: needs a can opener" and Hands off has the to-do "3 cans: needs a can opener." Put a can opener in a crew base box and both go away.
+- **No can opener anywhere:** the cans are not counted as food. Hands off has the to-do "3 cans the crew can't open: put a can opener or a sharp knife in a crew box. They aren't counted as food until then." The Economy tab says the same at the top. Every food figure says it leaves them out: the food line ends "3 sealed cans not counted: no can opener", and the "All food" row says "not counting 3 sealed cans". Put a can opener in a crew base box and all of it goes away.
 - **Food you locked in NPC Crew's food list stays locked.**
 - **One number for food days.** The Food lasts tile, the Economy tab's food line, the Hands off food line and Best jobs all show the same days: food the crew can eat, by its calories, over what the crew eat in a day.
 - **The Work areas tab** no longer stops with an error when it says which way an area is from the base.
 - **The Economy tab's ledger** no longer prints an error for each food kind it checks.
 
-Console: one line per meal (`meal: Luca ate Tinned Beans + 2 more (1200 kcal) from the crate at 5,5,0`), one when a crew member finds no food they may eat (`no meal: ...` and why), and, once a member is well past hungry with no meal, `hungry: Luca hunger 84 (eats at 70), last meal 6 h ago: ...` saying what is in the way. At most one of each a crew member an hour. "Hungry" on the crew's day line starts below the point where they go to eat, so it does not mean starving. A crew member working at a bench eats between batches, not in the middle of one.
+- **A crew member at a bench eats before the next batch.** NPC Crew only lets a bench worker eat between batches, and it gave them one moment to do it, so a worker could go batch after batch hungry. Now a worker who is hungry when a batch ends eats before starting the next one; the card says "Eating before the next batch." The batch they are on is never cut. Thirsty works the same ("Drinking before the next batch."). With no food or water anywhere, they carry on working and Hands off says there is no food.
+- **"Hungry" and "thirsty" on the crew card start where the crew go to eat or drink** (70, or 40 while relaxing), not at 50. A crew member who eats normally no longer reads hungry a third of the time.
 
-Not seen in play yet: the can opener check against real items, the empty can left behind, and the console lines in your game.
+Console: one line per meal (`meal: Luca ate Tinned Beans + 2 more (1200 kcal) from the crate at 5,5,0`), one when a crew member finds no food they may eat (`no meal: ...` and why), and, once a member is well past hungry with no meal, `hungry: Luca hunger 84 (eats at 70), last meal 6 h ago: ...` saying what is in the way. A bench worker kept back to eat: `hold: Luca hunger 75 (eats at 70): eats before the next batch`. At most one of each a crew member an hour.
+
+Not seen in play yet: the can opener check against real items, the empty can left behind, a bench worker going to eat between batches, and the console lines in your game.
 
 ## The crew go to bed at night, each in a bed of their own (1 Dec, night)
 

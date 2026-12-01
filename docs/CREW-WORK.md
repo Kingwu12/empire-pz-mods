@@ -104,8 +104,16 @@ is something the crew can't use.
   looked at most every 5 s). Opening leaves the empty can or jar (NPC Crew's own leftover). A kind King locked in NPC
   Crew's food list stays locked. A sealed can is eaten whole, never cut in place. No setting.
 - **Count only what the crew can eat.** Food days and the Economy tab count a sealed can only while an opener is
-  reachable. With none, the tab's food line says "N cans: needs a can opener" and Hands off shows the to-do
-  "N cans: needs a can opener." (the cans are not counted as food).
+  reachable. With none, every food figure says the cans are left out of it, and there is one to-do sentence (2 Dec
+  2026, the frame check: "3 cans: needs a can opener." read as a status, and "All food" did not say it left them out):
+  - next to a figure, 76's `cansWords`: "3 sealed cans not counted: no can opener" (the Hands off food line, the tab's
+    header storage figure, the Food lasts tile and the All food row's hover); under the All food row's figure, right
+    aligned in the warn colour, "not counting 3 sealed cans: no can opener" (or "not counting 3 sealed cans" when that
+    is wider than half the bar; 84_CrewLedger's `row.cans`);
+  - what to do, 76's `cansTodo`: "3 cans the crew can't open: put a can opener or a sharp knife in a crew box. They
+    aren't counted as food until then." It is the Hands off to-do (in the food block, after the food need or line, so
+    it shows with no water card too; 2 lines on its card at 800x600 Large) and a sentence on the Economy tab's top
+    line (that line takes a 4th line while the to-do is there, so the sentence is never cut).
 - **One food-days figure.** Every food-days number (the Economy tab's Food lasts tile and header, the Hands off food
   line or card, Best jobs' "Food lasts N days") is 76's `foodDays()`: the calories the crew can reach and eat in base
   storage divided by what the whole crew eat a day, one snapshot kept 5 s. `economy().food.daysLeft` is that figure,
@@ -865,16 +873,37 @@ Crew's functions (nothing of NPC Crew is edited). All the numbers are in 84 (`DA
   mid-job (NPCWork); NPC Crew eats between batches", or no food spot it may use.
 - **Sealed food:** see Common sense first. Cans open with a can opener or a sharp knife in the bag or a crew base box;
   jars and pull-tab cans by hand.
-- **"hungry" on the crew's day line is not starving:** 75's day line says hungry from 50, under NPC Crew's eat point
-  (70), so a member who eats normally reads hungry about 3 hours in 10. NPC Crew lets a bench worker eat only between
-  batches (Routine.MidJob while a batch runs); the "hungry:" console line says when that is the reason.
+- **"hungry" and "thirsty" start at NPC Crew's eat and drink point (2 Dec 2026).** The words used to start at 50,
+  under the eat point, so a member who ate normally read hungry about 3 hours in 10. 75's `needPoint(b)` is NPC
+  Crew's own point (`Needs.GetCritical()` or `Needs.Critical`, 70; 40 while relaxing, BanditsNPCRoutine.lua:685-695),
+  and every place the words describe hunger or thirst uses it: the crew card's day line (`wellbeing`) and the day's
+  grant words (`m.why`, `m.whyLong`, the 20:00 report). "starving" and "parched" stay at 90, where no work points
+  are given.
+- **A meal before the next batch (84, 2 Dec 2026).** NPC Crew lets a bench worker eat only between batches
+  (Routine.MidJob, Routine.lua:278: a batch's `prodJob.finishHour` :523, a drop on the way `prodDrop` :528, a haul, a
+  crate in use), and between batches it gives one tick: closeDrop (Programs.lua:3335-3375) clears the drop and ends
+  the tick, the next NPCWork.Main (:3166) runs Needs.Update (:3176) and Routine.MaybeStart (:3177, Routine.lua:648),
+  then Production.PickNext (:3862, Production.lua:7063) and AutoStart (:3889) start the next batch. A worker who
+  missed that tick (or reached the eat point mid-batch) started batch after batch. 84 wraps Production.PickNext: an
+  NPCWork member with no batch and no drop on the way (`prodJob`, `prodDrop`, `routineTask` all clear) at or past the
+  eat point, with food it may reach (bag food, or calories in storage, or storage not read yet), gets no batch; PickNext
+  answers nil, "workeat" (NPC Crew keeps the why as prodPause, :3893), and MaybeStart sends them to eat on the next
+  tick. Thirst the same at 84_CrewThirst's drink point with water ("workdrink"; endless taps count, 84_CrewThirst's
+  wraps untouched). The card says "Eating before the next batch." (75's PAUSE; 76: "resting: eating before the next
+  batch"). Never mid-batch, never another program, never a member not recruited. No food or water anywhere: the
+  batch starts (no deadlock) and Hands off has the no-food need. At most 3 answers in a row (3 PickNext scans, 12 s
+  each); a wait that brought no meal (food out of reach) starts the batch, says `hold: Luca hunger 75: no meal came of
+  the wait (out of reach?), starts the next batch`, and is not tried again for a game hour. Console: `hold: Luca
+  hunger 75 (eats at 70): eats before the next batch`, at most once a member an hour.
 - **The day of a member (lifecycle):** awake and working, hunger rises 5.83 an hour and the member eats at 70 (about
   every 12 hours); asleep in bed (81_CrewSleep) hunger keeps rising as NPC Crew's Update runs while the body is loaded;
   away or unloaded, Update skips the time (no body) and 81 charges the days by calories when the body is back, never
   twice (settled days join the granted days); after a reload the hooks are put on again at load (idempotent) and a
   part-eaten bag piece comes back from the saved "h"; out of food the member stays hungry, and at 90 earns no work
   points until food is in storage again. The food card counts NPC Crew's own crew list (Squad.Collect).
-- Test: `tests/chores/crewhunger_test.lua` (118 checks, with mutations; section 5: sealed food and the console), plus
+- Test: `tests/chores/crewhunger_test.lua` (160 checks, with mutations; section 5: sealed food, the cans wording and
+  the console; section 6: a meal before the next batch, as NPCWork ticks), plus `crewwork_test.lua` E2 (the words at
+  NPC Crew's point), plus
   the H section of `crewcatchup_test.lua`, the food line and one food-days figure of `crewplanner_test.lua` and the food
   card and cans to-do of `crewui_test.lua`.
 
@@ -1523,7 +1552,10 @@ doesn't stay in storage) is NPC Crew's, and which of our movers triggers it in t
   (read in NPC Crew's notes on the jar, not seen), and that a part-eaten bag piece comes back from ConsumedUse "h" after
   a reload with its calories; NPC Crew taking the "refused" end for an empty crate as its source says; the hooks
   firing in the live mod (NPC Crew called through its tables); NeedsRateMult read once a second (a sandbox change
-  shows within a second); a member out of food staying hungry and kept from work at 90 as 75 says.
+  shows within a second); a member out of food staying hungry and kept from work at 90 as 75 says. The hold before the
+  next batch: that MaybeStart starts the meal on the tick after PickNext answers "workeat" at a real bench, and the
+  card's "Eating before the next batch." in between (the test drives NPCWork's tick order from the source, not the
+  game).
 - 84_CrewThirst in the real game: a tap on running water reporting 10000 and useFluid not lowering it, and a barrel
   going down by what DrinkAt moved (NPC Crew's notes on the bytecode, Water.lua:2239-2242, not seen); NPC Crew reading
   DRINK_SIP at call time and calling Needs.Reduce right after a drink (read in its source); the fluid type strings

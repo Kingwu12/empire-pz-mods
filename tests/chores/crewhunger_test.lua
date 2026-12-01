@@ -169,6 +169,7 @@ local function newNPC()
     EatsBefore = function(x, y) if x.left ~= y.left then return x.left < y.left end; return x.val < y.val end,
   }
   B.Storage = {TellServerRemoved = function(c, it) REMOVED[#REMOVED + 1] = it end}
+  B.Production = {SCAN_MS = 12000, PickNext = function(z, b) return {name = "Soup"} end}
   B.MainContainer = function(o) return o.cont end
   B.ExtraContainers = function() end
   B.Base = {FoodAt = foodAt}
@@ -641,15 +642,55 @@ expect("5 no opener: a hungry member eats none of the 3 sealed tins (NPC Crew's 
   w0.b.needs.hunger == 75 and countIn(w0.crate, "Base.TinnedBeans") == 3 and w0.why == "blocked", w0.why)
 expect("5 no opener: the refusal says why, once: \"no meal: Luca at 5,5,0: only food it may not eat there (... a can with no can opener)\"",
   (lastLine("no meal: Luca at 5,5,0") or ""):find("a can with no can opener", 1, true) ~= nil, lastLine("no meal"))
-expect("5 no opener: food days count none of the tins (0 kcal), and the tab says \"3 cans: needs a can opener\"",
-  w0.fd and w0.fd.stockKcal == 0 and w0.fd.cansShut == 3 and E.foodWhy({cansShut = w0.fd.cansShut}) == "3 cans: needs a can opener",
+expect("5 no opener: food days count none of the tins (0 kcal); next to a figure: \"3 sealed cans not counted: no can opener\"",
+  w0.fd and w0.fd.stockKcal == 0 and w0.fd.cansShut == 3 and E.cansWords(w0.fd.cansShut) == "3 sealed cans not counted: no can opener"
+  and E.cansWords(1) == "1 sealed can not counted: no can opener" and E.foodWhy({cansShut = 3}) == nil,
   w0.fd and tostring(w0.fd.stockKcal) .. "/" .. tostring(w0.fd.cansShut))
+local CANS_TODO = "3 cans the crew can't open: put a can opener or a sharp knife in a crew box. They aren't counted as food until then."
+local function cansTodo(v) for i, nd in ipairs(v.needs or {}) do if nd.key == "cans" then return nd, i end end return nil end
 do
+  -- the frame check (2 Dec 2026): "3 cans: needs a can opener." read as a status; the to-do says what to do and why
+  expect("5 no water card (84_CrewThirst not loaded): E.waterCard is nil", E.waterCard(PLAYER) == nil)
   local v = E.handsOff(PLAYER)
-  local hit = nil
-  for _, nd in ipairs(v.needs or {}) do if nd.key == "cans" then hit = nd end end
-  expect("5 no opener: Hands off has the to-do \"3 cans: needs a can opener.\"", hit and hit.text == "3 cans: needs a can opener.", hit and hit.text)
+  local hit = cansTodo(v)
+  expect("5 no opener, no water card: Hands off still has the to-do \"" .. CANS_TODO .. "\"", hit and hit.text == CANS_TODO, hit and hit.text)
+  expect("5 the to-do's tip: a can opener or a sharp knife, in a crew box or their bag; jars and pull-tab cans by hand",
+    hit and hit.tip:find("can opener or a sharp knife in a crew base box or in their own bag", 1, true) ~= nil)
+  expect("5 one can: \"1 can the crew can't open: ... It isn't counted as food until then.\"",
+    E.cansTodo(1) == "1 can the crew can't open: put a can opener or a sharp knife in a crew box. It isn't counted as food until then.")
   expect("5 no opener: 76's crewEats leaves the tins out of the piece count", E.foodStock(true) == 0, E.foodStock(true))
+  -- with a water card the to-do comes right after the food card, before the water
+  local keepW = E.waterCard
+  E.waterCard = function() return {need = {text = "Water for 1 day: 4 l stored, the crew of 2 drink 4 l a day.", key = "water"}} end
+  local v2 = E.handsOff(PLAYER)
+  local hit2, at2 = cansTodo(v2)
+  local water = nil
+  for i, nd in ipairs(v2.needs or {}) do if nd.key == "water" then water = i end end
+  expect("5 with a water card: the to-do right after the food card, then the water", hit2 and at2 == 2 and water == 3
+    and v2.needs[1].key == "food", tostring(at2) .. "/" .. tostring(water))
+  -- the food card failing never takes the Hands off tab down (the merge of food and water read a nil food card)
+  local keep = E.foodCard
+  E.foodCard = function() error("food card broke") end
+  local okV, v3 = pcall(E.handsOff, PLAYER)
+  E.foodCard = keep
+  expect("5 the food card throwing: Hands off still comes up, with its water card", okV and type(v3) == "table"
+    and v3.needs[1] and v3.needs[1].key == "water", tostring(v3))
+  E.waterCard = keepW
+end
+do
+  -- the Hands off food line names the cans left out
+  local w = cans({items = {food("Base.TinnedBeans", 400, -0.2), food("Base.TinnedBeans", 400, -0.2), food("Base.TinnedBeans", 400, -0.2),
+    food("Base.Stew", 26400, -3)}, hunger = 0})
+  local c = E.foodCard(PLAYER)
+  expect("5 the Hands off food line: \"for 6 days (26,400 kcal in storage, the crew of 2 eat 4,400 kcal a day; 3 sealed cans not counted: no can opener)\"",
+    c and c.line and c.line.value == "for 6 days (26,400 kcal in storage, the crew of 2 eat 4,400 kcal a day; 3 sealed cans not counted: no can opener)",
+    c and c.line and c.line.value)
+  local _, hf = E.headerLines({crew = 2, working = 2, food = {model = {realistic = true}, today = 0, stockKcal = w.fd.stockKcal,
+    daysLeft = w.fd.days, cansShut = w.fd.cansShut}, top = {}, water = {}})
+  expect("5 the header's storage figure: \"(26,400 kcal in storage; 3 sealed cans not counted: no can opener)\"",
+    hf:find("(26,400 kcal in storage; 3 sealed cans not counted: no can opener)", 1, true) ~= nil, hf)
+  local words = E.kcalWords({cansShut = 3}, {perDay = 2, kcalDay = 2200, mealKcal = 1100}, 2)
+  expect("5 the hover: the same sentence", words:find(CANS_TODO .. " Jars and pull-tab cans open by hand.", 1, true) ~= nil, words)
 end
 local w1 = cans({opener = "base"})
 expect("5 a can opener in base storage: the member eats the tins, 3 x 400 kcal, hunger 75 -> about 0",
@@ -708,6 +749,123 @@ do
   expect("5 under 80: no hungry line (a member about to eat is normal)", countLines("hungry: Luca") == 2)
 end
 SEALED_T, MARKS, OPENREC = {}, {}, {}
+
+-- =========================== 6. a meal before the next batch (2 Dec 2026) ===========================
+-- King: "npc are starving apparantly"; Luca sat at a bench all day, hungry. A person finishes the batch in hand, then
+-- eats. NPC Crew's bench loop as the installed mod runs it (NPCWork.Main, shared/BanditsNPCPrograms.lua:3166-3893): at
+-- the top of each tick Routine.MaybeStart (:3177) sends a member at or past the eat point to eat, unless Routine.MidJob
+-- (a batch in hand, Routine.lua:523); a batch ends after its time (its goods handed in: the tick ends, :3335-3375); with no
+-- batch Production.PickNext is asked (:3862) and its line started at once (AutoStart :3889), else its reason goes to
+-- prodPause (:3893) and the member waits at the bench. o.reach(): MaybeStart finds the food this tick (a food spot whose
+-- tile isn't loaded yet, Routine.lua unloadedSkip: false). Food: their bag, or o.sq (a crate in the crew's storage).
+local EVENTS
+local function workTick(z, o)
+  local B, b = BanditsNPC, z.brain
+  local crit = B.Needs.GetCritical()
+  local mid = type(b.prodJob) == "table"
+  if not mid and b.needs.hunger >= crit then
+    local food = B.Routine.FoodInInventory(z) ~= nil or (o.sq ~= nil and (foodAt(o.sq)))
+    if food and (not o.reach or o.reach()) then
+      routine(z, B.Routine.FoodInInventory(z) == nil and o.sq or nil, o.spot)
+      EVENTS[#EVENTS + 1] = "ate"
+      return
+    end
+  end
+  if mid then
+    b.prodJob.left = b.prodJob.left - 1
+    if b.prodJob.left <= 0 then b.prodJob = false; EVENTS[#EVENTS + 1] = "made" end
+    return
+  end
+  local r, why = B.Production.PickNext(z, b)
+  if r then b.prodJob, b.prodPause = {name = r.name, finishHour = 1, left = 2}, nil; EVENTS[#EVENTS + 1] = "start"; return end
+  b.prodPause = why
+  EVENTS[#EVENTS + 1] = "wait:" .. tostring(why)
+end
+-- Luca on a standing order at a bench, a batch in hand, chained batches (PickNext always has a line). o.hunger (75);
+-- o.food: "crate" (a crate of stew in the crew's storage, default), "bag", "none"; o.miss: MaybeStart misses the food this
+-- many times first; o.ticks (9); o.src / o.src76 mutated files
+local function bench(o)
+  o = o or {}
+  boot({src = o.src, src76 = o.src76})
+  EVENTS = {}
+  local b, z = npc("Luca", {program = {name = "NPCWork"}, prodAuto = true})
+  npc("Savannah")
+  b.needs.hunger = o.hunger or 75
+  b.prodJob = {name = "Soup", finishHour = 1, left = 2}
+  local opts = {}
+  local kind = o.food or "crate"
+  if kind == "crate" then
+    local c = box({food("Base.Stew", 3000, -1.2)})
+    BASE[1] = c
+    opts.sq, opts.spot = square(5, 5, c)
+  elseif kind == "bag" then z.inv:AddItem(food("Base.Stew", 3000, -1.2)) end
+  local misses = o.miss or 0
+  opts.reach = function() if misses > 0 then misses = misses - 1; return false end return true end
+  for _ = 1, (o.ticks or 9) do workTick(z, opts) end
+  return b, z, table.concat(EVENTS, " ")
+end
+do
+  local b, _, ev = bench()
+  expect("6 hunger 75, a batch in hand: the batch is finished first, then a meal, then the next batch (\"made ate start\")",
+    ev:find("^made ate start") ~= nil and b.needs.hunger <= 5, ev)
+  local b2, _, ev2 = bench({miss = 1})
+  expect("6 MaybeStart misses the food once (its tile not loaded yet): no new batch, \"workeat\", then the meal, then the batch",
+    ev2:find("^made wait:workeat ate start") ~= nil and b2.needs.hunger <= 5, ev2)
+  expect("6 the console says it, once: \"hold: Luca hunger 75 (eats at 70): eats before the next batch\"",
+    lastLine("hold: Luca") == "[EmpireCrewHunger] hold: Luca hunger 75 (eats at 70): eats before the next batch", lastLine("hold: Luca"))
+  expect("6 the bench status while waiting: \"resting: eating before the next batch\" (76)",
+    E.pauseStatus("workeat") == "resting: eating before the next batch" and select(2, E.pauseStatus("workeat")) == "resting"
+    and E.pauseStatus("workdrink") == "resting: drinking before the next batch")
+  local b3, _, ev3 = bench({food = "bag", miss = 1})
+  expect("6 food in the bag: the same, eats from the bag before the next batch", ev3:find("^made wait:workeat ate start") ~= nil
+    and b3.needs.hunger <= 5, ev3)
+  local b4, _, ev4 = bench({hunger = 40, miss = 1})
+  expect("6 hunger 40 (under the eat point): keeps working, no hold, no meal", ev4 == "made start made start made start",
+    ev4)
+  local b5, _, ev5 = bench({food = "none", miss = 1})
+  expect("6 no food anywhere (bag empty, storage empty): the next batch starts at once, no deadlock",
+    ev5 == "made start made start made start" and b5.prodPause == nil, ev5)
+  local v = E.handsOff(PLAYER)
+  expect("6 ... and Hands off says it: \"No food for the crew in storage\" first",
+    v.needs[1] and v.needs[1].text:find("No food for the crew in storage", 1, true) == 1, v.needs[1] and v.needs[1].text)
+  local b6, z6, ev6 = bench({miss = 99, ticks = 6})
+  expect("6 food out of reach: 3 waits at most, then the batch starts (\"made wait wait wait start\")",
+    ev6 == "made wait:workeat wait:workeat wait:workeat start", ev6)
+  expect("6 ... and the console says why", (lastLine("hold: Luca") or ""):find("no meal came of the wait (out of reach?), starts the next batch", 1, true) ~= nil,
+    lastLine("hold: Luca"))
+  b6.prodJob = false
+  local again = BanditsNPC.Production.PickNext(z6, b6)
+  expect("6 ... and in that game hour no new wait", again ~= nil)
+  GAMEHOURS = GAMEHOURS + 1
+  local r7, w7 = BanditsNPC.Production.PickNext(z6, b6)
+  expect("6 ... a game hour on: waits for a meal again", r7 == nil and w7 == "workeat", tostring(w7))
+  -- never mid-batch, never another job (63_CrewAutoJobs asks PickNext for members it moved), never a stranger
+  local b8, z8 = bench({ticks = 0})
+  expect("6 a batch in hand: never held (PickNext asked mid-batch gives the line)", BanditsNPC.Production.PickNext(z8, b8) ~= nil)
+  b8.prodJob = false; b8.program = {name = "NPCFish"}
+  expect("6 on another job (fishing): never held", BanditsNPC.Production.PickNext(z8, b8) ~= nil)
+  b8.program = {name = "NPCWork"}; b8.recruited = nil
+  expect("6 not King's recruited crew: never held", BanditsNPC.Production.PickNext(z8, b8) ~= nil)
+  b8.recruited = true
+  local r9, w9 = BanditsNPC.Production.PickNext(z8, b8)
+  expect("6 the same member, recruited, at the bench, no batch: held", r9 == nil and w9 == "workeat")
+  -- thirst: NPC Crew's drink point (84_CrewThirst's model().crit), water in storage (its stock)
+  local b10, z10 = bench({ticks = 0, hunger = 0})
+  b10.prodJob, b10.needs.thirst = false, 75
+  EmpireCrewThirst = {model = function() return {crit = 70} end,
+    stock = function() return {litres = 12, read = true, endless = false} end}
+  local r10, w10 = BanditsNPC.Production.PickNext(z10, b10)
+  expect("6 thirst 75, water in storage: \"workdrink\", a drink before the next batch", r10 == nil and w10 == "workdrink", tostring(w10))
+  H._hold()[b10.npcUid] = nil
+  EmpireCrewThirst.stock = function() return {litres = 0, read = true, endless = false} end
+  expect("6 thirst 75, no water at all: the batch starts", BanditsNPC.Production.PickNext(z10, b10) ~= nil)
+  EmpireCrewThirst.stock = function() return {litres = 0, read = true, endless = true, endlessWhat = "taps"} end
+  local r11, w11 = BanditsNPC.Production.PickNext(z10, b10)
+  expect("6 thirst 75, the taps run: \"workdrink\"", r11 == nil and w11 == "workdrink")
+  b10.needs.thirst = 60
+  expect("6 thirst 60: the batch starts", BanditsNPC.Production.PickNext(z10, b10) ~= nil)
+  EmpireCrewThirst = nil
+end
 
 -- =========================== L. mutations (the checks catch a broken file) ===========================
 local function mutate(from, to, src)
@@ -865,9 +1023,27 @@ do
   expect("L mutation: tins counted shut with an opener there -> the no-can-line check fails", w.fd.cansShut ~= nil)
   cans({src76 = mutate("if not opens then yes = false; return end", "if false then yes = false; return end", SRC76)})
   expect("L mutation: 76 counts the sealed kinds with no opener -> the piece-count check fails", E.foodStock(true) ~= 0)
-  local w2 = cans({src76 = mutate("if tonumber(f.cansShut) then return M.cansWords(f.cansShut) end", "", SRC76)})
-  expect("L mutation: the tab's food line without the can words -> the \"3 cans\" check fails",
-    E.foodWhy({cansShut = w2.fd.cansShut}) ~= "3 cans: needs a can opener")
+  local function todoWith(src76)
+    cans({src76 = src76})
+    local hit = cansTodo(E.handsOff(PLAYER))
+    return hit and hit.text == CANS_TODO
+  end
+  expect("L the cans to-do probe passes unmutated", todoWith() == true)
+  expect("L mutation: the to-do back to a status (\"3 cans: needs a can opener.\") -> the to-do check fails",
+    not todoWith(mutate('local cans = cn and { text = M.cansTodo(cn), key = "cans",',
+      'local cans = cn and { text = cn .. " cans: needs a can opener.", key = "cans",', SRC76)))
+  expect("L mutation: the to-do inside the water block again -> the no-water-card check fails",
+    not todoWith(mutate('if type(c.cans) == "table" then table.insert(v.needs, nAt, c.cans); nAt = nAt + 1 end', "", SRC76)
+      :gsub('(if cw.need then table.insert%(v.needs, nAt, cw.need%))',
+        'if type(c.cans) == "table" then table.insert(v.needs, nAt, c.cans) end\n            %1', 1)))
+  local function lineWith(src76)
+    cans({src76 = src76, hunger = 0, items = {food("Base.TinnedBeans", 400, -0.2), food("Base.Stew", 26400, -3)}})
+    local c = E.foodCard(PLAYER)
+    return c and c.line and c.line.value:find("1 sealed can not counted: no can opener)", 1, true) ~= nil
+  end
+  expect("L the food-line probe passes unmutated", lineWith() == true)
+  expect("L mutation: the food line without the cans left out -> the food-line check fails",
+    not lineWith(mutate('.. eat .. (cn and ("; " .. M.cansWords(cn)) or "") .. ")", tone = "text" }', '.. eat .. ")", tone = "text" }', SRC76)))
   local function twoMeals(src)
     cans({opener = "base", src = src})
     local b, z = CREW[1].b, CREW[1].z
@@ -892,6 +1068,45 @@ do
   expect("L mutation: the hungry line doesn't ask NPC Crew's MidJob -> the mid-batch check fails",
     not midLine(mutate("doing = mid and (", "doing = false and (")))
   SEALED_T, MARKS, OPENREC = {}, {}, {}
+end
+
+-- 6's checks catch a broken hold
+do
+  local function ev(o) local _, _, e = bench(o); return e end
+  expect("L the hold probes pass unmutated", ev({miss = 1}):find("^made wait:workeat ate start") ~= nil
+    and ev({food = "none"}) == "made start made start made start" and ev({hunger = 40}) == "made start made start made start"
+    and ev({miss = 99, ticks = 6}) == "made wait:workeat wait:workeat wait:workeat start")
+  expect("L mutation: no hold (PickNext unwrapped in effect) -> the missed-meal check fails",
+    ev({miss = 1, src = mutate("if ok and hold then return nil, why end", "")}):find("^made wait:workeat ate start") == nil)
+  expect("L mutation: held with no food to eat -> the no-deadlock check fails",
+    ev({food = "none", src = mutate("if hungerOf(b) >= at and M.foodFor(zombie) then", "if hungerOf(b) >= at then")})
+      ~= "made start made start made start")
+  expect("L mutation: held from hunger 40 -> the keeps-working check fails",
+    ev({hunger = 40, miss = 1, src = mutate("if hungerOf(b) >= at and", "if hungerOf(b) >= 40 and")}) ~= "made start made start made start")
+  expect("L mutation: the wait never ends -> the 3-waits check fails",
+    ev({miss = 99, ticks = 6, src = mutate("if hold.n >= CFG.HOLD_PICKS then", "if false then")})
+      ~= "made wait:workeat wait:workeat wait:workeat start")
+  local function cooled(src)
+    local b, z = bench({miss = 99, ticks = 6, src = src})
+    b.prodJob = false
+    return BanditsNPC.Production.PickNext(z, b) ~= nil
+  end
+  expect("L the cool-down probe passes unmutated", cooled() == true)
+  expect("L mutation: no cool-down -> the same-hour check fails",
+    cooled(mutate("if hr and hr >= hold.cool - CFG.COOL_H and hr < hold.cool then return false end", "")) == false)
+  local function other(src)
+    local b, z = bench({ticks = 0, src = src})
+    b.prodJob, b.program = false, {name = "NPCFish"}
+    local fish = BanditsNPC.Production.PickNext(z, b) ~= nil
+    b.program, b.prodJob = {name = "NPCWork"}, {name = "Soup", finishHour = 1, left = 1}
+    return fish and BanditsNPC.Production.PickNext(z, b) ~= nil
+  end
+  expect("L the other-job and mid-batch probe passes unmutated", other() == true)
+  expect("L mutation: held on any job -> the fishing check fails",
+    other(mutate('type(b.program) == "table" and b.program.name == "NPCWork") then return false end',
+      'type(b.program) == "table") then return false end')) == false)
+  expect("L mutation: held mid-batch -> the batch-in-hand check fails",
+    other(mutate('if b.routineTask or (b.prodJob and b.prodJob ~= false) or type(b.prodDrop) == "string" then return false end', "")) == false)
 end
 
 realprint(n .. " checks, " .. fails .. " failed")
