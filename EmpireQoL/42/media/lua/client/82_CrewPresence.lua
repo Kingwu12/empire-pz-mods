@@ -160,7 +160,7 @@ end
 
 local function brainOf(z)
     local b = nil
-    pcall(function() b = BanditBrain.Get(z) end)
+    if z then pcall(function() b = BanditBrain.Get(z) end) end
     return type(b) == "table" and b or nil
 end
 

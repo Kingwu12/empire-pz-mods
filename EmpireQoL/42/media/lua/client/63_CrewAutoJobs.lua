@@ -814,7 +814,7 @@ end
 
 local function nameOf(z)
     local n = nil
-    pcall(function() n = BanditBrain.Get(z).fullname end)
+    if z then pcall(function() n = BanditBrain.Get(z).fullname end) end
     return tostring(n or "This crew member")
 end
 
@@ -890,7 +890,7 @@ local function wrapCommit(a)
     local orig = I.CommitForestZone
     local function commit(zombie, x1, y1, x2, y2, zz, extend, opts)
         local fl, b = M._flow, nil
-        pcall(function() b = BanditBrain.Get(zombie) end)
+        if zombie then pcall(function() b = BanditBrain.Get(zombie) end) end
         if not (fl and fl.uid and not extend and uidOf(b) == fl.uid and nowMs() - fl.t <= CFG.FLOW_MS) then
             return orig(zombie, x1, y1, x2, y2, zz, extend, opts)
         end
@@ -1398,7 +1398,7 @@ function M.areaDraw(player, sk, kind, prefer)
         local z = drawerAt(a, sk, prefer)
         if not z then return false, "Nobody from the crew is at this base right now, and NPC Crew's forest tool needs one of them there." end
         local b = nil
-        pcall(function() b = BanditBrain.Get(z) end)
+        if z then pcall(function() b = BanditBrain.Get(z) end) end
         wrapCancel(C, "_cancelF")
         C.Begin(player, z, K.cursor, { sk = sk })
         M._flow = { kind = K.key, sk = sk, site = base.site, uid = uidOf(b), t = nowMs(), prefer = prefer, player = player }
@@ -2021,7 +2021,7 @@ function M.assignOne(player, z, key)
     local a, why = jobApi()
     if not a then return false, why end
     local b = nil
-    pcall(function() b = BanditBrain.Get(z) end)
+    if z then pcall(function() b = BanditBrain.Get(z) end) end
     if type(b) ~= "table" then return false, "not loaded (too far away)" end
     local name = tostring(b.fullname or "?")
     local busy = busyWhy(a, z, b)
@@ -2047,7 +2047,7 @@ function M.assignOne(player, z, key)
                 if r == nil or r == "" then r = "no reason given" end
                 return false, name .. ": NPC Crew didn't change the trade (" .. tostring(r) .. ")"
             end
-            pcall(function() b = BanditBrain.Get(z) or b end)
+            if z then pcall(function() b = BanditBrain.Get(z) or b end) end
             m.b = b
             print(LOG .. name .. ": trade changed to " .. (TRADE_WORD[key] or key) .. " (Crew economy window)")
         end
