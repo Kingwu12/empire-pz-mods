@@ -1110,6 +1110,20 @@ local function foodInfo()
     if type(food) ~= "table" then f.text = "Food: not counted yet"; return f end
     f.days, f.stock = tonumber(food.daysLeft), tonumber(food.stock)
     f.meals = tonumber(food.avg) or tonumber(food.today)
+    -- 2 Dec 2026, 84_CrewHunger: days by calories (the food in storage over what the whole crew eat a day), meals by calories
+    f.kcal, f.needKcal = tonumber(food.stockKcal), tonumber(food.needKcal)
+    local E2 = EmpireCrewEconomy
+    if f.kcal and isFn(E2, "kcalText") then
+        if f.days then
+            f.why = "food lasts " .. daysWord(f.days)
+            local meals = isFn(E2, "fmt1") and E2.fmt1(f.meals or 0) or tostring(floor((f.meals or 0) + 0.5))
+            f.text = "Food lasts " .. daysWord(f.days) .. " (" .. meals .. " meals a day, " .. E2.kcalText(f.kcal) .. " in storage)"
+            f.short = "Food lasts " .. daysWord(f.days)
+        else
+            f.text = "Food in storage: " .. E2.kcalText(f.kcal) .. " (nobody eats it: no crew, or NPC Crew's needs are off)"
+        end
+        return f
+    end
     if f.days then
         f.why = "food lasts " .. daysWord(f.days)
         f.text = "Food lasts " .. daysWord(f.days) .. " (" .. tostring(floor((f.meals or 0) + 0.5)) .. " eaten a day, "

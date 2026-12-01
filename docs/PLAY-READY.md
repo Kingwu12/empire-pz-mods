@@ -224,6 +224,26 @@ Your calls: the crew's base should be the base you defined, it should reach some
 - **Your bed is yours.** The bed you sleep in becomes yours and the crew keeps off it. Sleep in another bed and that one is yours instead. Right-click a bed: "Empire: My bed (crew keep off)" marks it, "Empire: Let the crew use this bed" shares it. A crew member you gave your bed in the crew's window loses it and takes a free bed, so put enough beds in the crew quarters.
 - **Not seen in play yet.** The `[EmpireCrewBase]`, `[EmpireCrewFarm]` and `[EmpireKingsBed]` lines in console.txt say what happened each time.
 
+## The crew eat like people: 2 meals a day (2 Dec)
+
+Asked how much the crew should eat, you said: "Realistic, 2 a day".
+
+Before: NPC Crew counted any piece of food as a full meal, a crisp the same as a pot of stew, and a crew member got hungry so slowly they ate one item every two to three days. The food in the base lasted far longer than it should.
+
+What happens now, with nothing to click:
+- **Each crew member eats about 2,200 calories a day, in two meals.** They get hungry about every 12 hours. A meal is what its calories are worth: a small piece is only part of a meal, so they eat several, and a big pot of stew feeds several meals, eaten a part at a time while the rest stays in the pot.
+- **A food the game gives no calories** still counts as a full meal, as before.
+- **NPC Crew's needs rate setting (NeedsRateMult) no longer changes how fast they get hungry,** only thirst and the other needs. Set it to 0 and the crew never get hungry and eat nothing (NPC Crew's own off switch).
+- **Out of food:** they stay hungry, and from 90 hunger they do no work until there is food again. An empty food crate no longer feeds a hungry member for nothing (NPC Crew used to), and they stop walking back to it until food is in it again.
+- **While you're away:** the same meals come out of base storage for the days missed.
+- **Crew economy window:** the Economy tab's Food line ("6 meals" a day) counts meals by calories (1,100 a meal); hover it for the calories. "Food lasts" counts only food the crew may eat, by its calories, for the whole crew at two meals a day each.
+- **Hands off tab:** when the food in storage lasts under 5 days, a card says so ("Food for 3.4 days: ...") with a Best jobs button. Under 2 days the card and the tab's badge are red. With 5 days or more it is one line at the top.
+- **Best jobs** plans food workers from the same days: "Food lasts 6 days (8 meals a day, 52,800 kcal in storage)".
+
+Thirst is not changed: a crew member drinks when thirst reaches 70, about every day and a half, which is about 0.6 l of water a day. Realistic would be about 2 l a day. Say if you want that too.
+
+Console: one `[EmpireCrewHunger]` line a game, "realistic: 2 meals a day (2200 kcal), 5.83 a game hour, NeedsRateMult 1". Not seen in play yet: it was tested against stand-ins of NPC Crew. Watch the first real week: the stew keeping its rest (also after a reload), the food card's days, and a member who runs out of food.
+
 ## The crew go to bed at night, each in a bed of their own (1 Dec, night)
 
 You said: "NPCs arent going to bed and sleeping at night... coudl we have each NPC literally claims a bed and bed influences their happiness? so we need to build beds? and have rooms quaters?"
@@ -334,7 +354,7 @@ Not checked in the game yet: the 3D picture in this window (NPC Crew's own windo
 You said: "also teh crew away thing is kinda fucked beacuse they stop logging when im away... like do they still do the jbo? didnt we say we can fake it by sure we dont render it but it all calculates after them rendering in?"
 
 - **Yes, now they do.** While you're away the game doesn't run the base, so nobody there works. When a crew member's body loads in at the base again, the days they missed are worked out in one go, at the same rates as live work: the same points, skill, lines and keep targets, and inputs taken from base storage. A smith away three days comes back with the same nails as three days worked in front of you.
-- **They eat and drink from the base for those days,** at NPC Crew's own rate (about a meal every two to three days and a drink every day or two). With no food or no water in the base they work less, and not at all once starving or parched.
+- **They eat and drink from the base for those days:** two meals a day by calories, as at home (see "The crew eat like people" above), and a drink every day or two. With no food or no water in the base they work less, and not at all once starving or parched.
 - **Up to 7 days.** A longer trip pays the last week.
 - **What you see:** a note over your head, "While you were away: Sam made 120 nails", with "(short of sheet metal)" when something ran out, and "While you were away: 2 horde nights came to the base" when a horde night hit it. The crew window's Made today tip shows the same for a day. Console lines start with `[EmpireCrewCatchUp]`.
 - **Not caught up:** fishers (NPC Crew already does that itself), farmers, foresters and animal keepers (the game grows crops and moves animals on while you're away anyway), cooking and other recipes that use NPC Crew's own crates, and the hunter's fresh meat (it would arrive days old in a warm box).
