@@ -16,9 +16,8 @@
 --     the save had: "Normal fuel use". Generators burn fuel at the vanilla rate again.
 --   BanditsNPC.MaxCrewPerPlayer (only when NPC Crew is loaded) at least 20: room for the crew pipelines' full chain
 --     (sorter, farmer, chemist, smith, reloader and the scavengers). A higher cap is never lowered.
---   ammomakerOptions.Primers (only when Ammo Maker is loaded) true when it is false: the crew pipelines make primers
---     (75_CrewWork). Ammo Maker reads it when the game loads (OnInitGlobalModData), so it applies from the next load.
---     King's own hand-loading then needs a primer per round too.
+--   Not Ammo Maker's Primers option: that is King's own sandbox choice (it changes his hand-loading too); the crew
+--     pipelines read it as it is (75_CrewWork).
 -- Not touched: MetaEvent, Helicopter and everything else.
 -- Same mechanism as 50_Cheats.lua and 58_CrewBaseArea.lua: option:setValue + getSandboxOptions():set + toLua(),
 -- so the change persists in the save and SandboxVars is refreshed. The vanilla zombie options are likely under
@@ -108,12 +107,8 @@ function H.apply()
     -- generators burn fuel at the normal rate
     enforce(so, st, "GeneratorFuelConsumption", function(v) return num(v) ~= nil and math.abs(num(v) - 1.0) > 0.0001 end, 1.0, true)
 
-    -- the crew pipelines (75_CrewWork, 1 Dec 2026): room for a full chain crew (never lowered), and Ammo Maker's primers
+    -- the crew pipelines (75_CrewWork, 1 Dec 2026): room for a full chain crew (never lowered)
     enforce(so, st, "BanditsNPC.MaxCrewPerPlayer", function(v) return num(v) ~= nil and num(v) < 20 end, 20, true)
-    if enforce(so, st, "ammomakerOptions.Primers", function(v) return v == false end, true, true) then
-        print("[EmpireHouseRules] Ammo Maker reads its Primers option when the game loads: rounds need primers from the"
-            .. " next load (save, quit and load once)")
-    end
 
     if st.dirty then pcall(function() so:toLua() end) end
     print("[EmpireHouseRules] " .. st.changed .. " value(s) changed, " .. st.failed .. " failed"

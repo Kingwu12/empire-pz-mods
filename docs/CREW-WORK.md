@@ -25,7 +25,7 @@ big project since we need a lot of pannels and batteries... which is a lot of sc
 Files: `EmpireQoL/.../client/75_CrewWork.lua` (work days and pipelines), `76_CrewEconomy.lua` (the window and its
 books), `62_CrewReloader.lua` (the reloader's lines), `63_CrewAutoJobs.lua` (work lines first, one-worker assign),
 `69_CrewRestock.lua` (no restock for a work line), `21_EmpireMenu.lua` (the "Crew pipelines" switch),
-`77_HouseRules.lua` (crew cap 20, Ammo Maker primers on). Tests: `tests/chores/crewpipes_test.lua`, `crewwork_test.lua`,
+`77_HouseRules.lua` (crew cap 20). Tests: `tests/chores/crewpipes_test.lua`, `crewwork_test.lua`,
 `crewecon_test.lua`, `crewreloader_test.lua`, `crewjobs_test.lua`, `crewrestock_test.lua`, `houserules_test.lua`,
 `empiremenu_test.lua`.
 
@@ -169,14 +169,36 @@ Points per batch = batch size x 10 / rate. A skill-1 worker with wellbeing 1 has
 **Carpenter:** Cut Planks takes 2 logs and makes 6 planks (1.5 points). Fallback: Salvage Planks from nothing.
 
 **Chain lines.** The smith and chemist get the lines the reloader needs without King adding them. Each is offered at its
-keep level (for example Make Nitre 60, Burn Charcoal 40, Make Primers 300). Cut Small Sheets (keep 20) and Cut Planks
+keep level (for example Make Nitre 60, Burn Charcoal 40, Make Primers 300). While a reloader is in the crew the chemist
+is also offered Scavenge Gunpowder (keep 20), so every link from nitre to rounds runs hands-off: nitre, charcoal powder
+and sulfur into cans, cans into the reloader's grains. Cut Small Sheets (keep 20) and Cut Planks
 (keep 100) are offered only while the base has their input, so a smith with no sheet metal is not "short".
 
 **Short of an input.** She runs her trade's fallback line. Her status says what is short, for example "Short of nitre
 (needs 38, base has 4) -- gunpowder instead" (the chemist's fallback is the gunpowder trickle; painkillers without Ammo
 Maker). A missing station reads the same way: "Needs a furnace in the base -- scrap metal instead". When the fallback is also at its keep level she stops with "Short of
 materials -- short of sheet metal (needs 1, base has 0)." Starting a batch by hand in the window gives as many batches as
-storage has parts for, or says why it can't.
+storage has parts for, or says why it can't ("... Base storage is counted on the hour.").
+
+## Base storage: one read an hour, the batch gate, filing
+
+- **One read a game hour.** The crew reads each base at most once a game hour, from the base area itself: every square
+  of the zone on each of its floors (the beacon's floor first, then NPC Crew's other levels), in x, y order, so the
+  result is the same wherever King stands. Only a square with something on it counts toward the 20000-square limit;
+  empty squares and floors cost a look each (at most 250000). It reads neither the sorter's container list nor
+  31_BaseCache: both follow King. Picks, batch starts, hand starts and what the crew makes or moves adjust the hour's
+  count; what King brings in counts from the next hour. A read over 20 ms prints `[EmpireCrewWork] scan took N ms`.
+- **The batch gate.** Just before NPC Crew takes a pipeline batch's inputs, base storage is checked as it is now (every
+  counted item still there). Two makers who picked on the same 40 nitre, nitre King took within the hour, a job picked
+  while pipelines were off: if anything is short, nothing is taken, nothing is made, no points are charged, and her
+  line is marked short. An auto job is dropped and she picks again; a batch King started by hand waits. The console
+  says it once a day: "Cleo: Scavenge Gunpowder did not start, short of nitre (needs 38, base has 2) (taken since the
+  hour's count)". If the check itself fails, the batch does not start either.
+- **Filing.** By-products, car parts, rare finds and what comes back from the feeders and beds go to their home by the
+  sorter's tags (EmpireSortAll `Storage.homeFor`: a box tagged for the item's category, PRIMARY first, else an untagged
+  box), and only where there is room. Never a fridge or freezer, a "never salvage" box, a salvage bin or the manure
+  crate. Without the sorter: the first such box with room. No room anywhere: the crew leaves it, and the console says
+  so once. What junk breaks into stays in the box the junk was in.
 
 ## Finders: scavenging, car salvage and rare finds
 
@@ -202,10 +224,21 @@ storage has parts for, or says why it can't.
 - **Breaking down is a bonus.** A finder breaks junk of her trade down at better yields: metal and brass junk (mechanic),
   electronics, clothing (tailoring), wooden junk (carpenter), paper (chemist). It costs up to half her day's points, but
   those points are extra: her runs still get all of hers.
-- **Never touched:** the player's inventory, anything equipped, weapons, ammo, gun parts, explosives, food, drink,
-  medicine, seeds, keys, maps, favourites, the crew's own materials, and any container marked "Crew: never salvage from
-  here" (right-click a container).
-- **Keep counts:** 2 of each cookware, 1 of each tool, 4 tin cans stay. A car part is junk only at condition 0.
+- **Never touched:** the player's inventory, anything equipped, guns, ammo, gun parts, explosives, food, drink,
+  medicine, seeds, keys, maps, favourites, the crew's own materials (empty tin cans are primer compound), and any
+  container marked "Crew: never salvage from here" (right-click a container).
+- **Outside a salvage bin only plain junk is broken down**, by a list of vanilla 42.22.2 items: cookware (pots,
+  kettles, baking and muffin trays, roasting pans, ladles, whisks, strainers, graters, grill brushes, corkscrews, pizza
+  cutters), empty pop and water ration cans, bells, razors, staplers, wooden kitchen things (cutting boards, wooden
+  spoons and forks, chopsticks, skewers), plain cotton and denim clothing (bite defence up to 10, scratch up to 20),
+  small gadgets (vanilla's misc electronic, camera and TV remote tags), paper and books, brass scrap (doorknobs with
+  Ammo Maker's option) and car parts at condition 0. Anything not on the list stays.
+- **Always kept outside a salvage bin:** every weapon (in B42 a kitchen knife, a frying pan or a spoon is a melee
+  weapon: the CookingWeapon, HouseholdWeapon and JunkWeapon categories), radios and walkie-talkies, lights, bags,
+  leather, mementos (medals, trophies and badges are brass only from a salvage bin), furniture, protective gear,
+  accessories, camping gear, and rare finds (marked when found, and every rare-find item).
+- **Keep counts:** 2 of each cookware, 2 of each piece of clothing, 1 of each tool or gadget, 4 empty cans stay. A car
+  part is junk only at condition 0.
   Breaking stops while the base holds enough of what it makes (for example 200 scrap, 100 brass, 40 filter paper).
 - **Salvage bin:** right-click a container, "Crew: use as salvage bin". Everything in it is broken down, ignoring keep
   counts and categories. The never-list still holds.
@@ -220,12 +253,14 @@ Nitre is what sets the pace of gunpowder, and so of ammo. No single source is en
 
 1. **Animal dung in the nitre beds: the main source.** Hourly, while the base is loaded and someone is on sorter
    (NPCHaul), farmer (NPCFarm) or animal keeper (NPCLivestock) duty there, the nitre beds get animal dung, nettles and
-   comfrey from base storage (20 at once) and the nitre comes back. Ammo Maker's bed turns a cow dung into 0.8 nitre
+   comfrey from base storage (20 at once) and the nitre comes back. Nettles and comfrey are medicine: 10 of each stay
+   for King. Nothing is taken from a "never salvage" container. Ammo Maker's bed turns a cow dung into 0.8 nitre
    after 7 days (pig 0.7, sheep and deer 0.5, rabbit 0.3). Dung comes from NPC Crew's animal keeper raking it into the
    manure crate. 75 only reads NPC Crew's livestock settings; 79_CrewHandsOff.lua sets them (raking on, the crate,
    trough roles, the keeper's zone). Until then the dung stage and wanted() say what is missing in plain words.
-2. **Bird feeders: the starter.** Spare seeds (each crop keeps 20 for sowing; a seed packet counts as 5 and is never
-   opened), then insects over 10 kept back for bait and food (crickets, grasshoppers, worms... vanilla's insect food).
+2. **Bird feeders: the starter.** Spare seeds (each crop keeps 20 for sowing; a seed packet counts as 5, as vanilla
+   42.22.2's OpenPacketOfSeeds in recipes_farming.txt opens one into 5, and is never opened), then insects over 10 kept
+   back for bait and food (crickets, grasshoppers, worms... vanilla's insect food).
    Ammo Maker gives a dropping per 20 g, so a seed is one dropping and a 0.1 kg cricket five. At most 6 in a feeder at
    once and 10 droppings' worth a feeder a day. Droppings and feathers come back to base storage.
 3. **Fertilizer, a little.** The chemist's Nitre from Fertilizer takes a bag (8 uses) and makes 2 nitre. Why 2: NPC
@@ -235,6 +270,8 @@ Nitre is what sets the pace of gunpowder, and so of ammo. No single source is en
 4. **The trickle, from nothing.** When the chemist is short of everything she runs Scrounge Gunpowder: 300 grains (6
    rounds of 5.56) for 6 points, powder pulled from old shells, fireworks and flares. Ammo never stops, but it crawls.
 
+Seeds and insects in a "never salvage" container are never fed to the birds.
+
 **The manure crate.** It does not have to be inside the Empire base area. The scan reads it by NPC Crew's own key (the
 crate set in the beacon's Animals tab), wherever it stands; NPC Crew itself only lets it be set within 45 tiles of the
 beacon. A composter works: only its animal dung is read (a composter is otherwise never storage). The nitre beds and the
@@ -242,8 +279,8 @@ bird feeders do have to be inside the base area.
 
 ## Workstations
 
-The smith needs real vanilla stations in the base area, found by their sprites once a game hour (cached, at most 20000
-squares read per base):
+The smith needs real vanilla stations in the base area, found by their sprites in the hourly read (at most 20000 squares
+with something on them per base; empty squares and floors do not count toward it):
 
 | Station | Counts as | Lets the smith |
 |---|---|---|
@@ -305,15 +342,15 @@ Before it (pipelines doubled the reloader, feeders took 20 seeds a day, no beds 
   0 0 10 20 10 0 20 90 60 20 90 50 60 50 (the beds' first dung turns on day 8).
 - Advice at 2 feeders: "Nitre is the limit: build a nitre bed and keep animals -- their dung (the manure crate counts)
   is the main source. A bird feeder with spare seeds gets you started." Wanted: animal dung first.
-- Mechanic alone, 14 days: 12.9 scrap and 0.9 car parts a day. With 30 junk a day: 16.6 scrap a day (5.1 junk broken down
-  a day), the same 0.9 car parts. Rare finds at skill 1: 0.42 a week (20 runs; 7 x 6% expected).
+- Mechanic alone, 14 days: 12.9 scrap and 0.9 car parts a day. With 30 junk a day (pots and pop cans): 17.1 scrap a day
+  (4.9 junk broken down a day), the same 0.9 car parts. Rare finds at skill 1: 0.42 a week (20 runs; 7 x 6% expected).
 
-## Ammo Maker's primers and the crew cap (77_HouseRules)
+## The crew cap (77_HouseRules) and Ammo Maker's primers
 
-- 77 sets Ammo Maker's Primers option to true when it is false. Ammo Maker reads it when the game loads, so it applies
-  from the next load (save, quit and load once).
-- With Primers on, King's own hand-loading needs a primer per round too.
 - 77 raises NPC Crew's crew cap to 20 when it is lower, for a full chain crew. A higher cap is never lowered.
+- Ammo Maker's Primers option is King's own sandbox choice (it also changes his hand-loading) and nothing of ours sets
+  it: 75 reads it once when the game loads, as Ammo Maker does, so they always agree, and the crew needs primers and
+  primer cups only while it is on.
 
 ## Cut Small Sheets: the real game needs snips or a saw
 
@@ -414,7 +451,7 @@ books, so the first day shows today's numbers only.
 - Pipelines on: only makers take materials, only from base storage, and only what a batch needs. Finders never do.
 - Single player only, like the rest of our crew files.
 - No new walking or spawning of people: goods appear through NPC Crew's own batch finishing, like any craft. Rare finds,
-  car parts and broken-down junk are added straight to a base storage container.
+  car parts and by-products are filed into base storage by their home, with room (see "Base storage").
 - Nothing runs every frame. Pipelines run hourly while the base is loaded. The window rebuilds at most once a second,
   and only while it is open.
 
@@ -433,7 +470,7 @@ books, so the first day shows today's numbers only.
   and covered parts; Ammo Maker's ModData lists of feeders, beds and Electrolysis Setups and their container types;
   power on a square (haveElectricity, hasGridPower); NPC Crew's Storage calls for moving items; the container on a
   right-clicked object.
-- Ammo Maker's Primers option taking effect after one reload, and its feeders and beds working as its data says
+- Ammo Maker's feeders and beds working as its data says
   (about a dropping per seed from 5:00 to 21:00; dung turning to nitre after 7 days).
 - The balance numbers come from a mock with Ammo Maker played by the test. Watch the first real week: rounds per day,
   nitre per day, and whether the advice names the right thing.
@@ -441,6 +478,8 @@ books, so the first day shows today's numbers only.
 - The station sprites of player-built furnaces, forges and kilns (read from vanilla's entity scripts, never seen on a
   built one in the game), and whether NPC Crew's own smithing bench sits on a forge sprite.
 - The bird feeder taking an insect by weight (a cricket as five droppings), as Ammo Maker's data suggests.
-- The cost of the hourly station scan on a large base (capped at 20000 squares; a bigger base area says so once in the
-  console and only its first 20000 squares are looked at).
+- The cost of the hourly read on a large base (the console prints reads over 20 ms; at most 20000 squares with
+  something on them and 250000 looked at, said once in the console when a base is bigger).
+- EmpireSortAll's `Storage.homeFor` and vanilla's effective capacity choosing the box for a new item (tested against
+  mocks), and NPC Crew dropping an auto job whose TakeInputs says no (read in its source).
 - NPC Crew's livestock reads (the Animals tab rule "manure" per zone and the base default, the manure crate key).

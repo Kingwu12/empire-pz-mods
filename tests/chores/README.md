@@ -38,7 +38,7 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   a shelf, rounds in the All weapons box move up and stay up, a main fridge still pulls food off a food shelf, and
   Reorganize fills the Ammo box first while a kind too big for it goes whole to All weapons (a mutation for each of
   narrowFirst, the pull, the consolidate anchor and the tier order). Section 17, pack ammo: 300 loose 5.56 keep 40 loose and make 13 boxes (one into a carton), 36 boxes of 7.62x51 become 3 cartons and 48 become a crate, stock split over many shelves (15 loose each, boxes 7+5+3) is summed base-wide, a whole base of loose + boxes + cartons ends as crates/cartons/boxes with the remainder loose, a full shelf hands the new packs to any box with room, rounds in placed ammo cans are packed, the per-calibre line is checked, no round lost or gained, a second press packs nothing, favourites and carried rounds untouched, no room anywhere puts every round back, an unknown type is skipped (mutations: no reserve, only the source box tried, placed cans skipped).
-- `storagemenu_test.lua` (EmpireSortAll_Client): the world right-click "Empire Storage" menu, group tags (Medical its own row, Building & crafting with the three material kinds), tags that follow a moved box, one tag and PRIMARY for both halves of a two-tile shelf (and a shelf tagged on one half before).
+- `storagemenu_test.lua` (EmpireSortAll_Client): the world right-click "Empire Storage" menu, group tags (Medical its own row, Building & crafting with the three material kinds), tags that follow a moved box, one tag and PRIMARY for both halves of a two-tile shelf (and a shelf tagged on one half before). `Storage.homeFor` (1 Dec, for the crew's new things): the box tagged for the item's category first, an untagged box without one, never a fridge, never past a box's capacity, nil when nothing has room (46 checks).
 - `overview_test.lua` (EmpireSortAll_Client + EmpireSortAll_Overview + Config): the Storage overview rows (order, kind, fill, PRIMARY,
   placed cans), retag buttons, highlight, and the no-home flow end to end (question names the nearest box that is not a fridge or
   PRIMARY, Yes tags it and re-sorts, No is remembered per set, no box gives a halo, auto sorts never ask, the window's own fix button).
@@ -76,7 +76,8 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   (ZombieMigrate off, RedistributeHours 0, population peak down to the start multiplier, Reactive Sound Events zombie and scream scenes off,
   Military Drop guards 0, respawn back to None, generator fuel 0.01 or 3.0 back to normal 1.0), values already fine (fuel already 1.0 included) are not rewritten (second start writes nothing, no toLua), a peak below the start
   is not raised, missing ReactiveSE / MilitaryDrop options are skipped, bare option names are found, an MP client does nothing, a throwing `set` is
-  caught and counted, MetaEvent / gunfight scene untouched (23 checks). Six mutations each break it: drop the "is it already fine" check (4 checks
+  caught and counted, MetaEvent / gunfight scene untouched; the crew cap raised to 20 and never lowered; Ammo Maker's Primers option
+  left as King set it, on or off (27 checks). Six mutations each break it: drop the "is it already fine" check (4 checks
   fail), drop the MP-client guard (MP check fails), drop the pcall around set (failure-count check fails), compare the peak with `>= 0` instead of
   `> start` (2 checks fail), drop the fuel rule (7 fail), compare fuel with `>= 0` so a fine 1.0 is rewritten (2 fail). The real option names (`ZombieConfig.` prefix or not) are only confirmed in game: read the `[EmpireHouseRules]` lines in console.txt.
 - `zone_test.lua`: EmpireBases.getEmpireZoneBase cache and EmpireZones.version invalidation; the yard (30 Nov): the box
@@ -232,12 +233,23 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   (fertilizer over the two bags kept, never from a never-salvage box; the manure crate read by its key outside the base,
   a composter giving only its dung; NPC Crew's raking switch and crate only read, the words when either is missing; the
   gunpowder trickle as the chemist's fallback); the smith's stations (furnace, forge, Forge, Advanced Forge, kiln by
-  sprite, read once an hour, the scan cap); every short a maker hit kept for a day; screws, wire and car batteries; the
-  window contract (chainStatus, wanted, lineInputs, recentFinds). A 14-day run of a five-person crew (nothing built, 2
-  feeders, a well-run farm with a skilled and a new crew, Primers on) prints the balance numbers (docs/CREW-WORK.md) and
-  the mechanic with 0 vs 30 junk a day (20 mutations, among them: switch ignored, inputs not taken, no fallback, the
-  trickle gone, stations ignored, the fertilizer reserve and guard, the dung-only composter, insect reserve and weight,
-  shorts forgotten or kept only 12 hours). About 40 s.
+  sprite, the scan cap); every short a maker hit kept for a day; screws, wire and car batteries; the window contract
+  (chainStatus, wanted, lineInputs, recentFinds). The review of 1 Dec: the batch gate at TakeInputs (two chemists on 40
+  nitre get one can, nitre King took within the hour, a job frozen while pipelines were off, a hand-started batch
+  waits; nothing taken, made or charged); the powder chain hands-off (Scavenge Gunpowder offered with no line seeded,
+  only with a reloader in the crew); the salvage allow-list (leather and protective clothing, radios, walkie-talkies,
+  lights, melee weapons in the cooking / household / junk weapon categories, bags, mementos, modded and unlisted items
+  and rare finds kept; pots, pop cans, headphones, T-shirts, jeans, wooden spoons broken down); filing (never a fridge
+  listed first, never a full box, the sorter's home, nothing when there is no room, rare finds marked); one read a game
+  hour whatever asks, a slow read on the console, never the sorter's King-following list; a 150 x 150 base on 4 floors
+  finding its far furnace; shorts by group clearing once the part arrives or the setup has power; seeds, herbs and dung
+  in a never-salvage box left alone and 10 nettles and comfrey kept; Primers read once a game. A 14-day run of a
+  five-person crew (nothing built, 2 feeders, a well-run farm with a skilled and a new crew, Primers on) prints the
+  balance numbers (docs/CREW-WORK.md) and the mechanic with 0 vs 30 junk a day (26 mutations, among them: switch
+  ignored, inputs not taken, no fallback, the trickle gone, stations ignored, the base read every time, the fertilizer
+  reserve and guard, the dung-only composter, insect reserve and weight, shorts forgotten or kept only 12 hours, the
+  live gate never short, Scavenge Gunpowder not offered, metal junk by category, no kit check, protective clothing not
+  kept, empty squares spending the station budget). 213 checks, about 45 s.
 - `crewecon_test.lua` (76_CrewEconomy + 78_CrewEconomyUI): the Crew economy window's books and controls. Meals booked by
   item from the TellServerRemoved inside NPC Crew's eat calls (a refused meal, a removal outside a meal, an unseen item),
   drinks from bottle and tap; batches booked per trade and per worker; economy: food / water / materials in, goods out per

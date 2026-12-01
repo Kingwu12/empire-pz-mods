@@ -545,26 +545,30 @@ M.member = member
 do
 local PC = {
     SEED_RESERVE = 20,   -- seeds kept per crop for sowing (a seed packet counts as SEED_PACKET)
-    SEED_PACKET = 5,
+    SEED_PACKET = 5,     -- vanilla 42.22.2 OpenPacketOfSeeds: a packet opens into 5 seeds (recipes_farming.txt)
     FEEDER_DAY = 10,     -- droppings' worth fed to one feeder per day at most (a seed is one, a 0.1 kg insect five)
     FEEDER_HOLD = 6,     -- seeds and insects in one feeder at once at most
     SEED_KG = 0.02,      -- Ammo Maker: one dropping per 20 g of seed or insect
     INSECT_KEEP = 10,    -- insects kept back for bait and food
     FERT_KEEP = 16,      -- fertilizer uses kept back for the farm (two bags)
-    STATION_SQUARES = 20000,   -- squares read per base per game hour looking for furnaces, forges and kilns
+    STATION_SQUARES = 20000,   -- squares with something on them read per base per game hour (stations and storage)
+    LOOKS = 250000,      -- squares looked at per read at most (empty ones too: a runaway guard for a huge area)
+    SLOW_MS = 20,        -- a read that takes longer says so on the console
     BED_HOLD = 20,       -- dung and plants in one nitre bed at once at most
     BREAK_SHARE = 0.5,   -- breaking junk down: a bonus of up to this share of her day's points (not taken from her runs)
     BREAK_COST = 0.5,    -- bonus points per junk item
     RARE_BASE = 0.05, RARE_STEP = 0.01, RARE_MAX = 0.15,   -- rare find per scavenge day: 5% + 1% per level, 15% at most
     CAR_PER_10 = 1,      -- car parts per 10 points of car salvage: CAR_PER_10 + a roll of 0-1 (so 1-2)
     KEEP_COOKWARE = 2, KEEP_TOOL = 1, KEEP_TINS = 4, LIBRARY = 1, STUDY_MAX = 5,
+    KEEP_CLOTHES = 2,    -- of each plain cotton or denim garment, before the tailor rips the rest
+    HERB_KEEP = 10,      -- nettles and comfrey (medicine) kept for King before any goes to the nitre beds
     LEDGER_DAYS = 7, FINDS = 10, WANTED = 8, MAX_ITEMS = 6000,
     SCRAP_VALUE = 30,    -- vanilla MetalValue of one Base.ScrapMetal
     PLANK_KG = 3,        -- vanilla weight of one Base.Plank
     PAPER_KG = 10,       -- filter paper per kg of printed paper (a notebook: 0.5 kg -> 10, half of it is cover and glue)
     -- breaking down stops while the base holds this much of what it makes (skill books are pulped anyway)
     BREAK_CAP = { scrap = 200, brass = 100, filterpaper = 40, sheets = 100, sheetmetal = 50, planks = 200,
-        ["Base.ElectronicsScrap"] = 100 },
+        ["Base.ElectronicsScrap"] = 100, ["Base.DenimStrips"] = 50, ["Base.LeatherStrips"] = 50 },
 }
 CFG.PIPES = PC
 local AMP = "ammomaker.ammomaker_"
@@ -797,12 +801,19 @@ function M.pipelinesOn()
     return not (d and d.pipes == false)
 end
 
--- Ammo Maker's own Primers option (77_HouseRules turns it on; Ammo Maker reads it when the game loads)
+-- Ammo Maker's own Primers option: King's own sandbox choice (nothing of ours sets it). Ammo Maker reads it once when a
+-- game loads, so the crew reads it once too (again only when a game loads) and the two always agree: rounds take a
+-- primer, and the crew makes primer cups, only while it is on
+local primers = nil
 function M.primersOn()
-    local on = false
-    pcall(function() on = SandboxVars.ammomakerOptions.Primers == true end)
-    return on
+    if primers == nil then
+        local on = false
+        pcall(function() on = SandboxVars.ammomakerOptions.Primers == true end)
+        primers = on
+    end
+    return primers
 end
+pcall(function() Events.OnInitGlobalModData.Add(function() primers = nil end) end)
 
 -- ---------- goods ----------
 local partGoods = {}
@@ -1062,20 +1073,31 @@ M.STATION = {
         feeds = "Potassium chlorate -> primers" },
 }
 
-local STN = {}   -- by site key: { hour, n = { kind = count } }; one read of the base's squares per game hour
+local STN = {}   -- by site key: { hour, n = { kind = count } }; filled by the base's hourly read (scanBase)
 M._stn = STN
-local stnCount = nil
-local function stnSquare(sq)   -- in pcall: counts the stations standing on one square
-    local objs = sq:getObjects()
-    for j = 0, objs:size() - 1 do
-        local o = objs:get(j)
-        local sp = o and o:getSprite()
-        local kinds = sp and STATION_SPRITE[tostring(sp:getName())]
-        if kinds then for k in pairs(kinds) do stnCount[k] = (stnCount[k] or 0) + 1 end end
+local walk = nil   -- the read in progress: { n = stations by kind, conts = containers in square order }
+local function objRead(o)   -- in pcall: one object on a base square (a station tile, its containers)
+    local sp = o:getSprite()
+    local kinds = sp and STATION_SPRITE[tostring(sp:getName())]
+    if kinds then for k in pairs(kinds) do walk.n[k] = (walk.n[k] or 0) + 1 end end
+    local nc = 0
+    pcall(function() nc = o:getContainerCount() or 0 end)
+    if nc > 0 then   -- one object can hold more than one (a fridge with a freezer)
+        for i = 0, nc - 1 do
+            local c = o:getContainerByIndex(i)
+            if c then walk.conts[#walk.conts + 1] = c end
+        end
+    else
+        local c = o:getContainer()
+        if c then walk.conts[#walk.conts + 1] = c end
     end
 end
-local function stnScan(zone, levels, cell)   -- in pcall; false when the area was larger than STATION_SQUARES
-    local left, multi, seen = PC.STATION_SQUARES, #zone.parts > 1, {}
+-- one read of the base area (inside scanBase, once a game hour): the beacon's floor first, then the others, each part's
+-- squares in x, y order, so the result is the same wherever King stands. Only a square with something on it spends the
+-- budget (STATION_SQUARES): empty floors above and below cost a look each and nothing more, and LOOKS caps the looks.
+-- Returns "squares" or "looks" when a limit stopped it.
+local function walkBase(zone, levels, cell)
+    local left, looks, multi, seen = PC.STATION_SQUARES, PC.LOOKS, #zone.parts > 1, {}
     for _, z in ipairs(levels) do
         for _, p in ipairs(zone.parts) do
             for x = tonumber(p.x1) or 0, tonumber(p.x2) or -1 do
@@ -1083,52 +1105,59 @@ local function stnScan(zone, levels, cell)   -- in pcall; false when the area wa
                     local k = multi and (x .. "," .. y .. "," .. z) or nil
                     if not (k and seen[k]) then
                         if k then seen[k] = true end
-                        left = left - 1
-                        if left < 0 then return false end
+                        looks = looks - 1
+                        if looks < 0 then return "looks" end
                         local sq = cell:getGridSquare(x, y, z)
-                        if sq then pcall(stnSquare, sq) end
+                        local objs = nil
+                        if sq then pcall(function() objs = sq:getObjects() end) end
+                        local no = objs and objs:size() or 0
+                        if no > 0 then
+                            left = left - 1
+                            if left < 0 then return "squares" end
+                            for j = 0, no - 1 do pcall(objRead, objs:get(j)) end
+                        end
                     end
                 end
             end
         end
     end
-    return true
+    return nil
 end
-local function stationsOf(bc)
-    local now = hourNow()
-    local c = STN[bc.key]
-    if c and c.hour == now then return c.n end
-    local n = {}
-    STN[bc.key] = { hour = now, n = n }
-    local zone = bc.zone
-    if type(zone) ~= "table" or type(zone.parts) ~= "table" then return n end
-    local levels = { tonumber(zone.z) or 0 }
+-- the base area's floors: the beacon's own first, then NPC Crew's other levels of the area
+local function levelsOf(zone)
+    local z0 = tonumber(zone.z) or 0
+    local out = { z0 }
     pcall(function()
         local zl = BanditsNPC.Zones.ZLevels(zone)
-        if type(zl) == "table" and #zl > 0 then levels = zl end
+        if type(zl) == "table" then
+            for _, z in ipairs(zl) do
+                z = tonumber(z)
+                if z and z ~= z0 then out[#out + 1] = z end
+            end
+        end
     end)
-    local cell = nil
-    pcall(function() cell = getCell() end)
-    if not cell then return n end
-    stnCount = n
-    local ok, all = pcall(stnScan, zone, levels, cell)
-    stnCount = nil
-    if ok and all == false then
-        sayOnce("pipestn|" .. bc.key, "the base area is larger than " .. PC.STATION_SQUARES
-            .. " squares: furnaces, forges and kilns are looked for in the first " .. PC.STATION_SQUARES)
-    end
-    return n
+    return out
+end
+-- the stations of a base, as its last read found them
+local function stationsOf(bc)
+    local c = bc and STN[bc.key]
+    return (c and c.n) or (bc and bc.st) or {}
 end
 M.stationsOf = stationsOf
 
-local BC = {}          -- base caches by site key, read again at most once a game hour (or after a change)
+local BC = {}          -- base caches by site key, read at most once a game hour; the crew's own takes and adds adjust it
 M._bc = BC
 local classify         -- below
 
--- one read of a base: its storage, an index by type (items, or uses for drainables), junk, seeds, Ammo Maker places
+local function msNow() local t = 0; pcall(function() t = getTimestampMs() end); return tonumber(t) or 0 end
+
+-- one read of a base (at most once a game hour): its stations and storage from its own squares, an index by type
+-- (items, or uses for drainables), junk, seeds, Ammo Maker places. Nothing in it depends on where King stands.
 local function scanBase(site, player)
+    local t0 = msNow()
+    M._scans = (M._scans or 0) + 1
     local B = BanditsNPC
-    local St, Base, Z = B and B.Storage, B and B.Base, B and B.Zones
+    local St, Base = B and B.Storage, B and B.Base
     local P = pipeData() or { marks = {} }
     local bc = { site = site, key = siteKey(site), hour = hourNow(), list = {}, byType = {}, junk = {}, seeds = {},
         insects = {}, reads = 0, feeders = {}, beds = {}, electro = {}, powered = 0, need = {}, reloaders = 0, st = {} }
@@ -1202,7 +1231,13 @@ local function scanBase(site, player)
         local trough = false
         pcall(function() trough = isFn(St, "IsTroughObject") and St.IsTroughObject(c:getParent()) == true end)
         if trough then return end
-        local src = { c = c, key = key, keep = P.marks[key] == "keep", bin = P.marks[key] == "bin", dungOnly = dungOnly }
+        -- the sorter's working containers (a solar power box and the like) are never storage either
+        local busy = false
+        pcall(function() busy = EmpireSortConfig.isExcludedContainer(c) == true end)
+        if busy then return end
+        local lc = ct:lower()
+        local src = { c = c, key = key, keep = P.marks[key] == "keep", bin = P.marks[key] == "bin", dungOnly = dungOnly,
+            cold = lc:find("fridge", 1, true) ~= nil or lc:find("freezer", 1, true) ~= nil or lc == "icecream" }
         bc.list[#bc.list + 1] = src
         local items = itemsOfC(c)
         for i = 1, #items do
@@ -1220,9 +1255,10 @@ local function scanBase(site, player)
                 if INSECT[ft] and not src.keep then bc.insects[#bc.insects + 1] = { s = src, it = it, ft = ft } end
                 local cls = classify(it, ft, src)
                 if cls then bc.junk[#bc.junk + 1] = { s = src, it = it, ft = ft, cls = cls } end
-                -- seeds: loose seeds may feed the birds; packets only count toward the sowing reserve
+                -- seeds: loose seeds may feed the birds; packets only count toward the sowing reserve. Seeds in a "never
+                -- salvage" container are King's: not counted, never fed
                 local cat = catOf(it)
-                if cat == "Gardening" or hasTag(it, "base:isseed") then
+                if not src.keep and (cat == "Gardening" or hasTag(it, "base:isseed")) then
                     local t = shortOf(ft)
                     local crop, units, loose = nil, 0, false
                     if t:find("BagSeed", 1, true) then
@@ -1240,20 +1276,23 @@ local function scanBase(site, player)
             end
         end
     end
-    local ES = EmpireSortAll
-    if type(ES) == "table" and type(ES.storage) == "table" and isFn(ES.storage, "list") then
-        local ok, rows = pcall(ES.storage.list, player)
-        if ok and type(rows) == "table" then
-            for i = 1, #rows do
-                local row = rows[i]
-                if type(row) == "table" and row.c and row.kind ~= "compost" then
-                    local inside = true
-                    if row.x and Z then pcall(function() inside = Z.Contains(bc.zone, row.x + 0.5, row.y + 0.5, row.z or 0) == true end) end
-                    if inside then add(row.c) end
-                end
-            end
-        end
+    -- the base area's own squares: its stations and its storage (no other module's list, which follows King)
+    local cell = nil
+    pcall(function() cell = getCell() end)
+    walk = { n = {}, conts = {} }
+    local okW, stop = false, nil
+    if cell and type(bc.zone.parts) == "table" then okW, stop = pcall(walkBase, bc.zone, levelsOf(bc.zone), cell) end
+    local w = walk
+    walk = nil
+    STN[bc.key] = { hour = bc.hour, n = w.n }
+    if okW and stop == "squares" then
+        sayOnce("pipestn|" .. bc.key, "the base area has more than " .. PC.STATION_SQUARES .. " squares with something on them:"
+            .. " stations and storage are looked for in the first " .. PC.STATION_SQUARES)
+    elseif okW and stop == "looks" then
+        sayOnce("pipestn|" .. bc.key, "the base area is larger than " .. PC.LOOKS .. " squares over its floors: stations and"
+            .. " storage are looked for in the first " .. PC.LOOKS)
     end
+    for i = 1, #w.conts do add(w.conts[i]) end
     if isFn(St, "BinsFor") and isFn(St, "ParseKey") and isFn(St, "ResolveBin") then
         local bins = {}
         pcall(function() bins = St.BinsFor(site) or {} end)
@@ -1282,17 +1321,22 @@ local function scanBase(site, player)
     bc.st = stationsOf(bc)
     bc.manure = M.manureOf(bc)
     if bc.reads >= PC.MAX_ITEMS then sayOnce("pipereads|" .. bc.key, "base storage holds more than " .. PC.MAX_ITEMS
-        .. " items: the crew pipelines read the first " .. PC.MAX_ITEMS .. " each hour") end
+        .. " items: the crew pipelines read the first " .. PC.MAX_ITEMS .. " each hour (the same ones wherever King is)") end
+    local ms = msNow() - t0
+    if ms > PC.SLOW_MS then
+        print(TAG .. "scan took " .. ms .. " ms (" .. #bc.list .. " containers, " .. bc.reads .. " items, base " .. bc.key .. ")")
+    end
     return bc
 end
 M.scanBase = scanBase
 
--- the base cache for a worker (read again each game hour, or now when fresh), or nil
-local function baseFor(z, fresh)
+-- the base cache for a worker, or nil: read at most once a game hour. Batches that start and things the crew makes or
+-- moves adjust it (takeGood, indexAdd, liveCheck); the next hour's read finds the rest.
+local function baseFor(z)
     local site = siteOf(z)
     if not site then return nil end
     local bc = BC[siteKey(site)]
-    if fresh or not bc or bc.hour ~= hourNow() then bc = scanBase(site, player0()) end
+    if not bc or bc.hour ~= hourNow() then bc = scanBase(site, player0()) end
     return bc
 end
 M.baseFor = baseFor
@@ -1356,28 +1400,34 @@ local function removeItem(c, it)
     pcall(function() c:Remove(it); ok = true end)
     return ok
 end
+-- adds n of a type to a container: how many went in, and the items
 local function addTo(c, ft, n)
-    local got = 0
+    local got, its = 0, {}
     for _ = 1, n or 1 do
-        local ok = false
-        pcall(function() ok = c:AddItem(ft) ~= nil end)
-        if not ok then break end
+        local it = nil
+        pcall(function() it = c:AddItem(ft) end)
+        if it == nil then break end
         got = got + 1
+        its[got] = it
     end
-    return got
+    return got, its
 end
 local function stillIn(c, it)
     local y = true
     pcall(function() y = c:contains(it) == true end)
     return y
 end
--- new items count for the rest of this hour; the next read of the base finds them for real
-local function indexAdd(bc, ft, n)
-    if not (n and n > 0) then return end
+-- things the crew made or moved into src count at once, each with its reference (so they can be taken this hour too);
+-- the base is not read again for them
+local function indexAdd(bc, ft, src, its)
+    if not (src and type(its) == "table" and #its > 0) then return end
     local e = bc.byType[ft]
     if not e then e = { n = 0, items = 0, refs = {} }; bc.byType[ft] = e end
-    e.n, e.items = e.n + n, e.items + n
-    bc.hour = -1
+    for i = 1, #its do
+        local u = USES[ft] and usesOf(its[i]) or 1
+        e.n, e.items = e.n + u, e.items + 1
+        e.refs[#e.refs + 1] = { s = src, it = its[i], u = u }
+    end
 end
 local function moveItem(src, dst, it, ft)
     local ok = false
@@ -1391,6 +1441,61 @@ local function moveItem(src, dst, it, ft)
     pcall(function() src:AddItem(it) end)   -- the target refused it: put it back
     return false
 end
+-- ---------- filing new things (King, 1 Dec 2026 review: never into the box nearest him, never a fridge) ----------
+-- room for w kg in a container (the effective capacity, as vanilla's transfer checks it)
+local function roomFor(c, w)
+    local cap, used = 0, 0
+    pcall(function() cap = c:getEffectiveCapacity(player0()) end)
+    if not (tonumber(cap) and cap > 0) then pcall(function() cap = c:getCapacity() end) end
+    pcall(function() used = c:getCapacityWeight() end)
+    return (tonumber(cap) or 0) - (tonumber(used) or 0) + EPS >= w
+end
+-- the base container a new item goes into: its home by the sorter's tags (EmpireSortAll: the narrowest tag for its
+-- kind, PRIMARY first, else an untagged box), with room for it. Never a fridge or freezer, a "never salvage" box, a
+-- salvage bin or the manure crate. Without the sorter: the first such box with room. nil when none has room.
+local function homeFor(bc, it)
+    local srcs, conts = {}, {}
+    for _, s in ipairs(bc.list) do
+        if not (s.bin or s.keep or s.dungOnly or s.cold) then srcs[#srcs + 1] = s; conts[#conts + 1] = s.c end
+    end
+    local ES = EmpireSortAll
+    if type(ES) == "table" and isFn(ES.storage, "homeFor") then
+        local ok, c = pcall(ES.storage.homeFor, it, conts, player0())
+        if ok then
+            for i = 1, #conts do if conts[i] == c then return srcs[i] end end
+            return nil
+        end
+    end
+    local w = weightOf(it)
+    for _, s in ipairs(srcs) do if roomFor(s.c, w) then return s end end
+    return nil
+end
+M.homeFor = homeFor
+-- n new things of one type (a batch's by-product, car parts, a rare find) into their home; returns how many went in.
+-- rare: marked as a rare find (never broken down)
+local function fileNew(bc, ft, n, rare)
+    local got = 0
+    for _ = 1, n or 1 do
+        local it = nil
+        pcall(function() it = instanceItem(ft) end)
+        if it == nil then break end
+        if rare then pcall(function() it:getModData().empireRare = true end) end
+        local dst = homeFor(bc, it)
+        if not dst then
+            sayOnce("noroom|" .. bc.key .. "|" .. ft, "base storage has no room for " .. shortOf(ft)
+                .. ": the crew left it behind (make room, or tag a box for it in the sorter)")
+            break
+        end
+        local ok = false
+        pcall(function() ok = dst.c:AddItem(it) ~= nil end)
+        if not ok then break end
+        got = got + 1
+        indexAdd(bc, ft, dst, { it })
+    end
+    return got
+end
+M.fileNew = fileNew
+
 -- leaves `left` uses in a drainable (B42 setCurrentUses, else the older used-delta)
 local function setUses(it, left)
     if pcall(function() it:setCurrentUses(left) end) then return true end
@@ -1441,15 +1546,16 @@ local function takeGood(bc, key, need, used)
     return need > EPS and need or 0
 end
 
--- may she start one batch of this line: true, or false + the plain reason + the short good's group
+-- may she start one batch of this line (the hour's count of the base): true, or false + the plain reason + the short
+-- good's group + the good (or station) itself
 local function canMake(bc, name, count)
     local ins = inputsFor(name, count)
     if not ins then return true end
     local need = ins.station
     if need == "electro" and (bc.powered or 0) < 1 then
-        return false, (#bc.electro > 0) and "the Electrolysis Setup has no power" or "build an Electrolysis Setup (needs power)", "electro"
+        return false, (#bc.electro > 0) and "the Electrolysis Setup has no power" or "build an Electrolysis Setup (needs power)", "electro", "electro"
     elseif need and need ~= "electro" and M.STATION[need] and ((bc.st or {})[need] or 0) < 1 then
-        return false, "needs " .. M.STATION[need].word .. " in the base", need
+        return false, "needs " .. M.STATION[need].word .. " in the base", need, need
     end
     for i = 1, #ins do
         local key, n = ins[i][1], ins[i][2]
@@ -1457,33 +1563,65 @@ local function canMake(bc, name, count)
         local h = haveOf(bc, key) - (g.keep or 0)   -- a reserve (fertilizer for the farm) is never taken
         if h + EPS < n then
             return false, "short of " .. g.label .. " (needs " .. fmt1(n) .. ", base has " .. fmt1(math.max(0, floor(h + EPS)))
-                .. (g.keep and (" over the " .. g.keep .. " kept") or "") .. ")", groupOf(key)
+                .. (g.keep and (" over the " .. g.keep .. " kept") or "") .. ")", groupOf(key), key
         end
     end
     return true
 end
 M.canMake = canMake
 
--- takes one batch's inputs (after a fresh read of the base); returns the items used ({ [ft] = n })
+-- a good as base storage holds it now: every indexed item is looked at (still there, its uses), gone ones leave the
+-- index, so the hour's count is right again for every maker's next pick. Credit from an opened stack counts.
+local function liveHave(bc, key)
+    local n = tonumber(creditOf(bc)[key]) or 0
+    for _, a in ipairs(goodOf(key)) do
+        local e = bc.byType[a.ft]
+        if e then
+            local refs, sum = e.refs, 0
+            for i = #refs, 1, -1 do
+                local r = refs[i]
+                local u = 0
+                if stillIn(r.s.c, r.it) then u = USES[a.ft] and usesOf(r.it) or 1 end
+                if u > 0 then r.u = u; sum = sum + u else table.remove(refs, i) end
+            end
+            e.n, e.items = sum, #refs
+            n = n + sum * a.per
+        end
+    end
+    return n
+end
+-- a batch's inputs against base storage as it is now (not the hour's count): true, or false + why + group + good
+local function liveCheck(bc, name, count)
+    local ins = inputsFor(name, count)
+    if not ins then return true end
+    for i = 1, #ins do
+        local key, n = ins[i][1], ins[i][2]
+        local g = goodOf(key)
+        local live = liveHave(bc, key) - (g.keep or 0)
+        if live + EPS < n then
+            return false, "short of " .. g.label .. " (needs " .. fmt1(n) .. ", base has " .. fmt1(math.max(0, floor(live + EPS)))
+                .. (g.keep and (" over the " .. g.keep .. " kept") or "") .. ")", groupOf(key), key
+        end
+    end
+    return true
+end
+M.liveCheck = liveCheck
+
+-- takes one batch's inputs; returns the items used ({ [ft] = n }). M.liveGate checked them against base storage as it
+-- is now just before (in the same tick), so nothing is short here
 function M.pipeTake(zombie, name, count)
-    local bc = baseFor(zombie, true)
+    local bc = baseFor(zombie)
     local ins = inputsFor(name, count)
     if not (bc and ins) then return nil end
-    local used, short = {}, nil
+    local used = {}
     for i = 1, #ins do
         local left = takeGood(bc, ins[i][1], ins[i][2], used)
         book(groupOf(ins[i][1]), 0, ins[i][2] - left)
-        if left > 0 and not short then short = goodOf(ins[i][1]).label end
+        if left > 0 then sayOnce("took|" .. name .. "|" .. tostring(M.today()), name .. ": " .. goodOf(ins[i][1]).label
+            .. " went missing while the batch's inputs were taken") end
     end
-    if short then sayOnce("took|" .. name .. "|" .. tostring(M.today()), name .. ": base storage ran short of " .. short
-        .. " between the check and the start; the batch went ahead") end
-    local dst = bc.list[1]
     for _, b in ipairs(ins.by or {}) do
-        if dst and b[2] > 0 then
-            local got = addTo(dst.c, b[1], b[2])
-            indexAdd(bc, b[1], got)
-            book(groupOf(b[1]), got, 0)
-        end
+        if b[2] > 0 then book(groupOf(b[1]), fileNew(bc, b[1], b[2]), 0) end
     end
     return used
 end
@@ -1502,16 +1640,26 @@ local function chainWanted(bc, l)
     return false
 end
 
+-- links of the chains that are ordinary work lines (not pipeline-only), offered the same way: Scavenge Gunpowder turns
+-- the nitre, charcoal powder and sulfur into the cans the reloaders' grains come from (the one link from nitre to
+-- rounds no standing order has by default)
+M.CHAIN_EXTRA = {
+    { st = "chemistry", name = "Scavenge Gunpowder", keep = 20, chain = "powder" },
+    { st = "science", name = "Scavenge Gunpowder", keep = 20, chain = "powder" },
+}
 -- plan entries for her trade's chain lines that are not in her standing order (offered at their keep targets)
 function M.autoLines(bc, st, plan)
     local out = {}
     if not bc then return out end
     local inPlan = {}
     for i = 1, #plan do if type(plan[i]) == "table" then inPlan[plan[i].name] = true end end
-    for _, l in ipairs(M.PIPE_LINES) do
-        local line = REG[st] and REG[st][l.name]
-        if l.st == st and l.chain and not inPlan[l.name] and line and line.live and chainWanted(bc, l) and recipeOf(st, l.name) then
-            out[#out + 1] = { name = l.name, target = l.keep, auto = true }
+    for _, list in ipairs({ M.PIPE_LINES, M.CHAIN_EXTRA }) do
+        for _, l in ipairs(list) do
+            local line = REG[st] and REG[st][l.name]
+            if l.st == st and l.chain and not inPlan[l.name] and line and line.live and chainWanted(bc, l) and recipeOf(st, l.name) then
+                inPlan[l.name] = true
+                out[#out + 1] = { name = l.name, target = l.keep, auto = true }
+            end
         end
     end
     return out
@@ -1550,9 +1698,26 @@ for _, ft in ipairs({ "Base.ElectronicsScrap", "Base.ElectricWire", "Base.Amplif
 local TOOL_TAGS = { "base:scissors", "base:screwdriver", "base:hammer", "base:saw", "base:sharpknife", "base:sewingneedle",
     "base:canopener", "base:pliers", "base:wrench", "base:metalsaw", "base:sheetmetalsnips", "base:smallsaw", "base:crudesaw",
     "base:mortarpestle", "base:blowtorch" }
-local COOK_CAT = { Cooking = true, CookingWeapon = true }
-local METAL_CAT = { Cooking = true, CookingWeapon = true, Household = true, HouseholdWeapon = true, Junk = true, JunkWeapon = true }
-local WOOD_CAT = { Household = true, Junk = true, Furniture = true, Memento = true, Entertainment = true }
+-- Outside salvage bins only plain junk is broken down: an allow-list by vanilla 42.22.2 item, each with its display
+-- category (scripts/generated/items). A kitchen knife, a frying pan or a spoon is a HandWeapon (CookingWeapon) and stays;
+-- so does anything not listed (a modded item, a lantern, an umbrella, a jar lid). Keep counts: KEEP_COOKWARE of each
+-- cookware, KEEP_TINS cans.
+local JUNK_METAL = {
+    cook = { "BakingPan", "BakingTray", "CheeseGrater", "Corkscrew", "GrillBrush", "Kettle", "Kettle_Copper", "Ladle",
+        "MuffinTray", "PizzaCutter", "Pot", "PotForged", "RoastingPan", "Strainer", "Whisk" },
+    tin = { "TinCanEmpty", "PopEmpty", "Pop2Empty", "Pop3Empty", "WaterRationCanEmpty" },
+    junk = { "Bell", "Razor", "Stapler" },
+}
+local JUNK_WOOD = { CuttingBoardWooden = "cook", WoodenSpoon = "cook", WoodenFork = "cook", Chopsticks = "cook",
+    SkewersWooden = "cook" }
+local METAL_OF = {}
+for kind, list in pairs(JUNK_METAL) do for _, t in ipairs(list) do METAL_OF["Base." .. t] = kind end end
+local JUNK_CAT = { Cooking = true, Household = true, Junk = true }
+-- electronics: small gadgets only (vanilla tags), never a radio, a walkie-talkie, a light, a generator or a battery
+local GADGET_TAGS = { "base:miscelectronic", "base:camera", "base:tvremote" }
+local GADGET_CAT = { Electronics = true, Junk = true, Household = true }
+-- rare finds (M.RARE, below) and the kit they stand for are kept outside salvage bins: the set is built on first use
+local RARE_FT = nil
 -- RecycleBrass (Ammo Maker): brass per item, its 1 plus the item's extra
 local BRASS = { ToyBadge = 2, Badge = 2, Medal_Bronze = 3, Medal_Silver = 3, Medal_Gold = 3, Padlock = 3, BrassScrap = 5,
     BrassNameplate = 10, Doorknob = 10, Trumpet = 10, Saxophone = 30, TrophyBronze = 30, TrophySilver = 30, TrophyGold = 30 }
@@ -1594,6 +1759,31 @@ local function isTool(it)
     return false
 end
 
+-- kept outside salvage bins whatever it is: any weapon (a brass trumpet too), a radio or walkie-talkie, a light, a bag,
+-- leather, a memento (medals, trophies and badges are Ammo Maker brass only from a salvage bin), furniture, protective
+-- clothing and accessories, a rare find (marked, or a rare-find item)
+local function kit(it, ft, cat)
+    if isA(it, "HandWeapon") or isA(it, "Radio") or isA(it, "InventoryContainer") then return true end
+    if cat == "Communications" or cat == "LightSource" or cat == "Bag" or cat == "Memento" or cat == "Furniture"
+       or cat == "ProtectiveGear" or cat == "Accessory" or cat == "Camping" then return true end
+    if hasTag(it, "base:flashlight") or hasTag(it, "base:ripclothingleather") then return true end
+    local rare = false
+    pcall(function() rare = it:getModData().empireRare == true end)
+    if rare then return true end
+    if not RARE_FT then
+        RARE_FT = {}
+        for _, list in pairs(M.RARE) do
+            for _, r in ipairs(list) do
+                for _, x in ipairs(r[1]) do
+                    local t = shortOf(x)
+                    if not (t:find("^Book") or t:find("Mag%d+$")) then RARE_FT[x] = true end   -- books: the library rule
+                end
+            end
+        end
+    end
+    return RARE_FT[ft] == true
+end
+
 -- the recipes a magazine teaches: true when the player knows them all, false when not (or the check fails), nil when
 -- it teaches none
 local function allKnown(it, player)
@@ -1627,6 +1817,7 @@ classify = function(it, ft, src)
     if hardNo(it, ft, cat) then return nil end
     local t = shortOf(ft)
     local bin = src.bin == true
+    if not bin and kit(it, ft, cat) then return nil end
     -- paper: books, magazines, newspapers, notebooks, loose paper
     if PAPER[t] or cat == "Literature" or cat == "SkillBook" or cat == "RecipeResource" then
         local fp = have(AMP .. "FilterPaper") and AMP .. "FilterPaper" or "Base.SheetPaper2"
@@ -1662,7 +1853,8 @@ classify = function(it, ft, src)
             or (kind == "small" and { { "Base.ScrapMetal", 2 } }) or { { "Base.ScrapMetal", 1 } }
         return { cls = "metal", out = out, out1 = "scrap", car = true }
     end
-    -- clothing by fabric (vanilla RipClothing / RipDenimClothing)
+    -- clothing by fabric (vanilla RipClothing / RipDenimClothing). Outside bins: plain cotton and denim clothes only
+    -- (not leather, not protective: bite defence over 10 or scratch over 20), KEEP_CLOTHES of each kept
     local fabric = (hasTag(it, "base:ripclothingcotton") and "Base.RippedSheets")
         or (hasTag(it, "base:ripclothingdenim") and "Base.DenimStrips")
         or (hasTag(it, "base:ripclothingleather") and "Base.LeatherStrips") or nil
@@ -1673,40 +1865,54 @@ classify = function(it, ft, src)
             or (fab == "Leather" and "Base.LeatherStrips") or nil
     end
     if fabric then
+        local keep = nil
+        if not bin then
+            local bite, scratch = 0, 0
+            pcall(function() bite = tonumber(it:getBiteDefense()) or 0 end)
+            pcall(function() scratch = tonumber(it:getScratchDefense()) or 0 end)
+            if cat ~= "Clothing" or fabric == "Base.LeatherStrips" or bite > 10 or scratch > 20 then return nil end
+            keep = PC.KEEP_CLOTHES
+        end
         local parts = nil
         pcall(function() parts = tonumber(it:getNbrOfCoveredParts()) end)
         local n = clamp(floor(parts or 2), 1, 4)
-        return { cls = "clothing", out = { { fabric, n }, { "Base.Thread", 0.25 } }, out1 = (fabric == "Base.RippedSheets") and "sheets" or fabric }
+        return { cls = "clothing", out = { { fabric, n }, { "Base.Thread", 0.25 } }, keep = keep,
+            out1 = (fabric == "Base.RippedSheets") and "sheets" or fabric }
     end
-    -- electronics (vanilla DismantleElectronicsDevice / DismantleElectronics, extras averaged)
-    if isA(it, "Radio") or cat == "Communications" or hasTag(it, "base:camera") or hasTag(it, "base:digital")
-       or hasTag(it, "base:miscelectronic") or hasTag(it, "base:flashlight") then
+    -- electronics (vanilla DismantleElectronics, extras averaged): outside bins small gadgets only
+    local gadget = false
+    for _, t in ipairs(GADGET_TAGS) do if hasTag(it, t) then gadget = true end end
+    if bin and (isA(it, "Radio") or cat == "Communications") then
         if hasTag(it, "base:generator") then return nil end
-        if isA(it, "Radio") or cat == "Communications" then
-            return { cls = "electronics", out = { { "Base.ElectronicsScrap", weightOf(it) >= 5 and 4 or 2 }, { "Base.ElectricWire", 0.5 } },
-                out1 = "Base.ElectronicsScrap" }
-        end
+        return { cls = "electronics", out = { { "Base.ElectronicsScrap", weightOf(it) >= 5 and 4 or 2 }, { "Base.ElectricWire", 0.5 } },
+            out1 = "Base.ElectronicsScrap" }
+    end
+    if (gadget and GADGET_CAT[cat]) or (bin and (gadget or hasTag(it, "base:digital") or hasTag(it, "base:flashlight"))) then
+        if hasTag(it, "base:generator") then return nil end
         local out = { { "Base.ElectronicsScrap", 1 } }
         if hasTag(it, "base:flashlight") then out[2] = { "Base.Battery", 0.5 } end
-        return { cls = "electronics", out = out, out1 = "Base.ElectronicsScrap" }
+        return { cls = "electronics", out = out, keep = (not bin) and PC.KEEP_TOOL or nil, out1 = "Base.ElectronicsScrap" }
     end
-    -- metal: cookware, cutlery, tin cans, metal household things -> scrap by vanilla MetalValue (30 a scrap)
+    -- metal: cookware, tin cans, plain metal junk -> scrap by vanilla MetalValue (30 a scrap)
     local mv = nil
     pcall(function() mv = tonumber(it:getMetalValue()) end)
-    if (METAL_CAT[cat] or bin) and ((mv and mv > 0) or hasTag(it, "base:hasmetal")) then
+    local kind = METAL_OF[ft]
+    if (bin or (kind and JUNK_CAT[cat])) and ((mv and mv > 0) or hasTag(it, "base:hasmetal")) then
         local n = (mv and mv > 0) and mv / PC.SCRAP_VALUE or math.max(0.25, weightOf(it))
         local keep = nil
         if not bin then
-            if ft == "Base.TinCanEmpty" then keep = PC.KEEP_TINS
+            if kind == "tin" then keep = PC.KEEP_TINS
             elseif isTool(it) then keep = PC.KEEP_TOOL
-            elseif COOK_CAT[cat] then keep = PC.KEEP_COOKWARE end
+            elseif kind == "cook" then keep = PC.KEEP_COOKWARE end
         end
         return { cls = "metal", out = { { "Base.ScrapMetal", n } }, keep = keep, out1 = "scrap" }
     end
-    -- wood: wooden household things -> planks by weight (a plank weighs 3)
-    if (WOOD_CAT[cat] or bin) and hasTag(it, "base:isfirefuel") then
+    -- wood: wooden kitchen things and scraps -> planks by weight (a plank weighs 3)
+    local wood = JUNK_WOOD[shortOf(ft)]
+    if (bin or (wood and JUNK_CAT[cat] and ft:find("^Base%."))) and hasTag(it, "base:isfirefuel") then
         if not bin and isTool(it) then return nil end
-        return { cls = "wood", out = { { "Base.Plank", weightOf(it) / PC.PLANK_KG } }, out1 = "planks" }
+        return { cls = "wood", out = { { "Base.Plank", weightOf(it) / PC.PLANK_KG } }, out1 = "planks",
+            keep = (wood == "cook" and not bin) and PC.KEEP_COOKWARE or nil }
     end
     if bin then return { cls = "metal", out = { { "Base.ScrapMetal", math.max(0.25, weightOf(it) / 5) } }, out1 = "scrap" } end
     return nil
@@ -1775,8 +1981,8 @@ local function breakDown(bc, w, members, today)
                     local whole = floor(v + EPS)
                     cr[key] = v - whole
                     if whole > 0 then
-                        local got = addTo(j.s.c, o[1], whole)
-                        indexAdd(bc, o[1], got)
+                        local got, its = addTo(j.s.c, o[1], whole)
+                        indexAdd(bc, o[1], j.s, its)
                         book(groupOf(o[1]), got, 0)
                     end
                 end
@@ -1849,22 +2055,20 @@ local function carPick()
     return nil
 end
 
--- a car salvage batch of `cost` points: her car parts, into base storage; returns how many
+-- a car salvage batch of `cost` points: her car parts, filed into base storage (their home, with room); returns how many
 function M.carRun(zombie, m, cost, today)
     m.carCarry = (tonumber(m.carCarry) or 0) + cost / 10 * (PC.CAR_PER_10 + roll())
     local n = floor(m.carCarry + EPS)
     if n < 1 then return 0 end
     m.carCarry = m.carCarry - n
     local bc = baseFor(zombie)
-    local dst = bc and bc.list[1]
-    if not dst then return 0 end
+    if not bc then return 0 end
     if m.carDay ~= today then m.carDay, m.carToday = today, {} end
     local got = 0
     for _ = 1, n do
         local ft, k = carPick()
-        if ft and addTo(dst.c, ft, 1) == 1 then
+        if ft and fileNew(bc, ft, 1) == 1 then
             got = got + 1
-            indexAdd(bc, ft, 1)
             book("carparts", 1, 0)
             local c = m.carToday
             local at = nil
@@ -1923,11 +2127,8 @@ local function rareFind(bc, w, today, player)
     if #ok == 0 then return nil end
     local pick = ok[math.min(#ok, floor(roll() * #ok) + 1)]
     local ft = pick[1][math.min(#pick[1], floor(roll() * #pick[1]) + 1)]
-    local dst = bc.list[1]
-    if not dst then return nil end
-    local got = addTo(dst.c, ft, pick[3])
+    local got = fileNew(bc, ft, pick[3], true)
     if got < 1 then return nil end
-    indexAdd(bc, ft, got)
     local P = pipeData()
     local f = { worker = firstName({ fullname = m.name }), label = pick[2], day = today, trade = TRADE_WORD[st] or st, item = ft, n = got }
     if P then
@@ -1958,10 +2159,12 @@ local BED_IN = { "Base.Dung_Cow", "Base.Dung_Deer", "Base.Dung_Mouse", "Base.Dun
 local BED_SET = {}
 for _, ft in ipairs(BED_IN) do BED_SET[ft] = true end
 
-local function storeFor(bc, ft)
+-- where a collected item goes: with the others of its type if that box has room, else its home (never a fridge)
+local function storeFor(bc, ft, it)
     local e = bc.byType[ft]
-    if e and e.refs[1] then return e.refs[1].s end
-    return bc.list[1]
+    local s = e and e.refs[1] and e.refs[1].s
+    if s and not (s.bin or s.keep or s.dungOnly or s.cold) and roomFor(s.c, weightOf(it)) then return s end
+    return homeFor(bc, it)
 end
 
 -- takes the birds' droppings and feathers (or the beds' nitre) back to base storage; returns how many
@@ -1970,11 +2173,15 @@ local function collect(bc, place, types)
     for _, it in ipairs(itemsOfC(place.c)) do
         local ft = ftOf(it)
         if ft and types[ft] then
-            local dst = storeFor(bc, ft)
-            if not dst then return n end
+            local dst = storeFor(bc, ft, it)
+            if not dst then
+                sayOnce("noroom|" .. bc.key .. "|" .. ft, "base storage has no room for " .. shortOf(ft)
+                    .. ": it stays where it is (make room, or tag a box for it in the sorter)")
+                return n
+            end
             if moveItem(place.c, dst.c, it, ft) then
                 n = n + 1
-                indexAdd(bc, ft, 1)
+                indexAdd(bc, ft, dst, { it })
                 book(types[ft], 1, 0)
             end
         end
@@ -2034,13 +2241,30 @@ function M.keepBeds(bc)
         for _, it in ipairs(itemsOfC(b.c)) do if BED_SET[ftOf(it) or ""] then inside = inside + 1 end end
         for _, ft in ipairs(BED_IN) do
             local e = bc.byType[ft]
-            while inside < PC.BED_HOLD and e and #e.refs > 0 do
-                local r = table.remove(e.refs)
-                if stillIn(r.s.c, r.it) and moveItem(r.s.c, b.c, r.it, ft) then
-                    e.n, e.items = e.n - 1, e.items - 1
-                    inside, put = inside + 1, put + 1
-                    book(ft:find("Dung", 1, true) and "dung" or "nettles", 0, 1)
+            local refs = e and e.refs or {}
+            -- nothing is taken from a "never salvage" box. Nettles and comfrey are medicine too: HERB_KEEP of each
+            -- stay for King (over any in a "never salvage" box)
+            local herb = not ft:find("Dung", 1, true)
+            local spare = 0
+            for _, r in ipairs(refs) do if not r.s.keep then spare = spare + 1 end end
+            if herb then spare = spare - PC.HERB_KEEP end
+            local i = #refs
+            while inside < PC.BED_HOLD and spare > 0 and i >= 1 do
+                local r = refs[i]
+                if not r.s.keep then
+                    if not stillIn(r.s.c, r.it) then
+                        table.remove(refs, i)
+                        e.n, e.items, spare = e.n - 1, e.items - 1, spare - 1
+                    elseif moveItem(r.s.c, b.c, r.it, ft) then
+                        table.remove(refs, i)
+                        e.n, e.items, spare = e.n - 1, e.items - 1, spare - 1
+                        inside, put = inside + 1, put + 1
+                        book(herb and "nettles" or "dung", 0, 1)
+                    else
+                        break
+                    end
                 end
+                i = i - 1
             end
         end
     end
@@ -2403,16 +2627,18 @@ local function shortsByGroup()
             local list = {}
             if type(m.shortAll) == "table" then
                 for k, x in pairs(m.shortAll) do
-                    if type(x) == "table" and x.why and (tonumber(x.hour) or tonumber(m.shortHour) or -99) >= now - 24 then list[#list + 1] = { k, x.why } end
+                    if type(x) == "table" and x.why and (tonumber(x.hour) or tonumber(m.shortHour) or -99) >= now - 24 then list[#list + 1] = { k, x.why, x.need } end
                 end
             elseif m.shortKey and m.short then
                 list[1] = { m.shortKey, m.short }
             end
             for _, e in ipairs(list) do
-                local key, why = e[1], tostring(e[2])
+                -- key: the chain's group (heads, casings, primers, cups, or a good); good: what she was short of (a part)
+                local key, why, good = e[1], tostring(e[2]), e[3] or e[1]
                 local need, have = tonumber(why:match("needs (%d+)")), nil
-                if need and bc then pcall(function() have = tonumber(haveOf(bc, key)) - (goodOf(key).keep or 0) end) end
-                local built = M.STATION[key] and bc and ((bc.st or {})[key] or 0) > 0
+                if need and bc then pcall(function() have = tonumber(haveOf(bc, good)) - (goodOf(good).keep or 0) end) end
+                local built = bc and ((key == "electro" and (bc.powered or 0) > 0)
+                    or (key ~= "electro" and M.STATION[key] and ((bc.st or {})[key] or 0) > 0))
                 if not (built or (need and have and have >= need)) then out[key] = out[key] or why end
             end
         end
@@ -2804,9 +3030,9 @@ function M.wrapPick(orig)
                 elseif L.line.pipe and bc then
                     checked = true
                     seen[w.name] = true
-                    local ok, why, key = M.canMake(bc, w.name, batchOf(L.r, 1))
+                    local ok, why, key, good = M.canMake(bc, w.name, batchOf(L.r, 1))
                     if ok then view[#view + 1] = w
-                    elseif hiddenOpen(Prod(), zombie, st, { w }) then shorts[#shorts + 1] = { e = w, why = why, key = key } end
+                    elseif hiddenOpen(Prod(), zombie, st, { w }) then shorts[#shorts + 1] = { e = w, why = why, key = key, good = good } end
                 else
                     view[#view + 1] = w
                 end
@@ -2827,7 +3053,7 @@ function M.wrapPick(orig)
             end
             for _, k in ipairs(gone) do all[k] = nil end
             for _, x in ipairs(shorts) do
-                if x.key and not (all[x.key] and all[x.key].hour == now) then all[x.key] = { why = x.why, line = x.e.name, hour = now } end
+                if x.key and not (all[x.key] and all[x.key].hour == now) then all[x.key] = { why = x.why, line = x.e.name, hour = now, need = x.good } end
             end
             for _ in pairs(all) do any = true; break end
             m.shortAll = any and all or nil
@@ -2908,10 +3134,43 @@ function M.charge(brain, job, zombie)
     return true, used
 end
 
+-- just before NPC Crew takes a pipeline batch's inputs: base storage must still hold them now, not only at the hour's
+-- count (two makers picked on the same 40 nitre, King took some since, or the job was picked while pipelines were
+-- off). Short: nothing is taken, nothing made, no points charged, and the line is marked short for her window and her
+-- next pick (the gone items have left the count). Returns true when the batch may start.
+function M.liveGate(brain, job, zombie)
+    if not M.pipelinesOn() or type(job) ~= "table" or hasAny(job.inputs) then return true end
+    local st = stationOf(brain)
+    local line = st and REG[st] and REG[st][job.name]
+    if not (line and line.pipe) then return true end
+    local bc = M.baseFor(zombie)
+    if not bc then return false end
+    local ok, why, key, good = M.liveCheck(bc, job.name, tonumber(job.count) or 1)
+    if ok then return true end
+    local m = member(brain, zombie)
+    if m then
+        local now = M._pipe.hourNow()
+        m.short, m.shortKey, m.shortLine, m.shortHour = why, key, job.name, now
+        if key then
+            m.shortAll = type(m.shortAll) == "table" and m.shortAll or {}
+            m.shortAll[key] = { why = why, line = job.name, hour = now, need = good }
+        end
+    end
+    sayOnce("gate|" .. tostring(firstName(brain)) .. "|" .. job.name .. "|" .. tostring(M.today()), tostring(firstName(brain))
+        .. ": " .. job.name .. " did not start, " .. tostring(why) .. " (taken since the hour's count)")
+    return false
+end
+
 function M.wrapTake(orig)
     local function take(zombie, brain, ...)
         local job = type(brain) == "table" and brain.prodJob or nil
         local waiting = type(job) == "table" and job.finishHour == nil
+        if waiting then
+            -- the check failing is a bug: the batch does not start (never goods from nothing)
+            local okG, go = pcall(M.liveGate, brain, job, zombie)
+            if not okG then sayOnce("gate", "could not check a batch's inputs: " .. tostring(go)); return false end
+            if go == false then return false end
+        end
         local r1, r2, r3, r4 = orig(zombie, brain, ...)
         if waiting and job.finishHour ~= nil then
             local ok, err, used = pcall(M.charge, brain, job, zombie)
@@ -2955,16 +3214,18 @@ function M.wrapStart(orig)
                         .. fmt1(per) .. " needed). More tomorrow."
                 end
                 qty = math.min(math.max(1, floor(tonumber(qty) or 1)), can)
-                -- pipelines: as many batches as base storage has the inputs for (a fresh look: King may just
-                -- have brought them)
-                local bc = (line.pipe and M.pipelinesOn()) and M.baseFor(zombie, true) or nil
+                -- pipelines: as many batches as base storage has the inputs for (the hour's count, with what was taken
+                -- since looked at now; things brought in count from the next hour)
+                local bc = (line.pipe and M.pipelinesOn()) and M.baseFor(zombie) or nil
                 if bc then
+                    M.liveCheck(bc, recipe.name, batchOf(recipe, 1))
                     local ok, why = M.canMake(bc, recipe.name, batchOf(recipe, qty))
                     while not ok and qty > 1 do
                         qty = qty - 1
                         ok, why = M.canMake(bc, recipe.name, batchOf(recipe, qty))
                     end
-                    if not ok then return false, firstName(b) .. " can't start it: " .. tostring(why) .. "." end
+                    if not ok then return false, firstName(b) .. " can't start it: " .. tostring(why)
+                        .. ". Base storage is counted on the hour." end
                 end
             end
         end
