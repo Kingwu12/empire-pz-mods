@@ -1184,6 +1184,19 @@ local function chainTodos(P, todo)
     end
 end
 
+-- (1 Dec 2026, tool wear) a member stopped for a tool: "Craft or find a saw for Ann" (76's toolTodos: NPC Crew's own
+-- tool check, and none in base storage for 69's hourly pass to bring), after the water and food needs: their job stands
+-- still until it's there
+local function toolTodos(todo)
+    local E = EmpireCrewEconomy
+    if not isFn(E, "toolTodos") then return end
+    local ok, list = pcall(E.toolTodos)
+    if not (ok and type(list) == "table") then return end
+    for i, t in ipairs(list) do
+        if type(t) == "table" and type(t.text) == "string" then todo[#todo + 1] = { ord = T_UPKEEP * 1000 - 50 + i, text = t.text } end
+    end
+end
+
 -- the whole plan. Returns { ok, why, bases = { { sk, label, n, rows } }, rows, todo, short, changes, waiting, food }
 function M.plan(player)
     install()
@@ -1262,6 +1275,7 @@ function M.plan(player)
         plan.bases[#plan.bases + 1] = entry
     end
     chainTodos(P, todo)
+    toolTodos(todo)
     -- chain order (insertion sort: short list, and Kahlua's table.sort is fussy about orders)
     for i = 2, #todo do
         local v, j = todo[i], i - 1

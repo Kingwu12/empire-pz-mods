@@ -640,6 +640,35 @@ Crew's own doors. Console lines are tagged `[EmpireCrewPresence]`.
   meets a second copy from Bandits' population (NPC Crew's copy net is made for this, and Bring here already rebuilds
   at any distance); that EmpireBases and NPC Crew's AtBase agree on where the base is; the 30 s and 20 s waits.
 
+## Stuck, downed and tool-less crew (76 statusOf, 83_CrewHelpUp, 80 to-dos; 1 Dec 2026)
+
+King: "i want to be as hands off as possible". Three gaps closed:
+
+- **No more false "working".** Every NPC Crew pause code has a plain status (`PAUSE_STATUS` in 76, exported as
+  `EmpireCrewEconomy.PAUSE_STATUS` for 75 to read). A code nobody here knows shows "paused: <code>" as Needs you, never
+  "working". Base jobs read NPC Crew's own status (`Fishing/Farm/Livestock.StatusOf`, the forester's `forestSaid`): a wait
+  that only the player can fix (crate full, no zone, no water, closed coop, no rope...) is Needs you with one line; work
+  steps (walking, casting, harvesting) stay "working". A finished batch with nowhere to go reads NPC Crew's
+  `_dropNoSpot` / `_dropUnreach` marks. The Find a bench button still shows for "their bench is gone".
+- **Tools.** A batch waiting for a tool, a standing order paused on "no materials" because an outstanding line has no
+  tool (NPC Crew folds "notool" into "nomats"), and a base job without its tool (rod, bucket, cutting tool, axe, spade,
+  rake) all say "needs you: no <tool>" (a broken one is no tool). When base storage has a working one and Auto jobs are
+  on, it says the hourly restock brings it (69 does). Otherwise Best jobs' to-do list gets "Craft or find <a tool> for
+  <name>", or "Give <name> <a tool> from base storage" when the hourly restock won't bring it (Auto off, or a line that
+  takes no materials, which 69 doesn't stock). No button: there is no honest one-click fix.
+- **Downed members get helped up.** Every 10 game minutes (single player) 83 helps each downed member up through NPC
+  Crew's own Help up (`Combat.HelpUp`), which puts them back on their job. It waits while a horde night is on and while
+  any live zombie or hostile bandit is within 12 tiles of them (NPC Crew's own threat test). A member NPC Crew moved
+  off while down, or one in an unloaded cell, is brought to you by NPC Crew (`recallExiled` / `Persistence.Unstuck`),
+  so that waits until you are at a base, awake, on foot, with no zombies near you. The HUD squad is left to NPC Crew's
+  Auto-unstuck when that is on. The row says what it waits for, and a **Help up** button (any range) skips the waits
+  but keeps NPC Crew's own checks. Each help-up prints one `[EmpireCrewHelpUp]` line in the console.
+
+Tested in `tests/chores/crewstuck_test.lua` (mock NPC Crew, 9 mutation probes). Not checked in the game yet: Help up
+called from EveryTenMinutes rather than NPC Crew's own button; the storage check for a tool uses the hourly base read
+(31), so a tool put in a box shows up within the hour; the cause of "sunk" (an order stopped because what they make
+doesn't stay in storage) is NPC Crew's, and which of our movers triggers it in this pack is not known.
+
 ## Not checked in the game yet
 
 - The client files loading before NPC Crew's recipe snapshot in 42.22 (the load line says if the lines went missing).
