@@ -343,13 +343,23 @@ You asked for a button that packs ammo into cartons and then crates.
 - To use packed ammo, take a crate from base storage and open it the normal way (right-click > Open): a crate gives 4 cartons, a carton gives 12 boxes, and a box gives the rounds.
 - Console line: `[EmpireSortAll] pack ammo: ... made: box=N carton=N crate=N noRoom=N reserve=40`, then one line per calibre.
 
-**Making your own ammo (Ammo Maker, already in the pack).**
-- Firing drops spent casings on the ground under you. A brass catcher catches them instead: the Advanced one always, the Improvised one half the time.
-- A round needs a casing, a bullet head and gunpowder. Primers are off by default (sandbox option `ammomakerOptions.Primers`), and then no primer is needed. The Make recipe for 5.56x45 NATO (or 7.62x51 NATO) makes 1 round by hand with a hammer. A reloading press makes them in bulk.
-- Gunpowder: 15 nitre, 3 charcoal powder and 2 sulfur with a mortar and pestle make 4 gunpowder. A gunpowder scale weighs that into grains. Nitre comes from a nitre bed (Woodwork 4) or from bird droppings.
-- Bullet heads: cast 100 at a time in a furnace, from a mold, a crucible, tongs, charcoal and scrap iron.
-- Calibres you don't use: "Disassemble ammo" with pliers turns each round into a casing, a bullet head and gunpowder. Those can become the rounds you do use (5.56 needs small rifle casings and heads; 7.62x51 needs medium ones).
-- Not checked in the real game: the button, and the Ammo Maker recipe names as they show in your crafting window.
+**Making your own ammo (Ammo Maker, already in the pack).** Read from Ammo Maker's own files (42.20 folder) and your save's settings on 1 Dec: defaults, primers off. Guns of Marz maps its rounds to Ammo Maker (`SWMG.556x45_Bullet` = 5.56x45mm NATO, `SWMG.762x51_Bullet` = 7.62x51mm NATO), so what you make loads in your guns.
+
+- **The easy way is the crew.** The reloader (Mia) makes 5.56 every work day with no materials: 40 rounds per 10 work points (about 26 a day at skill 1 on a tier-1 bench, more as she levels). 7.62x51 needs her bench at tier 3. Crew Reloading Bench tiers: 1 Wood Workbench (Woodwork 2: 6 planks, 8 nails); 2 Steel Workbench (Woodwork 3, Metalworking 2: 4 scrap metal, 2 small sheet metal, 6 screws); 3 Steel Workbench plus a Reloading Press on it (Metalworking 3, Electricity 2: 2 small sheet metal, 2 electric wire, 6 screws; needs power). Each tier also gives x1.0 / x1.25 / x1.5 output.
+- **A round by hand** = gunpowder grains + a casing + a bullet head. "Make 5.56x45mm NATO" (hammer) makes 1 from 50 grains; "Make 7.62x51mm NATO" takes 86 grains. "Produce ..." on a reloading press makes 10 at a time.
+- **Gunpowder chain:**
+  - Bird droppings: build a **Bird Feeder** (Woodwork 4: hammer, saw, 2 planks, 4 nails) in the base and put seeds or insects in it. From 5am to 9pm it turns them into droppings, about 1 per seed (1 per 20 g), the odd feather too. Droppings also turn up when foraging, and chicken or turkey dung counts the same.
+  - "Dissolve Bird Excrement": 100 droppings + a cooking pot + 1.5 L water. Then "Extract Nitre": the pot + 2 filter paper + 2 ripped sheets = **20 nitre** (the pot comes back). Filter paper: "Make Filter Paper" from any paper (notebook, letters, brochures) with scissors or a sharp knife.
+  - Or a **Nitre Bed** (Woodwork 4: hammer, saw, shovel, 4 planks, 4 branches, 4 nails): put animal dung in, after 7 days each turns into nitre: cow 0.8, pig 0.7, sheep or deer 0.5, rabbit or raccoon 0.3, nettles or comfrey 0.1.
+  - "Make Charcoal Powder": 1 charcoal + mortar and pestle = 80 powder. "Extract Sulfur from Stones": 6 stones + an empty sack + hammer = 10 sulfur.
+  - "Make Gunpowder": 15 nitre + 3 charcoal powder + 2 sulfur + mortar and pestle = a gunpowder jar 40 percent full (4 uses).
+  - "Weigh Gunpowder Grains" on a Gunpowder Scale ("Make Gunpowder Scale": plank, 2 nails, 2 scrap metal, 6 jewelry chain pieces from "Recycle Jewelry Chain" on necklaces; hammer, saw): each use of gunpowder = 700 grains. One Make Gunpowder batch = 2,800 grains = 56 rounds of 5.56 or 32 of 7.62x51. One pot of droppings is about 75 rounds of 5.56.
+  - Found jars of gunpowder work too (a full jar is 10 uses = 7,000 grains).
+- **Bullet heads:** "Make Mold" (3 sandbags, 2 clay, plank, 2 nails; hammer, saw). "Make Mold Bullets": the mold + one bullet of that type as the pattern (kept) + 0.5 L water. Get the pattern from "Disassemble Ammo" on one round (pliers). "Make Bullets Rifle S" at a primitive furnace: prepared mold + a small piece of iron scrap + an empty ceramic crucible + tongs + charcoal = **100 small rifle heads (5.56)**; Rifle M = 50 heads (7.62x51). The mold comes back plain; prepare it again each cast.
+- **Casings:** fired casings drop at your feet and last 7 days on the ground. A brass catcher in your inventory catches them: Improvised (burlap piece, 2 duct tape, wire; scissors or knife, pliers) catches some, Advanced (Metalworking 3: the improvised one, 2 small sheet metal, 4 screws, blowtorch) catches all. 9 in 10 are ready to reload; 1 in 10 comes out old and needs "Polish Casing" (polishing compound + toothbrush, grill brush or steel wool). New ones: brass sheet (2 recycled brass, Blacksmithing 1, primitive forge) makes 25 small rifle casings (5.56) or 15 medium (7.62x51) at an advanced forge.
+- **Reloading press** (for "Produce ..."): forge 5 parts (base, die plate, die set, linkage, handle) from iron scrap or sheet metal with a ball-peen hammer, tongs, metalworking punch and charcoal, then "Make Reloading Press" with 10 screws, a can of paint, screwdriver, pliers and a paintbrush.
+- Calibres you don't use: "Disassemble Ammo" with pliers gives a casing, a bullet head and grains per round.
+- Not checked in the real game: the pack-ammo button, the bird feeder and nitre bed in your base, and the recipe names as they show in your crafting window.
 
 - **The crew can still get packed ammo.** When the crew top-up finds only crates of a round, it opens one crate into 4 cartons and one carton into 12 boxes, in the same box, and hands her the boxes she needs.
 
