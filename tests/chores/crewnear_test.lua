@@ -244,7 +244,7 @@ function SC.mixed()
     and w.clear == nil and w.why == nil) and ok
   ok = chk("mixed: one line for the clearing", linesWith("Lucy Hart: Clearing 1 (") == 1) and ok
   pass(10)
-  ok = chk("mixed: not sent home (she has work near the base)", #sendCalls == 0 and EmpireCrewWork.statusOf(b, bodies[b.npcUid]) == nil) and ok
+  ok = chk("mixed: not sent home (has work near the base)", #sendCalls == 0 and EmpireCrewWork.statusOf(b, bodies[b.npcUid]) == nil) and ok
   local lb = member("Old Tom", {legacy = {plant = {x1 = 5000, y1 = 5000, x2 = 5010, y2 = 5010}}, at = {6070, 5231}})
   local lw = work(lb)
   ok = chk("mixed: a far legacy rectangle dropped, why = far", lw.plant == nil and lw.plantLegacy == nil and lw.why == "far"

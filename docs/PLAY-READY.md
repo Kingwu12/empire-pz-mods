@@ -234,7 +234,7 @@ Why it happened:
 
 What you see now:
 - **Foresters only work clearings and planting areas in the base or up to 60 tiles past its edge** (or 75 tiles from the beacon). A farther one says "too far out, the foresters skip it" in Work areas, and nobody is given it.
-- **A forester with no clearing near the base goes to relax at the base.** His row in the crew window says "needs you: no clearing near the base: draw one in Work areas".
+- **A forester with no clearing near the base goes to relax at the base.** Their row in the crew window says "needs you: no clearing near the base: draw one in Work areas".
 - **A crew member found far out while you're in the base** is named in the console with where they are, their job and why. One with a base job and no body there is brought back next to you after a minute (NPC Crew's own Bring here, twice at most).
 - **The Wood yard line counts:** "Wood yard: 12 of 40 spots used." It also says which tiles take no bundle and why (too far from you to count, drawn upstairs, a tree or a wall, things lying there). It says full only when it is.
 
