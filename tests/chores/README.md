@@ -129,6 +129,7 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   (OnSwitchVehicleSeat, the waypoint re-seat), right-click and button.
 - `crewarea_test.lua` (58_CrewBaseArea): the crew base area limit goes to the crew mod's maximum (75), saved with the game,
   never lowered, left alone on an MP client or without the crew mod.
+- `zonepaint_test.lua` (EmpireZones_Paint + the real EmpireZones_Core): "Add to base here" on King's Riverside compound (closed yard, open yard with a smashed window, an open gate, the open world), and "Add rectangle to base" through the real right-click menu: corner 1 then FINISH, corners either way round, overlap counting only new tiles, 60 a side allowed and 61 refused, corners on two floors refused, cancel, the console line and the base registry sync.
 - `crewautobase_test.lua` (59_CrewAutoBase + the real EmpireZones_Core): the crew base area drawn from the Empire base
   against a copy of NPC Crew's own area rules (limit, overlap, every piece joined to the beacon, 64 pieces): exact on
   King's layout, merged cells for a scattered base, a path from a beacon outside the base, islands left out, a refused
