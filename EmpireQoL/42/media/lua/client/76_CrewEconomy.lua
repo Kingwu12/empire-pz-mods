@@ -868,6 +868,21 @@ function M.plain(label, key)
     return nil
 end
 
+-- a short name for a card, a chip or a cell: the words before the first ", ", " - ", ": ", "; ", " from ", " for ",
+-- " with " or " using " ("Scrap metal sheets from pots and pans, stage 4" -> "Scrap metal sheets"). The long label
+-- stays in the tooltip. A label with no such break, or one that would leave under 4 letters, comes back whole.
+local CUTS = { ", ", " - ", ": ", "; ", " from ", " for ", " with ", " using " }
+function M.shortName(label)
+    local s = tostring(label or "")
+    local best = nil
+    for _, c in ipairs(CUTS) do
+        local i = s:find(c, 1, true)
+        if i and i > 4 and (not best or i < best) then best = i end
+    end
+    if best then return (s:sub(1, best - 1):gsub("%s+$", "")) end
+    return s
+end
+
 local KINDS = { good = true, work = true, station = true, loot = true }
 local GROUPS = { raw = true, goods = true, loot = true }
 M.LIMITS = { CHAINS = 12, STAGES = 12, WORKERS = 30, WANTED = 8, FINDS = 10 }
@@ -891,7 +906,8 @@ local function cleanStage(s, i, bn)
     if type(s.stations) == "table" then
         stn = { label = M.plain(s.stations.label, nil) or "station", count = num(s.stations.count) or 0 }
     end
-    return { key = key, label = M.plain(s.label, s.key) or ("Stage " .. i), kind = KINDS[s.kind] and s.kind or "good",
+    local label = M.plain(s.label, s.key) or ("Stage " .. i)
+    return { key = key, label = label, name = str(s.name) or M.shortName(label), kind = KINDS[s.kind] and s.kind or "good",
              stock = num(s.stock), madePerDay = num(s.madePerDay) or 0, usedPerDay = num(s.usedPerDay) or 0,
              workers = names(s.workers), stations = stn, short = str(s.short),
              group = GROUPS[s.group] and s.group or nil, bottleneck = bn ~= nil and key == bn }
@@ -973,7 +989,7 @@ function M.fallbackChains(rows, econ, idx)
         local workers = {}
         for _, r in ipairs(rows or {}) do if r.st == st then workers[#workers + 1] = r.name end end
         c = { key = key, label = cap(trade or M.readable(key)), stages = {}, fallback = true }
-        c.stages[1] = { key = key .. "|work", label = "Daily work", kind = "work", madePerDay = 0, usedPerDay = 0,
+        c.stages[1] = { key = key .. "|work", label = "Daily work", name = "Daily work", kind = "work", madePerDay = 0, usedPerDay = 0,
                         workers = workers }
         byTrade[key] = c
         out[#out + 1] = c
@@ -982,7 +998,8 @@ function M.fallbackChains(rows, econ, idx)
     for _, o in ipairs(type(econ) == "table" and econ.outputs or {}) do
         local c = chainOf(o.st, o.trade)
         if #c.stages < LIM.STAGES then
-            c.stages[#c.stages + 1] = { key = tostring(o.ft), label = o.label, kind = "good", stock = countIn(idx, o.ft),
+            c.stages[#c.stages + 1] = { key = tostring(o.ft), label = o.label, name = M.shortName(o.label), kind = "good",
+                stock = countIn(idx, o.ft),
                 madePerDay = num(o.avg or o.today) or 0, usedPerDay = 0, workers = {} }
         end
     end
@@ -995,7 +1012,8 @@ end
 local function cleanWanted(w)
     local u = num(w.urgency) or 0
     if u < 0 then u = 0 elseif u > 1 then u = 1 end
-    return { label = M.plain(w.label, w.key) or "Something", examples = str(w.examples), feeds = str(w.feeds), urgency = u }
+    local label = M.plain(w.label, w.key) or "Something"
+    return { label = label, name = M.shortName(label), examples = str(w.examples), feeds = str(w.feeds), urgency = u }
 end
 
 -- what the crew want brought back (75's wanted(); most urgent first, at most 8): {} when there is none
@@ -1029,7 +1047,8 @@ function M.finds(player)
     for i = 1, #res do
         local f = res[i]
         if type(f) == "table" and #out < LIM.FINDS then
-            out[#out + 1] = { worker = str(f.worker) or "Someone", label = M.plain(f.label, f.item) or "something",
+            local label = M.plain(f.label, f.item) or "something"
+            out[#out + 1] = { worker = str(f.worker) or "Someone", label = label, name = M.shortName(label),
                               day = num(f.day), trade = str(f.trade) }
         end
     end
@@ -1048,6 +1067,19 @@ function M.whenText(day, today)
     return "day " .. floor(day)
 end
 
+-- the first n words of s, without a small word at the end ("sorting the storage", 2 -> "sorting")
+local SMALL = { the = true, a = true, an = true, at = true, ["in"] = true, of = true, her = true, his = true, ["and"] = true,
+                on = true, to = true, by = true }
+function M.words(s, n)
+    local out = {}
+    for w in tostring(s or ""):gmatch("%S+") do
+        if #out >= n then break end
+        out[#out + 1] = w
+    end
+    while #out > 1 and SMALL[string.lower(out[#out])] do out[#out] = nil end
+    return table.concat(out, " ")
+end
+
 -- the same crew member? "Lucy" names "Lucy Grey" (the chains name workers by first name)
 function M.sameName(full, short)
     if type(full) ~= "string" or type(short) ~= "string" then return false end
@@ -1057,8 +1089,9 @@ function M.sameName(full, short)
     return (fa == b) or (fb == a)
 end
 
--- what the window says about her: job chip, status line and its dot, the stages she works, what she is short of,
--- her rare finds. The status words are 75's (row.status); only "short" is added, from the stage she works.
+-- what the window says about her: job chip (her trade or base job in a word or two, never a chain stage), status
+-- line and its dot, the stages she works, what she is short of, her rare finds. The status words are 75's
+-- (row.status); only "short" is added, from the stage she works.
 function M.memberInfo(row, chains, finds)
     local info = { stages = {}, short = {}, finds = {}, kind = "idle", text = "", chip = "No job" }
     if type(row) ~= "table" then return info end
@@ -1067,11 +1100,11 @@ function M.memberInfo(row, chains, finds)
         for _, s in ipairs(c.stages or {}) do
             for _, w in ipairs(s.workers or {}) do
                 if M.sameName(row.name, w) then
-                    info.stages[#info.stages + 1] = { chain = c.label, label = s.label, short = s.short,
+                    info.stages[#info.stages + 1] = { chain = c.label, label = s.name or s.label, short = s.short,
                                                       bottleneck = s.bottleneck, made = s.madePerDay, fallback = c.fallback }
                     if s.short and not seen[s.short] then
                         seen[s.short] = true
-                        info.short[#info.short + 1] = { why = s.short, stage = s.label }
+                        info.short[#info.short + 1] = { why = s.short, stage = s.name or s.label }
                     end
                     break
                 end
@@ -1082,14 +1115,12 @@ function M.memberInfo(row, chains, finds)
         if M.sameName(row.name, f.worker) then info.finds[#info.finds + 1] = f end
     end
     local job = tostring(row.job or ""):gsub(" %(.*%)$", "")
-    if info.stages[1] and not info.stages[1].fallback then
-        info.chip = info.stages[1].label
-    elseif row.prog == "NPCWork" and row.st then
-        info.chip = cap(row.trade)
+    if row.prog == "NPCWork" and row.st and str(row.trade) and row.trade ~= "no trade" then
+        info.chip = cap(M.words(row.trade, 2))
     elseif tostring(row.status or ""):find("^no job") then
         info.chip = "No job"
     elseif job ~= "" and job ~= "?" then
-        info.chip = cap(job)
+        info.chip = cap(M.words(M.shortName(job), 2))
     end
     local kind, text = row.kind or "idle", tostring(row.status or "")
     if info.short[1] and (kind == "working" or kind == "idle" or kind == "short") then
@@ -1132,7 +1163,7 @@ function M.stockRows(chains, econ, idx)
     local function get(key, label, group)
         local r = by[key]
         if not r then
-            r = { key = key, label = label, group = group, made = 0, used = 0 }
+            r = { key = key, label = label, name = M.shortName(label), group = group, made = 0, used = 0 }
             by[key] = r
             rows[#rows + 1] = r
         end

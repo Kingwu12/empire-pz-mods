@@ -187,12 +187,18 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   bring back and 10 rare finds with long names; no finds; chains off; chainStatus failing; no crew x the three tabs) plus
   78 more (scrolled to the end, every chain open or shut, the Raw filter, a long message, an away member, no skill, no
   wellbeing, the 3D portrait): no text overlaps text or runs under a button, text stays inside its panel, everything
-  stays inside the window, buttons don't overlap and their titles fit, no item id on screen, and each tab shows its parts
-  (the amber bottleneck card, net green / red, a dash for days left when not running out). One 3D model for every member
-  and window, hidden on another tab and for an away member; no chain read per frame; the hover tip stays inside its
-  panel. With CREWUI_DUMP as a 4th argument it prints the draw lists for `tools/dev/crewui_preview.py` (mutations: a
-  hard-coded name width, no "..." cut, bottleneck not amber, net colours swapped, days left when not running out, the
-  profile never shortened on a small window, fixed-width stage cards).
+  stays inside the window, buttons don't overlap and their titles fit, no item id on screen, and each tab shows its parts:
+  all five tiles with whole labels and the days of the good that runs out first; each crew card's name (12+ letters before
+  "...") and status (26+ letters over two lines) and her whole trade word on the chip; the Keep and Have columns; only her
+  order lines with the Add row right under them; Bring back cards of one width; every arrow pointing at a card; short
+  stage names; the amber bottleneck card; net green / red; a kind tag on every stock row; "steady" and "-" for still and
+  empty cells; with no crew one grey message, no profile and no "click a card". One 3D model for every member and window,
+  hidden on another tab and for an away member; no chain read per frame; the hover tip stays inside its panel. With
+  CREWUI_DUMP as a 4th argument it prints the draw lists for `tools/dev/crewui_preview.py` (mutations, each caught by a
+  probe of three scenes a tab: a hard-coded name width, no "..." cut, bottleneck not amber, net colours swapped, days
+  left when not running out, the profile never shortened on a small window, fixed-width stage cards, a row ending in an
+  arrow, the name squeezed by the chip, the chip cut for the name, the card status on one line, the chip showing a chain
+  stage, empty rows under her lines, the kind tag dropped, tile labels cut).
 - `homebags_test.lua` (64_HomeBags + 13_AutoChores): what you take out of a kept bag goes back after two idle looks (not during
   a timed action, not from your hands, belt, worn or favourites), an ejected mag goes to the pouch holding that kind, a kept bag
   inside a plain backpack, a bag you moved it to on purpose makes it forget, full or refusing bags, the bag off you, the 2 s

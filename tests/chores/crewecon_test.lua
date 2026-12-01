@@ -520,7 +520,7 @@ expect("I three tabs: Crew | Production | Stock; Crew first", E.UI.TABS[1].label
 expect("I a card per worker", win.roster.total == 6 and #win.data.rows == 6 and win.data.rows[1].name == "Charles")
 win:prerender()
 win.header:render()
-expect("I the top tiles: crew at work, days of food", drew("Crew at work") and drew("Food in storage") and drew("4 days"))
+expect("I the top tiles: crew at work, days of food", drew("Crew at work") and drew("Food lasts") and drew("4 days"))
 win.roster:render(); win.detail:render()
 expect("I cards draw: name and status", drew("Mia") and drew("Unwell: starving"))
 expect("I 75's own status text shows (a scavenger out on a run)", drew("Out scavenging") and win.info["u-hal"].kind == "working")
@@ -576,7 +576,8 @@ drawn = {}
 win.prodView:render()
 expect("I Production with the chains off: what each trade makes", drew("Production chains are off") and drew("Daily work")
   and drew("Reloading"))
-expect("I Production: what to bring back, and the finds", drew("Bring back (boosts output)") and drew("Mia: Car battery"))
+expect("I Production: what to bring back, and the finds with when and who", drew("Bring back (boosts output)")
+  and drew("Car battery") and drew("by Mia"))
 clickHit(win.tabStrip, "tab", "stock")
 drawn = {}
 win.stockView:render()

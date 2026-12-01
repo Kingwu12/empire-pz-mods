@@ -6,11 +6,17 @@
 --   * no two texts overlap, and no text runs under a button or box;
 --   * every text stays inside the panel that drew it, and everything stays inside the window (below its title bar);
 --   * buttons and boxes do not overlap each other, and every button's title fits it;
---   * no item id or key reaches the screen ("Base.Nails").
+--   * no item id or key reaches the screen ("Base.Nails");
+--   * what a player reads is there: all five tiles with whole labels (and the days of the good that runs out first),
+--     each crew card's name (at least 12 letters before the "...") and status (at least 26 letters over its two
+--     lines), her whole trade word (not a chain stage) on the chip, the Keep and Have columns, only her order lines with the Add row right under them, Bring back cards of
+--     one width, every arrow pointing at a card, short stage names, a kind tag on every stock row, "steady" for a
+--     good made as fast as it is used and "-" in every empty cell; one grey message and no profile with no crew.
 -- Text is measured the way the mock engine does it: characters x a per-font width (Small 7, Medium 9, Large 12 px),
--- heights 13 / 17 / 23. Scenes: Small / Medium / Large x 800x600 / 1280x800 x five data sets (hard: 20 crew with names
--- up to 24 characters, 8 chains of 8 stages, numbers up to 99999, 8 things to bring back, 10 rare finds with long
--- names; finds0: the same with no finds; off: the production chains off; error: chainStatus failing; nocrew) x the
+-- heights 13 / 17 / 23. Scenes: Small / Medium / Large x 800x600 / 1280x800 x six data sets (demo: a believable base;
+-- hard: 20 crew with names up to 24 characters, 8 chains of 8 stages with long distinct descriptions, numbers up to
+-- 99999, 8 things to bring back, 10 rare finds with long names; finds0: the same with no finds; off: the production
+-- chains off; error: chainStatus failing; nocrew) x the
 -- three tabs, plus scrolled-to-the-end, every chain open, a filter, a long message, an away member and the 3D portrait.
 -- 76_CrewEconomy's books are stubbed (crewecon_test covers them); its chain, stock, finds and member logic is real.
 -- Run: NODE_PATH=$HOME/node_modules node tests/chores/runner.js EmpireQoL/42/media/lua/client/78_CrewEconomyUI.lua \
@@ -184,11 +190,28 @@ local function mkRows(count)
 end
 
 local function first(name) return name:match("^(%S+)") end
+-- long, distinct names (each stage label is a long description; the window shows its short name)
+local CHAIN_NAMES = {"Rifle ammunition from scrap metal and gunpowder", "Medicine and bandages from bed sheets and alcohol",
+  "Pistol ammunition from brass casings and primers", "Car parts and batteries from wrecks in the parking lots",
+  "Planks, nails and barricades from broken furniture", "Stews and preserves from game, fish and the garden",
+  "Clothing and padding from curtains and old uniforms", "Fuel and propane from barbecues and the gas station"}
+local MATS = {"steel", "brass", "copper", "tin", "lead", "iron", "zinc", "nickel"}
+local FINALS = {"5.56x45mm (Marz) ammunition, box of fifty rounds", "Bandages, sterilised and rolled", "9mm pistol rounds, box of fifty",
+  "Rebuilt car batteries, fully charged", "Barricade planks with nails", "Venison stew in sealed jars", "Padded jackets for winter",
+  "Propane tanks, refilled"}
+local function stageLabel(c, s)
+  local L = {
+    "Cooking pots and " .. MATS[c] .. " pans from kitchens", "Salvage: breaking loot down at the scrap bench",
+    "Scrap " .. MATS[c] .. " sheets from pots and pans", "Smelting furnace with a bellows",
+    MATS[c]:gsub("^%l", string.upper) .. " casings for rifle and pistol rounds", "Reloading at the press",
+    "Gunpowder batch " .. c .. " from shotgun shells and fertilizer", FINALS[c]}
+  return L[s]
+end
 local function mkChains(rows)
   local kinds = {"loot", "work", "good", "station", "good", "work", "good", "good"}
   local out = {}
   for c = 1, 8 do
-    local ch = {key = "chain" .. c, label = "Ammunition from scrap metal and gunpowder, chain number " .. c,
+    local ch = {key = "chain" .. c, label = CHAIN_NAMES[c],
       advice = (c % 3 == 1) and "Bring back more car batteries and cooking pots; the salvagers break them into scrap metal for the reloading bench." or nil,
       bottleneck = (c % 2 == 1) and ("c" .. c .. "s4") or nil, stages = {}}
     for s = 1, 8 do
@@ -196,7 +219,7 @@ local function mkChains(rows)
       if kinds[s] == "work" or s == 3 then
         for w = 1, ((c == 2) and 20 or 3) do workers[#workers + 1] = first(rows[((c + s + w) % #rows) + 1].name) end
       end
-      ch.stages[s] = {key = "c" .. c .. "s" .. s, label = "Scrap metal sheets from pots and pans, stage " .. s, kind = kinds[s],
+      ch.stages[s] = {key = "c" .. c .. "s" .. s, label = stageLabel(c, s), kind = kinds[s],
         stock = (s == 5) and nil or (99999 - s), madePerDay = (s == 7) and 0 or 99999, usedPerDay = (s == 7) and 0 or (12345.6 + s * 100),
         workers = workers, stations = (kinds[s] == "station") and {label = "Reloading bench with a press", count = (c == 4) and 0 or 12} or nil,
         short = (s == 4) and "no gunpowder left anywhere in the base storage" or nil}
@@ -208,19 +231,26 @@ local function mkChains(rows)
   return out
 end
 
+local WANTED = {"Car batteries from wrecks", "Cooking pots and pans from kitchens", "Shotgun shells and fertilizer bags",
+  "Bed sheets and curtains from bedrooms", "Engine parts and spark plugs from garages", "Rubbing alcohol and disinfectant from pharmacies",
+  "Nails, screws and hinges from hardware stores", "Propane tanks and blowtorch fuel from barbecues"}
 local function mkWanted()
   local out = {}
   for i = 1, 8 do
-    out[i] = {label = "Car batteries and engine parts from wrecks " .. i, examples = "car battery, alternator, radiator, spark plugs",
+    out[i] = {label = WANTED[i], examples = "car battery, alternator, radiator, spark plugs",
               feeds = "Scrap metal, then gunpowder, then 5.56 ammunition", urgency = (9 - i) / 8}
   end
   return out
 end
 
+local FINDS = {"Military grade night vision goggles with case", "Hand-cranked emergency radio with a weather band",
+  "Sealed box of 5.56x45mm (Marz) ammunition", "Unopened first aid kit with suture needles", "Generator manual for the old diesel model",
+  "Car battery charger with clamps and cables", "Pristine hunting rifle scope, 4x magnification", "Gas mask with two spare filters",
+  "Antique silver pocket watch that still ticks", "Jerry can of diesel fuel, almost full"}
 local function mkFinds(count)
   local out = {}
   for i = 1, count do
-    out[i] = {worker = first(NAMES[i]), label = "Military grade night vision goggles with case " .. i, day = 41 - i, trade = "salvage"}
+    out[i] = {worker = first(NAMES[i]), label = FINDS[(i - 1) % #FINDS + 1], day = 41 - i, trade = "salvage"}
   end
   return out
 end
@@ -229,7 +259,7 @@ local function mkEcon()
   local outs, ins = {}, {}
   for i = 1, 12 do
     outs[i] = {st = TRADES[(i - 1) % #TRADES + 1], trade = TRADES[(i - 1) % #TRADES + 1], ft = "Base.Out" .. i,
-               label = "Finished goods with a very long name number " .. i, avg = 99999 / i, today = 3}
+               label = ((i <= #FINALS) and FINALS[i] or WANTED[i - #FINALS]) .. ", lot " .. i, avg = 99999 / i, today = 3}
   end
   for i = 1, 10 do
     ins[i] = {kind = "food", ft = "Base.In" .. i, label = "Raw material with a long name " .. i, avg = 12345 / i, today = 2}
@@ -473,27 +503,112 @@ local function hasFill(ref, el)
   return false
 end
 
+-- texts one panel drew; a text without its "..."
+local function textsOf(el)
+  local out = {}
+  for _, d in ipairs(drawn) do if d.k == "text" and d.el == el then out[#out + 1] = d end end
+  return out
+end
+local function shown(s) return (s:gsub("%.%.%.$", "")) end
+local function startsWith(full, part) return #part >= 1 and full:sub(1, #part) == part end
+local TRADEWORDS = {"Hauling", "Medicine", "No job"}
+for _, t in ipairs(TRADES) do TRADEWORDS[#TRADEWORDS + 1] = (t:gsub("^%l", string.upper)) end
+
 -- what each tab must show (beyond the layout checks)
 local function content(win, kind, tab)
   local C = UI.C
   local miss = {}
   local function need(c, what) if not c then miss[#miss + 1] = what end end
-  need(has("Crew at work"), "the crew tile")
+  -- every tile with its label whole (smaller text or a second row, never left out)
+  local ht = textsOf(win.header)
+  for _, l in ipairs(UI.TILE_LABELS) do
+    local ok = false
+    for _, d in ipairs(ht) do if d.s == l then ok = true end end
+    need(ok, "the tile '" .. l .. "'")
+  end
+  need(has("Text size: "), "the Text size button")
+  -- the soonest-out good keeps its days when its name is cut
+  local t3 = win.tileList and win.tileList[3]
+  if t3 and t3.keep then
+    local ok = false
+    for _, d in ipairs(ht) do if d.s:sub(-#t3.keep) == t3.keep then ok = true end end
+    need(ok, "the days on the 'Runs out first' tile")
+  end
+  if kind == "nocrew" then
+    for _, d in ipairs(ht) do
+      if (d.s == "no crew yet" or d.s == "nothing") and not sameCol(d.col, C.dim) then miss[#miss + 1] = "'" .. d.s .. "' in grey" end
+    end
+  end
   if tab == "crew" then
-    if kind == "nocrew" then need(has("No crew yet"), "the no-crew words")
+    if kind == "nocrew" then
+      need(has("No crew yet"), "the no-crew words")
+      need(win.detail.visible == false, "one message, not two panels")
+      need(not has("Click a card") and not has("Pick a card"), "no 'click a card' with no cards")
     else
-      need(win.roster.fit >= 1 and has(first(DATA.rows[win.roster.first].name)), "the first card's name")
+      local rows = DATA.rows
+      need(win.roster.fit >= 1 and has(first(rows[win.roster.first].name)), "the first card's name")
       need(has("Standing order"), "her standing order")
       need(win.assignBtn.visible ~= false and win.addBtn.visible ~= false, "the Assign and Add buttons")
+      need(has("Keep") and (win.width < 1280 or has("Have")), "the Keep and Have columns")
+      -- each card: the name gets its width first, the chip is her trade, the status reads (two lines when narrow)
+      local rt = textsOf(win.roster)
+      local byUid = {}
+      for _, r in ipairs(rows) do byUid[r.uid] = r end
+      local rx, ry = win.roster:absX(), win.roster:absY()
+      for _, h in ipairs(win.roster.hits) do
+        local r = h.kind == "member" and byUid[h.data]
+        if r then
+          local box = {x = rx + h.x, y = ry + h.y, w = h.w, h = h.h}
+          local info = win.info[r.uid] or {}
+          local kc = C.kind[info.kind or r.kind] or C.dim
+          local name, st = "", ""
+          for _, d in ipairs(rt) do
+            if inside(d, box) then
+              local t = shown(d.s)
+              if sameCol(d.col, C.white) and startsWith(r.name, t) and #t > #name then name = t end
+              if sameCol(d.col, kc) then st = st .. ((st == "") and "" or " ") .. t end
+            end
+          end
+          need(#name >= math.min(#r.name, 12), "room for the name '" .. r.name .. "' (got '" .. name .. "')")
+          need(#st >= math.min(#(info.text or r.status), 26), "room for the status of " .. r.name .. " (got '" .. st .. "')")
+        end
+      end
+      for _, d in ipairs(rt) do
+        if sameCol(d.col, C.chipText) then
+          local ok = false
+          for _, t in ipairs(TRADEWORDS) do if t == d.s then ok = true end end
+          need(ok, "her whole trade word on the chip, not '" .. d.s .. "'")
+        end
+      end
+      -- only her lines, then the Add row right under them
+      local L = win.detail.lay
+      local n = #(win.planRows or {})
+      need(L and L.shown == math.max(1, math.min(n, L.fit))
+        and math.abs(win.addBox.y - (L.listY + L.shown * L.rowH + win.m.gap)) < 1, "the Add row right under her lines")
     end
   elseif tab == "production" then
     need(has("Bring back (boosts output)"), "the Bring back strip")
     need(has("Rare finds"), "the Rare finds feed")
+    local hits = win.prodView.hits
+    -- the Bring back cards all one width
+    local ws, nw = {}, 0
+    for _, h in ipairs(hits) do if (h.kind == "want" or h.kind == "more") and not ws[h.w] then ws[h.w] = true; nw = nw + 1 end end
+    need(nw <= 1, "Bring back cards of one width")
+    -- every arrow points at a card
+    for _, a in ipairs(hits) do
+      if a.kind == "arrow" then
+        local ok = false
+        for _, h in ipairs(hits) do
+          if h.kind == "stage" and h.y == a.y and h.x >= a.x + a.w and h.x <= a.x + a.w + 3 then ok = true end
+        end
+        need(ok, "an arrow pointing at a card")
+      end
+    end
     if kind == "hard" then
       need(has("Held up at"), "a held-up chain's reason")
       local seen, allAmber = 0, true
       local px, py = win.prodView:absX(), win.prodView:absY()
-      for _, h in ipairs(win.prodView.hits) do
+      for _, h in ipairs(hits) do
         if h.kind == "stage" and h.data.bottleneck then
           seen = seen + 1
           local amber = false
@@ -507,28 +622,52 @@ local function content(win, kind, tab)
       need((seen > 0 or win.width < 1280) and allAmber, "an amber bottleneck card")
       need(win.width < 1280 or has("12 x"), "a station count")
       need(has("+99999") or has("net "), "made a day")
+      need(not has("from pots and pans") and not has("from kitchens"), "short stage names on the cards")
     elseif kind == "off" then need(has("Production chains are off"), "the chains-off banner")
-    elseif kind == "error" then need(has("Could not read the production chains"), "the chain-error banner")
+    elseif kind == "error" then need(has("can't be shown right now"), "the chain-error line")
     elseif kind == "finds0" then need(has("None yet"), "no finds yet")
     end
   elseif tab == "stock" then
     need(has("Good"), "the Good column")
     if kind == "nocrew" then need(has("Nothing counted yet"), "the empty table words")
     else
-      -- net green when gaining, red when losing; days left only when losing
+      -- net green when gaining, red when losing; days left only when losing; every row's kind as a tag
       local okNet, okDays = true, true
-      for _, d in ipairs(drawn) do
-        if d.k == "text" and d.el == win.stockView then
-          if d.s:match("^%+") and not sameCol(d.col, C.ok) then okNet = false end
-          if d.s:match("^%-%d") and not sameCol(d.col, C.bad) then okNet = false end
-        end
+      local st = textsOf(win.stockView)
+      local tags, goods = 0, 0
+      for _, d in ipairs(st) do
+        if d.s:match("^%+") and not sameCol(d.col, C.ok) then okNet = false end
+        if d.s:match("^%-%d") and not sameCol(d.col, C.bad) then okNet = false end
+        if d.s == "raw" or d.s == "goods" or d.s == "loot" then tags = tags + 1 end
       end
+      for _, h in ipairs(win.stockView.hits) do if h.kind == "good" then goods = goods + 1 end end
       for _, r in ipairs(DATA.stockRows or win.data.stock) do
         if (r.net or 0) >= 0 and r.daysLeft ~= nil then okDays = false end
       end
       need(okNet, "net coloured (green up, red down)")
       need(okDays, "days left only for goods running out")
-      need(has("-") ~= nil, "a dash for days left")
+      need((win.filter or "all") ~= "all" or (goods > 0 and tags == goods), "a kind tag on every row")
+      -- one empty mark: a good nothing moves shows "-" in every number; a good made as fast as used reads "steady"
+      local function rowOf(label)
+        for _, d in ipairs(st) do if d.s == label then return d end end
+      end
+      local function cellsOf(row)
+        local out = {}
+        for _, d in ipairs(st) do
+          if d.y == row.y and d.x > row.x + row.w and d.s ~= "raw" and d.s ~= "goods" and d.s ~= "loot" then out[#out + 1] = shown(d.s) end
+        end
+        return out
+      end
+      local wreck, rip = rowOf("Car wrecks"), rowOf("Ripped sheets")
+      if wreck then
+        for _, c in ipairs(cellsOf(wreck)) do need(c == "-", "'-' in every empty cell, not '" .. c .. "'") end
+      end
+      if rip then
+        local n = 0
+        for _, c in ipairs(cellsOf(rip)) do if #c >= 2 and startsWith("steady", c) then n = n + 1 end end
+        need(n == 2, "'steady' for a good made as fast as it is used")
+      end
+      need(kind ~= "demo" or win.width < 1280 or (wreck and rip), "the steady and the empty rows in view")
     end
   end
   return miss
@@ -708,9 +847,9 @@ local function probe(src, src2)
     assert(load(src2 or SRC2, "76_CrewEconomy"))()
     assert(load(src or SRC, "78_CrewEconomyUI"))()
     E, UI = EmpireCrewEconomy, EmpireCrewEconomy.UI
-    for _, sc in ipairs({{"Large", 800, 600}, {"Small", 1280, 800}}) do
+    for _, sc in ipairs({{"Large", 800, 600, "hard"}, {"Small", 1280, 800, "hard"}, {"Medium", 1280, 800, "demo"}}) do
       for _, t in ipairs(TABS) do
-        local _, p = runScene(sc[1], sc[2], sc[3], "hard", t)
+        local _, p = runScene(sc[1], sc[2], sc[3], sc[4], t)
         if #p > 0 then return false end
       end
     end
@@ -722,13 +861,24 @@ local wasDump = DUMP
 DUMP = false
 expect("D the probe passes on the real source", probe(SRC, SRC2) == true)
 local MUTANTS = {
-  {"a hard-coded width for the good's name", "local ns = T.fit(m.F, r.label, nameAvail)", "local ns = T.fit(m.F, r.label, 400)"},
+  {"a hard-coded width for the good's name", "local ns = T.fit(m.F, label, nameAvail)", "local ns = T.fit(m.F, label, 400)"},
   {"text not cut to fit", "if T.w(font, s) <= maxW then return s end", "if true then return s end"},
   {"the bottleneck card not amber", "self:fill(x, y, w, h, bn and C.amberFill or C.card, 0.95)", "self:fill(x, y, w, h, C.card, 0.95)"},
-  {"net colours swapped", "(net > 0.05 and C.ok) or (net < -0.05 and C.bad)", "(net > 0.05 and C.bad) or (net < -0.05 and C.ok)"},
+  {"net colours swapped", "netS, netC = T.signed(net), (net > 0) and C.ok or C.bad", "netS, netC = T.signed(net), (net > 0) and C.bad or C.ok"},
   {"days left shown when not running out", "r.daysLeft = (r.net < -1e-9 and r.stock) and", "r.daysLeft = (r.stock) and", 2},
-  {"her profile never gives up lines on a short window", "if L.listH >= lv.rows * rowH then break end", "break"},
+  {"her profile never gives up lines on a short window", "if L.need <= H then break end", "break"},
   {"stage cards a fixed width", "local cw = floor((W - (nFit + 1) * aw) / nFit)", "local cw = 180"},
+  {"a wrapped row ends with an arrow", "if k < to then", "if k < #c.stages then"},
+  {"the chip pushes the name to a third of the card", "local nameW = math.min(T.w(m.F, r.name), tw - G - chipW)",
+   "local nameW = math.min(T.w(m.F, r.name), floor(tw * 0.3))"},
+  {"the chip cut to make room for the whole name", "local chipW = math.min(chipFull, tw - G - nameMin)",
+   "local chipW = math.min(chipFull, tw - G - math.min(T.w(m.F, r.name), tw - G - 20))"},
+  {"the card status on one line", "local lines = T.wrap(m.F, status, sw - dd - G, 2)", "local lines = T.wrap(m.F, status, sw - dd - G, 1)"},
+  {"the chip shows her chain stage", "info.chip = cap(M.words(row.trade, 2))",
+   "info.chip = (info.stages[1] and info.stages[1].label) or cap(M.words(row.trade, 2))", 2},
+  {"empty rows under her lines", "L.shown = math.max(1, math.min(nLines, L.fit))", "L.shown = L.fit"},
+  {"the kind tag dropped when narrow", "if tagW > 0 then\n", "if tagW > 0 and nameW > 600 then\n"},
+  {"tile labels cut instead of a smaller font or a second row", "if T.w(lf, l) > inner then return nil end", "if false then return nil end"},
 }
 for _, mu in ipairs(MUTANTS) do
   local base = (mu[4] == 2) and SRC2 or SRC

@@ -8,7 +8,8 @@ wide as the test's measure (Small 7, Medium 9, Large 12 px), so a cut or an over
 
   NODE_PATH=$HOME/node_modules python3 tools/dev/crewui_preview.py [out_dir]
 
-Not the engine: real fonts are proportional and the 3D portrait is a placeholder silhouette.
+Not the engine: real fonts are proportional, and the 3D portrait is a drawn stand-in (one image only; the others show
+the initials badge the game shows until the 3D picture draws).
 """
 import os
 import subprocess
@@ -22,9 +23,10 @@ CW = {"Small": 7, "Medium": 9, "Large": 12}
 MONO = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"
 SANS = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
 
-# scene name -> file name
+# scene name -> file name. The portrait shows the initials badge, as the game does until a 3D picture draws; the
+# stand-in picture (a whole figure, framed head to feet) is its own image.
 PICKS = {
-    "crew_1280x800_Medium_demo_portrait": "1-crew-1280x800-medium.png",
+    "crew_1280x800_Medium_demo": "1-crew-1280x800-medium.png",
     "production_1280x800_Medium_demo": "2-production-1280x800-medium.png",
     "stock_1280x800_Medium_demo": "3-stock-1280x800-medium.png",
     "crew_800x600_Large_demo": "4-crew-800x600-large.png",
@@ -32,17 +34,30 @@ PICKS = {
     "stock_800x600_Large_demo": "6-stock-800x600-large.png",
     "crew_1280x800_Small_demo": "7-crew-1280x800-small.png",
     "production_1280x800_Small_demo": "8-production-1280x800-small.png",
-    "crew_1280x800_Medium_hard": "9-crew-hard-data.png",
-    "production_1280x800_Medium_hard": "10-production-hard-data-10-finds.png",
-    "stock_1280x800_Medium_hard": "11-stock-hard-data.png",
-    "production_800x600_Large_hard": "12-production-hard-800x600-large.png",
+    "crew_1280x800_Medium_hard": "9-crew-long-names-1280x800-medium.png",
+    "production_1280x800_Medium_hard": "10-production-long-names-10-finds.png",
+    "stock_1280x800_Medium_hard": "11-stock-long-names.png",
+    "production_800x600_Large_hard": "12-production-long-names-800x600-large.png",
     "production_1280x800_Medium_finds0": "13-production-no-finds.png",
     "production_1280x800_Medium_off": "14-production-chains-off.png",
     "production_1280x800_Medium_error": "15-production-chains-error.png",
     "crew_1280x800_Medium_nocrew": "16-crew-empty.png",
     "stock_1280x800_Medium_nocrew": "17-stock-empty.png",
+    "crew_800x600_Large_hard": "19-crew-long-names-800x600-large.png",
+    "crew_800x600_Medium_hard": "20-crew-long-names-800x600-medium.png",
+    "crew_800x600_Small_hard": "21-crew-long-names-800x600-small.png",
+    "stock_800x600_Large_hard": "22-stock-long-names-800x600-large.png",
+    "stock_800x600_Small_hard": "23-stock-long-names-800x600-small.png",
+    "production_800x600_Medium_hard": "24-production-long-names-800x600-medium.png",
+    "production_800x600_Large_error": "25-production-chains-error-800x600-large.png",
+    "crew_800x600_Large_nocrew": "26-crew-empty-800x600-large.png",
 }
-DETAIL = ("crew_1280x800_Medium_demo_portrait", "18-detail-panel-medium.png")
+# crops of her profile panel
+DETAILS = [
+    ("crew_1280x800_Medium_demo", "18-detail-panel-medium.png"),
+    ("crew_800x600_Large_demo", "27-detail-panel-800x600-large.png"),
+    ("crew_1280x800_Medium_demo_portrait", "28-detail-portrait-stand-in.png"),
+]
 
 
 def run_dump():
@@ -149,12 +164,23 @@ def paint(scene):
                 fk = "Small" if h < 24 else ("Medium" if h < 32 else "Large")
                 d.text((x + 4, y + (h - CW[fk] * 1.9) / 2), text, font=font(fk), fill=(220, 220, 220, 255))
             elif wt in ("portrait", "model"):
+                # a stand-in for the 3D model: one whole figure, head to feet, inside the box
                 d.rectangle([x, y, x + w - 1, y + h - 1], fill=(28, 30, 34, 255))
+                u = h / 10.0
                 cx = x + w / 2
-                hr = w * 0.17
-                d.ellipse([cx - hr, y + h * 0.18, cx + hr, y + h * 0.18 + 2 * hr], fill=(150, 120, 100, 255))
-                d.pieslice([x + w * 0.12, y + h * 0.62, x + w * 0.88, y + h * 1.5], 180, 360, fill=(70, 90, 70, 255))
-                d.text((x + 4, y + h - 14), "3D model", font=font("Small"), fill=(140, 140, 140, 255))
+                top = y + u * 0.6
+                skin, shirt, trousers, boots = (176, 140, 112, 255), (78, 98, 76, 255), (58, 62, 74, 255), (40, 36, 32, 255)
+                d.ellipse([cx - u * 0.55, top, cx + u * 0.55, top + u * 1.2], fill=skin)                      # head
+                d.rectangle([cx - u * 0.2, top + u * 1.15, cx + u * 0.2, top + u * 1.45], fill=skin)            # neck
+                d.rounded_rectangle([cx - u * 0.95, top + u * 1.4, cx + u * 0.95, top + u * 4.6], u * 0.3, fill=shirt)
+                d.rounded_rectangle([cx - u * 1.35, top + u * 1.55, cx - u * 0.98, top + u * 4.4], u * 0.18, fill=shirt)
+                d.rounded_rectangle([cx + u * 0.98, top + u * 1.55, cx + u * 1.35, top + u * 4.4], u * 0.18, fill=shirt)
+                d.ellipse([cx - u * 1.36, top + u * 4.3, cx - u * 0.97, top + u * 4.7], fill=skin)            # hands
+                d.ellipse([cx + u * 0.97, top + u * 4.3, cx + u * 1.36, top + u * 4.7], fill=skin)
+                d.rectangle([cx - u * 0.9, top + u * 4.5, cx - u * 0.06, top + u * 8.2], fill=trousers)        # legs
+                d.rectangle([cx + u * 0.06, top + u * 4.5, cx + u * 0.9, top + u * 8.2], fill=trousers)
+                d.rounded_rectangle([cx - u * 1.0, top + u * 8.1, cx - u * 0.04, top + u * 8.7], u * 0.15, fill=boots)
+                d.rounded_rectangle([cx + u * 0.04, top + u * 8.1, cx + u * 1.0, top + u * 8.7], u * 0.15, fill=boots)
         img = Image.alpha_composite(img, layer)
     return img.convert("RGB")
 
@@ -173,12 +199,14 @@ def main():
         path = os.path.join(out_dir, fname)
         paint(scenes[name]).save(path)
         written.append(path)
-    name, fname = DETAIL
-    if name in scenes and "detail" in scenes[name]["panels"]:
-        x, y, w, h = scenes[name]["panels"]["detail"]
-        path = os.path.join(out_dir, fname)
-        paint(scenes[name]).crop((x - 4, y - 4, x + w + 4, y + h + 4)).save(path)
-        written.append(path)
+    for name, fname in DETAILS:
+        if name in scenes and "detail" in scenes[name]["panels"]:
+            x, y, w, h = scenes[name]["panels"]["detail"]
+            path = os.path.join(out_dir, fname)
+            paint(scenes[name]).crop((x - 4, y - 4, x + w + 4, y + h + 4)).save(path)
+            written.append(path)
+        else:
+            print("missing scene", name)
     for p in written:
         print(p)
 

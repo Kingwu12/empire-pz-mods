@@ -8,25 +8,33 @@
 --        they go out and salvage... sometimes they find rare finds".
 --
 -- THE WINDOW (Empire menu > Crew economy; EmpireCrewEconomy.open, called by EmpireCrewWork.openReport):
---   Top: five tiles (crew at work, days of food, what runs out first, what to bring back, water a day) and the
---   "Work days" and "Text size" buttons. Then three tabs:
---   1. CREW. A scrolling roster of cards (round initials avatar, name, job chip, one status line with a coloured
---      dot: working / short / idle / resting / unwell / away). The selected member on the right: a big portrait (the
---      game's 3D model of her), name and trade, skill bar, wellbeing and its five needs, made today, what she is short
---      of, her rare finds, her job (Assign) and her standing order (Set keep, Up, Down, Take out, Add line).
---   2. PRODUCTION. "Bring back (boosts output)": what to loot, as chips (examples under the name, urgency colour; the
---      hover says what it feeds). "Rare finds": the last five things the crew brought back. Then one row per chain:
---      stage cards joined by arrows (in stock, +made / -used a day, who works it, stations), the bottleneck stage
---      amber with its reason. Chains fold and unfold. With the chains off: what each trade makes from work points.
---   3. STOCK. One table: good, in stock, made, used and net a day, days left (a dash when it is not running out),
---      soonest to run out first, net green or red; a filter for raw / goods / loot.
+--   Top: five tiles (crew at work, how long the food lasts, what runs out first, what to bring back, water a day).
+--   When five do not fit at the window's text size they use smaller text, then two rows: a tile is never dropped.
+--   The tab row holds the "Work days" and "Text size" buttons. Then three tabs:
+--   1. CREW. A scrolling roster of cards (round initials avatar, name, a short trade chip, a status line of up to two
+--      lines with a coloured dot: working / short / idle / resting / unwell / away). The name gets its width first.
+--      The selected member on the right: a big portrait (the game's 3D model of her, her initials until it draws),
+--      name and trade, status, skill and wellbeing bars, her five needs as small bars, made today, what she is short
+--      of, her rare finds, her job (Assign) and her standing order: only the lines she has (Keep and Have columns),
+--      then one Add row, then the picked line and its Keep box with Set keep, Up, Down and Take out.
+--      With no crew: one message in the middle of the tab.
+--   2. PRODUCTION. "Bring back (boosts output)": what to loot, as equal cards (examples under the name, urgency
+--      colour; the hover says what it feeds). "Rare finds": the last few things the crew brought back, each with when.
+--      Then one row per chain: stage cards (the good's short name; the long one in the hover) joined by arrows, the
+--      bottleneck stage amber with its reason wrapped inside the card. A row that wraps starts with an arrow; no arrow
+--      points at nothing. Chains fold and unfold. With the chains off or unreadable: one plain line, then what each
+--      trade makes from its daily work points.
+--   3. STOCK. One table: good (its kind as a short tag), in stock, made, used and net a day, days left ("steady" when
+--      it neither grows nor shrinks, "growing" when it grows), soonest to run out first, net green or red; a filter
+--      for raw / goods / loot. "-" is the one empty mark: not counted, or nothing made or used.
 -- LAYOUT: every text is placed from measured sizes (getTextManager():MeasureStringX / getFontHeight) and cut with
 --   "..." to fit; numbers are right-aligned; row heights come from the font height. Lists scroll a whole card or row at
 --   a time (the mouse wheel, or a click on the bar), so nothing is ever half drawn. The window can be resized
 --   (800 x 600 at least) and lays itself out again. The text size button cycles Small / Medium / Large.
 -- PORTRAITS: NPC Crew's own one shared 3D model (BanditsNPC.Portrait: Claim on a click, Show while drawn, Hide on
 --   close or tab change) -- this window never builds a second one while NPC Crew has it. Without NPC Crew's portrait
---   module, one ISUI3DModel of our own, built once a session and moved between members. A member who is not loaded,
+--   module, one ISUI3DModel of our own (the whole body, framed like the vanilla character screen), built once a session
+--   and moved between members. Her initials badge (the card's) shows until a 3D picture draws. A member who is not loaded,
 --   NPC Crew's "3D portrait" option off, or the model busy in another window: a round initials avatar and "away".
 -- PERFORMANCE: nothing is read per frame. The window reads its data on open, on a tab switch, after an action, and at
 --   most every few game minutes while it is open (never more than once a second); each panel turns that data into a
@@ -51,7 +59,7 @@ for k, v in pairs({
     REFRESH_MS = 1000,     -- and never more than once a second (fast forward)
     FALLBACK_MS = 5000,    -- with no game clock: real milliseconds
     MIN_W = 800, MIN_H = 600, MAX_W = 1440, MAX_H = 900, SHARE_W = 0.8, SHARE_H = 0.82,
-    ZOOM = 14, YOFFSET = -0.85,   -- head and shoulders (NPC Crew's own framing)
+    -- ZOOM / YOFFSET for our own 3D model: unset frames the whole body, the way the vanilla character screen does
     LOW_DAYS = 3, WARN_DAYS = 7,
 }) do
     if CFG[k] == nil then CFG[k] = v end
@@ -59,7 +67,7 @@ end
 
 -- ---------- colours ----------
 local C = {
-    white = { 1, 1, 1 }, text = { 0.90, 0.90, 0.90 }, dim = { 0.62, 0.62, 0.64 }, faint = { 0.40, 0.40, 0.42 },
+    white = { 1, 1, 1 }, text = { 0.92, 0.92, 0.92 }, dim = { 0.76, 0.76, 0.78 }, faint = { 0.56, 0.56, 0.58 },
     ok = { 0.50, 0.88, 0.56 }, bad = { 0.96, 0.48, 0.42 }, warn = { 1.00, 0.76, 0.30 }, info = { 0.56, 0.76, 1.00 },
     gold = { 1.00, 0.84, 0.36 }, black = { 0.05, 0.05, 0.06 },
     card = { 0.11, 0.12, 0.13 }, cardSel = { 0.12, 0.24, 0.15 }, line = { 0.34, 0.35, 0.37 }, selLine = { 0.40, 0.80, 0.48 },
@@ -68,6 +76,7 @@ local C = {
     amberFill = { 0.40, 0.27, 0.04 }, amberLine = { 1.00, 0.72, 0.20 }, redRow = { 0.30, 0.08, 0.07 },
     on = { 0.13, 0.42, 0.20 }, off = { 0.05, 0.05, 0.05 }, redBtn = { 0.40, 0.10, 0.10 },
     stripe = { loot = { 0.40, 0.62, 0.95 }, good = { 0.60, 0.62, 0.66 }, work = { 0.36, 0.78, 0.70 }, station = { 0.72, 0.56, 0.92 } },
+    tag = { raw = { 0.80, 0.80, 0.82 }, goods = { 0.60, 0.90, 0.66 }, loot = { 0.62, 0.78, 1.00 } }, tagFill = { 0.20, 0.21, 0.23 },
 }
 C.kind = { working = C.ok, short = C.warn, idle = { 0.80, 0.78, 0.58 }, resting = C.info, unwell = C.bad, away = { 0.55, 0.55, 0.57 } }
 UI.C = C
@@ -162,6 +171,8 @@ UI.clamp = clamp
 
 -- sizes from the fonts: the body text, the heading one size up, the big name
 local NEXT = { Small = "Medium", Medium = "Large", Large = "Large" }
+local DOWN = { Small = "Small", Medium = "Small", Large = "Medium" }
+UI.DOWN = DOWN
 function UI.metrics(key)
     local m = {}
     m.key = (key == "Medium" or key == "Large") and key or "Small"
@@ -335,8 +346,8 @@ function UI.portraitShow(owner, z, x, y, w, h)
         if UI.modelChar ~= z then
             UI.modelChar = z
             md:setCharacter(z)
-            md:setZoom(CFG.ZOOM)
-            md:setYOffset(CFG.YOFFSET)
+            if CFG.ZOOM then md:setZoom(CFG.ZOOM) end
+            if CFG.YOFFSET then md:setYOffset(CFG.YOFFSET) end
         end
     end)
     return ok
@@ -381,6 +392,13 @@ function UI.daysText(v)
     return M.fmt1(v) .. " days"
 end
 
+-- the same, short, for a tile: "<1 day", "1 day", "2.4 days"
+function UI.daysShort(v)
+    v = tonumber(v) or 0
+    if v < 1 then return "<1 day" end
+    return UI.daysText(v)
+end
+
 local function urgCol(u)
     u = tonumber(u) or 0
     if u >= 0.66 then return C.bad end
@@ -389,37 +407,83 @@ local function urgCol(u)
 end
 UI.urgCol = urgCol
 
--- the five tiles of the top strip, most important first
+-- the five tiles of the top strip, most important first (fixed short labels; what changes is the value)
+UI.TILE_LABELS = { "Crew at work", "Food lasts", "Runs out first", "Bring back", "Water a day" }
 function UI.tiles(d)
     local t = d.totals or {}
+    local L = UI.TILE_LABELS
     local tiles = {}
     local crew = tonumber(t.crew) or 0
     local atWork = (t.working or 0)
-    tiles[1] = { label = "Crew at work", value = crew == 0 and "no crew yet" or (atWork .. " of " .. crew),
-        col = ((t.unwell or 0) > 0 and C.bad) or ((t.short or 0) > 0 and C.warn) or C.ok,
+    tiles[1] = { label = L[1], value = crew == 0 and "no crew yet" or (atWork .. " of " .. crew),
+        col = (crew == 0 and C.dim) or ((t.unwell or 0) > 0 and C.bad) or ((t.short or 0) > 0 and C.warn) or C.ok,
         tip = string.format("%d working, %d short of something, %d idle, %d resting, %d unwell, %d away (not loaded).",
             t.working or 0, t.short or 0, t.idle or 0, t.resting or 0, t.unwell or 0, t.away or 0) }
     local f = (d.econ and d.econ.food) or {}
     local fv, fc = "not read yet", C.dim
     if f.daysLeft then fv, fc = UI.daysText(f.daysLeft), daysCol(f.daysLeft)
     elseif f.stock then fv, fc = f.stock .. " items", C.text end
-    tiles[2] = { label = "Food in storage", value = fv, col = fc,
+    tiles[2] = { label = L[2], value = fv, col = fc,
         tip = "Food items in base storage: " .. tostring(f.stock or "not read yet") .. ". The crew eat "
             .. M.fmt1(f.avg or f.today or 0) .. " meals a day." }
     local first = nil
     for _, r in ipairs(d.stock or {}) do if r.daysLeft then first = r; break end end
-    tiles[3] = { label = first and ("Runs out in " .. UI.daysText(first.daysLeft)) or "Runs out first", value = first and first.label or "nothing",
-        col = first and daysCol(first.daysLeft) or C.ok,
-        tip = first and (first.label .. ": " .. T.num(first.stock) .. " in stock, " .. T.signed(first.net) .. " a day.")
-            or "Nothing the crew make or use is running out." }
+    local soon = first and (", " .. UI.daysShort(first.daysLeft))
+    tiles[3] = { label = L[3], value = first and ((first.name or first.label) .. soon) or "nothing",
+        name = first and (first.name or first.label), keep = soon,
+        col = first and daysCol(first.daysLeft) or C.dim,
+        tip = first and (first.label .. ": " .. T.num(first.stock) .. " in stock, " .. T.signed(first.net) .. " a day, runs out in "
+            .. UI.daysText(first.daysLeft) .. ".") or "Nothing the crew make or use is running out." }
     local w1 = (d.wanted or {})[1]
-    tiles[4] = { label = "Bring back", value = w1 and w1.label or "nothing urgent", col = w1 and urgCol(w1.urgency) or C.text,
+    tiles[4] = { label = L[4], value = w1 and (w1.name or w1.label) or "nothing urgent", col = w1 and urgCol(w1.urgency) or C.dim,
         tip = w1 and (w1.label .. (w1.examples and (": " .. w1.examples) or "") .. (w1.feeds and (". Feeds " .. w1.feeds) or "")
             .. ". The crew still work without it; it makes them produce more.") or "Nothing the crew need from outside right now." }
     local wt = (d.econ and d.econ.water) or {}
-    tiles[5] = { label = "Water a day", value = M.fmt1(wt.avg or wt.today or 0) .. " drinks", col = C.text,
+    tiles[5] = { label = L[5], value = M.fmt1(wt.avg or wt.today or 0) .. " drinks", col = C.text,
         tip = "Drinks of water today: " .. tostring(wt.today or 0) .. "." }
     return tiles
+end
+
+-- the tile strip for a width: the fonts and the grid. Five in a row with the body / heading fonts when the labels and
+-- today's values fit whole; else smaller fonts; else (labels whole, a long value cut) two or more rows. Every tile
+-- always shows.
+function UI.tilePlan(m, W, tiles)
+    local n = #UI.TILE_LABELS
+    local labs = UI.TILE_LABELS
+    local tries = { { m.key, NEXT[m.key] }, { m.key, m.key }, { DOWN[m.key], m.key }, { DOWN[m.key], DOWN[m.key] },
+        { "Small", "Small" } }
+    local function plan(cols, lk, vk, strict)
+        local lf, vf = T.font(lk), T.font(vk)
+        local lh, vh = T.h(lf), T.h(vf)
+        local pad = math.max(4, floor(lh * 0.5))
+        local tw = floor((W - (cols - 1) * m.gap) / cols)
+        local inner = tw - 2 * pad
+        for _, l in ipairs(labs) do if T.w(lf, l) > inner then return nil end end
+        if T.w(vf, "Shotgun shells") > inner then return nil end
+        if strict then for _, t in ipairs(tiles) do if T.w(vf, tostring(t.value)) > inner then return nil end end end
+        local rows = floor((n + cols - 1) / cols)
+        local th = 2 * pad + lh + 2 + vh
+        return { cols = cols, rows = rows, tw = tw, th = th, pad = pad, lf = lf, vf = vf, lh = lh, vh = vh,
+                 h = rows * th + (rows - 1) * m.gap }
+    end
+    -- one row with every value whole; else one row, then two rows (the top one fuller), then three, then a column
+    if tiles then
+        for _, tr in ipairs(tries) do
+            local p = plan(n, tr[1], tr[2], true)
+            if p then return p end
+        end
+    end
+    for _, cols in ipairs({ n, floor((n + 1) / 2), floor((n + 2) / 3), 1 }) do
+        for _, tr in ipairs(tries) do
+            local p = plan(cols, tr[1], tr[2])
+            if p then return p end
+        end
+    end
+    local p = { cols = 1, rows = n, tw = W, pad = 4, lf = T.font("Small"), vf = T.font("Small") }
+    p.lh, p.vh = T.h(p.lf), T.h(p.vf)
+    p.th = 8 + p.lh + 2 + p.vh
+    p.h = n * p.th + (n - 1) * m.gap
+    return p
 end
 
 -- her trade line: "Reloading at her bench (bench tier 2)", "Sorting"
@@ -574,19 +638,29 @@ function UI.buildHeader()
         self:begin()
         local win = self.win
         local m = win.m
-        local tiles = UI.tiles(win.data or {})
-        local minW = math.max(T.w(m.H, "Gunpowder: 9.9"), T.w(m.F, "Food in storage")) + 2 * m.pad
-        local n = clamp(floor((self.width + m.gap) / (minW + m.gap)), 1, #tiles)
-        local tw = floor((self.width - (n - 1) * m.gap) / n)
-        for i = 1, n do
-            local t = tiles[i]
-            local x = (i - 1) * (tw + m.gap)
-            local inner = tw - 2 * m.pad
-            self:fill(x, 0, tw, self.height, C.tile, 0.9)
-            self:line(x, 0, tw, self.height, C.line, 0.7)
-            self:text(T.fit(m.F, t.label, inner), x + m.pad, m.pad, C.dim, m.F)
-            self:text(T.fit(m.H, t.value, inner), x + m.pad, m.pad + m.fh + 2, t.col, m.H)
-            self:hit(x, 0, tw, self.height, "tile", t, t.tip)
+        local tiles = win.tileList or UI.tiles(win.data or {})
+        local p = UI.tilePlan(m, self.width, tiles)
+        for i, t in ipairs(tiles) do
+            local col = (i - 1) % p.cols
+            local row = floor((i - 1) / p.cols)
+            local x = col * (p.tw + m.gap)
+            local y = row * (p.th + m.gap)
+            local inner = p.tw - 2 * p.pad
+            self:fill(x, y, p.tw, p.th, C.tile, 0.9)
+            self:line(x, y, p.tw, p.th, C.line, 0.7)
+            self:text(T.fit(p.lf, t.label, inner), x + p.pad, y + p.pad, C.dim, p.lf)
+            -- a long value: smaller text first, then the name cut and its days kept
+            local vf = p.vf
+            local vs = T.fit(vf, t.value, inner)
+            for _, k in ipairs({ DOWN[m.key], "Small" }) do
+                local f = T.font(k)
+                if vs ~= t.value and T.h(f) < T.h(vf) then vf, vs = f, T.fit(f, t.value, inner) end
+            end
+            if vs ~= t.value and t.keep and T.w(vf, t.keep) <= inner * 0.6 then
+                vs = T.fit(vf, t.name, inner - T.w(vf, t.keep)) .. t.keep
+            end
+            self:text(vs, x + p.pad, y + p.pad + p.lh + 2 + (p.vh - T.h(vf)), t.col, vf)
+            self:hit(x, y, p.tw, p.th, "tile", t, (vs ~= t.value) and (t.value .. ". " .. t.tip) or t.tip)
         end
     end
     return Hd
@@ -594,12 +668,14 @@ end
 
 -- ---------- the tab strip ----------
 UI.TABS = { { key = "crew", label = "Crew" }, { key = "production", label = "Production" }, { key = "stock", label = "Stock" } }
-UI.TAB_HINT = {
+-- a short hint beside the tabs (a shorter one when it does not fit); the whole sentence is its hover
+UI.TAB_HINT = { crew = "Click a card to see her.", production = "Amber holds a chain up.", stock = "Soonest to run out first." }
+UI.TAB_HINT_SHORT = { crew = "Pick a card.", production = "Amber: held up.", stock = "Soonest first." }
+UI.TAB_TIP = {
     crew = "Click a card to see her. Assign changes her job; her standing order is what she keeps in stock.",
     production = "Loot comes in on the left, goods go out on the right. Amber holds a chain up; click a chain to fold it.",
     stock = "Everything the crew make or use, soonest to run out first. Net is made minus used, a day.",
 }
-UI.TAB_HINT_SHORT = { crew = "Click a card to see her.", production = "Amber holds a chain up.", stock = "Soonest to run out first." }
 
 function UI.buildTabs()
     local Tb = UI.Panel:derive("EmpireCrewEconTabs")
@@ -623,17 +699,18 @@ function UI.buildTabs()
         local win = self.win
         local m = win.m
         local x = 0
-        local ty = floor((self.height - m.hh) / 2)
+        local hf = win.tabF or m.H
+        local ty = floor((self.height - T.h(hf)) / 2)
         for _, t in ipairs(UI.TABS) do
             local b = self:badge(t.key)
             local bw = b and (T.w(m.F, b.n) + 2 * m.bp) or 0
-            local w = T.w(m.H, t.label) + 2 * m.pad + (b and (bw + m.gap) or 0)
+            local w = T.w(hf, t.label) + 2 * m.pad + (b and (bw + m.gap) or 0)
             local on = win.tab == t.key
             self:fill(x, 0, w, self.height, on and C.tabOn or C.tab, 0.92)
             self:line(x, 0, w, self.height, on and C.selLine or C.line, 0.8)
-            self:text(t.label, x + m.pad, ty, on and C.white or C.text, m.H)
+            self:text(t.label, x + m.pad, ty, on and C.white or C.text, hf)
             if b then
-                local bx = x + m.pad + T.w(m.H, t.label) + m.gap
+                local bx = x + m.pad + T.w(hf, t.label) + m.gap
                 local by = floor((self.height - m.fh) / 2)
                 self:fill(bx, by - 1, bw, m.fh + 2, b.col, 0.95)
                 self:text(b.n, bx + m.bp, by, C.white, m.F)
@@ -641,13 +718,15 @@ function UI.buildTabs()
             self:hit(x, 0, w, self.height, "tab", t.key)
             x = x + w + m.gap
         end
-        -- the hint, whole or not at all (the short one when the long one does not fit)
+        -- the hint, whole or not at all (the short one when the other does not fit); none on an empty crew tab
         local hx = x + m.pad
         local hint = UI.TAB_HINT[win.tab] or ""
+        if win.tab == "crew" and #((win.data or {}).rows or {}) == 0 then hint = "" end
+        if win.tab == "production" and not self:badge("production") then hint = "" end
         if T.w(m.F, hint) > self.width - hx then hint = UI.TAB_HINT_SHORT[win.tab] or "" end
         if hint ~= "" and T.w(m.F, hint) <= self.width - hx then
             self:text(hint, hx, floor((self.height - m.fh) / 2), C.dim, m.F)
-            if hint ~= UI.TAB_HINT[win.tab] then self:hit(hx, 0, self.width - hx, self.height, "hint", nil, UI.TAB_HINT[win.tab]) end
+            self:hit(hx, 0, self.width - hx, self.height, "hint", nil, UI.TAB_TIP[win.tab])
         end
     end
     function Tb:onHit(h)
@@ -667,26 +746,27 @@ function UI.buildRoster()
         local rows = (win.data and win.data.rows) or {}
         local W, H = self.width, self.height
         if #rows == 0 then
-            local lines = T.wrap(m.F, "No crew yet. Recruit survivors with NPC Crew; they show here, and you give them"
-                .. " their jobs on the right.", W - 2 * m.pad, math.max(1, floor((H - 2 * m.pad) / m.fh)))
-            for i, l in ipairs(lines) do self:text(l, m.pad, m.pad + (i - 1) * m.fh, C.dim, m.F) end
-            self.fit, self.first = 1, 1
+            -- one message in the middle of the tab (the window hides the profile panel)
+            local mw = math.min(W - 2 * m.pad, T.w(m.F, string.rep("w", 52)))
+            local lines = T.wrap(m.F, "No crew yet. Recruit survivors with NPC Crew: each one shows here as a card, and you"
+                .. " give them their jobs here.", mw, math.max(1, floor((H - 2 * m.pad) / m.fh)))
+            local y = math.max(0, floor((H - #lines * m.fh) / 2))
+            for i, l in ipairs(lines) do self:text(l, floor((W - T.w(m.F, l)) / 2), y + (i - 1) * m.fh, C.dim, m.F) end
+            self.fit, self.first, self.total = 1, 1, 0
             return
         end
-        local cw = W - m.sb - m.gap
-        local d = 2 * m.fh + m.gap
-        local tx = m.pad + d + m.pad
-        local tw = cw - tx - m.pad
-        local two = tw >= T.w(m.F, "Wwwwwwwwww") + m.gap + T.w(m.F, "Wwwwww") + 2 * m.bp
-        if not two then                                  -- narrow: name, job and status on three lines, a smaller avatar
-            d = floor(m.fh * 1.5)
-            tx = m.pad + d + m.pad
-            tw = cw - tx - m.pad
-        end
-        local inner = two and (2 * m.fh + m.gap) or (3 * m.fh + 2 * m.gap)
-        local ch = math.max(d, inner) + 2 * m.pad
-        local step = ch + m.gap
-        local fit = math.max(1, floor((H + m.gap) / step))
+        local P, G = m.pad, m.gap
+        local cw = W - m.sb - G
+        local d = 2 * m.fh + G
+        local tx = P + d + P
+        local tw = cw - tx - P
+        -- wide: name and chip on one line, the status (two lines) under them beside the avatar.
+        -- narrow: the avatar beside the name and the chip; the status under both, the full card wide.
+        local two = tw >= T.w(m.F, string.rep("W", 15)) + G + T.w(m.F, "Wwww...") + 2 * m.bp
+        local inner = two and (3 * m.fh + 2 * G) or (4 * m.fh + 3 * G)
+        local ch = math.max(d, inner) + 2 * P
+        local step = ch + G
+        local fit = math.max(1, floor((H + G) / step))
         self.fit, self.two, self.total = fit, two, #rows
         self.first = clamp(self.first or 1, 1, math.max(1, #rows - fit + 1))
         local y = 0
@@ -700,29 +780,42 @@ function UI.buildRoster()
     function Rs:card(r, x, y, w, h, d, tx, tw)
         local win = self.win
         local m = win.m
+        local P, G = m.pad, m.gap
         local info = (win.info and win.info[r.uid]) or {}
         local sel = win.sel == r.uid
         self:fill(x, y, w, h, sel and C.cardSel or C.card, 0.92)
         self:line(x, y, w, h, sel and C.selLine or C.line, sel and 1 or 0.6)
-        D.avatar(self, x + m.pad, y + floor((h - d) / 2), d, r.name, m.F, r.away)
-        local ty = y + m.pad
         local chip = info.chip or ""
+        local ty = y + P
+        local nameS
         if self.two then
-            local chipW = math.min(T.w(m.F, chip) + 2 * m.bp, floor(tw * 0.5))
-            local cx = x + tx + tw - chipW
-            D.chip(self, cx, ty, chipW, m, chip)
-            self:text(T.fit(m.F, r.name, cx - (x + tx) - m.gap), x + tx, ty, C.white, m.F)
+            D.avatar(self, x + P, y + floor((h - d) / 2), d, r.name, m.F, r.away)
+            -- the name first (about 15 letters), then the chip's whole word, then the rest of the name
+            local chipFull = (chip ~= "") and (T.w(m.F, chip) + 2 * m.bp) or 0
+            local nameMin = math.min(T.w(m.F, r.name), T.w(m.F, string.rep("W", 15)))
+            local chipW = math.min(chipFull, tw - G - nameMin)
+            local nameW = math.min(T.w(m.F, r.name), tw - G - chipW)
+            nameS = T.fit(m.F, r.name, nameW)
+            self:text(nameS, x + tx, ty, C.white, m.F)
+            if chip ~= "" then D.chip(self, x + tx + tw - chipW, ty, chipW, m, chip) end
+            ty = ty + m.fh + G
         else
-            self:text(T.fit(m.F, r.name, tw), x + tx, ty, C.white, m.F)
-            ty = ty + m.fh + m.gap
-            D.chip(self, x + tx, ty, math.min(T.w(m.F, chip) + 2 * m.bp, tw), m, chip)
+            D.avatar(self, x + P, y + P, d, r.name, m.F, r.away)
+            nameS = T.fit(m.F, r.name, tw)
+            self:text(nameS, x + tx, ty, C.white, m.F)
+            ty = ty + m.fh + G
+            if chip ~= "" then D.chip(self, x + tx, ty, math.min(T.w(m.F, chip) + 2 * m.bp, tw), m, chip) end
+            ty = ty + m.fh + G
         end
-        ty = ty + m.fh + m.gap
+        -- the status: a dot, then up to two lines
+        local sx = self.two and (x + tx) or (x + P)
+        local sw = self.two and tw or (w - 2 * P)
         local kc = C.kind[info.kind or r.kind] or C.dim
         local dd = math.max(6, floor(m.fh * 0.55))
-        D.circle(self, x + tx, ty + floor((m.fh - dd) / 2), dd, kc, 1)
+        D.circle(self, sx, ty + floor((m.fh - dd) / 2), dd, kc, 1)
         local status = info.text or M.cap(r.status)
-        self:text(T.fit(m.F, status, tw - dd - m.gap), x + tx + dd + m.gap, ty, kc, m.F)
+        local lines = T.wrap(m.F, status, sw - dd - G, 2)
+        for i, l in ipairs(lines) do self:text(l, sx + dd + G, ty + (i - 1) * m.fh, kc, m.F) end
         self:hit(x, y, w, h, "member", r.uid, r.name .. " -- " .. chip .. ". " .. status .. ".")
     end
     function Rs:onHit(h, x, y)
@@ -784,18 +877,25 @@ function UI.buildDetail()
                          win.addBox, win.addBtn }
     end
 
-    -- how much of her profile shows: the fullest first, then fewer lines until her standing order has room
-    -- (short window or big text). Status, skill and the order controls always show.
+    -- how much of her profile shows: the fullest first, then less until her standing order has room (short window or
+    -- big text). Name, status, skill and wellbeing, made today, rare finds, the job row and the order controls always
+    -- show. own: the picked line and the last answer on lines of their own (else they share one).
     local LEVELS = {
-        { needs = true, words = true, trade = true, split = true, short = true, msg = true, rows = 3 },
-        { needs = true, trade = true, split = true, short = true, msg = true, rows = 3 },
-        { trade = true, split = true, short = true, msg = true, rows = 3 },
-        { trade = true, rows = 2 },
+        { trade = true, split = true, needs = true, words = true, short = true, made2 = true, own = true, rows = 3 },
+        { trade = true, split = true, needs = true, short = true, made2 = true, own = true, rows = 3 },
+        { needs = true, short = true, made2 = true, own = true, rows = 3 },
+        { needs = true, made2 = true, rows = 2 },
+        { needs = true, rows = 2 },
         { rows = 2 },
     }
     UI.DETAIL_LEVELS = LEVELS
 
-    -- where everything goes, from the panel size and the fonts (not from her data: the buttons never jump)
+    local function madeText(r)
+        return (#(r and r.today or {}) > 0) and M.madeText(r.today) or "nothing yet today"
+    end
+
+    -- where everything goes, from the panel size, the fonts and her data (how many order lines, a message, how long
+    -- "made today" is). Called on every build; it also places the boxes and buttons.
     function Dt:layout()
         local win = self.win
         local m = win.m
@@ -803,44 +903,47 @@ function UI.buildDetail()
         local P, G = m.pad, m.gap
         local rowH = m.fh + 2 * m.bp
         local line = m.fh + G
+        local tight = m.fh + 2
+        local r = win.selRow
+        local nLines = #(win.planRows or {})
+        local lab = math.max(T.w(m.F, "Made today"), T.w(m.F, "Short of"), T.w(m.F, "Rare finds")) + 2 * G
+        local made2 = r ~= nil and T.w(m.F, madeText(r)) > W - 2 * P - lab
         local L
         for i, lv in ipairs(LEVELS) do
             L = { level = i, needs = lv.needs, words = lv.words, trade = lv.trade, split = lv.split, short = lv.short,
-                  msgLine = lv.msg }
-            local n = 2 + (lv.trade and 1 or 0) + (lv.split and 1 or 0) + (lv.needs and 1 or 0) + (lv.words and 1 or 0)
-            L.lines = m.lh + G + n * line                                     -- name, then the lines beside the portrait
-            L.info = lv.short and 3 or 2                                      -- made today, (short of,) rare finds
-            L.mid = L.info * line + m.btnH + G + line                         -- info lines, job row, order title
-            L.bottom = line + m.btnH + G + m.btnH + (lv.msg and (G + m.fh) or 0)   -- picked line, keep, add (, message)
-            L.listH = H - 2 * P - L.lines - L.mid - L.bottom - G
-            if L.listH >= lv.rows * rowH then break end
+                  own = lv.own, made2 = lv.made2 and made2 }
+            local beside = (lv.trade and 1 or 0) + 1 + (lv.split and 2 or 1) + (lv.needs and 1 or 0) + (lv.words and 1 or 0)
+            L.lines = m.lh + G + beside * line
+            L.S = clamp(math.min(L.lines - G, floor(W * 0.3)), m.lh * 2, 240)
+            L.top = math.max(L.S, L.lines - G)
+            L.infoN = (L.made2 and 2 or 1) + (lv.short and 1 or 0) + 1
+            L.msgOwn = lv.own and win.msg ~= nil
+            local listMin = math.max(1, math.min(nLines, lv.rows)) * rowH
+            L.below = G + m.btnH + G + line + m.btnH + (L.msgOwn and (G + line) or 0) + P
+            L.need = P + L.top + G + L.infoN * tight + G + m.btnH + G + line + listMin + L.below
+            if L.need <= H then break end
         end
-        L.S = clamp(math.min(L.lines - G, floor(W * 0.3)), m.lh * 2, 240)
-        L.top = math.max(L.S, L.lines - G)
-        L.rowH = rowH
+        L.rowH, L.line, L.tight, L.lab = rowH, line, tight, lab
         L.infoY = P + L.top + G
-        L.jobY = L.infoY + L.info * line
+        L.jobY = L.infoY + L.infoN * tight + G
         L.titleY = L.jobY + m.btnH + G
         L.listY = L.titleY + line
-        L.selY = H - P - L.bottom
-        L.listH = math.max(0, L.selY - G - L.listY)
-        L.fit = math.max(0, floor(L.listH / rowH))
+        -- the order list: only her lines (scrolling when there are more than fit), then the Add row right under them
+        L.fit = math.max(1, floor((H - L.below - L.listY) / rowH))
+        L.shown = math.max(1, math.min(nLines, L.fit))
+        L.listH = L.shown * rowH
+        L.addY = L.listY + L.listH + G
+        L.selY = L.addY + m.btnH + G
         L.keepY = L.selY + line
-        L.addY = L.keepY + m.btnH + G
-        L.msgY = L.msgLine and (L.addY + m.btnH + G) or L.selY
-        -- the label column of the info lines and the job / add rows
-        L.lab = math.max(T.w(m.F, "Made today"), T.w(m.F, "Short of"), T.w(m.F, "Rare finds"), T.w(m.F, "Job"),
-                         T.w(m.F, "Add")) + 2 * P
-        -- buttons sized from their titles
+        L.msgY = L.msgOwn and (L.keepY + m.btnH + G) or L.selY
+        -- the row labels (Job, Add, Keep) and the widgets
+        L.rowLab = math.max(T.w(m.F, "Job"), T.w(m.F, "Add"), T.w(m.F, "Keep")) + 2 * G
         local function bw(b) return T.w(m.F, b.title) + 2 * m.pad end
-        local x = P
-        local cw = W - 2 * P
+        local x = P + L.rowLab
         local entryW = T.w(m.F, "99999") + 2 * m.pad
         win.keepBtn:setTitle("Set keep"); win.removeBtn:setTitle("Take out")
-        local need = entryW + bw(win.keepBtn) + bw(win.upBtn) + bw(win.downBtn) + bw(win.removeBtn) + 4 * G
-        if need > cw then
-            win.keepBtn:setTitle("Keep"); win.removeBtn:setTitle("Out")
-        end
+        local need = L.rowLab + entryW + bw(win.keepBtn) + bw(win.upBtn) + bw(win.downBtn) + bw(win.removeBtn) + 4 * G
+        if need > W - 2 * P then win.keepBtn:setTitle("Set"); win.removeBtn:setTitle("Out") end
         set(win.keepEntry, x, L.keepY, entryW, m.btnH); x = x + entryW + G
         for _, b in ipairs({ win.keepBtn, win.upBtn, win.downBtn, win.removeBtn }) do
             local w = bw(b)
@@ -848,7 +951,6 @@ function UI.buildDetail()
             x = x + w + G
         end
         local aw = math.max(bw(win.assignBtn), bw(win.addBtn))
-        L.rowLab = math.max(T.w(m.F, "Job"), T.w(m.F, "Add")) + 2 * P
         local comboX = P + L.rowLab
         local comboW = W - P - aw - G - comboX
         set(win.jobBox, comboX, L.jobY, comboW, m.btnH)
@@ -856,47 +958,44 @@ function UI.buildDetail()
         set(win.addBox, comboX, L.addY, comboW, m.btnH)
         set(win.addBtn, W - P - aw, L.addY, aw, m.btnH)
         self.lay = L
+        return L
     end
 
-    -- a labelled info line: dim label, value cut to fit (and its tip when cut)
-    function Dt:infoLine(y, label, value, col, tip, mark)
+    -- a labelled info line: the label on the common left edge, the value (one or more lines) cut to fit, its tip when cut
+    function Dt:infoLine(y, label, value, col, tip, maxLines)
         local win = self.win
         local m = win.m
         local L = self.lay
         local P = m.pad
         self:text(label, P, y, C.dim, m.F)
         local x = P + L.lab
-        if mark then
-            local dd = math.max(6, floor(m.fh * 0.6))
-            D.diamond(self, x, y + floor((m.fh - dd) / 2), dd, C.gold, 1)
-            x = x + dd + m.gap
-        end
         local avail = self.width - P - x
-        local s = T.fit(m.F, value, avail)
-        self:text(s, x, y, col, m.F)
-        if s ~= value or tip then self:hit(P, y, self.width - 2 * P, m.fh, "info", nil, tip or value) end
+        local lines = T.wrap(m.F, value, avail, maxLines or 1)
+        for i, l in ipairs(lines) do self:text(l, x, y + (i - 1) * m.fh, col, m.F) end
+        local cut = table.concat(lines, " ") ~= value
+        if cut or tip then self:hit(P, y, self.width - 2 * P, #lines * m.fh, "info", nil, tip or value) end
+        return math.max(1, #lines)
     end
+
+    local NEEDS = { { "Fed", "hunger" }, { "Water", "thirst" }, { "Rest", "fatigue" }, { "Fun", "boredom" }, { "Clean", "hygiene" } }
 
     function Dt:build()
         self:begin()
         self.avatarOps, self.port = {}, nil
         local win = self.win
         local m = win.m
-        local L = self.lay
-        if not L then return end
-        local P, G = m.pad, m.gap
-        local W = self.width
         local r = win.selRow
         for _, wd in ipairs(self.widgets or {}) do wd:setVisible(r ~= nil) end
+        local P, G = m.pad, m.gap
+        local W = self.width
         if not r then
-            local lines = T.wrap(m.F, (#((win.data or {}).rows or {}) == 0) and "When you have a crew, the one you pick shows"
-                .. " here: her picture, skill, wellbeing, what she makes and her job." or "Pick someone on the left.",
-                W - 2 * P, 4)
+            local lines = T.wrap(m.F, "Pick someone on the left.", W - 2 * P, 2)
             for i, l in ipairs(lines) do self:text(l, P, P + (i - 1) * m.fh, C.dim, m.F) end
             return
         end
+        local L = self:layout()
         local info = (win.info and win.info[r.uid]) or {}
-        -- the portrait frame; the initials avatar is drawn only when the 3D picture is not
+        -- the portrait frame; her initials badge (the card's style) is drawn whenever the 3D picture is not
         local S = L.S
         self.port = { x = P, y = P, s = S }
         self:line(P - 1, P - 1, S + 2, S + 2, C.line, 0.9)
@@ -904,7 +1003,7 @@ function UI.buildDetail()
         self.ops = {}
         self:fill(P, P, S, S, C.black, 0.6)
         local ad = floor(S * 0.62)
-        D.avatar(self, P + floor((S - ad) / 2), P + floor((S - ad) / 2) - floor(m.fh / 2), ad, r.name, m.L, r.away)
+        D.avatar(self, P + floor((S - ad) / 2), P + floor((S - ad) / 2) - (r.away and floor(m.fh / 2) or 0), ad, r.name, m.L, r.away)
         if r.away and T.w(m.F, "away") <= S - 4 then
             self:text("away", P + floor((S - T.w(m.F, "away")) / 2), P + S - m.fh - 2, C.dim, m.F)
         end
@@ -932,7 +1031,7 @@ function UI.buildDetail()
         self:text(stS, x0 + dd + G, y, kc, m.F)
         if stS ~= st then self:hit(x0, y, cw, m.fh, "status", nil, st) end
         y = y + m.fh + G
-        -- skill and wellbeing: a bar each (or side by side when the window is short)
+        -- skill and wellbeing: a bar each (or on one line when the window is short)
         local lv = tonumber(r.skill)
         local skillTip = lv and ("Her trade skill grows one level after level x 2 days of work. "
             .. ((lv < 10) and ((r.skillDays or 0) .. " of " .. (r.skillNeed or 0) .. " days to level " .. (lv + 1)) or "Top level")
@@ -962,26 +1061,47 @@ function UI.buildDetail()
             barAt(x0, cw, wbLab, labW, r.wellbeing or 0, r.wellbeing and wbCol(r.wellbeing) or C.dim, nil, wbTip)
             y = y + m.fh + G
         else
-            -- one line: "Skill 6", then "Wellbeing 92%" and its bar
             local sw = T.w(m.F, "Skill 10") + 2 * G
             self:text(T.fit(m.F, skillLab, sw - 2 * G), x0, y, C.text, m.F)
             if skillTip then self:hit(x0, y, sw, m.fh, "bar", nil, skillTip) end
-            barAt(x0 + sw, cw - sw, wbLab, T.w(m.F, "Wellbeing 120%") + G, r.wellbeing or 0,
-                r.wellbeing and wbCol(r.wellbeing) or C.dim, nil, wbTip)
+            local labW = T.w(m.F, "Wellbeing 120%") + G
+            if cw - sw - labW >= 40 then
+                barAt(x0 + sw, cw - sw, wbLab, labW, r.wellbeing or 0, r.wellbeing and wbCol(r.wellbeing) or C.dim, nil, wbTip)
+            else
+                -- no room for a bar: the words, in the bar's colour
+                self:text(T.fit(m.F, wbLab, cw - sw), x0 + sw, y, r.wellbeing and wbCol(r.wellbeing) or C.dim, m.F)
+                if wbTip then self:hit(x0 + sw, y, cw - sw, m.fh, "bar", nil, wbTip) end
+            end
             y = y + m.fh + G
         end
-        -- the five needs as small gauges (as many as fit)
+        -- her five needs: five equal slots, each a word and a small bar (smaller words when the column is narrow)
         if L.needs and type(r.needs) == "table" then
-            local gx = x0
-            local gw = math.max(24, 2 * m.fh)
-            for _, nd in ipairs({ { "Fed", "hunger" }, { "Water", "thirst" }, { "Rest", "fatigue" }, { "Fun", "boredom" }, { "Clean", "hygiene" } }) do
+            local slot = floor((cw - 4 * G) / 5)
+            local nf, stack = nil, false
+            for _, k in ipairs({ m.key, DOWN[m.key], "Small" }) do
+                local f = T.font(k)
+                if not nf and T.w(f, "Clean") + 4 + 30 <= slot then nf = f end
+            end
+            if not nf then
+                local f = T.font("Small")
+                if T.w(f, "Clean") <= slot and m.fh - T.h(f) - 1 >= 4 then nf, stack = f, true
+                elseif T.w(f, "Clean") + 4 + 12 <= slot then nf = f end
+            end
+            for i, nd in ipairs(NEEDS) do
+                local gx = x0 + (i - 1) * (slot + G)
                 local v = 1 - clamp(tonumber(r.needs[nd[2]]) or 0, 0, 100) / 100
-                local w = T.w(m.F, nd[1]) + 4 + gw
-                if gx + w > x0 + cw then break end
-                self:text(nd[1], gx, y, C.dim, m.F)
-                D.bar(self, gx + T.w(m.F, nd[1]) + 4, y + 2, gw, m.fh - 3, v, wbCol(v))
-                self:hit(gx, y, w, m.fh, "need", nil, nd[1] .. ": " .. floor(v * 100 + 0.5) .. "%.")
-                gx = gx + w + G + 2
+                local bx = gx
+                if stack then
+                    self:text(nd[1], gx, y, C.dim, nf)
+                    D.bar(self, gx, y + T.h(nf) + 1, slot, m.fh - T.h(nf) - 1, v, wbCol(v))
+                else
+                    if nf then
+                        self:text(nd[1], gx, y + floor((m.fh - T.h(nf)) / 2), C.dim, nf)
+                        bx = gx + T.w(nf, nd[1]) + 4
+                    end
+                    D.bar(self, bx, y + 2, gx + slot - bx, m.fh - 3, v, wbCol(v))
+                end
+                self:hit(gx, y, slot, m.fh, "need", nil, nd[1] .. ": " .. floor(v * 100 + 0.5) .. "%.")
             end
             y = y + m.fh + G
         end
@@ -991,42 +1111,34 @@ function UI.buildDetail()
             self:text(s, x0, y, C.dim, m.F)
             if s ~= why then self:hit(x0, y, cw, m.fh, "why", nil, why) end
         end
-        -- made today, short of, rare finds
+        -- made today, short of, rare finds: labels on one left edge, values on another
         y = L.infoY
-        local made = (#(r.today or {}) > 0) and M.madeText(r.today) or "nothing yet today"
-        self:infoLine(y, "Made today", made, #(r.today or {}) > 0 and C.text or C.dim,
-            "This week: " .. ((#(r.week or {}) > 0) and M.madeText(r.week, 8) or "nothing") .. ".")
-        y = y + m.fh + G
+        local made = madeText(r)
+        local n = self:infoLine(y, "Made today", made, #(r.today or {}) > 0 and C.text or C.dim,
+            "Today: " .. made .. ". This week: " .. ((#(r.week or {}) > 0) and M.madeText(r.week, 8) or "nothing") .. ".",
+            L.made2 and 2 or 1)
+        y = y + (n - 1) * m.fh + L.tight
         if L.short then
             local short = {}
-            for _, s in ipairs(info.short or {}) do short[#short + 1] = s.why .. " (" .. s.stage .. ")" end
+            for _, sh in ipairs(info.short or {}) do short[#short + 1] = sh.why .. " (" .. sh.stage .. ")" end
             self:infoLine(y, "Short of", (#short > 0) and table.concat(short, "; ") or "nothing", (#short > 0) and C.warn or C.dim)
-            y = y + m.fh + G
+            y = y + L.tight
         end
         local finds = {}
-        for _, f in ipairs(info.finds or {}) do finds[#finds + 1] = f.label .. ", " .. M.whenText(f.day, (win.data or {}).today) end
+        for _, f in ipairs(info.finds or {}) do finds[#finds + 1] = (f.name or f.label) .. ", " .. M.whenText(f.day, (win.data or {}).today) end
         self:infoLine(y, "Rare finds", (#finds > 0) and table.concat(finds, "; ") or "none yet", (#finds > 0) and C.gold or C.dim,
-            (#finds > 0) and ("Rare finds on her runs: " .. table.concat(finds, "; ") .. ".") or nil, #finds > 0)
+            (#finds > 0) and ("Rare finds on her runs: " .. table.concat(finds, "; ") .. ".") or nil)
         -- the row labels
         self:text("Job", P, L.jobY + floor((m.btnH - m.fh) / 2), C.dim, m.F)
         self:text("Add", P, L.addY + floor((m.btnH - m.fh) / 2), C.dim, m.F)
-        -- her standing order
-        local title = "Standing order" .. (r.st and (" (" .. (r.trade or "") .. ")") or "") .. (win.planWhy and (": " .. win.planWhy) or "")
-        local tS = T.fit(m.F, title, W - 2 * P)
-        self:text(tS, P, L.titleY, C.white, m.F)
-        if tS ~= title then self:hit(P, L.titleY, W - 2 * P, m.fh, "title", nil, title) end
-        local hint = "what she keeps in stock"
-        local hx = P + T.w(m.F, tS) + 2 * G
-        if hx + T.w(m.F, hint) <= W - P then self:text(hint, hx, L.titleY, C.dim, m.F) end
+        self:text("Keep", P, L.keepY + floor((m.btnH - m.fh) / 2), C.dim, m.F)
+        self:hit(P, L.keepY, L.rowLab, m.btnH, "keeplab", nil, "How many of the picked line she keeps in base storage.")
         self:orderList()
         -- the picked line
         local pl = win.planRows and win.planSel and win.planRows[win.planSel] or nil
         local sel = pl and UI.lineDetail(pl) or ""
-        if not pl and #(win.planRows or {}) > 0 then
-            sel = "Pick a line above, then Set keep, Up, Down or Take out."
-            if T.w(m.F, sel) > W - 2 * P then sel = "Pick a line to change it." end
-        end
-        if not (win.msg and not L.msgLine) then
+        if not pl and #(win.planRows or {}) > 0 then sel = "Pick a line to change it." end
+        if not (win.msg and not L.msgOwn) then
             local ss = T.fit(m.F, sel, W - 2 * P)
             self:text(ss, P, L.selY, pl and C.text or C.dim, m.F)
             if ss ~= sel then self:hit(P, L.selY, W - 2 * P, m.fh, "picked", nil, sel) end
@@ -1039,54 +1151,61 @@ function UI.buildDetail()
         end
     end
 
+    -- her standing order: a title with the Keep and Have columns, then only the lines she has
     function Dt:orderList()
         local win = self.win
         local m = win.m
         local L = self.lay
-        local P = m.pad
+        local P, G = m.pad, m.gap
         local rows = win.planRows or {}
         local W = self.width
-        local lw = W - 2 * P - m.sb - m.gap
+        local r = win.selRow
+        local scroll = #rows > L.fit
+        local lw = W - 2 * P - (scroll and (m.sb + G) or 0)
+        local numW = math.max(T.w(m.F, "Keep"), T.w(m.F, "Have"), T.w(m.F, "99999")) + 2 * m.pad
+        local cols = (lw - 2 * numW >= T.w(m.F, "1. 5.56x45mm (Marz)") + 2 * m.bp) and 2 or 1
+        local nameW = lw - cols * numW
+        -- the title row
+        local title = "Standing order" .. ((r and r.st) and (" (" .. (r.trade or "") .. ")") or "") .. (win.planWhy and (": " .. win.planWhy) or "")
+        if T.w(m.F, title) > nameW - m.bp then title = "Standing order" end
+        local full = "Standing order" .. ((r and r.st) and (" (" .. (r.trade or "") .. ")") or "") .. (win.planWhy and (": " .. win.planWhy) or "")
+        local tS = T.fit(m.F, title, nameW - m.bp)
+        self:text(tS, P, L.titleY, C.white, m.F)
+        if tS ~= full then self:hit(P, L.titleY, nameW, m.fh, "title", nil, full) end
+        if #rows > 0 then
+            self:text("Keep", P + nameW + numW - m.pad - T.w(m.F, "Keep"), L.titleY, C.dim, m.F)
+            if cols == 2 then self:text("Have", P + nameW + 2 * numW - m.pad - T.w(m.F, "Have"), L.titleY, C.dim, m.F) end
+            self:hit(P + nameW, L.titleY, cols * numW, m.fh, "cols", nil, "Keep: how many she keeps in base storage."
+                .. " Have: how many there are now.")
+        end
         if #rows == 0 then
-            self:text(T.fit(m.F, "No lines yet. Pick one in the Add box below.", lw), P, L.listY, C.dim, m.F)
+            self:text(T.fit(m.F, "No lines yet. Add one below.", lw), P, L.listY + m.bp, C.dim, m.F)
             return
         end
-        self.orderFit = math.max(1, L.fit)
-        self.orderFirst = clamp(self.orderFirst or 1, 1, math.max(1, #rows - self.orderFit + 1))
+        self.orderFit = L.fit
+        self.orderFirst = clamp(self.orderFirst or 1, 1, math.max(1, #rows - L.fit + 1))
         local y = L.listY
-        for i = self.orderFirst, math.min(#rows, self.orderFirst + self.orderFit - 1) do
-            if y + L.rowH > L.listY + L.listH then break end
+        for i = self.orderFirst, math.min(#rows, self.orderFirst + L.shown - 1) do
             local l = rows[i]
             local sel = win.planSel == i
             self:fill(P, y, lw, L.rowH, sel and C.cardSel or ((i % 2 == 0) and C.zebra or C.card), 0.9)
             if sel then self:line(P, y, lw, L.rowH, C.selLine, 1) end
-            local right = "keep " .. T.num(l.target) .. (l.have and ("   have " .. T.num(l.have)) or "")
-            local rw = T.w(m.F, right)
-            if lw - 2 * m.bp - rw - m.gap < T.w(m.F, "1. 5.56x45mm (Marz)") then
-                right = "keep " .. T.num(l.target); rw = T.w(m.F, right)
-            end
             local ty = y + m.bp
-            self:text(right, P + lw - m.bp - rw, ty, C.dim, m.F)
             local bad = l.missing or l.tierOk == false
             local name = i .. ". " .. l.name
-            local ns = T.fit(m.F, name, lw - 2 * m.bp - rw - m.gap)
+            local ns = T.fit(m.F, name, nameW - 2 * m.bp)
             self:text(ns, P + m.bp, ty, bad and C.bad or C.white, m.F)
+            local k = T.num(l.target)
+            self:text(k, P + nameW + numW - m.pad - T.w(m.F, k), ty, C.text, m.F)
+            if cols == 2 then
+                local hv = l.have and T.num(l.have) or "-"
+                local low = l.have and l.target and l.have < l.target
+                self:text(hv, P + nameW + 2 * numW - m.pad - T.w(m.F, hv), ty, low and C.warn or C.text, m.F)
+            end
             self:hit(P, y, lw, L.rowH, "line", i, UI.lineDetail(l))
             y = y + L.rowH
         end
-        -- the free slots: faint rows (room for more lines), the first one saying how to add one
-        local k = 0
-        while y + L.rowH <= L.listY + L.listH do
-            self:fill(P, y, lw, L.rowH, C.card, 0.35)
-            self:line(P, y, lw, L.rowH, C.line, 0.15)
-            if k == 0 then
-                local s = "Free slot: add a line with the Add box below."
-                if T.w(m.F, s) <= lw - 2 * m.bp then self:text(s, P + m.bp, y + m.bp, C.faint, m.F) end
-            end
-            k = k + 1
-            y = y + L.rowH
-        end
-        D.scrollbar(self, W - P - m.sb, L.listY, m.sb, L.fit * L.rowH, self.orderFirst, self.orderFit, #rows)
+        if scroll then D.scrollbar(self, W - P - m.sb, L.listY, m.sb, L.listH, self.orderFirst, L.shown, #rows) end
     end
 
     function Dt:renderExtra()
@@ -1168,7 +1287,7 @@ function UI.buildProd()
         self:chains(top + G, H - top - G, d)
     end
 
-    -- "Bring back": chips of what to loot, at most maxRows rows (the rest in a "+N more" chip)
+    -- "Bring back": equal cards of what to loot, at most maxRows rows (the rest in a "+N more" card)
     function Pd:bringBack(x, y, w, maxRows, d)
         local win = self.win
         local m = win.m
@@ -1181,74 +1300,55 @@ function UI.buildProd()
         local cy = y + m.hh + G
         local list = d.wanted or {}
         if #list == 0 then
-            local s = (d.mode == "on") and "Nothing needed from outside right now." or "Shows what to loot once the production chains are on."
+            local s = (d.mode == "on") and "Nothing needed from outside right now." or "Shown when the chains are on."
             self:text(T.fit(m.F, s, w), x, cy, C.dim, m.F)
             return m.hh + G + m.fh
         end
         local ch = 2 * m.fh + 2 + 2 * m.bp
         local stripe = math.max(3, floor(m.bp))
-        local maxW = math.max(T.w(m.F, "Wwwwwwww"), floor(w * 0.5))
-        local chips = {}
-        for i, it in ipairs(list) do
-            local cwid = math.max(T.w(m.F, it.label), it.examples and T.w(m.F, it.examples) or 0) + 2 * m.bp + stripe
-            chips[i] = { it = it, w = math.min(maxW, cwid) }
-        end
-        local more = function(n) return "+" .. n .. " more" end
-        local placed, row, cx = {}, 1, x
-        for i, c in ipairs(chips) do
-            if cx > x and cx + c.w > x + w then row = row + 1; cx = x end
-            if row > maxRows then break end
-            placed[#placed + 1] = { c = c, x = cx, row = row }
-            cx = cx + c.w + G
-        end
-        -- not all fit: make room for the "+N more" chip on the last row
-        local rest = #chips - #placed
-        if rest > 0 then
-            local mw = T.w(m.F, more(rest + 1)) + 2 * m.bp
-            while #placed > 0 do
-                local last = placed[#placed]
-                local endX = last.x + last.c.w + G
-                if last.row == maxRows and endX + mw <= x + w then break end
-                if last.row < maxRows and x + mw <= x + w then break end
-                placed[#placed] = nil
-            end
-            rest = #chips - #placed
-        end
-        local rows = 0
-        for _, p in ipairs(placed) do
-            local it = p.c.it
-            local py = cy + (p.row - 1) * (ch + G)
+        -- one width for every card: as many columns as fit a card of about 16 letters, never wider than 30
+        local minW = T.w(m.F, string.rep("w", 16)) + 2 * m.bp + stripe
+        local maxW = T.w(m.F, string.rep("w", 30)) + 2 * m.bp + stripe
+        local cols = math.max(1, floor((w + G) / (minW + G)))
+        local slots = cols * maxRows
+        local showN = (#list <= slots) and #list or (slots - 1)
+        local rest = #list - showN
+        local used = showN + (rest > 0 and 1 or 0)
+        local perRow = math.min(cols, used)
+        local cw = math.min(maxW, floor((w - (cols - 1) * G) / cols))
+        local rows = floor((used + cols - 1) / cols)
+        for i = 1, showN do
+            local it = list[i]
+            local px = x + ((i - 1) % cols) * (cw + G)
+            local py = cy + floor((i - 1) / cols) * (ch + G)
             local uc = urgCol(it.urgency)
-            self:fill(p.x, py, p.c.w, ch, C.card, 0.95)
-            self:line(p.x, py, p.c.w, ch, uc, 0.85)
-            self:fill(p.x, py, stripe, ch, uc, 0.95)
-            local inner = p.c.w - stripe - 2 * m.bp
-            self:text(T.fit(m.F, it.label, inner), p.x + stripe + m.bp, py + m.bp, C.white, m.F)
-            if it.examples then self:text(T.fit(m.F, it.examples, inner), p.x + stripe + m.bp, py + m.bp + m.fh + 2, C.dim, m.F) end
-            self:hit(p.x, py, p.c.w, ch, "want", it, it.label .. (it.examples and (": " .. it.examples) or "")
+            self:fill(px, py, cw, ch, C.card, 0.95)
+            self:line(px, py, cw, ch, uc, 0.85)
+            self:fill(px, py, stripe, ch, uc, 0.95)
+            local inner = cw - stripe - 2 * m.bp
+            self:text(T.fit(m.F, it.name or it.label, inner), px + stripe + m.bp, py + m.bp, C.white, m.F)
+            if it.examples then self:text(T.fit(m.F, it.examples, inner), px + stripe + m.bp, py + m.bp + m.fh + 2, C.dim, m.F) end
+            self:hit(px, py, cw, ch, "want", it, it.label .. (it.examples and (": " .. it.examples) or "")
                 .. (it.feeds and (". Feeds " .. it.feeds) or "") .. ".")
-            rows = math.max(rows, p.row)
         end
         if rest > 0 then
-            local last = placed[#placed]
-            local mrow = last and last.row or 1
-            local mx = last and (last.x + last.c.w + G) or x
-            if last and last.row < maxRows then mrow, mx = last.row + 1, x end
-            local s = more(rest)
-            local mw = T.w(m.F, s) + 2 * m.bp
-            local py = cy + (mrow - 1) * (ch + G)
-            self:fill(mx, py, mw, ch, C.card, 0.95)
-            self:line(mx, py, mw, ch, C.line, 0.85)
-            self:text(s, mx + m.bp, py + m.bp, C.text, m.F)
+            local i = showN + 1
+            local px = x + ((i - 1) % cols) * (cw + G)
+            local py = cy + floor((i - 1) / cols) * (ch + G)
+            local s = "+" .. rest .. " more"
+            self:fill(px, py, cw, ch, C.card, 0.95)
+            self:line(px, py, cw, ch, C.line, 0.85)
+            self:text(T.fit(m.F, s, cw - 2 * m.bp), px + m.bp, py + m.bp, C.text, m.F)
             local names = {}
-            for i = #placed + 1, #chips do names[#names + 1] = chips[i].it.label end
-            self:hit(mx, py, mw, ch, "more", nil, "Also: " .. table.concat(names, ", ") .. ".")
-            rows = math.max(rows, mrow)
+            for k = showN + 1, #list do names[#names + 1] = list[k].name or list[k].label end
+            self:text(T.fit(m.F, table.concat(names, ", "), cw - 2 * m.bp), px + m.bp, py + m.bp + m.fh + 2, C.dim, m.F)
+            self:hit(px, py, cw, ch, "more", nil, "Also: " .. table.concat(names, ", ") .. ".")
         end
+        self.wantCols, self.wantW = perRow, cw
         return m.hh + G + rows * ch + (rows - 1) * G
     end
 
-    -- "Rare finds": the last few things the crew brought back from their runs
+    -- "Rare finds": the last few things the crew brought back from their runs, each with when it came in
     function Pd:findsBox(x, y, w, maxLines, d)
         local win = self.win
         local m = win.m
@@ -1259,7 +1359,7 @@ function UI.buildProd()
         local title = "Rare finds"
         if #list > maxLines then
             local all = {}
-            for _, f in ipairs(list) do all[#all + 1] = f.worker .. ": " .. f.label .. " (" .. M.whenText(f.day, d.today) .. ")" end
+            for _, f in ipairs(list) do all[#all + 1] = f.label .. " (" .. M.whenText(f.day, d.today) .. ", " .. f.worker .. ")" end
             title = "Rare finds, last " .. maxLines .. " of " .. #list
             if T.w(m.H, title) > w - dd - G then title = "Rare finds" end
             self:hit(x, y, w, m.hh, "finds", nil, "Rare finds: " .. table.concat(all, "; ") .. ".")
@@ -1275,16 +1375,23 @@ function UI.buildProd()
         for i = 1, n do
             local f = list[i]
             local when = M.whenText(f.day, d.today)
-            local ww = T.w(m.F, when)
             D.diamond(self, x, ly + floor((m.fh - dd) / 2), dd, C.gold, 0.8)
             local tx = x + dd + G
-            local s = f.worker .. ": " .. f.label
-            local avail = w - (tx - x) - ww - G
-            if avail < T.w(m.F, "Wwwwwwww") then ww, when, avail = 0, "", w - (tx - x) end
-            local fs = T.fit(m.F, s, avail)
+            local avail = x + w - tx
+            -- the find, then when right after it, then who (when there is room)
+            local ww = T.w(m.F, when)
+            local nameAvail = avail - ((ww > 0) and (ww + G) or 0)
+            if nameAvail < T.w(m.F, "Wwwwwww") then nameAvail, ww = avail, 0 end
+            local fs = T.fit(m.F, f.name or f.label, nameAvail)
             self:text(fs, tx, ly, C.gold, m.F)
-            if when ~= "" then self:text(when, x + w - ww, ly, C.dim, m.F) end
-            self:hit(x, ly, w, m.fh, "find", f, s .. " (" .. M.whenText(f.day, d.today) .. ")"
+            local ex = tx + T.w(m.F, fs) + G
+            if ww > 0 then
+                self:text(when, ex, ly, C.text, m.F)
+                ex = ex + ww + G
+                local who = "by " .. f.worker
+                if ex + T.w(m.F, who) <= x + w then self:text(who, ex, ly, C.dim, m.F) end
+            end
+            self:hit(x, ly, w, m.fh, "find", f, f.label .. " (" .. when .. "), brought back by " .. f.worker
                 .. (f.trade and (", " .. f.trade) or "") .. ".")
             ly = ly + m.fh + 2
         end
@@ -1297,6 +1404,22 @@ function UI.buildProd()
         return c.bottleneck ~= nil or i <= 2
     end
 
+    -- a chain header's words: its name, then how it is doing ("Held up at Gunpowder" / "Running: ...")
+    function Pd:headWords(c, open)
+        local bn = c.bottleneck
+        local summary, scol
+        if bn then
+            summary, scol = "Held up at " .. (bn.name or bn.label), C.warn
+        else
+            local last = c.stages[#c.stages]
+            summary = (#c.stages == 0) and "no stages"
+                or ("Running: " .. (last and ((last.name or last.label) .. " " .. T.signed(last.madePerDay) .. " a day") or ""))
+            scol = C.ok
+        end
+        if not open then summary = summary .. " (" .. #c.stages .. " stages)" end
+        return summary, scol
+    end
+
     -- the chains as blocks (a header, then rows of stage cards), scrolled a block at a time
     function Pd:chains(y0, h, d)
         local win = self.win
@@ -1306,46 +1429,73 @@ function UI.buildProd()
         local blocks = {}
         local chains = (d.mode == "on") and (d.chains or {}) or (d.fallback or {})
         if d.mode ~= "on" then
-            local s = (d.mode == "error") and "Could not read the production chains (the console says why). Below: what each"
-                .. " trade makes from its daily work points." or "Production chains are off. Below: what each trade makes from"
+            local s = (d.mode == "error") and "The production chains can't be shown right now. Below: what each trade makes"
+                .. " from its daily work points." or "Production chains are off. Below: what each trade makes from"
                 .. " its daily work points."
             local lines = T.wrap(m.F, s, W, 2)
             blocks[#blocks + 1] = { h = #lines * m.fh + G, draw = function(p, y)
-                for i, l in ipairs(lines) do p:text(l, 0, y + (i - 1) * m.fh, (d.mode == "error") and C.warn or C.dim, m.F) end
+                for i, l in ipairs(lines) do p:text(l, 0, y + (i - 1) * m.fh, C.dim, m.F) end
             end }
         end
         if #chains == 0 then
             local s = (d.mode == "on") and "No production chains yet." or "Nothing made yet. Give the crew trades (Crew tab, Assign)."
             blocks[#blocks + 1] = { h = m.fh + G, draw = function(p, y) p:text(T.fit(m.F, s, W), 0, y, C.dim, m.F) end }
         end
-        -- stage cards: as many in a row as fit, the same width in every row
+        -- stage cards: as many in a row as fit, the same width in every row; five lines (name, stock or who, a day,
+        -- and the reason over two lines)
         local aw = math.max(14, m.fh)
         local minCard = T.w(m.F, "Wwwwwwwwwwwww") + 2 * m.bp
-        local cardH = 4 * m.fh + 3 * 2 + 2 * m.bp + 3
-        -- a lead arrow, then nFit cards each with the arrow after it; every chain uses the same card width
+        local cardH = 3 + 2 * m.bp + 5 * (m.fh + 2) - 2
+        -- a lead slot, then nFit cards each with an arrow slot after it; every chain uses the same card width
         local nFit = math.max(1, floor((W - aw) / (minCard + aw)))
         local cw = floor((W - (nFit + 1) * aw) / nFit)
         local small = self.height < 24 * m.fh
+        local hh = m.hh + 2 * m.bp
+        local bs = m.hh - 2
+        local lx = m.bp + bs + G
         for ci, c in ipairs(chains) do
             local open = self:expanded(c, ci)
-            local hh = m.hh + 2 * m.bp
-            local adv = open and c.advice or nil
-            if open and c.bottleneck and c.bottleneck.short then
-                adv = M.cap(c.bottleneck.short) .. "." .. (adv and (" " .. adv) or "")
+            local summary, scol = self:headWords(c, open)
+            -- the name gets the header first; the summary goes beside it when it fits whole, else (open) it leads
+            -- the lines under the header, or (folded) it is cut with "..."
+            local avail = W - lx - m.bp
+            local lw, sw = T.w(m.H, c.label), T.w(m.F, summary)
+            local nameS, sumS, lead = c.label, summary, nil
+            if lw + 2 * G + sw > avail then
+                if open then
+                    nameS, sumS, lead = T.fit(m.H, c.label, avail), "", summary
+                else
+                    nameS = T.fit(m.H, c.label, math.min(lw, math.max(floor(avail * 0.5), avail - sw - 2 * G)))
+                    sumS = T.fit(m.F, summary, avail - T.w(m.H, nameS) - 2 * G)
+                end
             end
-            local advLines = adv and T.wrap(m.F, adv, W - m.hh - G, (small and not c.bottleneck) and 1 or 2) or {}
-            blocks[#blocks + 1] = { h = hh + #advLines * m.fh + G, draw = function(p, y) p:chainHead(c, y, W, hh, open, advLines) end }
+            local adv = nil
+            if open then
+                local bn = c.bottleneck
+                local why = (bn and bn.short) and (M.cap(bn.short) .. ".") or nil
+                adv = lead and (lead .. ".") or nil
+                if why then adv = adv and (adv .. " " .. why) or why end
+                if c.advice then adv = adv and (adv .. " " .. c.advice) or c.advice end
+            end
+            local maxAdv = ((small and not c.bottleneck) and 1 or 2) + (lead and 1 or 0)
+            local advLines = adv and T.wrap(m.F, adv, W - lx, maxAdv) or {}
+            local head = { name = nameS, sum = sumS, scol = scol, lead = lead, tip = summary }
+            blocks[#blocks + 1] = { h = hh + #advLines * m.fh + G, draw = function(p, y) p:chainHead(c, y, W, hh, open, head, advLines) end }
             if open and #c.stages > 0 then
                 local n = math.min(nFit, #c.stages)
                 local i = 1
                 while i <= #c.stages do
                     local from, to = i, math.min(#c.stages, i + n - 1)
                     blocks[#blocks + 1] = { h = cardH + G, draw = function(p, y)
-                        if from > 1 then D.arrow(p, 0, y, aw - 2, cardH, C.dim) end
+                        -- a wrapped row starts with an arrow into its first card; a row never ends with an arrow
+                        if from > 1 then D.arrow(p, 0, y, aw - 2, cardH, C.dim); p:hit(0, y, aw - 2, cardH, "arrow", from) end
                         for k = from, to do
                             local x = aw + (k - from) * (cw + aw)
                             p:stageCard(c.stages[k], x, y, cw, cardH)
-                            if k < #c.stages then D.arrow(p, x + cw + 1, y, aw - 2, cardH, C.dim) end
+                            if k < to then
+                                D.arrow(p, x + cw + 1, y, aw - 2, cardH, C.dim)
+                                p:hit(x + cw + 1, y, aw - 2, cardH, "arrow", k + 1)
+                            end
                         end
                     end }
                     i = to + 1
@@ -1376,7 +1526,7 @@ function UI.buildProd()
         D.scrollbar(self, self.width - m.sb, y0, m.sb, h, self.first, #blocks - self.lastFirst + 1, #blocks)
     end
 
-    function Pd:chainHead(c, y, W, hh, open, advLines)
+    function Pd:chainHead(c, y, W, hh, open, head, advLines)
         local win = self.win
         local m = win.m
         local G = m.gap
@@ -1389,24 +1539,17 @@ function UI.buildProd()
         local sign = open and "-" or "+"
         self:text(sign, m.bp + floor((bs - T.w(m.H, sign)) / 2), by + floor((bs - m.hh) / 2), C.white, m.H)
         local lx = m.bp + bs + G
-        local summary, scol
-        if bn then
-            summary, scol = "Held up at " .. bn.label .. ((bn.short and not open) and (": " .. bn.short) or ""), C.warn
-        else
-            local last = c.stages[#c.stages]
-            summary = (#c.stages == 0) and "no stages" or ("Running: " .. (last and (last.label .. " " .. T.signed(last.madePerDay) .. " a day") or ""))
-            scol = C.ok
+        self:text(head.name, lx, y + floor((hh - m.hh) / 2), C.white, m.H)
+        if head.sum ~= "" then
+            local sw = T.w(m.F, head.sum)
+            self:text(head.sum, W - m.bp - sw, y + floor((hh - m.fh) / 2), head.scol, m.F)
         end
-        if not open then summary = summary .. "   (" .. #c.stages .. " stages)" end
-        local lw = T.w(m.H, c.label)
-        local sAvail = W - lx - math.min(lw, floor((W - lx) * 0.4)) - 2 * G - m.bp
-        local ss = T.fit(m.F, summary, sAvail)
-        local sw = T.w(m.F, ss)
-        self:text(ss, W - m.bp - sw, y + floor((hh - m.fh) / 2), scol, m.F)
-        self:text(T.fit(m.H, c.label, W - lx - sw - 2 * G - m.bp), lx, y + floor((hh - m.hh) / 2), C.white, m.H)
-        self:hit(0, y, W, hh, "chain", c.key, (open and "Click to fold. " or "Click to unfold. ") .. summary
-            .. ((bn and bn.short and open) and (": " .. bn.short) or "") .. (c.advice and (". " .. c.advice) or ""))
-        for i, l in ipairs(advLines) do self:text(l, lx, y + hh + (i - 1) * m.fh + 1, C.dim, m.F) end
+        self:hit(0, y, W, hh, "chain", c.key, (open and "Click to fold. " or "Click to unfold. ") .. c.label .. ": " .. head.tip
+            .. ((bn and bn.short) and (": " .. bn.short) or "") .. (c.advice and (". " .. c.advice) or ""))
+        for i, l in ipairs(advLines) do
+            local col = (i == 1 and head.lead) and C.warn or C.dim
+            self:text(l, lx, y + hh + (i - 1) * m.fh + 1, col, m.F)
+        end
     end
 
     function Pd:stageCard(s, x, y, w, h)
@@ -1420,7 +1563,7 @@ function UI.buildProd()
         local tx = x + m.bp
         local ly = y + m.bp + 3
         local step = m.fh + 2
-        self:text(T.fit(m.F, s.label, inner), tx, ly, bn and C.warn or C.white, m.F)
+        self:text(T.fit(m.F, s.name or s.label, inner), tx, ly, bn and C.warn or C.white, m.F)
         ly = ly + step
         -- what it is: stock, its stations, or who works it
         local l2, c2
@@ -1430,7 +1573,7 @@ function UI.buildProd()
         elseif s.kind == "work" then
             if #s.workers > 0 then l2, c2 = UI.namesText(s.workers, m, inner), C.text else l2, c2 = "no one on it", C.warn end
         else
-            l2, c2 = s.stock and ("in stock " .. T.num(s.stock)) or "in stock: not counted", s.stock and C.text or C.dim
+            l2, c2 = "in stock " .. (s.stock and T.num(s.stock) or "-"), s.stock and C.text or C.dim
         end
         self:text(T.fit(m.F, l2, inner), tx, ly, c2, m.F)
         ly = ly + step
@@ -1454,12 +1597,14 @@ function UI.buildProd()
             end
         end
         ly = ly + step
-        -- why it is short, or who works it
+        -- why it is short (over two lines), or who works it
         local l4, c4 = nil, C.dim
-        if s.short then l4, c4 = s.short, C.warn
-        elseif bn then l4, c4 = "holds the chain up", C.warn
+        if s.short then l4, c4 = M.cap(s.short), C.warn
+        elseif bn then l4, c4 = "Holds the chain up", C.warn
         elseif s.kind ~= "work" and #s.workers > 0 then l4 = "by " .. UI.namesText(s.workers, m, inner - T.w(m.F, "by ")) end
-        if l4 then self:text(T.fit(m.F, l4, inner), tx, ly, c4, m.F) end
+        if l4 then
+            for i, l in ipairs(T.wrap(m.F, l4, inner, 2)) do self:text(l, tx, ly + (i - 1) * step, c4, m.F) end
+        end
         local tip = s.label .. " (" .. ((s.kind == "loot" and "loot you bring in") or (s.kind == "work" and "crew work")
             or (s.kind == "station" and "station") or "good") .. "). In stock: " .. T.num(s.stock) .. ". Made "
             .. T.num(made) .. " and used " .. T.num(used) .. " a day (7-day average)."
@@ -1514,6 +1659,29 @@ UI.FILTERS = { { key = "all", label = "All" }, { key = "raw", label = "Raw" }, {
 UI.GROUP_WORD = { raw = "raw", goods = "goods", loot = "loot" }
 UI.COLS = { { "In stock", "Stock" }, { "Made/day", "Made" }, { "Used/day", "Used" }, { "Net/day", "Net" }, { "Days left", "Days" } }
 
+-- a stock row's five cells as { words, colour }: in stock, made, used, net a day, days left
+function UI.stockCells(r)
+    local made, used = tonumber(r.made) or 0, tonumber(r.used) or 0
+    local net = tonumber(r.net) or (made - used)
+    local moving = made > 0 or used > 0
+    local netS, netC
+    if not moving then netS, netC = "-", C.dim
+    elseif math.abs(net) < 0.05 then netS, netC = "steady", C.dim
+    else netS, netC = T.signed(net), (net > 0) and C.ok or C.bad end
+    local dS, dC
+    if r.daysLeft then dS, dC = M.fmt1(r.daysLeft), daysCol(r.daysLeft)
+    elseif not moving then dS, dC = "-", C.dim
+    elseif math.abs(net) < 0.05 then dS, dC = "steady", C.dim
+    else dS, dC = "growing", C.ok end
+    return {
+        { r.stock and T.num(r.stock) or "-", r.stock and C.text or C.dim },
+        { (made > 0) and T.num(made) or "-", (made > 0) and C.text or C.dim },
+        { (used > 0) and T.num(used) or "-", (used > 0) and C.text or C.dim },
+        { netS, netC },
+        { dS, dC },
+    }
+end
+
 function UI.buildStock()
     local St = UI.Panel:derive("EmpireCrewEconStock")
     UI.Stock = St
@@ -1554,38 +1722,45 @@ function UI.buildStock()
         local sumS = T.fit(m.F, sum, W - x - G)
         if sumS ~= "" then self:text(sumS, W - T.w(m.F, sumS), fy + m.bp, (soon > 0) and C.bad or C.ok, m.F) end
         local ty = chipH + G
-        -- the columns: numbers measured, the good's name takes the rest
+        local rows = {}
+        for _, r in ipairs(all) do if filter == "all" or r.group == filter then rows[#rows + 1] = r end end
+        -- every cell's words first: "-" is the one empty mark (not counted, nothing made or used); "steady" when
+        -- the stock neither grows nor shrinks, "growing" when it grows
+        local cells = {}
+        for i, r in ipairs(rows) do cells[i] = UI.stockCells(r) end
+        -- the columns: the good's name gets its room first (with its kind as a tag under All); the numbers take
+        -- what their words need, with short headings and less padding when the table is narrow
         local tw = W - m.sb - G
-        local short = false
+        local tagW = (filter == "all") and (T.w(m.F, "goods") + 2 * m.bp) or 0
+        local nameNeed = T.w(m.F, string.rep("w", 18)) + 2 * P + ((tagW > 0) and (tagW + G) or 0)
+        local short, cp = false, P
         local function colW(i)
-            local head = UI.COLS[i][short and 2 or 1]
-            return math.max(T.w(m.F, head), T.w(m.F, "-99999.9")) + 2 * P
+            local w = T.w(m.F, UI.COLS[i][short and 2 or 1])
+            for _, c in ipairs(cells) do w = math.max(w, T.w(m.F, c[i][1])) end
+            return w + 2 * cp
         end
-        local numW = 0
-        for i = 1, #UI.COLS do numW = numW + colW(i) end
-        if tw - numW < T.w(m.F, "Wwwwwwwwww") + 2 * P then
-            short = true
-            numW = 0
-            for i = 1, #UI.COLS do numW = numW + colW(i) end
-        end
+        local function sum() local n = 0; for i = 1, #UI.COLS do n = n + colW(i) end; return n end
+        local numW = sum()
+        if tw - numW < nameNeed then short = true; numW = sum() end
+        if tw - numW < nameNeed then cp = math.max(2, floor(G / 2)); numW = sum() end
         local nameW = math.max(0, tw - numW)
         local rowH = m.fh + 2 * m.bp
         -- header row
         self:fill(0, ty, tw, rowH, C.tab, 0.95)
-        self:text(T.fit(m.F, "Good", nameW - 2 * P), P, ty + m.bp, C.white, m.F)
+        self:text(T.fit(m.F, "Good", nameW - 2 * P - tagW), P, ty + m.bp, C.white, m.F)
+        if tagW > 0 and T.w(m.F, "Kind") <= tagW then self:text("Kind", nameW - P - tagW, ty + m.bp, C.white, m.F) end
         local cx = nameW
         local colX = {}
         for i = 1, #UI.COLS do
             local w = colW(i)
             local head = UI.COLS[i][short and 2 or 1]
-            self:text(head, cx + w - P - T.w(m.F, head), ty + m.bp, C.white, m.F)
+            self:text(head, cx + w - cp - T.w(m.F, head), ty + m.bp, C.white, m.F)
             colX[i] = { cx, w }
             cx = cx + w
         end
-        if short then self:hit(nameW, ty, numW, rowH, "head", nil, "Made, used and net are a day (7-day average). Days: how long the stock lasts at today's net.") end
+        self:hit(nameW, ty, numW, rowH, "head", nil, "Made, used and net are a day (7-day average). Days left: how long the"
+            .. " stock lasts at today's net; steady when it neither grows nor shrinks. - : not counted, or nothing made or used.")
         local ry = ty + rowH
-        local rows = {}
-        for _, r in ipairs(all) do if filter == "all" or r.group == filter then rows[#rows + 1] = r end end
         if #rows == 0 then
             local lines = T.wrap(m.F, "Nothing counted yet. Goods show here once the crew make or use them.", tw - 2 * P, 3)
             for i, l in ipairs(lines) do self:text(l, P, ry + m.bp + (i - 1) * m.fh, C.dim, m.F) end
@@ -1602,26 +1777,21 @@ function UI.buildStock()
             local low = r.daysLeft and r.daysLeft < CFG.LOW_DAYS
             if low then self:fill(0, y, tw, rowH, C.redRow, 0.55)
             elseif i % 2 == 0 then self:fill(0, y, tw, rowH, C.zebra, 0.8) end
-            -- under All, what kind of good it is (raw / goods / loot) at the end of the name column, when there is room
+            -- under All, what kind of good it is, as a tag at the end of the name column (never dropped)
             local nameAvail = nameW - 2 * P
-            local gword = (filter == "all") and UI.GROUP_WORD[r.group] or nil
-            if gword and nameAvail - T.w(m.F, "goods") - m.gap >= T.w(m.F, "Wwwwwwwwww") then
-                nameAvail = nameAvail - T.w(m.F, "goods") - m.gap
-                self:text(gword, nameW - P - T.w(m.F, gword), y + m.bp, C.dim, m.F)
+            if tagW > 0 then
+                local word = UI.GROUP_WORD[r.group] or "raw"
+                local gx = nameW - P - tagW
+                self:fill(gx, y + 1, tagW, rowH - 2, C.tagFill, 0.95)
+                self:text(T.fit(m.F, word, tagW - 2 * m.bp), gx + m.bp, y + m.bp, C.tag[r.group] or C.text, m.F)
+                nameAvail = nameAvail - tagW - G
             end
-            local ns = T.fit(m.F, r.label, nameAvail)
+            local label = r.name or r.label
+            local ns = T.fit(m.F, label, nameAvail)
             self:text(ns, P, y + m.bp, C.text, m.F)
-            local net = r.net or 0
-            local cells = {
-                { T.num(r.stock), r.stock and C.text or C.dim },
-                { T.num(r.made), C.text },
-                { T.num(r.used), C.text },
-                { T.signed(net), (net > 0.05 and C.ok) or (net < -0.05 and C.bad) or C.dim },
-                { r.daysLeft and M.fmt1(r.daysLeft) or "-", r.daysLeft and daysCol(r.daysLeft) or C.dim },
-            }
-            for k, cell in ipairs(cells) do
-                local s = T.fit(m.F, cell[1], colX[k][2] - 2 * m.bp)
-                self:text(s, colX[k][1] + colX[k][2] - P - T.w(m.F, s), y + m.bp, cell[2], m.F)
+            for k, cell in ipairs(cells[i]) do
+                local s = T.fit(m.F, cell[1], colX[k][2] - 2 * cp)
+                self:text(s, colX[k][1] + colX[k][2] - cp - T.w(m.F, s), y + m.bp, cell[2], m.F)
             end
             self:hit(0, y, tw, rowH, "good", r, (ns ~= r.label) and r.label or nil)
             y = y + rowH
@@ -1675,7 +1845,7 @@ function UI.buildWindow()
         self.workBtn.tooltip = "Crew work days: trade workers bring goods in from daily work points. Off: work lines stop."
         self.workBtn:initialise(); self.workBtn:instantiate()
         self:addChild(self.workBtn)
-        self.textBtn = ISButton:new(0, 0, 10, 10, "Text: " .. self.m.key, self, Win.onTextSize)
+        self.textBtn = ISButton:new(0, 0, 10, 10, "Text size: " .. self.m.key, self, Win.onTextSize)
         self.textBtn.font = self.m.F
         self.textBtn.tooltip = "Bigger or smaller text in this window (Small, Medium, Large)."
         self.textBtn:initialise(); self.textBtn:instantiate()
@@ -1702,14 +1872,27 @@ function UI.buildWindow()
         local th = self:titleBarHeight()
         local rh = 0
         pcall(function() if self.resizable then rh = self:resizeWidgetHeight() end end)
-        local hh = 2 * m.pad + m.fh + 2 + m.hh
+        local hh = UI.tilePlan(m, W - 2 * P, self.tileList).h
         local hy = th + G
         set(self.header, P, hy, W - 2 * P, hh)
         -- the tab row: tabs and hint on the left, Work days and Text size on the right
         local ty = hy + hh + G
         local tabH = math.max(m.hh + 2 * m.bp + 2, m.btnH)
-        local ww = T.w(m.F, "Work days: OFF") + 2 * m.pad
-        local tw = T.w(m.F, "Text: Medium") + 2 * m.pad
+        local small = T.font(DOWN[m.key])
+        local function tabsW(f)
+            local s = 0
+            for _, t in ipairs(UI.TABS) do s = s + T.w(f, t.label) + 2 * m.pad + T.w(m.F, "99") + 2 * m.bp + 2 * G end
+            return s
+        end
+        local tf, bf, ww, tw
+        for _, tr in ipairs({ { m.H, m.F }, { m.H, small }, { m.F, small }, { small, small } }) do
+            tf, bf = tr[1], tr[2]
+            ww = T.w(bf, "Work days: OFF") + 2 * m.pad
+            tw = T.w(bf, "Text size: Medium") + 2 * m.pad
+            if tabsW(tf) + ww + tw + 3 * G <= W - 2 * P then break end
+        end
+        self.tabF = tf
+        self.textBtn.font, self.workBtn.font = bf, bf
         local by = ty + floor((tabH - m.btnH) / 2)
         set(self.textBtn, W - P - tw, by, tw, m.btnH)
         set(self.workBtn, W - P - tw - G - ww, by, ww, m.btnH)
@@ -1717,12 +1900,27 @@ function UI.buildWindow()
         local cy = ty + tabH + G
         local ch = H - cy - P - rh
         for _, v in ipairs({ self.crewView, self.prodView, self.stockView }) do set(v, P, cy, W - 2 * P, ch) end
-        local cw = W - 2 * P
-        local rw = clamp(floor(cw * 0.34), math.min(T.w(m.F, string.rep("w", 24)), floor(cw * 0.45)), floor(cw * 0.45))
+        self:layoutCrew()
+        self.laidW, self.laidH = W, H
+    end
+
+    -- the Crew tab: the roster and her profile side by side; with no crew, the roster's one message the full width
+    function Win:layoutCrew()
+        local m = self.m
+        local G = m.gap
+        local cw, ch = self.crewView.width, self.crewView.height
+        local empty = #((self.data or {}).rows or {}) == 0
+        self.crewEmpty = empty
+        if empty then
+            set(self.roster, 0, 0, cw, ch)
+            self.detail:setVisible(false)
+            return
+        end
+        local rw = clamp(floor(cw * 0.34), math.min(T.w(m.F, string.rep("w", 27)), floor(cw * 0.45)), floor(cw * 0.45))
         set(self.roster, 0, 0, rw, ch)
         set(self.detail, rw + G, 0, cw - rw - G, ch)
+        self.detail:setVisible(true)
         self.detail:layout()
-        self.laidW, self.laidH = W, H
     end
 
     function Win:rebuild()
@@ -1758,6 +1956,7 @@ function UI.buildWindow()
         d.stock = safe("stock", {}, M.stockRows, d.chains, d.econ, d.idx) or {}
         d.today = safe("today", nil, M.today)
         self.data = d
+        self.tileList = UI.tiles(d)
         self.info = {}
         for _, r in ipairs(d.rows) do self.info[r.uid] = safe("member info", {}, M.memberInfo, r, d.chains or d.fallback, d.finds) end
         local keep = self.sel
@@ -1766,6 +1965,8 @@ function UI.buildWindow()
         if keep and not self.rowsBy[keep] then self.sel = nil end
         if not self.sel and d.rows[1] then self.sel = d.rows[1].uid; self.jobFor = nil end
         self:refreshDetail()
+        if UI.tilePlan(self.m, self.header.width, self.tileList).h ~= self.header.height then self:layout()
+        elseif (#d.rows == 0) ~= self.crewEmpty then self:layoutCrew() end
         self:rebuild()
     end
 
