@@ -2252,11 +2252,12 @@ local function stageStock(bc, s)
     return nil
 end
 
+-- at most 12 stages a chain (the Crew economy window shows 12)
 local CHAINS = {
     -- nitre comes from several places and none is endless alone: animal dung in the nitre beds (the main one), spare
     -- seeds and insects in the bird feeders (the starter), fertilizer at the chemist. So no single one of them (alt) is
     -- the bottleneck; nitre is, and its advice says which source to add next.
-    { key = "gunpowder", label = "Gunpowder", stages = {
+    { key = "nitre", label = "Nitre", stages = {
         { key = "dung", label = "Animal dung", kind = "loot", good = "dung", alt = true },
         { key = "beds", label = "Nitre beds", kind = "station", station = "beds", word = "Nitre bed", alt = true },
         { key = "seeds", label = "Spare seeds and insects", kind = "loot", alt = true },
@@ -2264,7 +2265,9 @@ local CHAINS = {
         { key = "droppings", label = "Bird droppings", kind = "good", good = "droppings", alt = true },
         { key = "fertilizer", label = "Fertilizer (uses)", kind = "loot", good = "fertilizer", alt = true },
         { key = "filterpaper", label = "Filter paper", kind = "good", good = "filterpaper" },
-        { key = "nitre", label = "Nitre", kind = "work", good = "nitre", sts = CHEM },
+        { key = "nitre", label = "Nitre", kind = "work", good = "nitre", sts = CHEM } } },
+    { key = "gunpowder", label = "Gunpowder", stages = {
+        { key = "nitre", label = "Nitre", kind = "good", good = "nitre" },
         { key = "kiln", label = "Charcoal kiln", kind = "station", station = "kiln", word = "Charcoal pit or kiln" },
         { key = "charcoal", label = "Charcoal", kind = "work", good = "charcoal", sts = { "smithing" } },
         { key = "charpowder", label = "Charcoal powder", kind = "work", good = "charpowder", sts = CHEM },

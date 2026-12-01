@@ -43,6 +43,8 @@ run mechreplace $Q/48_QuickReplace.lua tests/chores/mechanics_replace_test.lua
 run mechparts   $Q/45_MechanicFromBase.lua tests/chores/mechanics_parts_test.lua
 run mechcraft   $Q/44_CraftFromBase.lua tests/chores/mechanics_craft_test.lua $Q/46_M998PartCompat.lua
 run craftbatch  $Q/44_CraftFromBase.lua tests/chores/craftbatch_test.lua
+run buildpanel  $Q/44_CraftFromBase.lua tests/chores/buildpanel_test.lua $Q/31_BaseCache.lua
+run recovery    EmpireNPC/media/lua/client/13_Recovery.lua tests/chores/recovery_test.lua
 run furniture $Q/43_FurnitureClear.lua tests/chores/furniture_test.lua
 run deleteitem $Q/37_DeleteItem.lua tests/chores/deleteitem_test.lua
 run placeheavy $Q/55_PlaceHeavy.lua tests/chores/placeheavy_test.lua
@@ -64,8 +66,9 @@ run crewautofarm $Q/67_CrewAutoFarm.lua tests/chores/crewautofarm_test.lua
 run crewfastfwd $Q/68_CrewFastForward.lua tests/chores/crewfastfwd_test.lua
 run crewrestock $Q/69_CrewRestock.lua tests/chores/crewrestock_test.lua $Q/63_CrewAutoJobs.lua
 run crewwork   $Q/75_CrewWork.lua tests/chores/crewwork_test.lua $Q/62_CrewReloader.lua
-run crewpipes  $Q/75_CrewWork.lua tests/chores/crewpipes_test.lua $Q/62_CrewReloader.lua
-run crewecon   $Q/76_CrewEconomy.lua tests/chores/crewecon_test.lua
+run crewpipes  $Q/75_CrewWork.lua tests/chores/crewpipes_test.lua $Q/62_CrewReloader.lua $Q/76_CrewEconomy.lua
+run crewecon   $Q/76_CrewEconomy.lua tests/chores/crewecon_test.lua $Q/78_CrewEconomyUI.lua
+run crewui     $Q/78_CrewEconomyUI.lua tests/chores/crewui_test.lua $Q/76_CrewEconomy.lua
 run kat1      $Q/70_Kat1Suspension.lua tests/chores/kat1_test.lua
 run solarconnect $Q/71_SolarMapBuildings.lua tests/chores/solarconnect_test.lua
 run crewaway   $Q/72_CrewAwayWatch.lua tests/chores/crewaway_test.lua

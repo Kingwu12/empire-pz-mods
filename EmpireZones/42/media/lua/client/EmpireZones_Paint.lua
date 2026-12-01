@@ -2,6 +2,7 @@
 -- Empire Zones : painting (client) - layer 1
 -- Right-click a tile -> Empire Zones: start a zone, add the exact tile (irregular
 -- shapes), add a 5x5 block (bulk), remove, show/hide highlight, delete.
+-- Add rectangle (1 Dec 2026): two corners add an open rectangle (a field, a pen, a marsh) to the base.
 -- Farm (30 Nov 2026): two corners make a farm zone the crew farms (EmpireQoL 65_CrewFarm). UNVERIFIED IN THE GAME:
 -- the corner rows on the right-click menu and the farm highlight.
 -- Tiles use the clicked square's REAL z, so rooftops and basements paint correctly
@@ -241,6 +242,34 @@ EmpireZonesPaint = {
     isShown = function() return #shown > 0 end,
 }
 
+-- add a rectangle to the base (1 Dec 2026, King: a farm and animal area in the open marsh beside the base, where
+-- "Add to base here" has no walls to follow and 5x5 patches are slow). Ground on the corners' floor only: an open
+-- plot has no upstairs. At most RECT_SIDE_MAX a side per rectangle (the base index walks every tile); do two for more.
+local RECT_SIDE_MAX = 60
+function EmpireZonesPaint.addRect(player, x1, y1, x2, y2, z)
+    local pl = pObj(player or 0)
+    local ax1, ax2 = math.min(x1, x2), math.max(x1, x2)
+    local ay1, ay2 = math.min(y1, y2), math.max(y1, y2)
+    local w, h = ax2 - ax1 + 1, ay2 - ay1 + 1
+    if w > RECT_SIDE_MAX or h > RECT_SIDE_MAX then
+        local msg = "Too big: " .. w .. "x" .. h .. ". A rectangle is at most " .. RECT_SIDE_MAX
+            .. " tiles a side; add a big area as two or more rectangles. Cancelled."
+        halo(pl, msg)
+        return false, msg
+    end
+    local zone = ensureBaseZone()
+    local before = EZ.tileCount(zone)
+    for ax = ax1, ax2 do for ay = ay1, ay2 do EZ.addTile(zone.id, ax, ay, z) end end
+    local added = EZ.tileCount(zone) - before
+    showZone(pNum(player or 0), zone)
+    local msg = "Added " .. w .. "x" .. h .. " to the base (" .. added .. " new tiles, " .. EZ.tileCount(zone) .. " total)."
+        .. sizeNote(zone)
+    halo(pl, msg)
+    print("[EmpireZones] rectangle " .. ax1 .. "," .. ay1 .. " to " .. ax2 .. "," .. ay2 .. " z" .. z .. " added to the base (" .. added .. " new tiles)")
+    pcall(function() if EmpireBases and EmpireBases.syncKSToOurBase then EmpireBases.syncKSToOurBase(pl) end end)
+    return true, msg
+end
+
 -- the farm painter (30 Nov 2026): two corners make an Empire farm zone (type "farm"); the crew's fields follow it
 local farmPending = nil
 local FARM_SIDE_MAX = 60
@@ -290,6 +319,24 @@ local function onFill(player, context, worldobjects)
         showZone(playerNum, zone)
         halo(pl, "Patched 5x5 (" .. EZ.tileCount(zone) .. " tiles total)")
     end)
+
+    -- 2b) a whole open rectangle (a yard, a field, a pen): two corners
+    if not basePending then
+        sub:addOption("Add rectangle to base: corner 1 here", pl, function()
+            basePending = { x = x, y = y, z = z }
+            halo(pl, "Rectangle corner 1 set - right-click the opposite corner.")
+        end)
+    else
+        sub:addOption("Add rectangle to base: FINISH here", pl, function()
+            local c = basePending; basePending = nil
+            if c.z ~= z then
+                halo(pl, "Both corners must be on the same floor. Cancelled.")
+                return
+            end
+            EmpireZonesPaint.addRect(pl, c.x, c.y, x, y, z)
+        end)
+        sub:addOption("Add rectangle: cancel", pl, function() basePending = nil; halo(pl, "Cancelled.") end)
+    end
 
     -- 3) trim: carve a rectangle out of the base
     if not subPending then

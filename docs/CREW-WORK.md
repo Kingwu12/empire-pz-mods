@@ -50,8 +50,9 @@ EmpireCrewWork.recentFinds(player) -> the last 10 rare finds, newest first, {} w
   { worker = "Lucy", label = "Car battery", day = <game day>, trade = "mechanic" }
 ```
 
-The 8 chains, in this order: Gunpowder, Ammunition, Primers (only while Ammo Maker's Primers option is on), Salvage,
-Paper, Building materials, Metal, Medicine.
+The 9 chains, in this order: Nitre, Gunpowder, Ammunition, Primers (only while Ammo Maker's Primers option is on),
+Salvage, Paper, Building materials, Metal, Medicine. A chain has at most 12 stages: the Crew economy window shows 12
+(`LIMITS.STAGES` in 76), so the nitre sources are a chain of their own.
 
 Also there: `setPipelines(bool)` and `togglePipelines(player)` (the Empire menu switch). Every older field that 76 and
 63 use works as before.
@@ -68,8 +69,8 @@ Details the coordinator's version did not fix:
   no power". The Animal dung stage, while the base is low on dung, says what NPC Crew's Animals tab still lacks: "place a
   manure crate (a composter works) and set it in the beacon's Animals tab" or "turn on manure raking in NPC Crew's
   Animals tab".
-- **Stage keys.** Gunpowder: dung, beds, seeds, feeders, droppings, fertilizer, filterpaper, nitre, kiln, charcoal,
-  charpowder, stones, sulfur, grains. Ammunition: grains, scrap, furnace, heads, brass, forge, casings, primers (Primers
+- **Stage keys.** Nitre: dung, beds, seeds, feeders, droppings, fertilizer, filterpaper, nitre. Gunpowder: nitre, kiln,
+  charcoal, charpowder, stones, sulfur, grains. Ammunition: grains, scrap, furnace, heads, brass, forge, casings, primers (Primers
   on), rounds. Primers: woodash, potash, salt, electro, kclo3, stibnite, tincan, compound, pforge, cups, primers.
 - **bottleneck.** A missing station first (nothing moves without it). Else the first stage, upstream first, that either
   a maker is short of, or is raw (good, loot) with under 3 days of stock at the 7-day use. A short further down the
@@ -287,9 +288,9 @@ After the 1 Dec evening change (rounds of 5.56 a day):
 |---|---|---|---|---|---|---|
 | Nothing built (the trickle only) | 5.0 | 5.7 | 0 | 0 | 6.9 | nitre |
 | 2 bird feeders | 12.9 | 22.9 | 4.0 | 14.7 | 4.3 | nitre |
-| Well run: 4 nitre beds fed 12 cow dung a day, 2 feeders, a bag of fertilizer a day, skilled crew | 34.3 | 60.0 | 15.1 | 55.8 | 8.6 | none |
+| Well run: 4 nitre beds fed 12 cow dung a day, 2 feeders, a bag of fertilizer a day, skilled crew | 34.3 | 60.0 | 15.1 | 55.8 | 8.6 | nitre |
 | The same farm, a new crew | 16.4 | 31.4 | 15.1 | 55.8 | 2.6 | none (the reloader's points) |
-| Well run, Primers on | 30.7 | 55.7 | 15.1 | 55.8 | 7.7 | none |
+| Well run, Primers on | 30.7 | 55.7 | 15.1 | 55.8 | 7.7 | nitre |
 
 Before it (pipelines doubled the reloader, feeders took 20 seeds a day, no beds fed in the run):
 

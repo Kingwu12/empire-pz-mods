@@ -22,7 +22,7 @@
 -- half from the same box. Changed your mind? Right-click it in your inventory -> "Put it back" returns it to the box
 -- or floor it came from (this session only).
 --
--- DESIGN (proven patterns, internal note): Fallout 4 workshop mode and RimWorld "Install/Reinstall" both place
+-- DESIGN (proven patterns, internal note): workshop-style build modes and "reinstall" actions both place
 -- furniture straight from storage with no carry weight in the way; vanilla's own "Place Object" -> move cursor does
 -- the placing, so the look and controls are the game's own.
 --

@@ -93,7 +93,7 @@ end
 --     filled) and laid on z = 0. Basements get no ring.
 --   * An Empire farm zone is never yard: farm tiles are cut out of the ring (they are the crew's fields, 65_CrewFarm).
 --   * Nothing per frame: the ring is worked out once per zone change (cached against EZ.version) as runs per row.
--- DESIGN (references, internal only): RimWorld's home area, which spreads from what the colony builds; Fallout 4's
+-- DESIGN (references, internal only): a home area, which spreads from what the colony builds; a
 --   settlement border, a fixed margin around the buildings that counts as the settlement.
 -- UNVERIFIED IN THE GAME: the ring is flat, so a neighbour's house within N tiles counts as base too (its ground floor).
 -- ============================================================

@@ -886,7 +886,7 @@ do  -- insects when no seeds are spare: over the 10 kept, a 0.1 kg cricket is 5 
   expect("I Ammo Maker turns a cricket into 5 droppings", AMOUT.drop - amHourDrop == 10 and cntIn(F1, AMP .. "BirdExcrement") == 10)
   expect("I the window's seeds stage counts spare insects", (function()
     for _, c in ipairs(M.chainStatus(nil)) do for _, s in ipairs(c.stages) do
-      if c.key == "gunpowder" and s.key == "seeds" then return s.stock == 2 end
+      if c.key == "nitre" and s.key == "seeds" then return s.stock == 2 end
     end end return false end)())
   F1 = scInsects(11)
   expect("I 11 crickets: one goes, 10 stay kept", cntIn(F1, "Base.Cricket") == 1 and cntIn(BOX, "Base.Cricket") == 10, cntIn(F1, "Base.Cricket"))
@@ -949,6 +949,7 @@ local function chainsOk(cs)
       if s.short ~= nil and type(s.short) ~= "string" then return false, "short " .. s.key end
     end
     if c.bottleneck and not keys[c.bottleneck] then return false, "bottleneck " .. c.bottleneck .. " is not a stage" end
+    if #c.stages > 12 then return false, c.key .. " has " .. #c.stages .. " stages (the window shows 12)" end
   end
   return true
 end
@@ -1124,10 +1125,8 @@ local function scManure(o, src)
   fire("EveryHours")
   local r = {sets = setCalls()}
   for _, c in ipairs(M.chainStatus(nil)) do
-    if c.key == "gunpowder" then
-      r.neck, r.advice = c.bottleneck, c.advice
-      for _, st in ipairs(c.stages) do if st.key == "dung" then r.short = st.short end end
-    end
+    if c.key == "gunpowder" then r.neck, r.advice = c.bottleneck, c.advice end
+    if c.key == "nitre" then for _, st in ipairs(c.stages) do if st.key == "dung" then r.short = st.short end end end
   end
   r.wanted = M.wanted(nil)
   for _, e in ipairs(r.wanted) do if e.label == "Manure crate" or e.label == "Manure raking" then r.want = e end end
@@ -1148,17 +1147,17 @@ expect("N crate set and raking on: nothing to say", mn2.short == nil and mn2.wan
 local mn3 = scManure({crate = true, def = true, zone = false})
 expect("N raking on as the base default but off in the base's animal zone: off", mn3.short == "turn on manure raking in NPC Crew's Animals tab", tostring(mn3.short))
 expect("N 75 only reads NPC Crew's livestock settings (79 sets them)", mn0.sets == 0 and mn1.sets == 0 and mn2.sets == 0 and mn3.sets == 0)
--- the chemist checks the can line once (09:00) and is out of points for the day; the gunpowder chain at 09:00 and 22:00
+-- the chemist checks the can line once (09:00) and is out of points for the day; the nitre chain at 09:00 and 22:00
 local function scNoBed(src)
   boot(src)
   put(BOX, AMP .. "Nitre", 4)
   local _, zc = npc("Cora Chem", {st = "chemistry", plan = {{name = "Scavenge Gunpowder", target = 5}}})
   npc("Rex Reload", {st = "reloading", plan = {{name = "5.56x45mm (Marz)", target = 1000}}})
   at(4, 9); workRun(zc)
-  local function gunpowder() for _, c in ipairs(M.chainStatus(nil)) do if c.key == "gunpowder" then return c end end end
-  local gp = gunpowder()
+  local function nitre() for _, c in ipairs(M.chainStatus(nil)) do if c.key == "nitre" then return c end end end
+  local gp = nitre()
   at(4, 22)
-  return gp, gunpowder()
+  return gp, nitre()
 end
 local function lateOk(gpLate) return gpLate.bottleneck == "nitre" end
 do
@@ -1255,12 +1254,12 @@ expect("K nitre is the bottleneck, and the advice says to build a nitre bed and 
   and base.advice and base.advice:find("Nitre is the limit: build a nitre bed and keep animals", 1, true) == 1, tostring(base.neck))
 local cok, cwhy = chainsOk(base.cs)
 expect("K chainStatus: contract shape", cok, cwhy)
-expect("K chainStatus: 7 chains while Primers is off", labels(base.cs) == "Gunpowder,Ammunition,Salvage,Paper,Building materials,Metal,Medicine", labels(base.cs))
-expect("K chainStatus: Metal has Small sheet metal (the smith), Gunpowder counts the 2 feeders", (function()
+expect("K chainStatus: 8 chains while Primers is off", labels(base.cs) == "Nitre,Gunpowder,Ammunition,Salvage,Paper,Building materials,Metal,Medicine", labels(base.cs))
+expect("K chainStatus: Metal has Small sheet metal (the smith), Nitre counts the 2 feeders", (function()
   local okM, okF = false, false
   for _, c in ipairs(base.cs) do for _, s in ipairs(c.stages) do
     if c.key == "metal" and s.key == "smallsheet" and s.label == "Small sheet metal" and s.workers[1] == "Sam" then okM = true end
-    if c.key == "gunpowder" and s.key == "feeders" and s.stations.count == 2 and s.stations.label == "Bird feeder" then okF = true end
+    if c.key == "nitre" and s.key == "feeders" and s.stations.count == 2 and s.stations.label == "Bird feeder" then okF = true end
   end end
   return okM and okF end)())
 expect("K wanted: at most 8, most urgent first, with labels, examples, feeds", wantedOk(base.wanted) and #base.wanted > 0)
@@ -1276,7 +1275,26 @@ expect("K a new crew on the same farm: the reloader's points are the limit (20-3
 local prim = sim({feeders = 2, beds = 4, dung = 12, fert = 1, skilled = true, primers = true})
 realprint("BALANCE " .. line("well run, Primers on", prim))
 expect("K Primers on: the primer chain runs and rounds keep coming (days 8-14 at least 30 a day)", prim.late >= 30, prim.late)
-expect("K Primers on: 8 chains", labels(prim.cs) == "Gunpowder,Ammunition,Primers,Salvage,Paper,Building materials,Metal,Medicine", labels(prim.cs))
+expect("K Primers on: 9 chains", labels(prim.cs) == "Nitre,Gunpowder,Ammunition,Primers,Salvage,Paper,Building materials,Metal,Medicine", labels(prim.cs))
+local pok, pwhy = chainsOk(prim.cs)
+expect("K Primers on: contract shape, at most 12 stages a chain", pok, pwhy)
+-- the Crew economy window's own reader (76_CrewEconomy, the 4th argument) keeps every chain, stage and bottleneck
+do
+  local f = type(SRC3) == "string" and SRC3 ~= "" and load(SRC3, "76_CrewEconomy") or nil
+  local okL = f and pcall(f)
+  local E = EmpireCrewEconomy
+  local good, why = okL and type(E) == "table" and type(E.cleanChains) == "function", "76 not loaded (4th argument)"
+  for _, cs in ipairs(good and {base.cs, prim.cs} or {}) do
+    local clean = E.cleanChains(cs)
+    if good and #clean ~= #cs then good, why = false, #clean .. " of " .. #cs .. " chains" end
+    for i, c in ipairs(cs) do
+      local cc = clean[i]
+      if good and not (cc and #cc.stages == #c.stages) then good, why = false, c.key .. ": " .. (cc and #cc.stages or 0) .. " of " .. #c.stages .. " stages" end
+      if good and c.bottleneck and not (cc.bottleneck and cc.bottleneck.key == c.bottleneck) then good, why = false, c.key .. ": bottleneck lost" end
+    end
+  end
+  expect("K the Crew economy window (76) keeps every chain, stage and bottleneck of 75's", good, why)
+end
 
 -- the mechanic over 14 days: 0 or 30 junk a day, rare finds a week
 local function simMech(junk, seed)

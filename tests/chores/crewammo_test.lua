@@ -60,7 +60,9 @@ local function byType()
   end
   return m
 end
-EmpireBaseCache = { getNear = function() if not indexOn then return nil end return { byType = byType(), containers = { crate1, crate2 } } end }
+local staleMarks = 0   -- EmpireBaseCache.invalidate calls (1 Dec 2026)
+EmpireBaseCache = { getNear = function() if not indexOn then return nil end return { byType = byType(), containers = { crate1, crate2 } } end,
+                    invalidate = function() staleMarks = staleMarks + 1 end }
 
 -- NPC Crew
 local origBoxes = { ["Base.Bullets9mmBox"] = { round = "Base.Bullets9mm", count = 50 } }
@@ -145,6 +147,7 @@ local _, bB = crew(2, "Ben", 50, { keep = { { t = "SWMG.9x19_Bullet", q = 200 } 
 gives = {}
 EmpireCrewAmmo.tick()
 expect("Ben's Keep row (200) wins: 50 of 200 is low, three boxes for 150", #gives == 3 and bB.rounds == 200)
+expect("boxes taken as they are: the base index is not marked stale", staleMarks == 0)
 clearCrew()
 
 -- 4. only a carton: opened in its crate into 12 boxes -----------------------------------------------------------------
@@ -154,6 +157,7 @@ gives = {}
 EmpireCrewAmmo.tick()
 expect("Cara: the carton is opened in its crate", crate2:count("MarzGuns.9x19_Carton") == 0 and cartonItem.c == nil)
 expect("she takes two of its boxes, ten stay in the crate", #gives == 2 and crate2:count("MarzGuns.9x19_Box") == 10 and bC.rounds == 100)
+expect("an opened carton marks the base index stale (the ten boxes left in the crate are new to it)", staleMarks >= 1)
 clearCrew()
 
 -- 4b. only a crate (1 Dec 2026: the Pack ammo button packs 4 cartons into a crate): opened into 4 cartons, one of them

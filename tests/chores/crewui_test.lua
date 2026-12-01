@@ -1,0 +1,1104 @@
+-- Layout test for 78_CrewEconomyUI.lua (1 Dec 2026): the Crew economy window laid out at every text size and two
+-- screen sizes, with the hardest data it will see, and every draw call checked.
+-- King: "the crew economy tab still arent the best UI... maybe text over lap each other and still confusing what is
+-- what". So this test records every drawText / drawRect / drawRectBorder with its absolute position, plus every
+-- button, box and the portrait, and checks in each scene that:
+--   * no two texts overlap, and no text runs under a button or box;
+--   * every text stays inside the panel that drew it, and everything stays inside the window (below its title bar);
+--   * buttons and boxes do not overlap each other, and every button's title fits it;
+--   * no item id or key reaches the screen ("Base.Nails");
+--   * what a player reads is there: all five tiles with whole labels (and the days of the good that runs out first),
+--     each crew card's name (at least 12 letters before the "...") and status (at least 26 letters over its two
+--     lines), her whole trade word (not a chain stage) on the chip, the Keep and Have columns, only her order lines with the Add row right under them, Bring back cards of
+--     one width, every arrow pointing at a card, short stage names, a kind tag on every stock row, "steady" for a
+--     good made as fast as it is used and "-" in every empty cell; one grey message and no profile with no crew.
+-- Text is measured the way the mock engine does it: characters x a per-font width (Small 7, Medium 9, Large 12 px),
+-- heights 13 / 17 / 23. Scenes: Small / Medium / Large x 800x600 / 1280x800 x six data sets (demo: a believable base;
+-- hard: 20 crew with names up to 24 characters, 8 chains of 8 stages with long distinct descriptions, numbers up to
+-- 99999, 8 things to bring back, 10 rare finds with long names; finds0: the same with no finds; off: the production
+-- chains off; error: chainStatus failing; nocrew) x the
+-- three tabs, plus scrolled-to-the-end, every chain open, a filter, a long message, an away member and the 3D portrait.
+-- 76_CrewEconomy's books are stubbed (crewecon_test covers them); its chain, stock, finds and member logic is real.
+-- Run: NODE_PATH=$HOME/node_modules node tests/chores/runner.js EmpireQoL/42/media/lua/client/78_CrewEconomyUI.lua \
+--          tests/chores/crewui_test.lua EmpireQoL/42/media/lua/client/76_CrewEconomy.lua [CREWUI_DUMP]
+-- With CREWUI_DUMP the chosen preview scenes' draw lists are printed (@@SCENE / @@R / @@T / @@W lines) for
+-- tools/dev/crewui_preview.py.
+
+local DUMP = (SRC3 == "CREWUI_DUMP")
+local realprint = print
+local lines = {}
+function print(...) local t = {}; for i = 1, select("#", ...) do t[#t + 1] = tostring((select(i, ...))) end; lines[#lines + 1] = table.concat(t, " ") end
+local n, fails = 0, 0
+local function expect(name, c, detail)
+  n = n + 1
+  if c then if not DUMP then realprint("PASS " .. name) end
+  else fails = fails + 1; realprint("FAIL " .. name .. (detail ~= nil and (" -- " .. tostring(detail)) or "")) end
+end
+
+-- ---- engine stand-ins ----
+local mp = false
+function isClient() return mp end
+local PLAYER = {getPlayerNum = function() return 0 end}
+function getSpecificPlayer() return PLAYER end
+local NOW = 100000
+function getTimestampMs() return NOW end
+local GAMEH = 1000
+function getGameTime() return {getWorldAgeHours = function() return GAMEH end, getTimeOfDay = function() return 8 end} end
+local SCREEN = {w = 1280, h = 800}
+function getPlayerScreenWidth() return SCREEN.w end
+function getPlayerScreenHeight() return SCREEN.h end
+function getPlayerScreenLeft() return 0 end
+function getPlayerScreenTop() return 0 end
+local md = {}
+ModData = {getOrCreate = function(k) md[k] = md[k] or {}; return md[k] end}
+Events = setmetatable({}, {__index = function(t, k) local ev = {Add = function() end}; rawset(t, k, ev); return ev end})
+function getScriptManager() return {FindItem = function() return nil end} end
+
+UIFont = {Small = "Small", Medium = "Medium", Large = "Large"}
+local CW = {Small = 7, Medium = 9, Large = 12}
+local FH = {Small = 13, Medium = 17, Large = 23}
+function getTextManager()
+  return {MeasureStringX = function(_, f, s) return #tostring(s) * (CW[f] or 7) end, getFontHeight = function(_, f) return FH[f] or 13 end}
+end
+
+-- ---- mock widgets: every draw call recorded with its absolute rect ----
+local drawn = {}
+local UIM = {}
+local HOVER, MX, MY = nil, 0, 0
+local Base = {}
+Base.__index = Base
+function Base:derive(name) local c = setmetatable({}, {__index = self}); c.__index = c; c.Type = name; return c end
+function Base.new(cls, x, y, w, h) return setmetatable({x = x, y = y, width = w, height = h, children = {}, visible = true}, cls) end
+function Base:initialise() end
+function Base:createChildren() end
+function Base:instantiate() if not self.made then self.made = true; self:createChildren() end end
+function Base:addChild(c) self.children[#self.children + 1] = c; c.parent = self; c:instantiate() end
+function Base:removeChild(c) for i, k in ipairs(self.children) do if k == c then table.remove(self.children, i); break end end; c.parent = nil end
+function Base:setVisible(v) self.visible = v end
+function Base:setX(v) self.x = v end
+function Base:setY(v) self.y = v end
+function Base:setWidth(v) self.width = v end
+function Base:setHeight(v) self.height = v end
+function Base:getWidth() return self.width end
+function Base:addToUIManager() self:instantiate(); UIM[self] = true end
+function Base:removeFromUIManager() UIM[self] = nil end
+function Base:bringToTop() end
+function Base:absX() return self.x + (self.parent and self.parent:absX() or 0) end
+function Base:absY() return self.y + (self.parent and self.parent:absY() or 0) end
+function Base:prerender() end
+function Base:render() end
+function Base:update() end
+function Base:isMouseOver() return HOVER == self end
+function Base:getMouseX() return MX end
+function Base:getMouseY() return MY end
+function Base:drawText(s, x, y, r, g, b, a, font)
+  s = tostring(s)
+  drawn[#drawn + 1] = {k = "text", s = s, x = self:absX() + x, y = self:absY() + y, w = #s * (CW[font] or 7), h = FH[font] or 13,
+                       el = self, font = font, col = {r, g, b, a}}
+end
+function Base:drawRect(x, y, w, h, a, r, g, b)
+  drawn[#drawn + 1] = {k = "rect", x = self:absX() + x, y = self:absY() + y, w = w, h = h, el = self, col = {r, g, b, a}}
+end
+function Base:drawRectBorder(x, y, w, h, a, r, g, b)
+  drawn[#drawn + 1] = {k = "border", x = self:absX() + x, y = self:absY() + y, w = w, h = h, el = self, col = {r, g, b, a}}
+end
+ISPanel = Base:derive("ISPanel")
+function ISPanel:noBackground() self.background = false end
+ISCollapsableWindow = Base:derive("ISCollapsableWindow")
+function ISCollapsableWindow:titleBarHeight() return 16 end
+function ISCollapsableWindow:resizeWidgetHeight() return 8 end
+function ISCollapsableWindow:setResizable(r) self.resizable = r end
+ISButton = Base:derive("ISButton")
+function ISButton.new(cls, x, y, w, h, title, target, onclick)
+  local o = Base.new(cls, x, y, w, h); o.title, o.target, o.onclick, o.widget = title, target, onclick, "button"; return o
+end
+function ISButton:setTitle(t) self.title = t end
+ISComboBox = Base:derive("ISComboBox")
+function ISComboBox.new(cls, x, y, w, h) local o = Base.new(cls, x, y, w, h); o.options = {}; o.selected = 0; o.widget = "combo"; return o end
+function ISComboBox:addOptionWithData(text, data, tip) self.options[#self.options + 1] = {text = text, data = data, tooltip = tip} end
+function ISComboBox:clear() self.options = {}; self.selected = 0 end
+ISTextEntryBox = Base:derive("ISTextEntryBox")
+function ISTextEntryBox.new(cls, text, x, y, w, h) local o = Base.new(cls, x, y, w, h); o.text = text; o.widget = "entry"; return o end
+function ISTextEntryBox:getText() return self.text end
+function ISTextEntryBox:setText(t) self.text = t end
+function ISTextEntryBox:setOnlyNumbers() end
+local MODELS = 0
+local function modelClass()
+  local c = Base:derive("ISUI3DModel")
+  function c.new(cls, x, y, w, h) MODELS = MODELS + 1; local o = Base.new(cls, x, y, w, h); o.widget = "model"; return o end
+  function c:setState() end
+  function c:setDirection() end
+  function c:setIsometric() end
+  function c:setAnimateWhilePaused() end
+  function c:setCharacter(z) self.char = z end
+  function c:setZoom() end
+  function c:setYOffset() end
+  return c
+end
+IsoDirections = {S = "S"}
+
+-- one frame: prerender + render of every visible element, then its children (buttons draw their title centred)
+local function renderTree(el)
+  if el.visible == false then return end
+  el:prerender()
+  el:render()
+  if el.widget then
+    drawn[#drawn + 1] = {k = "widget", wt = el.widget, x = el:absX(), y = el:absY(), w = el.width, h = el.height, el = el, title = el.title}
+    if el.widget == "button" then
+      local f = el.font or "Small"
+      local tw = #tostring(el.title) * (CW[f] or 7)
+      drawn[#drawn + 1] = {k = "text", s = tostring(el.title), x = el:absX() + (el.width - tw) / 2,
+                           y = el:absY() + (el.height - (FH[f] or 13)) / 2, w = tw, h = FH[f] or 13, el = el, font = f, own = true}
+    end
+  end
+  for _, c in ipairs(el.children) do renderTree(c) end
+end
+
+-- ---- the data sets ----
+local NAMES = {"Bartholomew Featherstone", "Anastasia Kowalczykowska", "Maximiliana Vandersloots", "Christopher Wolfeschlegl",
+  "Mia", "Lucy Grey", "Hal", "Zoe Okonkwo-Fairweather", "Guinevere Montgomery-Ash", "Ruby", "Charles Ashworth", "Nora",
+  "Theodora Blackwood-Smyth", "Sam", "Ignatius Fitzwilliam-Day", "Priya Ramanathan", "Ezekiel Wainwright-Holt",
+  "Olu", "Margarethe Schoenberger", "Wilhelmina Cartwright-Yu"}
+local TRADES = {"reloading", "hunting", "cooking", "chemistry", "salvage", "mechanic", "tailoring", "carpentry"}
+local STATUS = {
+  {"Out scavenging: brings back scrap metal, car batteries and engine parts from the wrecks", "working"},
+  {"working: 5.56x45mm (Marz) ammunition, box of fifty rounds", "working"},
+  {"no materials: needs gunpowder, primers and brass casings", "short"},
+  {"no job (relaxing); no bench", "idle"},
+  {"resting: eating or sleeping", "resting"},
+  {"unwell: starving, exhausted and hurt", "unwell"},
+}
+local LONGMADE = {{label = "Ammunition Can of 5.56x45mm Rounds", n = 99999}, {label = "Bandage", n = 12},
+  {label = "Scrap Metal Sheets from cooking pots", n = 4500}, {label = "Gunpowder", n = 3}, {label = "Primers", n = 77}}
+
+local function mkRows(count)
+  local rows = {}
+  for i = 1, count do
+    local st = TRADES[(i - 1) % #TRADES + 1]
+    local s = STATUS[(i - 1) % #STATUS + 1]
+    local away = (i % 7 == 0)
+    rows[#rows + 1] = {uid = "u" .. i, name = NAMES[(i - 1) % #NAMES + 1], away = away, prog = "NPCWork", st = st, trade = st,
+      bench = true, tier = 3, job = st .. " at the bench", jobKey = st,
+      skill = (i == 3) and nil or ((i % 10) + 1), skillDays = 7, skillNeed = 20, points = 99999, left = -99999,
+      wellbeing = (i == 4) and nil or ((i % 5) / 4),
+      why = "starving, exhausted, no bed, bored stiff, filthy, hurt, scared of the dark and missing home",
+      needs = {hunger = 80, thirst = 10, fatigue = 50, boredom = 99, hygiene = 30},
+      status = away and "away (not loaded)" or s[1], kind = away and "away" or s[2],
+      today = (i % 2 == 0) and {} or LONGMADE, week = LONGMADE}
+  end
+  return rows
+end
+
+local function first(name) return name:match("^(%S+)") end
+-- long, distinct names (each stage label is a long description; the window shows its short name)
+local CHAIN_NAMES = {"Rifle ammunition from scrap metal and gunpowder", "Medicine and bandages from bed sheets and alcohol",
+  "Pistol ammunition from brass casings and primers", "Car parts and batteries from wrecks in the parking lots",
+  "Planks, nails and barricades from broken furniture", "Stews and preserves from game, fish and the garden",
+  "Clothing and padding from curtains and old uniforms", "Fuel and propane from barbecues and the gas station"}
+local MATS = {"steel", "brass", "copper", "tin", "lead", "iron", "zinc", "nickel"}
+local FINALS = {"5.56x45mm (Marz) ammunition, box of fifty rounds", "Bandages, sterilised and rolled", "9mm pistol rounds, box of fifty",
+  "Rebuilt car batteries, fully charged", "Barricade planks with nails", "Venison stew in sealed jars", "Padded jackets for winter",
+  "Propane tanks, refilled"}
+local function stageLabel(c, s)
+  local L = {
+    "Cooking pots and " .. MATS[c] .. " pans from kitchens", "Salvage: breaking loot down at the scrap bench",
+    "Scrap " .. MATS[c] .. " sheets from pots and pans", "Smelting furnace with a bellows",
+    MATS[c]:gsub("^%l", string.upper) .. " casings for rifle and pistol rounds", "Reloading at the press",
+    "Gunpowder batch " .. c .. " from shotgun shells and fertilizer", FINALS[c]}
+  return L[s]
+end
+local function mkChains(rows)
+  local kinds = {"loot", "work", "good", "station", "good", "work", "good", "good"}
+  local out = {}
+  for c = 1, 8 do
+    local ch = {key = "chain" .. c, label = CHAIN_NAMES[c],
+      advice = (c % 3 == 1) and "Bring back more car batteries and cooking pots; the salvagers break them into scrap metal for the reloading bench." or nil,
+      bottleneck = (c % 2 == 1) and ("c" .. c .. "s4") or nil, stages = {}}
+    for s = 1, 8 do
+      local workers = {}
+      if kinds[s] == "work" or s == 3 then
+        for w = 1, ((c == 2) and 20 or 3) do workers[#workers + 1] = first(rows[((c + s + w) % #rows) + 1].name) end
+      end
+      ch.stages[s] = {key = "c" .. c .. "s" .. s, label = stageLabel(c, s), kind = kinds[s],
+        stock = (s == 5) and nil or (99999 - s), madePerDay = (s == 7) and 0 or 99999, usedPerDay = (s == 7) and 0 or (12345.6 + s * 100),
+        workers = workers, stations = (kinds[s] == "station") and {label = "Reloading bench with a press", count = (c == 4) and 0 or 12} or nil,
+        short = (s == 4) and "no gunpowder left anywhere in the base storage" or nil}
+    end
+    ch.stages[6].usedPerDay = 1
+    ch.stages[6].madePerDay = 5
+    out[c] = ch
+  end
+  return out
+end
+
+local WANTED = {"Car batteries from wrecks", "Cooking pots and pans from kitchens", "Shotgun shells and fertilizer bags",
+  "Bed sheets and curtains from bedrooms", "Engine parts and spark plugs from garages", "Rubbing alcohol and disinfectant from pharmacies",
+  "Nails, screws and hinges from hardware stores", "Propane tanks and blowtorch fuel from barbecues"}
+local function mkWanted()
+  local out = {}
+  for i = 1, 8 do
+    out[i] = {label = WANTED[i], examples = "car battery, alternator, radiator, spark plugs",
+              feeds = "Scrap metal, then gunpowder, then 5.56 ammunition", urgency = (9 - i) / 8}
+  end
+  return out
+end
+
+local FINDS = {"Military grade night vision goggles with case", "Hand-cranked emergency radio with a weather band",
+  "Sealed box of 5.56x45mm (Marz) ammunition", "Unopened first aid kit with suture needles", "Generator manual for the old diesel model",
+  "Car battery charger with clamps and cables", "Pristine hunting rifle scope, 4x magnification", "Gas mask with two spare filters",
+  "Antique silver pocket watch that still ticks", "Jerry can of diesel fuel, almost full"}
+local function mkFinds(count)
+  local out = {}
+  for i = 1, count do
+    out[i] = {worker = first(NAMES[i]), label = FINDS[(i - 1) % #FINDS + 1], day = 41 - i, trade = "salvage"}
+  end
+  return out
+end
+
+local function mkEcon()
+  local outs, ins = {}, {}
+  for i = 1, 12 do
+    outs[i] = {st = TRADES[(i - 1) % #TRADES + 1], trade = TRADES[(i - 1) % #TRADES + 1], ft = "Base.Out" .. i,
+               label = ((i <= #FINALS) and FINALS[i] or WANTED[i - #FINALS]) .. ", lot " .. i, avg = 99999 / i, today = 3}
+  end
+  for i = 1, 10 do
+    ins[i] = {kind = "food", ft = "Base.In" .. i, label = "Raw material with a long name " .. i, avg = 12345 / i, today = 2}
+  end
+  return {food = {stock = 99999, daysLeft = 2.4, avg = 35.5, today = 40}, water = {today = 99999, avg = 12.5},
+          outputs = outs, inputs = ins, days = 7}
+end
+
+local function mkPlan(count)
+  local out = {}
+  for i = 1, count do
+    out[i] = {index = i, name = "5.56x45mm (Marz) ammunition, box number " .. i, target = 99999, have = 99999, work = (i % 2 == 1),
+              cost = 12.5, tierOk = (i ~= 3), minTier = 4, missing = (i == 5)}
+  end
+  return out
+end
+
+-- a believable base for the previews (and laid out like the rest)
+local function demoData()
+  local function row(i, name, st, status, kind, skill, wb, today, away)
+    return {uid = "d" .. i, name = name, away = away or false, prog = "NPCWork", st = st, trade = st, bench = true, tier = 2,
+      job = st .. " at the bench", jobKey = st, skill = skill, skillDays = 3, skillNeed = (skill or 1) * 2, points = 7.5, left = 2.5,
+      wellbeing = wb, why = (wb and wb < 0.5) and "starving, tired, no bed" or "fed, rested, own bed",
+      needs = {hunger = (wb and wb < 0.5) and 90 or 20, thirst = 15, fatigue = 40, boredom = 25, hygiene = 35},
+      status = status, kind = kind, today = today or {}, week = today or {}}
+  end
+  local rows = {
+    row(1, "Charles Ashworth", "hunting", "unwell: starving", "unwell", 3, 0.2),
+    row(2, "Hal Becker", "hauling", "sorting the storage", "working", nil, 0.8),
+    row(3, "Lucy Grey", "salvage", "Out scavenging: brings back scrap and car parts", "working", 4, 0.86, {{label = "Scrap Metal", n = 6}}),
+    row(4, "Mia Torres", "reloading", "working: 5.56x45mm (Marz)", "working", 6, 0.92, {{label = "5.56 Round", n = 40}, {label = "Pistol Round", n = 12}}),
+    row(5, "Nora Quinn", "cooking", "resting: eating or sleeping", "resting", 2, 0.7),
+    row(6, "Ruby Chen", "medicine", "no materials: rubbing alcohol", "short", 5, 0.75),
+    row(7, "Sam Ortiz", "carpentry", "no job (relaxing)", "idle", 2, 0.66),
+    row(8, "Zoe Park", "mechanic", "away (not loaded)", "away", 3, 0.8, nil, true),
+  }
+  local function st(key, label, kind, stock, made, used, workers, extra)
+    local s = {key = key, label = label, kind = kind, stock = stock, madePerDay = made, usedPerDay = used, workers = workers or {}}
+    for k, v in pairs(extra or {}) do s[k] = v end
+    return s
+  end
+  local chains = {
+    {key = "ammo", label = "Ammunition", bottleneck = "powder",
+     advice = "Bring back shotgun shells or fertilizer: the reloading bench is waiting on gunpowder.", stages = {
+      st("pots", "Cooking pots and pans", "loot", 14, 0, 3),
+      st("salv", "Salvage", "work", nil, 6, 0, {"Lucy"}),
+      st("scrap", "Scrap metal", "good", 42, 6, 4),
+      st("smelt", "Smelting", "station", nil, 0, 0, {}, {stations = {label = "furnace", count = 1}}),
+      st("brass", "Brass casings", "good", 120, 30, 40),
+      st("powder", "Gunpowder", "good", 3, 0, 2, {}, {short = "none made: bring back shells"}),
+      st("reload", "Reloading", "work", nil, 40, 0, {"Mia"}),
+      st("r556", "5.56 rounds", "good", 230, 40, 12)}},
+    {key = "food", label = "Food", bottleneck = "venison", advice = "Charles is unwell: get him fed and the venison comes back.", stages = {
+      st("game", "Wild game", "loot", 0, 0, 0),
+      st("hunt", "Hunting", "work", nil, 2, 0, {"Charles"}),
+      st("venison", "Venison", "good", 8, 2, 6, {}, {short = "hunter unwell"}),
+      st("cook", "Cooking", "work", nil, 3, 0, {"Nora"}),
+      st("stew", "Stew", "good", 4, 3, 7)}},
+    {key = "med", label = "Medicine", stages = {
+      st("sheets", "Bed sheets", "loot", 12, 0, 2),
+      st("tear", "Tearing", "work", nil, 4, 0, {"Ruby"}),
+      st("rip", "Ripped sheets", "good", 30, 4, 4),
+      st("medbench", "Medical bench", "station", nil, 0, 0, {}, {stations = {label = "medical bench", count = 1}}),
+      st("bandage", "Bandages", "good", 18, 4, 2)}},
+    {key = "repair", label = "Repairs", stages = {
+      st("wrecks", "Car wrecks", "loot", nil, 0, 0),
+      st("mech", "Mechanic", "work", nil, 1, 0, {"Zoe"}),
+      st("parts", "Car parts", "good", 6, 1, 0.5)}},
+    {key = "build", label = "Building", stages = {
+      st("furn", "Furniture", "loot", 9, 0, 1),
+      st("carp", "Carpentry", "work", nil, 8, 0, {"Sam"}),
+      st("planks", "Planks", "good", 140, 8, 3),
+      st("nails", "Nails", "good", 35, 0, 5),
+      st("bench", "Workbench", "station", nil, 0, 0, {}, {stations = {label = "workbench", count = 2}}),
+      st("barr", "Barricades", "good", 12, 1, 0)}},
+  }
+  local wanted = {
+    {label = "Shotgun shells", examples = "shell boxes, loose shells", feeds = "gunpowder for 5.56 rounds", urgency = 0.9},
+    {label = "Cooking pots", examples = "pots, pans, kettles", feeds = "scrap metal for brass casings", urgency = 0.6},
+    {label = "Fertilizer", examples = "fertilizer bags", feeds = "gunpowder", urgency = 0.5},
+    {label = "Bed sheets", examples = "sheets, curtains", feeds = "bandages", urgency = 0.4},
+    {label = "Car batteries", examples = "from wrecks", feeds = "car parts", urgency = 0.2},
+  }
+  local finds = {
+    {worker = "Lucy", label = "Car battery", day = 40, trade = "salvage"},
+    {worker = "Lucy", label = "Military radio", day = 39, trade = "salvage"},
+    {worker = "Zoe", label = "Spark plugs", day = 37, trade = "mechanic"},
+    {worker = "Lucy", label = "Night vision goggles", day = 34, trade = "salvage"},
+  }
+  local plan = {
+    {index = 1, name = "5.56x45mm (Marz)", target = 200, have = 230, work = true, cost = 5, tierOk = true, minTier = 1},
+    {index = 2, name = "Pistol Ammo", target = 60, have = 12, work = true, cost = 4, tierOk = true, minTier = 1},
+    {index = 3, name = "Shotgun Shells", target = 40, have = 0, work = false, tierOk = false, minTier = 3},
+    {index = 4, name = "7.62x51mm (Marz)", target = 60, have = 45, work = true, cost = 6, tierOk = true, minTier = 2},
+  }
+  local econ = {food = {stock = 64, daysLeft = 5.3, avg = 12, today = 9}, water = {today = 8, avg = 10}, outputs = {}, inputs = {}}
+  return rows, chains, wanted, finds, plan, econ
+end
+
+-- ---- load once; each scene sets its data ----
+assert(load(SRC2, "76_CrewEconomy"))()
+assert(load(SRC, "78_CrewEconomyUI"))()
+local E = EmpireCrewEconomy
+local UI = E.UI
+local CHAIN_CALLS = 0
+local DATA
+
+local function setData(kind)
+  local d = {}
+  if kind == "demo" then
+    local rows, chains, wanted, finds, plan, econ = demoData()
+    d.rows, d.econ = rows, econ
+    EmpireCrewWork = {today = function() return 40 end, pipelinesOn = function() return true end, isOn = function() return true end,
+      chainStatus = function() CHAIN_CALLS = CHAIN_CALLS + 1; return chains end,
+      wanted = function() return wanted end, recentFinds = function() return finds end,
+      lineInputs = function(name)
+        if name == "Shotgun Shells" then return {{item = "Base.GunPowder", n = 1, label = "Gunpowder"}, {item = "Base.ShotgunShellsCasing", n = 1}} end
+        return {}
+      end}
+    EmpireCrewJobs, EmpireBaseCache = nil, nil
+    E.workerRows = function() return d.rows end
+    E.economy = function() return d.econ end
+    E.find = function(uid) for _, r in ipairs(d.rows) do if r.uid == uid then return (not r.away) and {uid = uid} or nil, {uid = uid} end end end
+    E.jobChoices = function() return {{key = "reloading", label = "Trade: reloading", current = true}, {key = "haul", label = "Job: sorting"}} end
+    E.lineChoices = function() return {{name = "Rifle Ammo", work = true, label = "Rifle Ammo (work line)"}} end
+    E.planRows = function() return plan, nil, "reloading" end
+    DATA = d
+    return
+  end
+  d.rows = (kind == "nocrew") and {} or mkRows((kind == "off" or kind == "error") and 6 or 20)
+  d.econ = (kind == "nocrew") and {} or mkEcon()
+  local W = {today = function() return 40 end}
+  if kind ~= "nocrew" then
+    W.pipelinesOn = function() return kind ~= "off" end
+    W.chainStatus = function()
+      CHAIN_CALLS = CHAIN_CALLS + 1
+      if kind == "error" then error("chain table broke") end
+      return mkChains(d.rows)
+    end
+    W.wanted = function() return (kind == "off" or kind == "error") and {} or mkWanted() end
+    W.recentFinds = function() return (kind == "finds0" or kind == "off") and {} or mkFinds(10) end
+    W.lineInputs = function() return {{item = "Base.GunPowder", n = 2, label = "Gunpowder"}, {item = "Base.Primers", n = 1}} end
+  end
+  EmpireCrewWork = W
+  EmpireCrewJobs = nil
+  EmpireBaseCache = {peek = function() return {byType = {["Base.Out1"] = {count = 99999}, ["Base.In1"] = {count = 5}}} end}
+  E.workerRows = function() return d.rows end
+  E.economy = function() return d.econ end
+  E.find = function(uid)
+    for _, r in ipairs(d.rows) do if r.uid == uid then return (not r.away) and {uid = uid} or nil, {uid = uid} end end
+    return nil, nil
+  end
+  E.jobChoices = function()
+    local out = {}
+    for i = 1, 12 do out[i] = {key = "k" .. i, label = "Trade: reloading at the bench number " .. i, tip = "tip", current = i == 2} end
+    return out
+  end
+  E.lineChoices = function()
+    local out = {}
+    for i = 1, 10 do out[i] = {name = "Line " .. i, work = i < 4, label = "7.62x51mm (Marz) rifle ammunition box " .. i .. " (work line)"} end
+    return out
+  end
+  E.planRows = function() return mkPlan(12), nil, "reloading" end
+  DATA = d
+end
+
+local function openScene(font, w, h, kind, tab)
+  if UI.instance then UI.instance:close() end
+  UI.tab, UI.last, UI.expanded, UI.filter, UI.textRead = nil, nil, nil, nil, true
+  E.UICFG.TEXT = font
+  E.UICFG.SHARE_W, E.UICFG.SHARE_H = 1, 1
+  SCREEN.w, SCREEN.h = w, h
+  setData(kind)
+  if not E.open(PLAYER) then return nil end
+  local win = UI.instance
+  win:showTab(tab)
+  return win
+end
+
+-- ---- the checks ----
+local function overlaps(a, b) return a.x < b.x + b.w - 0.01 and b.x < a.x + a.w - 0.01 and a.y < b.y + b.h - 0.01 and b.y < a.y + a.h - 0.01 end
+local function inside(a, b) return a.x >= b.x - 0.01 and a.y >= b.y - 0.01 and a.x + a.w <= b.x + b.w + 0.01 and a.y + a.h <= b.y + b.h + 0.01 end
+local function rectOf(el) return {x = el:absX(), y = el:absY(), w = el.width, h = el.height} end
+local function where(d) return string.format("'%s' at %d,%d %dx%d", tostring(d.s or d.wt or d.k), d.x, d.y, d.w, d.h) end
+
+local function under(el, root)
+  while el do if el == root then return true end; el = el.parent end
+  return false
+end
+-- within: only what that element and its children draw
+local function problems(win, within)
+  local out = {}
+  local function bad(s) if #out < 4 then out[#out + 1] = s end end
+  local th = win:titleBarHeight()
+  local winR = {x = win:absX(), y = win:absY() + th, w = win.width, h = win.height - th}
+  local texts, widgets = {}, {}
+  for _, d in ipairs(drawn) do
+    if d.w > 0 and d.h > 0 and (not within or under(d.el, within)) then
+      if not inside(d, winR) then bad("outside the window: " .. where(d)) end
+      if d.k == "text" then
+        texts[#texts + 1] = d
+        if not inside(d, rectOf(d.el)) then bad("text outside its panel: " .. where(d)) end
+        if d.s:find("%a%.%a") then bad("an id on screen: " .. d.s) end
+      elseif d.k == "widget" then
+        widgets[#widgets + 1] = d
+        if d.el.parent and not inside(d, rectOf(d.el.parent)) then bad("widget outside its panel: " .. where(d)) end
+        if d.wt == "button" and #tostring(d.title) * (CW[d.el.font or "Small"] or 7) > d.w then bad("button title cut: " .. tostring(d.title)) end
+      else
+        if not inside(d, rectOf(d.el)) then bad(d.k .. " outside its panel: " .. where(d)) end
+      end
+    end
+  end
+  table.sort(texts, function(a, b) return a.y < b.y end)
+  for i = 1, #texts do
+    local a = texts[i]
+    for j = i + 1, #texts do
+      local b = texts[j]
+      if b.y >= a.y + a.h then break end
+      if overlaps(a, b) then bad("texts overlap: " .. where(a) .. " / " .. where(b)) end
+    end
+    for _, w in ipairs(widgets) do
+      if a.el ~= w.el and overlaps(a, w) then bad("text under a " .. w.wt .. ": " .. where(a) .. " / " .. where(w)) end
+    end
+  end
+  for i = 1, #widgets do
+    for j = i + 1, #widgets do
+      if overlaps(widgets[i], widgets[j]) then bad("widgets overlap: " .. where(widgets[i]) .. " / " .. where(widgets[j])) end
+    end
+  end
+  return out
+end
+
+local function frame(win)
+  drawn = {}
+  renderTree(win)
+  return drawn
+end
+
+local function has(s)
+  for _, d in ipairs(drawn) do if d.k == "text" and d.s:find(s, 1, true) then return d end end
+  return nil
+end
+local function sameCol(c, ref) return c and math.abs(c[1] - ref[1]) < 1e-6 and math.abs(c[2] - ref[2]) < 1e-6 and math.abs(c[3] - ref[3]) < 1e-6 end
+local function hasFill(ref, el)
+  for _, d in ipairs(drawn) do if d.k == "rect" and (el == nil or d.el == el) and sameCol(d.col, ref) then return true end end
+  return false
+end
+
+-- texts one panel drew; a text without its "..."
+local function textsOf(el)
+  local out = {}
+  for _, d in ipairs(drawn) do if d.k == "text" and d.el == el then out[#out + 1] = d end end
+  return out
+end
+local function shown(s) return (s:gsub("%.%.%.$", "")) end
+local function startsWith(full, part) return #part >= 1 and full:sub(1, #part) == part end
+local TRADEWORDS = {"Hauling", "Medicine", "No job"}
+for _, t in ipairs(TRADES) do TRADEWORDS[#TRADEWORDS + 1] = (t:gsub("^%l", string.upper)) end
+
+-- what each tab must show (beyond the layout checks)
+local function content(win, kind, tab)
+  local C = UI.C
+  local miss = {}
+  local function need(c, what) if not c then miss[#miss + 1] = what end end
+  -- every tile with its label whole (smaller text or a second row, never left out)
+  local ht = textsOf(win.header)
+  for _, l in ipairs(UI.TILE_LABELS) do
+    local ok = false
+    for _, d in ipairs(ht) do if d.s == l then ok = true end end
+    need(ok, "the tile '" .. l .. "'")
+  end
+  need(has("Text size: "), "the Text size button")
+  -- the soonest-out good keeps its days when its name is cut
+  local t3 = win.tileList and win.tileList[3]
+  if t3 and t3.keep then
+    local ok = false
+    for _, d in ipairs(ht) do if d.s:sub(-#t3.keep) == t3.keep then ok = true end end
+    need(ok, "the days on the 'Runs out first' tile")
+  end
+  if kind == "nocrew" then
+    for _, d in ipairs(ht) do
+      if (d.s == "no crew yet" or d.s == "nothing") and not sameCol(d.col, C.dim) then miss[#miss + 1] = "'" .. d.s .. "' in grey" end
+    end
+  end
+  if tab == "crew" then
+    if kind == "nocrew" then
+      need(has("No crew yet"), "the no-crew words")
+      need(win.detail.visible == false, "one message, not two panels")
+      need(not has("Click a card") and not has("Pick a card"), "no 'click a card' with no cards")
+    else
+      local rows = DATA.rows
+      need(win.roster.fit >= 1 and has(first(rows[win.roster.first].name)), "the first card's name")
+      need(has("Standing order"), "her standing order")
+      need(win.assignBtn.visible ~= false and win.addBtn.visible ~= false, "the Assign and Add buttons")
+      need(has("Keep") and (win.width < 1280 or has("Have")), "the Keep and Have columns")
+      -- each card: the name gets its width first, the chip is her trade, the status reads (two lines when narrow)
+      local rt = textsOf(win.roster)
+      local byUid = {}
+      for _, r in ipairs(rows) do byUid[r.uid] = r end
+      local rx, ry = win.roster:absX(), win.roster:absY()
+      for _, h in ipairs(win.roster.hits) do
+        local r = h.kind == "member" and byUid[h.data]
+        if r then
+          local box = {x = rx + h.x, y = ry + h.y, w = h.w, h = h.h}
+          local info = win.info[r.uid] or {}
+          local kc = C.kind[info.kind or r.kind] or C.dim
+          local name, st = "", ""
+          for _, d in ipairs(rt) do
+            if inside(d, box) then
+              local t = shown(d.s)
+              if sameCol(d.col, C.white) and startsWith(r.name, t) and #t > #name then name = t end
+              if sameCol(d.col, kc) then st = st .. ((st == "") and "" or " ") .. t end
+            end
+          end
+          need(#name >= math.min(#r.name, 12), "room for the name '" .. r.name .. "' (got '" .. name .. "')")
+          need(#st >= math.min(#(info.text or r.status), 26), "room for the status of " .. r.name .. " (got '" .. st .. "')")
+        end
+      end
+      for _, d in ipairs(rt) do
+        if sameCol(d.col, C.chipText) then
+          local ok = false
+          for _, t in ipairs(TRADEWORDS) do if t == d.s then ok = true end end
+          need(ok, "her whole trade word on the chip, not '" .. d.s .. "'")
+        end
+      end
+      -- only her lines, then the Add row right under them
+      local L = win.detail.lay
+      local n = #(win.planRows or {})
+      need(L and L.shown == math.max(1, math.min(n, L.fit))
+        and math.abs(win.addBox.y - (L.listY + L.shown * L.rowH + win.detail:met().gap)) < 1, "the Add row right under the lines")
+    end
+  elseif tab == "production" then
+    need(has("Bring back (boosts output)"), "the Bring back strip")
+    need(has("Rare finds"), "the Rare finds feed")
+    local hits = win.prodView.hits
+    -- the Bring back cards all one width
+    local ws, nw = {}, 0
+    for _, h in ipairs(hits) do if (h.kind == "want" or h.kind == "more") and not ws[h.w] then ws[h.w] = true; nw = nw + 1 end end
+    need(nw <= 1, "Bring back cards of one width")
+    -- every arrow points at a card
+    for _, a in ipairs(hits) do
+      if a.kind == "arrow" then
+        local ok = false
+        for _, h in ipairs(hits) do
+          if h.kind == "stage" and h.y == a.y and h.x >= a.x + a.w and h.x <= a.x + a.w + 3 then ok = true end
+        end
+        need(ok, "an arrow pointing at a card")
+      end
+    end
+    if kind == "hard" then
+      need(has("Held up at"), "a held-up chain's reason")
+      local seen, allAmber = 0, true
+      local px, py = win.prodView:absX(), win.prodView:absY()
+      for _, h in ipairs(hits) do
+        if h.kind == "stage" and h.data.bottleneck then
+          seen = seen + 1
+          local amber = false
+          for _, d in ipairs(drawn) do
+            if d.k == "rect" and d.el == win.prodView and d.x == px + h.x and d.y == py + h.y and d.w == h.w and d.h == h.h
+              and sameCol(d.col, C.amberFill) then amber = true end
+          end
+          if not amber then allAmber = false end
+        end
+      end
+      need((seen > 0 or win.width < 1280) and allAmber, "an amber bottleneck card")
+      need(win.width < 1280 or has("12 x"), "a station count")
+      need(has("+99999") or has("net "), "made a day")
+      need(not has("from pots and pans") and not has("from kitchens"), "short stage names on the cards")
+    elseif kind == "off" then need(has("Production chains are off"), "the chains-off banner")
+    elseif kind == "error" then need(has("can't be shown right now"), "the chain-error line")
+    elseif kind == "finds0" then need(has("None yet"), "no finds yet")
+    end
+  elseif tab == "stock" then
+    need(has("Good"), "the Good column")
+    if kind == "nocrew" then need(has("Nothing counted yet"), "the empty table words")
+    else
+      -- net green when gaining, red when losing; days left only when losing; every row's kind as a tag
+      local okNet, okDays = true, true
+      local st = textsOf(win.stockView)
+      local tags, goods = 0, 0
+      for _, d in ipairs(st) do
+        if d.s:match("^%+") and not sameCol(d.col, C.ok) then okNet = false end
+        if d.s:match("^%-%d") and not sameCol(d.col, C.bad) then okNet = false end
+        if d.s == "raw" or d.s == "goods" or d.s == "loot" then tags = tags + 1 end
+      end
+      for _, h in ipairs(win.stockView.hits) do if h.kind == "good" then goods = goods + 1 end end
+      for _, r in ipairs(DATA.stockRows or win.data.stock) do
+        if (r.net or 0) >= 0 and r.daysLeft ~= nil then okDays = false end
+      end
+      need(okNet, "net coloured (green up, red down)")
+      need(okDays, "days left only for goods running out")
+      need((win.filter or "all") ~= "all" or (goods > 0 and tags == goods), "a kind tag on every row")
+      -- one empty mark: a good nothing moves shows "-" in every number; a good made as fast as used reads "steady"
+      local function rowOf(label)
+        for _, d in ipairs(st) do if d.s == label then return d end end
+      end
+      local function cellsOf(row)
+        local out = {}
+        for _, d in ipairs(st) do
+          if d.y == row.y and d.x > row.x + row.w and d.s ~= "raw" and d.s ~= "goods" and d.s ~= "loot" then out[#out + 1] = shown(d.s) end
+        end
+        return out
+      end
+      local wreck, rip = rowOf("Car wrecks"), rowOf("Ripped sheets")
+      if wreck then
+        for _, c in ipairs(cellsOf(wreck)) do need(c == "-", "'-' in every empty cell, not '" .. c .. "'") end
+      end
+      if rip then
+        local n = 0
+        for _, c in ipairs(cellsOf(rip)) do if #c >= 2 and startsWith("steady", c) then n = n + 1 end end
+        need(n == 2, "'steady' for a good made as fast as it is used")
+      end
+      need(kind ~= "demo" or win.width < 1280 or (wreck and rip), "the steady and the empty rows in view")
+    end
+  end
+  return miss
+end
+
+local SCENES = {}
+local function runScene(font, w, h, kind, tab, extra, label, setup)
+  local name = tab .. "_" .. w .. "x" .. h .. "_" .. font .. "_" .. kind .. (extra and ("_" .. extra) or "")
+  local okRun, res = pcall(function()
+    local win = openScene(font, w, h, kind, tab)
+    if not win then return {"the window did not open"} end
+    if kind == "demo" and tab == "crew" then win:select("d4") end
+    if setup then setup(win) end
+    frame(win)
+    local p = problems(win)
+    if not extra then for _, m in ipairs(content(win, kind, tab)) do p[#p + 1] = "missing: " .. m end end
+    SCENES[name] = drawn
+    if DUMP then
+      realprint(string.format("@@SCENE %s %d %d %d", name, win.width, win.height, win:titleBarHeight()))
+      for _, pn in ipairs({"header", "tabStrip", "roster", "detail", "prodView", "stockView"}) do
+        local el = win[pn]
+        realprint(string.format("@@P %s %d %d %d %d", pn, el:absX(), el:absY(), el.width, el.height))
+      end
+      for _, d in ipairs(drawn) do
+        local c = d.col or {1, 1, 1, 1}
+        if d.k == "text" then
+          realprint(string.format("@@T %d %d %s %.3f %.3f %.3f %.3f %s", math.floor(d.x), math.floor(d.y), d.font or "Small",
+            c[1] or 1, c[2] or 1, c[3] or 1, c[4] or 1, d.s))
+        elseif d.k == "widget" then
+          local el, txt = d.el, ""
+          if d.wt == "combo" then txt = (el.options[el.selected or 0] or {}).text or ""
+          elseif d.wt == "entry" then txt = el.text or "" end
+          realprint(string.format("@@W %s %d %d %d %d %s", d.wt, d.x, d.y, d.w, d.h, txt))
+        else
+          realprint(string.format("@@R %s %d %d %d %d %.3f %.3f %.3f %.3f", d.k, d.x, d.y, d.w, d.h, c[1] or 0, c[2] or 0, c[3] or 0, c[4] or 1))
+        end
+      end
+    end
+    return p
+  end)
+  if not okRun then res = {"error: " .. tostring(res)} end
+  return name, res
+end
+
+-- ===================== A. the matrix =====================
+local FONTS = {"Small", "Medium", "Large"}
+local SIZES = {{800, 600}, {1280, 800}}
+local KINDS = {"demo", "hard", "finds0", "off", "error", "nocrew"}
+local TABS = {"crew", "production", "stock"}
+local count = 0
+for _, f in ipairs(FONTS) do
+  for _, sz in ipairs(SIZES) do
+    for _, k in ipairs(KINDS) do
+      for _, t in ipairs(TABS) do
+        local name, p = runScene(f, sz[1], sz[2], k, t)
+        count = count + 1
+        expect("A " .. name .. ": no overlap, all inside, all there", #p == 0, table.concat(p, " | "))
+      end
+    end
+  end
+end
+expect("A 108 scenes laid out", count == 108, count)
+
+-- ===================== B. scrolled, opened, filtered, messages, away, portrait =====================
+local function toEnd(p) for _ = 1, 400 do p:onWheel(1, 0) end end
+local EXTRA = {
+  {"crew", "rosterEnd", function(win) toEnd(win.roster) end},
+  {"crew", "orderEnd", function(win)
+     local L = win.detail.lay
+     for _ = 1, 50 do win.detail:onWheel(1, L.listY + 1) end
+   end},
+  {"crew", "message", function(win)
+     win.planSel = 3
+     win:say(false, "Mia could not take the reloading bench: someone else is using it and her crate is full of scrap")
+     win.detail:build()
+   end},
+  {"crew", "away", function(win) win:select("u7") end},
+  {"crew", "noskill", function(win) win:select("u3") end},
+  {"crew", "nowellbeing", function(win) win:select("u4") end},
+  {"production", "allOpen", function(win)
+     for _, c in ipairs(win.data.chains or {}) do win.expanded[c.key] = true end
+     win.prodView:build()
+   end},
+  {"production", "allOpenEnd", function(win)
+     for _, c in ipairs(win.data.chains or {}) do win.expanded[c.key] = true end
+     win.prodView:build()
+     toEnd(win.prodView)
+   end},
+  {"production", "allShut", function(win)
+     for _, c in ipairs(win.data.chains or {}) do win.expanded[c.key] = false end
+     win.prodView:build()
+   end},
+  {"stock", "end", function(win) toEnd(win.stockView) end},
+  {"stock", "raw", function(win) win.filter = "raw"; win.stockView:build() end},
+}
+for _, f in ipairs(FONTS) do
+  for _, sz in ipairs(SIZES) do
+    for _, x in ipairs(EXTRA) do
+      local name, p = runScene(f, sz[1], sz[2], "hard", x[1], x[2], nil, x[3])
+      expect("B " .. name .. ": no overlap, all inside", #p == 0, table.concat(p, " | "))
+    end
+  end
+end
+
+-- the 3D portrait (NPC Crew's shared model): one square box in the detail panel, clear of text and buttons
+local PORT = nil
+BanditsNPC = {Portrait = {
+  Show = function(owner, z, x, y, w, h)
+    PORT = {owner = owner, z = z}
+    drawn[#drawn + 1] = {k = "widget", wt = "portrait", x = owner:absX() + x, y = owner:absY() + y, w = w, h = h, el = owner}
+    return true
+  end,
+  Claim = function() end, Hide = function(owner) if PORT and PORT.owner == owner then PORT = nil end end}}
+for _, f in ipairs(FONTS) do
+  for _, sz in ipairs(SIZES) do
+    for _, k in ipairs({"hard", "demo"}) do
+      local name, p = runScene(f, sz[1], sz[2], k, "crew", "portrait", nil, function(win) if k == "demo" then win:select("d4") end end)
+      expect("B " .. name .. ": the portrait box clear of everything", #p == 0 and PORT ~= nil and not has("no 3D picture"), table.concat(p, " | "))
+    end
+  end
+end
+local winP = openScene("Medium", 1280, 800, "hard", "crew")
+frame(winP)
+expect("B with the portrait: no initials drawn under it", PORT ~= nil and PORT.z ~= nil and not has("no 3D picture"))
+winP:select("u7")                                    -- away: no body to show
+frame(winP)
+expect("B an away member: initials and 'away', no portrait call", has("away") ~= nil and PORT == nil)
+winP:showTab("stock")
+expect("B another tab hides the portrait", PORT == nil)
+winP:close()
+BanditsNPC = nil
+
+-- without NPC Crew's portrait module: one model of our own, built once, moved between members and windows
+ISUI3DModel = modelClass()
+UI.model = nil                                        -- the scenes above had no ISUI3DModel
+local w1 = openScene("Small", 1280, 800, "hard", "crew")
+frame(w1)
+w1:select("u2"); frame(w1)
+w1:close()
+local w2 = openScene("Small", 1280, 800, "hard", "crew")
+frame(w2)
+expect("B our own portrait: one model for every member and window", MODELS == 1 and UI.model and UI.model.parent == w2.detail
+  and UI.model.char ~= nil, MODELS)
+w2:close()
+expect("B closing takes the model off the window", UI.model.parent == nil)
+ISUI3DModel = nil
+
+-- ===================== C. nothing heavy per frame =====================
+local wc = openScene("Medium", 1280, 800, "hard", "production")
+local calls0 = CHAIN_CALLS
+for _ = 1, 10 do frame(wc); wc:update() end
+expect("C ten frames: no chain reads", CHAIN_CALLS == calls0, CHAIN_CALLS - calls0)
+NOW = NOW + 5000; GAMEH = GAMEH + 3 / 60
+wc:update()
+expect("C a few game minutes later: one read", CHAIN_CALLS == calls0 + 1, CHAIN_CALLS - calls0)
+wc:showTab("stock")
+expect("C a tab switch reads fresh", CHAIN_CALLS == calls0 + 2)
+-- the hover box stays inside its panel
+wc:showTab("production")
+frame(wc)
+local hit = nil
+for _, h in ipairs(wc.prodView.hits) do if h.kind == "stage" and h.x + h.w > wc.prodView.width * 0.8 then hit = h end end
+HOVER, MX, MY = wc.prodView, (hit and hit.x + hit.w - 2) or 0, (hit and hit.y + hit.h - 2) or 0
+drawn = {}
+wc.prodView:drawTip()
+local tipOk = #drawn > 2
+for _, d in ipairs(drawn) do if not inside(d, rectOf(wc.prodView)) then tipOk = false end end
+expect("C a long hover tip wraps inside its panel", hit ~= nil and tipOk, #drawn)
+HOVER = nil
+wc:close()
+
+-- ===================== E. wider fonts and big font scales =====================
+-- The stand-in widths are a guess: the game's fonts run 10-15% wider, and a 2x font scale doubles them. At those the
+-- profile must still fit its panel, every box and button inside it and clear of the text: it drops to a smaller text
+-- size when even its leanest level would not fit, and scrolls when not even Small fits, so nothing is out of reach.
+local function fontScale(cw, fh) for i, k in ipairs(FONTS) do CW[k], FH[k] = cw[i], fh[i] end end
+local SCALES = {
+  {"wider", {8, 10, 13}, {16, 19, 26}, {{800, 600}, {1280, 800}}},
+  {"2x", {14, 18, 24}, {26, 34, 46}, {{1440, 900}, {1280, 800}, {800, 600}}},
+}
+-- every profile control in view at some scroll position (all at once when the profile does not scroll), and the crew
+-- tab clean at each position (the tab row above is not part of this: at 2x below 1440 wide it is its own problem)
+local function reach(win)
+  local out, seen = {}, {}
+  local det = win.detail
+  if not win.selRow then return {"nobody selected"} end
+  for _ = 1, 80 do
+    frame(win)
+    for _, p in ipairs(problems(win, win.crewView)) do if #out < 4 then out[#out + 1] = p end end
+    for _, wd in ipairs(det.widgets) do if wd.visible ~= false then seen[wd] = true end end
+    if not det.sc then break end
+    local before = det.sc
+    det.sc = before + 25
+    det:build()
+    if det.sc == before then break end
+  end
+  for _, wd in ipairs(det.widgets) do
+    if not seen[wd] then out[#out + 1] = "never in view: " .. tostring(wd.title or wd.widget) end
+  end
+  return out
+end
+local E_EXTRA = {
+  {nil, nil},
+  {"message", function(win)
+     win.planSel = 3
+     win:say(false, "Mia could not take the reloading bench: someone else is using it and the crate is full of scrap")
+     win.detail:build()
+   end},
+  {"orderEnd", function(win) for _ = 1, 50 do win.detail:onWheel(1, win.detail.lay.listY + 1 - (win.detail.sc or 0)) end end},
+}
+for _, sc in ipairs(SCALES) do
+  fontScale(sc[2], sc[3])
+  for _, f in ipairs(FONTS) do
+    for _, sz in ipairs(sc[4]) do
+      for _, k in ipairs({"hard", "demo"}) do
+        for _, x in ipairs(E_EXTRA) do
+          local p = {}
+          local name, rp = runScene(f, sz[1], sz[2], k, "crew", sc[1] .. (x[1] and ("_" .. x[1]) or ""), nil, function(win)
+            if x[2] then x[2](win) end
+            p = reach(win)
+          end)
+          for _, e in ipairs(rp) do if e:find("^error") or e:find("did not open") then p[#p + 1] = e end end
+          expect("E " .. name .. ": the profile fits, every control in reach", #p == 0, table.concat(p, " | "))
+        end
+      end
+    end
+  end
+end
+-- the scrolling profile: the wheel over it scrolls it, over a scrolling order list the list; its bar pages
+do
+  local ws = openScene("Large", 800, 600, "hard", "crew")
+  local det = ws.detail
+  local sc0 = det.sc
+  det:onWheel(1, 2)
+  local sc1 = det.sc
+  expect("E 2x in 800x600: the profile scrolls, the wheel moves it", det.lay.scroll == true and sc0 == 0 and (sc1 or 0) > 0,
+    tostring(sc0) .. " -> " .. tostring(sc1))
+  det.sc = 0; det:build()
+  local first0 = det.orderFirst
+  det:onWheel(1, det.lay.listY + 1)
+  expect("E the wheel over the order list scrolls its lines, not the profile", det.sc == 0 and det.orderFirst == (first0 or 1) + 1,
+    tostring(det.sc) .. " " .. tostring(det.orderFirst))
+  local bar = nil
+  for _, h in ipairs(det.hits) do if h.kind == "pscroll" then bar = h end end
+  if bar then det:onHit(bar, bar.x + 1, bar.y + bar.h - 1) end
+  expect("E a click low on the profile's bar pages down", bar ~= nil and (det.sc or 0) > 0, det.sc)
+  ws:close()
+end
+fontScale({7, 9, 12}, {13, 17, 23})
+
+-- ===================== F. a member who leaves takes the picked line along =====================
+-- The selected member left the crew: the next refresh selects the first one, and nothing of the last one's carries
+-- over (a picked line, the answer, the Keep box), so a Set keep or Take out click right after changes nothing.
+do
+  local wf = openScene("Medium", 1280, 800, "hard", "crew")
+  local SET = {}
+  local realSet = E.setTarget
+  E.setTarget = function(uid, name, v) SET[#SET + 1] = {uid, name, v}; return true, "ok" end
+  wf:select("u5")
+  wf.planSel = 3
+  wf.keepEntry:setText("77")
+  wf:say(false, "could not do that")
+  for i, r in ipairs(DATA.rows) do if r.uid == "u5" then table.remove(DATA.rows, i); break end end
+  wf:refresh(false)
+  expect("F the selected member left: the first one selected, no line picked, no answer, an empty Keep box",
+    wf.sel == DATA.rows[1].uid and wf.planSel == nil and wf.msg == nil and wf.keepEntry:getText() == "",
+    tostring(wf.sel) .. " " .. tostring(wf.planSel) .. " " .. tostring(wf.msg) .. " '" .. tostring(wf.keepEntry:getText()) .. "'")
+  wf.keepEntry:setText("5")
+  wf:onKeep()
+  wf:onRemove()
+  expect("F Set keep and Take out right after change nothing", #SET == 0, #SET)
+  -- the same on a click: the Keep box of the last member is emptied
+  wf.planSel = 2
+  wf.keepEntry:setText("40")
+  wf:select("u3")
+  expect("F a click on another member empties the Keep box and the picked line", wf.planSel == nil and wf.keepEntry:getText() == "")
+  E.setTarget = realSet
+  wf:close()
+end
+
+-- ===================== G. the tab row's hint tip shows whole =====================
+-- The hint's tip is ~100 letters; the strip is one line tall. Hovering it shows every word, on a few lines under the
+-- strip, inside the window, drawn after (over) the tab's content.
+do
+  local shownTabs = 0
+  for _, tab in ipairs(TABS) do
+    local wg = openScene("Medium", 1280, 800, "demo", tab)
+    frame(wg)
+    local strip = wg.tabStrip
+    local hit = nil
+    for _, h in ipairs(strip.hits) do if h.kind == "hint" then hit = h end end
+    if hit then
+      shownTabs = shownTabs + 1
+      local own = 0                                   -- what the strip draws without the tip
+      for _, d in ipairs(drawn) do if d.el == strip then own = own + 1 end end
+      HOVER, MX, MY = strip, hit.x + 2, hit.y + 2
+      frame(wg)
+      local words, lastContent, firstTip, inWin, k = {}, 0, nil, true, 0
+      local th = wg:titleBarHeight()
+      local winR = {x = wg:absX(), y = wg:absY() + th, w = wg.width, h = wg.height - th}
+      for i, d in ipairs(drawn) do
+        if d.el == strip then
+          k = k + 1
+          if k > own then
+            firstTip = firstTip or i
+            if d.k == "text" then words[#words + 1] = d.s end
+            if not inside(d, winR) then inWin = false end
+          end
+        elseif under(d.el, wg.crewView) or under(d.el, wg.prodView) or under(d.el, wg.stockView) then
+          lastContent = i
+        end
+      end
+      local tip = table.concat(words, " ")
+      expect("G " .. tab .. ": the hint's tip shows whole", tip == UI.TAB_TIP[tab], tip)
+      expect("G " .. tab .. ": on several lines, inside the window, over the content", #words >= 2 and inWin
+        and firstTip ~= nil and firstTip > lastContent, #words .. " " .. tostring(firstTip) .. " " .. lastContent)
+      HOVER = nil
+    end
+    wg:close()
+  end
+  expect("G a hint on at least two tabs", shownTabs >= 2, shownTabs)
+end
+
+-- ===================== H. one squad read a refresh, only the shown tab built, no re-measuring on a scroll ==========
+do
+  local wh = openScene("Medium", 1280, 800, "hard", "crew")
+  -- 76 reads NPC Crew's squad once for every lookup between readBegin and readEnd: the refresh opens one read
+  local depth, begins, outside = 0, 0, 0
+  local rb, re, wr, fd, pr = E.readBegin, E.readEnd, E.workerRows, E.find, E.planRows
+  E.readBegin = function() begins = begins + 1; depth = depth + 1 end
+  E.readEnd = function() depth = depth - 1 end
+  local function inRead(fn) return function(...) if depth == 0 then outside = outside + 1 end; return fn(...) end end
+  E.workerRows, E.find, E.planRows = inRead(wr), inRead(fd), inRead(pr)
+  local builds = {}
+  for _, k in ipairs({"prodView", "stockView", "roster", "detail"}) do
+    local el = wh[k]
+    local real = el.build
+    el.build = function(self) builds[k] = (builds[k] or 0) + 1; return real(self) end
+  end
+  wh:refresh(false)
+  expect("H a refresh: one squad read for all its lookups", begins == 1 and depth == 0 and outside == 0,
+    begins .. " " .. depth .. " " .. outside)
+  wh:select("u3")
+  expect("H a click on a member: one squad read", begins == 2 and depth == 0 and outside == 0, begins .. " " .. outside)
+  expect("H a refresh builds the shown tab only", (builds.roster or 0) >= 1 and (builds.detail or 0) >= 1
+    and not builds.prodView and not builds.stockView, tostring(builds.prodView) .. " " .. tostring(builds.stockView))
+  wh:showTab("stock")
+  expect("H the stock tab is built when shown", (builds.stockView or 0) >= 1)
+  E.readBegin, E.readEnd, E.workerRows, E.find, E.planRows = rb, re, wr, fd, pr
+  -- a wheel notch on the stock table moves the rows: no cell is worded or measured again
+  local st = wh.stockView
+  frame(wh)
+  local cellsCalls, measures = 0, 0
+  local realCells, realTM = UI.stockCells, getTextManager
+  UI.stockCells = function(r) cellsCalls = cellsCalls + 1; return realCells(r) end
+  getTextManager = function()
+    local tm = realTM()
+    local mx = tm.MeasureStringX
+    tm.MeasureStringX = function(...) measures = measures + 1; return mx(...) end
+    return tm
+  end
+  st:onWheel(1)
+  local notch, notchCells = measures, cellsCalls
+  measures = 0
+  st.colCache = nil                                   -- the same view built from scratch
+  st:build()
+  UI.stockCells, getTextManager = realCells, realTM
+  local nRows = #(wh.data.stock or {})
+  expect("H a stock wheel notch: no cell worded or measured again", nRows > 8 and (st.first or 1) > 1
+    and notchCells == 0 and measures - notch >= nRows * #UI.COLS,
+    nRows .. " rows, " .. notchCells .. " cells, notch " .. notch .. " vs fresh " .. measures .. " measures")
+  wh:close()
+end
+
+-- ===================== D. mutations =====================
+local function probe(src, src2)
+  local ok, res = pcall(function()
+    if UI.instance then UI.instance:close() end
+    EmpireCrewEconomy = nil
+    assert(load(src2 or SRC2, "76_CrewEconomy"))()
+    assert(load(src or SRC, "78_CrewEconomyUI"))()
+    E, UI = EmpireCrewEconomy, EmpireCrewEconomy.UI
+    for _, sc in ipairs({{"Large", 800, 600, "hard"}, {"Small", 1280, 800, "hard"}, {"Medium", 1280, 800, "demo"}}) do
+      for _, t in ipairs(TABS) do
+        local _, p = runScene(sc[1], sc[2], sc[3], sc[4], t)
+        if #p > 0 then return false end
+      end
+    end
+    return true
+  end)
+  return ok and res
+end
+local wasDump = DUMP
+DUMP = false
+expect("D the probe passes on the real source", probe(SRC, SRC2) == true)
+local MUTANTS = {
+  {"a hard-coded width for the good's name", "local ns = T.fit(m.F, label, nameAvail)", "local ns = T.fit(m.F, label, 400)"},
+  {"text not cut to fit", "if T.w(font, s) <= maxW then return s end", "if true then return s end"},
+  {"the bottleneck card not amber", "self:fill(x, y, w, h, bn and C.amberFill or C.card, 0.95)", "self:fill(x, y, w, h, C.card, 0.95)"},
+  {"net colours swapped", "netS, netC = T.signed(net), (net > 0) and C.ok or C.bad", "netS, netC = T.signed(net), (net > 0) and C.bad or C.ok"},
+  {"days left shown when not running out", "r.daysLeft = (r.net < -1e-9 and r.stock) and", "r.daysLeft = (r.stock) and", 2},
+  {"her profile never gives up lines on a short window", "if L.need <= H then break end", "break"},
+  {"stage cards a fixed width", "local cw = floor((W - (nFit + 1) * aw) / nFit)", "local cw = 180"},
+  {"a wrapped row ends with an arrow", "if k < to then", "if k < #c.stages then"},
+  {"the chip pushes the name to a third of the card", "local nameW = math.min(T.w(m.F, r.name), tw - G - chipW)",
+   "local nameW = math.min(T.w(m.F, r.name), floor(tw * 0.3))"},
+  {"the chip cut to make room for the whole name", "local chipW = math.min(chipFull, tw - G - nameMin)",
+   "local chipW = math.min(chipFull, tw - G - math.min(T.w(m.F, r.name), tw - G - 20))"},
+  {"the card status on one line", "local lines = T.wrap(m.F, status, sw - dd - G, 2)", "local lines = T.wrap(m.F, status, sw - dd - G, 1)"},
+  {"the chip shows her chain stage", "info.chip = cap(M.words(row.trade, 2))",
+   "info.chip = (info.stages[1] and info.stages[1].label) or cap(M.words(row.trade, 2))", 2},
+  {"empty rows under her lines", "L.shown = math.max(1, math.min(nLines, L.fit))", "L.shown = L.fit"},
+  {"the kind tag dropped when narrow", "if tagW > 0 then\n", "if tagW > 0 and nameW > 600 then\n"},
+  {"tile labels cut instead of a smaller font or a second row", "if T.w(lf, l) > inner then return nil end", "if false then return nil end"},
+}
+for _, mu in ipairs(MUTANTS) do
+  local base = (mu[4] == 2) and SRC2 or SRC
+  local a, b2 = base:find(mu[2], 1, true)
+  if not a then expect("D mutation '" .. mu[1] .. "' applies", false)
+  else
+    local m = base:sub(1, a - 1) .. mu[3] .. base:sub(b2 + 1)
+    local res = (mu[4] == 2) and probe(SRC, m) or probe(m, SRC2)
+    expect("D mutation '" .. mu[1] .. "' is caught", res == false)
+  end
+end
+DUMP = wasDump
+
+realprint(string.format("%d checks, %d failed", n, fails))
+if fails > 0 then os.exit(1) end

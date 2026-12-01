@@ -26,7 +26,7 @@
 --      rounds left she waits until 30 s after the fight. Skipped: melee-only crew, a hand-over in flight, an old body,
 --      crew farther out, multiplayer. Once she is topped up (or the base has none of her round) she is not looked at for COOLDOWN_MS.
 --
--- DESIGN (references, internal only): RimWorld's pawns re-arming from a stockpile and State of Decay 2's auto resupply at
+-- DESIGN (references, internal only): colonists re-arming from a stockpile and an auto resupply at
 --   the base locker: no button, the crew just stay stocked while at home. Same hand-over as our "Arm the crew" (54).
 -- PERFORMANCE: EveryTenMinutes (about 25 s of real time). Per tick it walks the loaded crew (a few bodies) and reads
 --   counters; the base index (EmpireBaseCache, already built) is only read for someone who is short.
@@ -237,6 +237,9 @@ local function unpack(a, e, into, n)
         end
     end)
     if not ok then return {} end
+    -- 1 Dec 2026: the base index does not see a box opened this way (the rest of the opened boxes stay in this crate);
+    -- mark it stale so the next restock finds them instead of opening another carton
+    if #made > 0 and isFn(EmpireBaseCache, "invalidate") then pcall(EmpireBaseCache.invalidate) end
     return made
 end
 

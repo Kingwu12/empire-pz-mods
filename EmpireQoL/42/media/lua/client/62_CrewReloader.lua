@@ -34,8 +34,8 @@
 --      carried over. Every other type goes straight to NPC Crew. One answer for every reader (PickNext, SupplyNeed,
 --      the plan window, the Production tab), so the window shows the number the reloader acts on.
 --
--- DESIGN (references, internal only): State of Decay 2's and Fallout 4's daily facility output for the work lines;
---   Factorio's and RimWorld's "do until you have X" bills count every stack of the item
+-- DESIGN (references, internal only): daily facility output for the work lines;
+--   "do until you have X" bills count every stack of the item
 --   in storage, not only loose ones, and modded items join the same bill list as vanilla ones; NPC Crew's own optional
 --   recipe block (append a copy at the end when the item exists) is the pattern followed for the lines.
 -- PERFORMANCE: the lines are added once at load. Nothing runs per frame or on a timer. StockOf, which NPC Crew calls per

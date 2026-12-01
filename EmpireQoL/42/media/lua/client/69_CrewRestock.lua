@@ -21,7 +21,7 @@
 --   Why this is needed: NPC Crew's own supply (the sorter's SupplyNeed) only fetches from labelled crew bins, so a hunter
 --   whose steaks sit in the kitchen fridge stands at her bench on "no materials" for ever.
 --
--- DESIGN (references, internal only): RimWorld's haulers bringing ingredients to a bill's stockpile, Fallout 4 supply
+-- DESIGN (references, internal only): haulers bringing ingredients to a bill's stockpile, supply
 --   lines feeding a workshop. Ours: no new walking, the hourly pass moves the goods straight into her crate through NPC
 --   Crew's own item move (as its sorter's deliveries do), so her planner sees them on its next look.
 -- PERFORMANCE: nothing per frame. Only on the hourly pass or a click, and only for workers on a standing order at a
@@ -353,10 +353,10 @@ function M.fill(rp, z, b, site, sk)
     end
     local crate = nil
     pcall(function() crate = a.P.CrateOf(b) end)                                             -- Production.lua:4371
-    if not crate then return 0, nil, "her crate isn't loaded" end
+    if not crate then return 0, nil, "the crate isn't loaded" end
     local stockSite = nil
     pcall(function() stockSite = a.H.FindSite(z, 60) end)                                    -- PickNext, Production.lua:7112
-    if not stockSite then return 0, nil, "no crew storage near her" end
+    if not stockSite then return 0, nil, "no crew storage nearby" end
     local ok, wants = pcall(wantsOf, a, z, b, crate, stockSite)
     if not ok then return 0, nil, "error " .. tostring(wants) end
     if type(wants) ~= "table" or #wants == 0 then return 0 end
@@ -428,7 +428,7 @@ function M.fill(rp, z, b, site, sk)
     end
     table.sort(gotOrder, function(x, y) return rank[x] < rank[y] end)
     if moveErr then print(LOG .. tostring(b.fullname or "?") .. ": move error " .. moveErr) end
-    if moved == 0 then return 0, nil, full and "her crate is full" or "nothing she needs in base storage" end
+    if moved == 0 then return 0, nil, full and "the crate is full" or "nothing needed in base storage" end
     local parts = {}
     for i = 1, #gotOrder do parts[#parts + 1] = got[gotOrder[i]] .. " " .. gotOrder[i] end
     return moved, table.concat(parts, ", ") .. (full and " (crate full)" or "")

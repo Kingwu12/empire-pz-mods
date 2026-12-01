@@ -87,11 +87,43 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   rebuild, and that only transfers into or out of a base box mark it stale (not looting outside, bag to bag, or a parked truck).
   The 40-tile reach (30 Nov): `getNear` inside equals `get`; outside within reach it lists the live base boxes (basement
   included) and leaves out a box on an unloaded square; a build from outside is redone after 30 s, or at once when read from
-  inside; past the reach it returns nil.
+  inside; past the reach it returns nil. Sliced rebuild (1 Dec): a stale read starts a background rebuild and returns the
+  last complete index; it takes several ticks (work cap with a frozen clock, SLICE_MS with a moving one); readers see the
+  old index until the swap; one OnTick handler while it runs and none when idle; one console line per rebuild; force,
+  the first read and another base build in one go; a base change, a dead player (per tick and OnPlayerDeath) and a load
+  mid-sweep throw it away; a box whose square unloads mid-sweep is left out with its items; `rebuildIfShort` (once per
+  key per index, not right after a rebuild); `noteConsumed` with the box (also corrects a running rebuild that already
+  read it); `containersHolding` (nil while stale); `warm` never builds in one go; a transfer during a rebuild leaves the
+  new index stale. Review fixes (1 Dec, later): an excluded box (production node, crew job crate) is neither counted nor
+  known, and `known` holds each box's item count when read; 200 of 400 boxes unloading at once cost no more per tick than
+  a plain slice (it prints a `MEASURE` line in Lua VM instructions, counted with `debug.sethook`: about 19k against 22k;
+  the old drop took 780k in one tick) and leave every count and box list exact; a box read, taken from, then unloaded
+  comes off with what was left in it; a sweep the player walked out of mid-way is rebuilt on the next read from inside.
+- `buildpanel_test.lua` (44_CraftFromBase + the real 31_BaseCache, 1 Dec): the build window gets only the base boxes
+  holding an item a build recipe can use (item set read once from `getAllBuildableRecipes` / `getPossibleInputItems`).
+  It prints a `MEASURE` line for a 550-box, 22,940-item stand-in of King's base: 550 boxes / 22,940 items before, 90 boxes
+  / 6,740 items after. It also checks: every build item is still reachable; the craft window keeps every box; every box
+  is kept while the index is stale; a box the index never saw is kept; a short build click rebuilds once in one go and
+  fetches again; no second rebuild when the base really has none; Neat Building's listener refreshes never rebuild in one go.
+  Mutations (21, all caught, copies kept outside the repo): swapping in after every slice, never removing the OnTick
+  handler, rebuilding stale reads in one go, force in the background, no dead-player check, no OnPlayerDeath abort,
+  no base-change check, no unloaded-box check, no reset on load, no per-key memo, transfers during a sweep not marking it
+  stale, takes during a sweep not applied, containersHolding while stale, no build filter, dropping boxes the index never
+  saw, filtering the craft window, no retry, retrying on listener refreshes, the fetch marking the index stale, first-pass
+  takes counted twice after the rebuild, and no Base storage retry. Review fixes (1 Dec, later): a production node full of
+  planks by you outside the base stays in the build window; a box filled without a transfer the index sees (Remove +
+  AddItem) is in it from the next refresh with no rebuild, and stays. Nine more mutations, all caught: excluded boxes
+  marked known, no size check in the filter, the filter's memo never rechecking, 13_Recovery or 60_CrewAmmo not marking
+  the index stale, a drop counted as one unit, no prune phase, a take not lowering the box's count, and a sweep not
+  noting that the player stepped outside.
+- `recovery_test.lua` (EmpireNPC 13_Recovery, 1 Dec): a fallen survivor's kit goes into the nearest base box and the base
+  index is marked stale (the move is not a transfer it sees); nothing moved, a death in the field, or the player's own
+  death leave it alone; with no base index loaded the kit still goes back.
 - `basestorage_test.lua` (52_BaseStorage + 19_FindItem): the Base storage window, and (30 Nov) taking 1 of 3000 planks
   against a copy of the game's quicksort with a depth guard (with a mutation showing the game's sort overflows on the same
   list, and a check that no `table.sort` is left), plus the 40-tile reach: opening near the base, listing and taking from
-  live boxes only, the halo past the reach, and no live check inside the base.
+  live boxes only, the halo past the reach, and no live check inside the base. (1 Dec) A take that comes up short asks
+  `rebuildIfShort` once and takes the rest from the rebuilt index's boxes, nearest first.
 - `mechanics_craft_test.lua` (44_CraftFromBase + 46_M998PartCompat): build/craft container sources, the consume step, the
   M998 bridge, and (30 Nov) the reach: outside within 40 tiles the base boxes plus the crate beside you (with a mutation).
 - `craftbatch_test.lua` (44_CraftFromBase with Neat Crafting's batch, 30 Nov): the Craft click fetches 20 earbuds and ONE
@@ -109,6 +141,7 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   (OnSwitchVehicleSeat, the waypoint re-seat), right-click and button.
 - `crewarea_test.lua` (58_CrewBaseArea): the crew base area limit goes to the crew mod's maximum (75), saved with the game,
   never lowered, left alone on an MP client or without the crew mod.
+- `zonepaint_test.lua` (EmpireZones_Paint + the real EmpireZones_Core): "Add to base here" on King's Riverside compound (closed yard, open yard with a smashed window, an open gate, the open world), and "Add rectangle to base" through the real right-click menu: corner 1 then FINISH, corners either way round, overlap counting only new tiles, 60 a side allowed and 61 refused, corners on two floors refused, cancel, the console line and the base registry sync.
 - `crewautobase_test.lua` (59_CrewAutoBase + the real EmpireZones_Core): the crew base area drawn from the Empire base
   against a copy of NPC Crew's own area rules (limit, overlap, every piece joined to the beacon, 64 pieces): exact on
   King's layout, merged cells for a scattered base, a path from a beacon outside the base, islands left out, a refused
@@ -141,7 +174,8 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   smaller box kept, one console line, and no error without NPC Crew. Not checked: NPC Crew's real scan with the new box.
 - `crewammo_test.lua` (60_CrewAmmo): Guns of Marz boxes and cartons go into NPC Crew's own box tables in place (only when
   the items exist, no crates, vanilla rows untouched), and the at-base top-up from boxed ammo: the fewest boxes that cover
-  the shortfall, her Keep row as the target, a carton opened into 12 boxes in its crate, (1 Dec) a crate opened into 4 cartons and one of them into 12 boxes (a crate of another round left shut), the cooldown, and the skips
+  the shortfall, her Keep row as the target, a carton opened into 12 boxes in its crate (which marks the base index stale, 1
+  Dec: the boxes left in the crate are new to it), (1 Dec) a crate opened into 4 cartons and one of them into 12 boxes (a crate of another round left shut), the cooldown, and the skips
   (melee only, fighting, away, not yours, hand-over in flight, old body, stocked, multiplayer, favourites, a full bag).
 - `crewgear_test.lua` (61_CrewGear): "Gear up the crew" gives every crew member near the base a spare gun (54's arm step), the
   best armour per slot when it clearly beats hers (1.2x and +10), the biggest empty bag and a solid melee weapon (foresters and
@@ -185,15 +219,45 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   the mechanic with 0 vs 30 junk a day (20 mutations, among them: switch ignored, inputs not taken, no fallback, the
   trickle gone, stations ignored, the fertilizer reserve and guard, the dung-only composter, insect reserve and weight,
   shorts forgotten or kept only 12 hours). About 40 s.
-- `crewecon_test.lua` (76_CrewEconomy): the Crew economy window. Meals booked by item from the TellServerRemoved inside
-  NPC Crew's eat calls (a refused meal, a removal outside a meal, an unseen item), drinks from bottle and tap; batches
-  booked per trade and per worker; economy: food / water / materials in, goods out per trade, net per item, today and the
-  7-day average over days on the books, days of food left from base storage (food only); worker rows (job, bench tier,
-  skill progress, points, wellbeing words, working / idle / unwell / away and why, made today and in 7 days); totals and
-  header; Assign calls 63's assignOne with her body; standing-order rows, add / move / keep / take out; a failing NPC Crew
-  or 75 / 63 call gives a reason, never an error; the window builds with mock widgets, refreshes at most once a second,
-  keeps the selection (mutations: refused meal booked, unseen meal dropped, context left open, wrong average, brain
-  instead of body, refresh every frame).
+- `crewecon_test.lua` (76_CrewEconomy + 78_CrewEconomyUI): the Crew economy window's books and controls. Meals booked by
+  item from the TellServerRemoved inside NPC Crew's eat calls (a refused meal, a removal outside a meal, an unseen item),
+  drinks from bottle and tap; batches booked per trade and per worker; economy: food / water / materials in, goods out per
+  trade, net per item, today and the 7-day average over days on the books, days of food left from base storage (food
+  only); worker rows (job, bench tier, skill progress, points, wellbeing words, working / idle / unwell / away and why, 75's
+  own status words for a scavenger, made today and in 7 days); totals and header; Assign calls 63's assignOne with her
+  body; standing-order rows, add / move / keep / take out; a failing NPC Crew or 75 / 63 call gives a reason, never an
+  error. The window: three tabs, a card per worker, a click selects her, the Assign / keep / Up / Add / Take out buttons,
+  her rare finds, the chains-off Production view, the Stock table, the text-size button reopens on the same tab, data read
+  only after a few game minutes and at least a second, or on a tab switch, and the selection kept; NPC Crew's squad read
+  once a refresh or a click (fresh outside one); a failing 75 keep target still adds the line; no game named in 76 or
+  78 (mutations: refused meal booked, unseen meal dropped, context left open, wrong average, brain instead of body, data
+  read every frame, a tab switch showing stale data).
+- `crewui_test.lua` (78_CrewEconomyUI + 76_CrewEconomy): the Crew economy window's layout. Every drawText / drawRect /
+  drawRectBorder, button, box and the portrait recorded with its absolute rect, text measured as characters x a per-font
+  width (Small 7, Medium 9, Large 12; heights 13 / 17 / 23). In 108 scenes (Small / Medium / Large x 800x600 / 1280x800 x
+  six data sets: a believable base; 20 crew with 24-character names, 8 chains of 8 stages, numbers to 99999, 8 things to
+  bring back and 10 rare finds with long names; no finds; chains off; chainStatus failing; no crew x the three tabs) plus
+  78 more (scrolled to the end, every chain open or shut, the Raw filter, a long message, an away member, no skill, no
+  wellbeing, the 3D portrait): no text overlaps text or runs under a button, text stays inside its panel, everything
+  stays inside the window, buttons don't overlap and their titles fit, no item id on screen, and each tab shows its parts:
+  all five tiles with whole labels and the days of the good that runs out first; each crew card's name (12+ letters before
+  "...") and status (26+ letters over two lines) and her whole trade word on the chip; the Keep and Have columns; only her
+  order lines with the Add row right under them; Bring back cards of one width; every arrow pointing at a card; short
+  stage names; the amber bottleneck card; net green / red; a kind tag on every stock row; "steady" and "-" for still and
+  empty cells; with no crew one grey message, no profile and no "click a card". One 3D model for every member and window,
+  hidden on another tab and for an away member; no chain read per frame; the hover tip stays inside its panel. Fonts
+  10-15% wider (800x600, 1280x800) and a 2x font scale (1440x900, 1280x800, 800x600): the profile fits at every text
+  size, a smaller one when needed and scrolling when not even Small fits, every box and button inside it and in view at
+  some scroll position (the wheel and its bar scroll it, the wheel over a scrolling order list scrolls the list). The
+  selected member leaving the crew (or a click on another) clears the picked line, the answer and the Keep box, so Set
+  keep and Take out right after change nothing. The tab row's hint tip shows whole, on a few lines over the tab's
+  content. A refresh opens one squad read and builds only the shown tab; a stock wheel notch words and measures no cell
+  again. With
+  CREWUI_DUMP as a 4th argument it prints the draw lists for `tools/dev/crewui_preview.py` (mutations, each caught by a
+  probe of three scenes a tab: a hard-coded name width, no "..." cut, bottleneck not amber, net colours swapped, days
+  left when not running out, the profile never shortened on a small window, fixed-width stage cards, a row ending in an
+  arrow, the name squeezed by the chip, the chip cut for the name, the card status on one line, the chip showing a chain
+  stage, empty rows under her lines, the kind tag dropped, tile labels cut).
 - `homebags_test.lua` (64_HomeBags + 13_AutoChores): what you take out of a kept bag goes back after two idle looks (not during
   a timed action, not from your hands, belt, worn or favourites), an ejected mag goes to the pouch holding that kind, a kept bag
   inside a plain backpack, a bag you moved it to on purpose makes it forget, full or refusing bags, the bag off you, the 2 s

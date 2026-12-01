@@ -186,7 +186,7 @@ function UI:createChildren()
     self:addChild(self.list)
     y = y + ROW_H * LIST_ROWS + PAD
 
-    -- What the picked box holds, as a category tree (the storage filters of RimWorld and Oxygen Not Included):
+    -- What the picked box holds, as a category tree (like a storage filter):
     -- each group is one row that tags the whole group, its + opens the single kinds under it, and hovering
     -- the row lists which kinds are on. One group open at a time keeps the window on screen. (King, 29 Nov
     -- 2026: "instead of having another tab option for detailed ... make the base first layer able to be

@@ -21,7 +21,7 @@
 --     Upgrade row stayed grey with "Need a hammer." while the hammer sat on a base shelf. A usable hammer in the base now
 --     counts, and when the upgrade or build starts the quartermaster hands you one from the base (before the crew mod
 --     checks), so the build action can use it.
--- DESIGN (references, internal only): Factorio's logistic network and RimWorld's haul-to-build (the job sees the
+-- DESIGN (references, internal only): a logistic network and haul-to-build jobs (the job sees the
 --   storage, the worker fetches what it needs), the same pattern as our build and craft quartermaster.
 -- PERFORMANCE: the beacon window checks the cost every frame while it is open. Base counts are cached for 1 second per
 --   item type, so that is one pass over the base boxes per second, and only while a check comes up short on you.

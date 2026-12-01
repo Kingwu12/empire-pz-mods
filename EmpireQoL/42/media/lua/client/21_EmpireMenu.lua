@@ -248,7 +248,7 @@ local COLUMNS = {
         { label = "Crew area = Empire base", tip = "Redraws the crew's base area from your Empire base and its yard now.",
           ok = function() return has("EmpireQoL_CrewAutoBase") and EmpireCrewBase ~= nil and EmpireCrewBase.ready() end,
           run = function(p) EmpireQoL_CrewAutoBase(p) end },
-        { label = "Crew economy", tip = "The crew economy window: who does which job (assign from the row), skill, wellbeing, what each makes, and the food the crew eats against what comes in.",
+        { label = "Crew economy", tip = "The crew economy window: who does which job (and assign it), what each makes and uses a day, what is running out, what holds production up and what to bring back.",
           ok = function() return EmpireCrewWork ~= nil and EmpireCrewWork.openReport ~= nil
               and (EmpireCrewWork.ready == nil or EmpireCrewWork.ready()) end,
           run = function(p) EmpireCrewWork.openReport(p) end },

@@ -120,5 +120,60 @@ EmpireZonesPaint.autoDetect(0)
 expect("open world: nothing painted", count() == 0)
 expect("open world: tells you to stand inside a building", halos[#halos]:find("Stand inside a building", 1, true))
 
+-- 5. "Add rectangle to base" (1 Dec 2026): two right-clicks through the real menu
+local syncs = 0
+EmpireBases = { syncKSToOurBase = function() syncs = syncs + 1 end }
+local function menuAt(x, y, z)
+    local sub = { opts = {} }
+    function sub:addOption(name, target, fn) self.opts[#self.opts + 1] = { name = name, fn = fn }; return {} end
+    ISContextMenu = { getNew = function() return sub end }
+    local ctx = { addOption = function() return {} end, addSubMenu = function() end }
+    for _, f in ipairs(handlers.OnFillWorldObjectContextMenu) do
+        f(0, ctx, { { getSquare = function() return square(x, y, z or 0) end } }, false)
+    end
+    return sub
+end
+local function opt(sub, name)
+    for _, o in ipairs(sub.opts) do if o.name:find(name, 1, true) then return o end end
+end
+local function click(x, y, z, name) local o = opt(menuAt(x, y, z), name); if o then o.fn() end; return o ~= nil end
+reset({ noFence = true })
+local m0 = menuAt(40, 40)
+expect("rect: menu offers corner 1, not FINISH, before a click", opt(m0, "Add rectangle to base: corner 1 here") ~= nil
+    and opt(m0, "Add rectangle to base: FINISH here") == nil)
+click(40, 40, 0, "Add rectangle to base: corner 1 here")
+local m1 = menuAt(49, 44)
+expect("rect: after corner 1 the menu offers FINISH and cancel, not corner 1", opt(m1, "Add rectangle to base: FINISH here") ~= nil
+    and opt(m1, "Add rectangle: cancel") ~= nil and opt(m1, "Add rectangle to base: corner 1 here") == nil)
+opt(m1, "Add rectangle to base: FINISH here").fn()
+expect("rect: 10 x 5 open plot painted (50 tiles, ground only)", count() == 50 and has(40, 40, 0) and has(49, 44, 0)
+    and not has(50, 44, 0) and not has(40, 45, 0))
+expect("rect: says the size and new tiles", halos[#halos]:find("Added 10x5 to the base (50 new tiles, 50 total)", 1, true) ~= nil)
+local logged2 = false; for _, l in ipairs(printed) do if l:find("[EmpireZones] rectangle 40,40 to 49,44 z0 added", 1, true) then logged2 = true end end
+expect("rect: written to console.txt", logged2)
+expect("rect: base registry told", syncs == 1)
+-- corners clicked the other way round, overlapping the first: only new tiles count
+click(52, 46, 0, "Add rectangle to base: corner 1 here")
+click(45, 42, 0, "Add rectangle to base: FINISH here")
+expect("rect: reversed corners + overlap: 8x5 = 40 tiles, 15 already in, 25 new (75 total)", count() == 75
+    and halos[#halos]:find("Added 8x5 to the base (25 new tiles, 75 total)", 1, true) ~= nil)
+-- too big: refused, nothing added
+click(0, 0, 0, "Add rectangle to base: corner 1 here")
+click(60, 10, 0, "Add rectangle to base: FINISH here")
+expect("rect: 61 wide is refused and nothing is added", count() == 75 and halos[#halos]:find("Too big: 61x11", 1, true) ~= nil)
+expect("rect: after a refusal the menu starts again at corner 1", opt(menuAt(1, 1), "Add rectangle to base: corner 1 here") ~= nil)
+-- exactly 60 a side is allowed
+click(-50, -50, 0, "Add rectangle to base: corner 1 here")
+click(9, -50, 0, "Add rectangle to base: FINISH here")
+expect("rect: 60 wide is allowed (60 tiles)", count() == 135)
+-- corners on two floors: cancelled
+click(10, 10, 0, "Add rectangle to base: corner 1 here")
+click(12, 12, 1, "Add rectangle to base: FINISH here")
+expect("rect: corners on two floors are refused", count() == 135 and halos[#halos]:find("same floor", 1, true) ~= nil)
+-- cancel
+click(70, 70, 0, "Add rectangle to base: corner 1 here")
+click(75, 75, 0, "Add rectangle: cancel")
+expect("rect: cancel clears corner 1", opt(menuAt(1, 1), "Add rectangle to base: corner 1 here") ~= nil and count() == 135)
+
 realPrint(n .. " checks, " .. fails .. " failed")
 if fails > 0 then error("zonepaint: " .. fails .. " failed") end
