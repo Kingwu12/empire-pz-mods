@@ -185,6 +185,7 @@ local STATUS = {
   {"done for today: back at midnight, when the day's work points come in", "done"},
   {"resting: eating or sleeping", "resting"},
   {"unwell: starving, exhausted and hurt", "unwell"},
+  {"needs you: no clearing near the base: draw one in Work areas", "needs"},   -- 85 (2 Dec 2026)
 }
 local LONGMADE = {{label = "Ammunition Can of 5.56x45mm Rounds", n = 99999}, {label = "Bandage", n = 12},
   {label = "Scrap Metal Sheets from cooking pots", n = 4500}, {label = "Gunpowder", n = 3}, {label = "Primers", n = 77}}
@@ -451,7 +452,8 @@ local AREA_WORD = {plant = "Forest", yard = "Wood yard", fish = "Fishing spot", 
 local AREA_SIZE = {"40 x 30 tiles", "312 tiles in 3 parts", "9 x 120 tiles", "12 x 8 tiles"}
 local AREA_WHERE = {"74 tiles north-east of the base", "At the base", "112 tiles south-west of the base", "28 tiles west of the base"}
 local DEMO_AREAS = {
-  clear = {{"Clearing 1", "40 x 30 tiles", "74 tiles north-east of the base", {"Hal"}}, {"Clearing 2", "12 x 8 tiles", "At the base", {}}},
+  clear = {{"Clearing 1", "40 x 30 tiles", "74 tiles north-east of the base", {"Hal"}}, {"Clearing 2", "12 x 8 tiles", "At the base", {}},
+    {"Clearing 3", "30 x 20 tiles", "190 tiles west of the base: too far out, the foresters skip it", {}}},   -- 85 (2 Dec 2026)
   plant = {{"Forest 1", "20 x 20 tiles", "31 tiles east of the base", {"Hal"}}},
   fish = {{"Fishing spot 1", "21 x 11 tiles", "66 tiles south of the base", {"Mia"}}},
   farm = {{"Field 1", "10 x 10 tiles", "At the base", {"Zoe"}}, {"Field 2", "16 x 6 tiles", "22 tiles north of the base", {}}},
@@ -485,9 +487,15 @@ local function mkAreas(kind, sk)
         if K.shared then ar.workers = (i % 2 == 1) and {NAMES[1], NAMES[3]} or {}
         elseif i % 3 == 1 then ar.workers = {NAMES[1], NAMES[2], NAMES[4]}
         elseif i % 3 == 0 then ar.workers = {NAMES[i]} end
+        if (K.key == "clear" or K.key == "plant") and i == 3 then ar.where = ar.where .. ": too far out, the foresters skip it" end
         k.areas[i] = ar
       end
       if K.key == "fish" then k.note = "No fish crate set yet." end
+      -- 82's Wood yard line (2 Dec 2026): how full, and every reason a tile takes no bundle, then the rope line
+      if K.key == "yard" then k.note = "Wood yards: 12 of 40 spots used. 6 tiles are too far from you to count. 4 tiles are"
+        .. " drawn upstairs where there is no floor: draw the yard again while standing on the ground floor. 3 tiles have a"
+        .. " tree, a wall or no floor. 2 tiles are covered (logs or other things lie there): clear them to make room. The wood"
+        .. " yard needs rope to tie logs: 2 ropes per 4 logs (12 logs waiting)." end
     elseif v.sk then
       for i, a in ipairs(DEMO_AREAS[K.key] or {}) do
         k.areas[i] = {id = K.key .. i, name = a[1], size = a[2], where = a[3], workers = a[4]}

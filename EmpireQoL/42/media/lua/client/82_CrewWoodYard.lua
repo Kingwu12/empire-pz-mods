@@ -41,8 +41,19 @@
 -- NPC Crew's MAX_ROPE_TRIP) while NPC Crew's own store can't tie a bundle. No rope anywhere: the Work areas tab (Wood
 -- yard) and the Hands off tab say so, one console line. Under 4 logs left need no rope: NPC Crew hands them in itself.
 -- 69 runs on 63's hourly pass, so only while "Crew auto jobs" is on; off with logs waiting, the note and card say so.
+-- YARD ROOM (2 Dec 2026, King: "it says wood yard is full even when i had a decent sized area drawn"): NPC Crew's
+--   F.FreeYardTile (Forestry.lua:1688) offers a tile only when its square is LOADED, has a floor, no wall, no tree, under 2
+--   bundles (F.YARD_PER_TILE) and under 48 weight with the bundle. Until now "no free tile" read as "full", so a yard King
+--   was far from (not loaded: f:38472 Lucy, f:42500 Charles) was called full, and the note and the card kept saying so.
+--   Now one look at every tile (M.census) counts spots (2 a tile a bundle can stand on), the bundles on them, the spots
+--   free now, and the tiles that can't take one: a tree, a wall or no floor; drawn on an upper floor with no floor there
+--   (the drawing tool takes the floor King stands on); covered (logs or other things lie there); not loaded. Full means
+--   no free spot with every tile loaded. A yard not loaded is "out of sight": the carrying waits (a bundle could only go
+--   to the collection crate), one console line, no full note, no card. The Work areas tab's Wood yard line always says
+--   "Wood yard: 12 of 40 spots used." and what blocks the rest; the Needs you card comes only from a fresh look.
+-- FAR AWAY (2 Dec 2026, 85_CrewNearBase): a finished clearing that lies too far from the base is forgotten (its logs stay).
 -- CONSOLE: lines start with "[EmpireWoodYard]": an area remembered, a spell started or ended, what was stacked and what is
--- left (at most every 30 game minutes per area), an area done or given up, rope short.
+-- left (at most every 30 game minutes per area), an area done or given up, rope short, the yard full or out of sight.
 -- SINGLE PLAYER ONLY (like the other crew features): in multiplayer every wrap passes straight through.
 -- UNVERIFIED in game: everything above against NPC Crew 3.14.93.1 in a real save (the stand-in test walks NPC Crew's
 -- control flow, not its engine calls); that Bandits looks ZombiePrograms.NPCForest.Main up on every call; walking times
@@ -101,8 +112,8 @@ M._orig, M._wrap = O, W
 local S = {}
 M._state = S
 function M.reset()
-    S.spells, S.floors, S.areas, S.scans, S.rope, S.ropeSaid, S.ropeWhy, S.full, S.rests, S.last, S.lastH, S.errs =
-        {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
+    S.spells, S.floors, S.areas, S.scans, S.rope, S.ropeSaid, S.ropeWhy, S.full, S.rests, S.last, S.lastH, S.errs, S.sight =
+        {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
 end
 M.reset()
 
@@ -151,6 +162,18 @@ local function dropPatch(sk, fid)
         local p = list[i]
         if type(p) == "table" and p.sk == sk and p.fid == fid then table.remove(list, i) end
     end
+end
+-- 85_CrewNearBase's rule for a remembered area (near, and how far out); near when that file isn't there
+local function patchNear(p, sk)
+    local N = EmpireCrewNear
+    if not isFn(N, "rectNear") then return true, 0 end
+    local ok, out = true, 0
+    pcall(function()
+        local Z = Zs()
+        local site = (Z and isFn(Z, "Site")) and Z.Site(sk) or nil
+        ok, out = N.rectNear(p, site)
+    end)
+    return ok ~= false, tonumber(out) or 0
 end
 
 -- ---------- what lies in an area ----------
@@ -211,7 +234,68 @@ local function scanArea(H, yards, brain)
 end
 M.scanArea = scanArea
 
--- bundles stacked in the yards, and whether one has a free tile (F.FreeYardTile, Forestry.lua:1688)
+-- The yards' room: one look at every tile (see YARD ROOM above). spots = F.YARD_PER_TILE a tile a bundle can stand on,
+-- used = bundles on those (at most that many a tile), free = spots F.FreeYardTile offers now (NPC Crew's own test, one
+-- tile at a time); blocked (a tree, a wall, no floor), air (drawn on an upper floor with no floor there), covered (a tile
+-- that could take one but F.FreeYardTile says no: too much lies on it), unseen (not loaded); bundles = every bundle there.
+local function census(yards)
+    local res = { tiles = 0, spots = 0, used = 0, free = 0, bundles = 0, blocked = 0, air = 0, covered = 0, unseen = 0 }
+    local F = Fo()
+    local per = (F and tonumber(F.YARD_PER_TILE)) or 2
+    local cell = nil
+    pcall(function() cell = getCell() end)
+    for i = 1, #yards do
+        local r = yards[i]
+        local z = r.z or 0
+        for y = r.y1, r.y2 do
+            for x = r.x1, r.x2 do
+                res.tiles = res.tiles + 1
+                local sq = nil
+                if cell then pcall(function() sq = cell:getGridSquare(x, y, z) end) end
+                if not sq then
+                    local ground = nil
+                    if z > 0 and cell then pcall(function() ground = cell:getGridSquare(x, y, 0) end) end
+                    if ground then res.air = res.air + 1 else res.unseen = res.unseen + 1 end
+                else
+                    local n = 0
+                    pcall(function()
+                        local objs = sq:getWorldObjects()
+                        if not objs then return end
+                        for j = 0, objs:size() - 1 do
+                            local it = objs:get(j) and objs:get(j):getItem()
+                            if it and it:getFullType() == "Base.LogStacks4" then n = n + 1 end
+                        end
+                    end)
+                    res.bundles = res.bundles + n
+                    local floorOk, solid = true, false
+                    pcall(function() floorOk = sq:TreatAsSolidFloor() ~= false end)
+                    pcall(function() solid = sq:isSolid() == true end)
+                    if not solid then pcall(function() solid = sq:isSolidTrans() == true end) end
+                    if not solid then pcall(function() solid = sq:getTree() ~= nil end) end
+                    if not floorOk and z > 0 then
+                        res.air = res.air + 1
+                    elseif not floorOk or solid then
+                        res.blocked = res.blocked + 1
+                    else
+                        res.spots = res.spots + per
+                        res.used = res.used + math.min(n, per)
+                        if n < per then
+                            local room = nil
+                            if isFn(F, "FreeYardTile") then
+                                pcall(function() room = F.FreeYardTile({ x1 = x, y1 = y, x2 = x, y2 = y, z = z }) end)
+                            end
+                            if room then res.free = res.free + (per - n) else res.covered = res.covered + 1 end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return res
+end
+M.census = census
+
+-- the yards' look, reused like an area scan: { bundles, free (a spot free now), unseen (tiles not loaded), c (census) }
 local function yardLook(yards)
     local ks = {}
     for i = 1, #yards do ks[#ks + 1] = rectKey(yards[i]) end
@@ -219,30 +303,12 @@ local function yardLook(yards)
     local now = nowMs()
     local c = S.scans[k]
     if fresh(c, now) then return c.res end
-    local res = { bundles = 0, free = false }
-    local F = Fo()
-    local cell = nil
-    pcall(function() cell = getCell() end)
-    for i = 1, #yards do
-        local r = yards[i]
-        if not res.free and isFn(F, "FreeYardTile") then pcall(function() res.free = F.FreeYardTile(r) ~= nil end) end
-        for y = r.y1, r.y2 do
-            for x = r.x1, r.x2 do
-                pcall(function()
-                    local sq = cell and cell:getGridSquare(x, y, r.z or 0)
-                    local objs = sq and sq:getWorldObjects()
-                    if not objs then return end
-                    for j = 0, objs:size() - 1 do
-                        local it = objs:get(j) and objs:get(j):getItem()
-                        if it and it:getFullType() == "Base.LogStacks4" then res.bundles = res.bundles + 1 end
-                    end
-                end)
-            end
-        end
-    end
+    local cs = census(yards)
+    local res = { bundles = cs.bundles, free = cs.free > 0, unseen = cs.unseen, c = cs }
     S.scans[k] = { at = now, gm = nowMin(), res = res }
     return res
 end
+M.yardLook = yardLook
 
 -- her bag: ropes (BanditsNPC.IsRope, NPC Crew's own test) and bundles she carries
 local function bagOf(bandit)
@@ -302,10 +368,11 @@ local function progress(A, who, short, force)
     A.lineAt, A.logs0, A.yard0 = t, A.logs, A.yardB
 end
 
-local function shortOf(ropeOk, free)
+local function shortOf(ropeOk, free, sight)
     local s = {}
     if not ropeOk then s[#s + 1] = "rope" end
-    if not free then s[#s + 1] = "room in the wood yard" end
+    if sight then s[#s + 1] = "the wood yard in sight (too far from you to load)"
+    elseif not free then s[#s + 1] = "room in the wood yard" end
     return (#s > 0) and table.concat(s, ", ") or nil
 end
 
@@ -337,11 +404,35 @@ local function ropeLogs(r)
     for _, v in pairs(r.who) do if (tonumber(v) or 0) > n then n = tonumber(v) end end
     return n
 end
-local function setFull(sk, b)
-    if not S.full[sk] then
-        S.full[sk] = { at = nowMin() }
-        print(TAG .. nameOf(b) .. ": the wood yard is full; bundles go to the collection crate until it has room.")
+local function spotsOf(c) return tostring(c and c.used or 0) .. " of " .. tostring(c and c.spots or 0) .. " spots used" end
+-- a yard with no free spot, in words (console and card): no tile can take a bundle at all, the room is covered by
+-- things lying there, or it is full; then what King can do about it
+local function noRoom(c)
+    if c and (c.spots or 0) == 0 then
+        return "the wood yard has no tile a bundle can stand on", ((c.air or 0) > 0)
+            and "draw it again while standing on the ground floor" or "draw it again on open ground"
     end
+    if c and (c.covered or 0) > 0 then
+        return "the wood yard has no free spot (" .. spotsOf(c) .. ", " .. plural(c.covered, "tile")
+            .. " covered by things lying there)", "clear what lies there, or draw a bigger wood yard"
+    end
+    return "the wood yard is full (" .. spotsOf(c) .. ")", "draw a bigger wood yard or another one"
+end
+-- truly full: no free spot and every tile loaded (yl from yardLook); the yards kept so the card can look again
+local function setFull(sk, b, yl, yards)
+    S.sight[uidOf(b)] = nil
+    if not S.full[sk] then
+        S.full[sk] = { at = nowMin(), yards = yards }
+        print(TAG .. nameOf(b) .. ": " .. noRoom(yl and yl.c) .. "; bundles go to the collection crate until it has room.")
+    end
+end
+-- no free spot among the tiles loaded and some not loaded: not known to be full, the carrying waits (once a forester)
+local function setSight(b, yl)
+    local uid = uidOf(b)
+    if S.sight[uid] then return end
+    S.sight[uid] = true
+    print(TAG .. nameOf(b) .. ": the wood yard is out of sight (" .. plural(yl and yl.unseen or 0, "tile")
+        .. " not loaded: you are too far from it); the carrying waits until it is in sight. Not a full yard.")
 end
 
 -- ---------- the plan for one forester's pass ----------
@@ -358,6 +449,8 @@ local function planFor(bandit, brain)
     local ropeOk = ropes >= CFG.ROPES or (ropes + storeRopes(bandit, uid)) >= CFG.ROPES
     local yl = yardLook(yards)
     local free = yl.free
+    local sight = (not free) and (yl.unseen or 0) > 0    -- no room among the loaded tiles, some not loaded: not full
+    if free then S.sight[uid] = nil end
     local plant = origZone(brain)
     local who = nameOf(brain)
     local t = nowMin()
@@ -399,7 +492,7 @@ local function planFor(bandit, brain)
             if carrying == 0 and s.bundles == 0 then
                 if s.logs < CFG.LOGS then stop = "done"
                 elseif not ropeOk then stop = "rope"
-                elseif not free then stop = "full" end
+                elseif not free then stop = sight and "sight" or "full" end
             end
             if not stop and carrying == 0 and brain.forestDo == nil then
                 if (t - sp.at) >= CFG.SPELL_MIN then stop = "time"
@@ -407,28 +500,33 @@ local function planFor(bandit, brain)
                 elseif idleN >= CFG.IDLE_N then stop = "idle" end
             end
             if not stop then
-                if not free and carrying > 0 then setFull(sk, brain) end
-                progress(A, who, shortOf(ropeOk, free), false)
+                if not free and carrying > 0 then
+                    if sight then setSight(brain, yl) else setFull(sk, brain, yl, yards) end
+                end
+                progress(A, who, shortOf(ropeOk, free, sight), false)
                 S.lastH[uid] = H
                 return { H = H, kind = "spell", key = key }
             end
             S.spells[uid] = nil
             if stop == "time" or stop == "stall" or stop == "idle" then S.floors[uid] = { key = key, n = s.logs, b = s.bundles } end
-            if stop == "full" then setFull(sk, brain) end
+            if stop == "full" then setFull(sk, brain, yl, yards) elseif stop == "sight" then setSight(brain, yl) end
             local why = ({ done = "fewer than 4 logs left (not a bundle)", rope = "no rope left to tie the logs",
-                full = "the wood yard is full", time = "2 game hours of carrying, felling goes on",
+                full = "the wood yard is full", sight = "the wood yard is out of sight, too far from you",
+                time = "2 game hours of carrying, felling goes on",
                 stall = "nothing moved for 30 game minutes", idle = "the rest can't be reached" })[stop]
-            progress(A, who, shortOf(ropeOk, free), true)
+            progress(A, who, shortOf(ropeOk, free, sight), true)
             print(TAG .. who .. ": back to felling in " .. tostring(name) .. " (" .. why .. "; " .. plural(s.logs, "log")
                 .. " on the ground).")
             return nil
         end
         if brain.forestDo ~= nil and carrying == 0 then return nil end   -- mid-step: the step finishes first
-        if free then S.full[sk] = nil end
+        if free or sight then S.full[sk] = nil end
         local floorN, floorB = fl and fl.n or 0, fl and fl.b or 0
         local start = carrying > 0 or (free and (s.bundles > floorB or (ropeOk and s.logs >= floorN + CFG.GATHER_AT)))
         if not start then
-            if not free and (s.bundles > 0 or s.logs >= CFG.GATHER_AT) then setFull(sk, brain) end
+            if not free and (s.bundles > 0 or s.logs >= CFG.GATHER_AT) then
+                if sight then setSight(brain, yl) else setFull(sk, brain, yl, yards) end
+            end
             return nil
         end
         S.spells[uid] = { key = key, at = t }
@@ -442,12 +540,18 @@ local function planFor(bandit, brain)
     -- finished clear areas of her base
     local list = patchesOf(sk)
     local anyRope = false
-    local anyFull = false
+    local anyFull, anySight = false, false
     for i = 1, #list do
         local p = list[i]
         local key = "p|" .. sk .. "|" .. tostring(p.fid)
         local H = mkH(p)
-        if usable(H) then
+        local near, past = patchNear(p, sk)
+        if not near then
+            dropPatch(sk, p.fid)
+            S.areas[key], S.rests[key] = nil, nil
+            print(TAG .. tostring(p.name) .. " lies " .. math.floor(past + 0.5) .. " tiles past the base, too far for the"
+                .. " foresters: forgotten, its logs stay where they lie.")
+        elseif usable(H) then
             local s = scanArea(H, yards, brain)
             local A = track(key, s, yl.bundles, { name = p.name, sk = sk })
             local here = S.last[uid] == key
@@ -475,7 +579,8 @@ local function planFor(bandit, brain)
                         .. " game minutes (" .. plural(s.logs, "log") .. " left); trying again later.")
                 end
                 if s.logs >= CFG.LOGS and not ropeOk then anyRope = true; setRope(sk, brain, s.logs) end
-                if logsLeft and not free then anyFull = true end
+                if logsLeft and not free and not sight then anyFull = true end
+                if logsLeft and sight then anySight = true end
                 local active = carrying > 0
                     or (not resting and ((free and (s.bundles > 0 or (s.logs > 0 and (ropeOk or s.logs < CFG.LOGS))))
                         or (not logsLeft and s.litter > 0)))
@@ -489,7 +594,7 @@ local function planFor(bandit, brain)
                     end
                     if not anyRope then clearRope(sk, brain) end
                     if free then S.full[sk] = nil end
-                    progress(A, who, shortOf(ropeOk, free), false)
+                    progress(A, who, shortOf(ropeOk, free, sight), false)
                     S.lastH[uid] = H
                     return { H = H, kind = "patch", key = key }
                 end
@@ -498,7 +603,8 @@ local function planFor(bandit, brain)
     end
     if S.last[uid] then S.last[uid] = nil end
     if not anyRope then clearRope(sk, brain) end
-    if anyFull then setFull(sk, brain) elseif free then S.full[sk] = nil end
+    if anyFull then setFull(sk, brain, yl, yards) elseif free or sight then S.full[sk] = nil end
+    if anySight then setSight(brain, yl) end
     -- a bundle still in her bag (the area was finished by someone else, or after a load): she takes it to the yard from
     -- the area she last carried from
     if carrying > 0 and S.lastH[uid] then return { H = S.lastH[uid], kind = "patch", key = "last|" .. tostring(uid) } end
@@ -658,7 +764,9 @@ function M.ropeWant(z, b)
     local logs = 0
     local cz = origClear(b)
     if cz then logs = logs + scanArea(mkH(cz), yards, b).logs end
-    for _, p in ipairs(patchesOf(fo.s)) do logs = logs + scanArea(mkH(p), yards, b).logs end
+    for _, p in ipairs(patchesOf(fo.s)) do
+        if patchNear(p, fo.s) then logs = logs + scanArea(mkH(p), yards, b).logs end
+    end
     if logs < CFG.LOGS then return 0 end
     return math.min(math.floor(logs / CFG.LOGS) * CFG.ROPES, CFG.ROPE_TRIP)
 end
@@ -694,6 +802,7 @@ function M.ropeResult(sk, b, moved, why)
         .. ((logs > 0) and (" (" .. plural(logs, "log") .. " waiting)") or "") .. ".")
 end
 
+local siteYards
 local function yardCount(sk)
     local Z = Zs()
     local n = 0
@@ -728,6 +837,53 @@ local function ropeText(sk)
     return s
 end
 
+-- the base's own wood yards (NPC Crew's zones of kind fyard), as rectangles
+siteYards = function(sk)
+    local Z = Zs()
+    local list = {}
+    if not (isFn(Z, "ZonesOf") and isFn(Z, "Rect")) then return list end
+    pcall(function()
+        for _, zn in ipairs(Z.ZonesOf(sk, Z.KIND_YARD or "fyard") or {}) do
+            local r = Z.Rect(zn)
+            if r then list[#list + 1] = r end
+        end
+    end)
+    return list
+end
+
+local function isAre(n) return (n == 1) and " is" or " are" end
+-- the Wood yard line: how full it is, plainly, and what keeps the rest from taking a bundle; nil with no yard
+function M.yardText(sk)
+    if mp() or type(sk) ~= "string" then return nil end
+    local yards = siteYards(sk)
+    if #yards == 0 then return nil end
+    local c = yardLook(yards).c
+    local what = (#yards == 1) and "Wood yard" or "Wood yards"
+    if c.unseen >= c.tiles then return what .. ": too far from you to count. Go near it to see how full it is." end
+    local none = c.spots == 0 and c.unseen == 0
+    local s = { none and (what .. ": no tile in it can take a bundle.") or (what .. ": " .. spotsOf(c) .. ".") }
+    if c.unseen > 0 then s[#s + 1] = plural(c.unseen, "tile") .. isAre(c.unseen) .. " too far from you to count." end
+    if c.air > 0 then
+        s[#s + 1] = plural(c.air, "tile") .. isAre(c.air) .. " drawn upstairs where there is no floor: draw the yard again"
+            .. " while standing on the ground floor."
+    end
+    if c.blocked > 0 then
+        s[#s + 1] = plural(c.blocked, "tile") .. ((c.blocked == 1) and " has" or " have") .. " a tree, a wall or no floor"
+            .. ((none and c.air == 0) and ": draw the yard again on open ground." or ".")
+    end
+    if c.covered > 0 then
+        s[#s + 1] = plural(c.covered, "tile") .. isAre(c.covered) .. " covered (logs or other things lie there): clear"
+            .. ((c.covered == 1) and " it" or " them") .. " to make room."
+    end
+    if c.free == 0 and c.unseen == 0 and c.spots > 0 and c.covered == 0 then
+        s[#s + 1] = "It is full: the logs wait where they were cut. Draw a bigger yard or another one."
+    end
+    return table.concat(s, " ")
+end
+
+-- 85_CrewNearBase: a forester carrying logs for the wood yard is busy near the base (not sent home)
+function M.carrying(uid) return uid ~= nil and (S.lastH[uid] ~= nil or S.spells[uid] ~= nil) end
+
 -- the Work areas tab's line under a kind (63): "clear" and "yard"; nil when there is nothing to say
 function M.kindNote(sk, key)
     if mp() or type(sk) ~= "string" then return nil end
@@ -744,12 +900,10 @@ function M.kindNote(sk, key)
                 .. " logs to carry to the wood yard."
         end
     elseif key == "yard" then
+        local yt = M.yardText(sk)
+        if yt then out[#out + 1] = yt end
         local rt = ropeText(sk)
         if rt then out[#out + 1] = rt end
-        if S.full[sk] then
-            out[#out + 1] = "The wood yard is full: the logs wait where they were cut (a bundle already tied goes to the"
-                .. " collection crate). Draw a bigger yard or another one."
-        end
     end
     if #out == 0 then return nil end
     return table.concat(out, " ")
@@ -777,10 +931,23 @@ function M.kingNeeds()
                 tip = "The crew take rope from Empire storage on the hourly Crew auto jobs pass." }
         end
     end
-    for _ in pairs(S.full) do
-        out[#out + 1] = { text = "The wood yard is full: draw a bigger wood yard or another one.",
-            tip = "Until there is room, the logs wait where they were cut." }
-        break
+    -- a full yard: only when a fresh look still finds no free spot with every tile loaded
+    local fulls = {}
+    for sk in pairs(S.full) do fulls[#fulls + 1] = sk end
+    table.sort(fulls)
+    local said = false
+    for _, sk in ipairs(fulls) do
+        local f = S.full[sk]
+        local yards = (type(f) == "table" and type(f.yards) == "table" and #f.yards > 0) and f.yards or siteYards(sk)
+        local c = (#yards > 0) and yardLook(yards).c or nil
+        if not c or c.free > 0 or c.unseen > 0 then
+            S.full[sk] = nil
+        elseif not said then
+            said = true
+            local w, fix = noRoom(c)
+            out[#out + 1] = { text = "T" .. w:sub(2) .. ": " .. fix .. ".",
+                tip = "Until there is room, the logs wait where they were cut. Work areas says how full the yard is." }
+        end
     end
     return out
 end

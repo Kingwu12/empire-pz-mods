@@ -337,7 +337,8 @@ local function looseTotal(p)
     return n
 end
 
-local LEFT_WORD = { norope = "no rope", nofree = "the wood yard is full", noyard = "no wood yard", notime = "" }
+local LEFT_WORD = { norope = "no rope", nofree = "the wood yard is full", noyard = "no wood yard", notime = "",
+    nosight = "the wood yard is out of sight, too far from you" }
 
 -- the words for King and the console line, once a pass is over (a pass that did nothing prints a reason once a settle)
 local function report(job, how, why)
@@ -635,10 +636,18 @@ local function yardSlot(b)
         pcall(function() s = Fs.FreeYardTile(yards[i]) end)
         if type(s) == "table" then return s end
     end
+    -- 82's look: no free tile among the loaded ones but some not loaded is not a full yard (2 Dec 2026)
+    local WY = EmpireWoodYard
+    if isFn(WY, "census") then
+        local unseen = 0
+        pcall(function() unseen = tonumber(WY.census(yards).unseen) or 0 end)
+        if unseen > 0 then return nil, "nosight" end
+    end
     return nil, "nofree"
 end
 
--- one bundle: "done", "read" (storage rope needs the base read first) or why not ("norope", "noyard", "nofree", "notime")
+-- one bundle: "done", "read" (storage rope needs the base read first) or why not ("norope", "noyard", "nofree", "nosight",
+-- "notime")
 local function bundleOne(job, cz)
     local p, z, b = job.p, job.z, job.b
     local Fs = Fo()

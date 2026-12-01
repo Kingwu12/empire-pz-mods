@@ -755,14 +755,31 @@ function OPEN.fish(a, ctx)
     if F.ZoneOf(ctx.site) then return true end
     return false, "draw a fishing zone", act("fish", a, ctx)
 end
+-- 85_CrewNearBase's rule; without that file every area counts as near (fail open)
+local NO_NEAR_FOREST = "no clearing near the base: draw one in Work areas"
+local function areaIsNear(site, zn)
+    local N = EmpireCrewNear
+    if not isFn(N, "areaNear") then return true end
+    local ok = true
+    pcall(function() ok = N.areaNear(site, zn) ~= false end)
+    return ok
+end
+local function nearForest(site, list)
+    for _, zn in ipairs(list) do if areaIsNear(site, zn) then return zn end end
+    return nil
+end
 function OPEN.forest(a, ctx)
     local FZ = a.B.ForestZones
     if not (isFn(a.I, "ForestAssign") and isFn(FZ, "ZonesOf")) then return false end
     if isFn(FZ, "Known") and not FZ.Known() then return false end
     local plant = FZ.ZonesOf(ctx.site, FZ.KIND_PLANT or "forest") or {}
     local clear = FZ.ZonesOf(ctx.site, FZ.KIND_CLEAR or "fclear") or {}
-    ctx.forest = { f = plant[1] and plant[1].fid or nil, c = clear[1] and clear[1].fid or nil }
+    -- only areas near the base (85_CrewNearBase; King, 2 Dec 2026: "i never sent hm out? he is the forester wtf?"): the
+    -- first near one of each kind; a base whose areas all lie far out says so
+    local p, c = nearForest(ctx.site, plant), nearForest(ctx.site, clear)
+    ctx.forest = { f = p and p.fid or nil, c = c and c.fid or nil }
     if ctx.forest.f or ctx.forest.c then return true end
+    if plant[1] or clear[1] then return false, NO_NEAR_FOREST, act("forest", a, ctx) end
     return false, "mark trees to clear", act("forest", a, ctx)
 end
 function OPEN.water(a, ctx)
@@ -1302,6 +1319,12 @@ function M.workAreas(player, want)
                 local ar = { id = r.id, name = tostring(r.name), size = sizeOf(r.parts), where = whereOf(base.site, r.parts),
                              workers = {} }
                 if r.dist then ar.where = (r.dist < 10) and "At the base" or (math.floor(r.dist + 0.5) .. " tiles from the base") end
+                if K.tool == "forest" and not K.shared and isFn(EmpireCrewNear, "farWord") then   -- 85: a far one is skipped
+                    pcall(function()
+                        local fw = EmpireCrewNear.farWord(base.site, r.zone)
+                        if fw then ar.where = (ar.where and (ar.where .. ": ") or "") .. fw end
+                    end)
+                end
                 if r.places then ar.size = r.places .. (r.places == 1 and " place to fill" or " places to fill") end
                 for i = 1, #entries do
                     local b = liveBrain(entries[i])
@@ -1520,6 +1543,15 @@ function M.areaAssign(player, sk, kind, id, uid, done)
         if not (isFn(I, "ForestAssign") and isFn(I, "RequestOrder") and isFn(I, "ApplyOrder")) then
             return false, "NPC Crew's forester orders aren't there."
         end
+        -- 85_CrewNearBase: a forester works only near the base, so a far area is not handed out
+        local FZ = a.B.ForestZones
+        if isFn(FZ, "ZoneById") then
+            local zn, site = nil, nil
+            pcall(function() site = FZ.Site(sk); zn = FZ.ZoneById(site, id, K.fz) end)
+            if zn and not areaIsNear(site, zn) then
+                return false, "That area is too far from the base: foresters work only near it. Draw one nearer."
+            end
+        end
         local ok, code = false, nil
         pcall(function() ok, code = I.ForestAssign(z, sk, K.slot, id) end)
         if not ok then return false, name .. ": NPC Crew didn't give them the area (" .. codeWord(code) .. ")." end
@@ -1723,7 +1755,8 @@ end
 --   the forest only while logs run short, nothing else: she stays at her bench;
 --   crew with no job (relaxing; a click also takes following and staying crew): a food job while food lasts under
 --   FOOD_WARN days, only a first one on it while the days are not known yet, none from FOOD_WARN days (Best jobs sizes
---   food from there, through Assign all and the morning re-plan); every other job as before.
+--   food from there, through Assign all and the morning re-plan); the forest: a first forester always, a second only
+--   while logs run short (75's chain status, 80's logsShort; not known: one); every other job as before.
 local function jobCap(ctx, job, m)
     local max = (job.key == "haul") and CFG.MAX_SORTERS or CFG.MAX_PER_JOB
     local food = FOOD_JOB[job.key]
@@ -1738,6 +1771,8 @@ local function jobCap(ctx, job, m)
         local d = needOf(ctx.pass).days
         if d == nil then cap = math.min(1, max)
         elseif d >= foodLine("FOOD_WARN") then cap = 0 end
+    elseif job.key == "forest" and not logsShortNow(ctx.pass) then
+        cap = math.min(1, max)   -- a second forester only while logs run short (or not known: one, as food)
     end
     return cap
 end

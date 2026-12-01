@@ -60,7 +60,7 @@ local function suite(src, expect)
   shows, dialogs, ticks, lines, md = {}, {}, {}, {}, {}
   NOW = 1000000
   EmpireCrewEconomy = {showAreas = function(pl, o) shows[#shows + 1] = o; return true end}
-  EmpireCrewJobs = nil
+  EmpireCrewJobs, EmpireCrewNear = nil, nil
   assert(load(src, "63_CrewAutoJobs"))()
   local M = EmpireCrewJobs
   local answers = {}
@@ -421,6 +421,19 @@ local function suite(src, expect)
   local y1 = M.areaAssign(P, BK, "yard", yard1.fid, "u-Zoe", done)
   local f9, f10 = M.areaAssign(P, BK, "clear", clear1.fid, "u-Nobody", done)
   expect("F the yard takes nobody; a member not nearby is said", y1 == false and f9 == false and f10:find("isn't nearby", 1, true) ~= nil)
+  -- 85_CrewNearBase's rule (2 Dec 2026, Charles out at 5905,5300): a far clearing is not handed out, and the Work areas
+  -- tab says so under it; without 85 nothing changes
+  EmpireCrewNear = {areaNear = function(site, zn) return zn.fid ~= clear1.fid end,
+    farWord = function(site, zn) if zn.fid == clear1.fid then return "too far out, the foresters skip it" end return nil end}
+  W.calls = {}
+  local n1, n2 = M.areaAssign(P, BK, "clear", clear1.fid, "u-Zoe", done)
+  local farAr = nil
+  for _, ar in ipairs(kindOf(M.workAreas(P), "clear").areas) do if ar.id == clear1.fid then farAr = ar end end
+  EmpireCrewNear = nil
+  expect("F a far clearing: not handed out, said plainly", n1 == false and n2 == "That area is too far from the base: foresters"
+    .. " work only near it. Draw one nearer." and not W.called("Zoe:ForestAssign c " .. clear1.fid), n2)
+  expect("F a far clearing: the Work areas tab says it is skipped", farAr ~= nil
+    and tostring(farAr.where):find(": too far out, the foresters skip it", 1, true) ~= nil, farAr and farAr.where)
 
   -- ===== G. areaDelete =====
   W.calls = {}
@@ -490,6 +503,8 @@ local MUTANTS = {
   {"the job called forestry again", 'word = "forester"', 'word = "forestry"'},
   {"the crate step opens the Animals tab", 'if not beaconTab(c, "storage") then return false, "NPC Crew\'s Storage tab didn\'t open" end\n        return true, "NPC Crew\'s Storage tab is open: press Set intake',
    'if not beaconTab(c, "animals") then return false, "NPC Crew\'s Storage tab didn\'t open" end\n        return true, "NPC Crew\'s Storage tab is open: press Set intake'},
+  {"a far clearing handed out", "            if zn and not areaIsNear(site, zn) then", "            if false then"},
+  {"a far clearing not marked in Work areas", "if fw then ar.where = (ar.where and (ar.where .. \": \") or \"\") .. fw end", ""},
   {"the base step takes a member out of range", "if z and not entries[i].away then site, sk = baseOf(a, z) end", "if z then site, sk = baseOf(a, z) end"},
 }
 for _, mu in ipairs(MUTANTS) do
