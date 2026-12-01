@@ -207,7 +207,11 @@ local function newCrew()
   }
   Events.OnGameBoot.Add(function() local b = E.BuiltinRecipes(); E._installed = rcopy(b) end)
 end
-BanditBrain = {Get = function(z) return z and z.brain end}
+-- like the real one (BanditBrain.lua:4 indexes z:getModData()): a member away from the map has no body, and asking for its
+-- brain throws. King's 1 Dec log: 78 of these, caught but printed, every game hour while he slept.
+NIL_BRAIN_CALLS = 0
+BanditBrain = {Get = function(z) if z == nil then NIL_BRAIN_CALLS = NIL_BRAIN_CALLS + 1
+  error("attempted index: getModData of non-table: null") end return z.brain end}
 
 local function npc(name, o)
   o = o or {}
@@ -697,5 +701,6 @@ for _, mu in ipairs(MUT) do
   else expect("J mutation '" .. mu[1] .. "' is caught", miaDay2(src) == false) end
 end
 
+expect("no brain lookup for a crew member away from the map (King's 1 Dec log)", NIL_BRAIN_CALLS == 0)
 realprint(string.format("%d checks, %d failed", n, fails))
 if fails > 0 then os.exit(1) end

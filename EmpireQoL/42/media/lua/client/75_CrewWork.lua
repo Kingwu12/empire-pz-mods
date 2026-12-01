@@ -1184,7 +1184,7 @@ local function newRead(site, player, sync)
     for i = 1, #entries do
         local e = entries[i]
         local b = nil
-        pcall(function() b = BanditBrain.Get(e.zombie) end)
+        if e.zombie then pcall(function() b = BanditBrain.Get(e.zombie) end) end   -- an away member has no body (King's 1 Dec log)
         if type(b) ~= "table" then b = e.brain end
         if type(b) == "table" then
             if type(b.prodCrate) == "string" then crates[b.prodCrate] = true end
@@ -2626,7 +2626,7 @@ function M.pipeHour(entries, today, hour, player, after)
     for i = 1, #(entries or {}) do
         local e = entries[i]
         local b = nil
-        pcall(function() b = BanditBrain.Get(e.zombie) end)
+        if e.zombie then pcall(function() b = BanditBrain.Get(e.zombie) end) end   -- an away member has no body (King's 1 Dec log)
         if type(b) ~= "table" then b = e.brain end
         local z = (e.zombie and not e.away) and e.zombie or nil
         local site = (type(b) == "table" and z) and siteOf(z) or nil
@@ -3513,7 +3513,7 @@ function M.wrapStart(orig)
         local line = type(recipe) == "table" and lineOf(stationType, recipe.name, recipe) or nil
         if line then
             local b = nil
-            pcall(function() b = BanditBrain.Get(zombie) end)
+            if zombie then pcall(function() b = BanditBrain.Get(zombie) end) end
             if type(b) == "table" then
                 if not M.isOn() then return false, "Crew work days are off -- turn them on in the Empire menu first." end
                 if line.only and not line.live then

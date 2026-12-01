@@ -354,7 +354,11 @@ local function newCrew()
     MayCommand = function() return true end,
   }
 end
-BanditBrain = {Get = function(z) return z and z.brain end}
+-- like the real one (BanditBrain.lua:4 indexes z:getModData()): a member away from the map has no body, and asking for its
+-- brain throws. King's 1 Dec log: 78 of these, caught but printed, every game hour while he slept.
+NIL_BRAIN_CALLS = 0
+BanditBrain = {Get = function(z) if z == nil then NIL_BRAIN_CALLS = NIL_BRAIN_CALLS + 1
+  error("attempted index: getModData of non-table: null") end return z.brain end}
 
 local function npc(name, o)
   o = o or {}
@@ -2030,4 +2034,5 @@ expect("L mutation: haveOf as it was (e.n * a.per) -> the bad-count check fails"
     "local e = bc.byType[a.ft]; if e then n = n + e.n * a.per end"), {}).ok)
 expect("L mutation: a good's per used as it is -> the bad-per check fails",
   not R.bad(mutate("local function perOf(key, a)\n", "local function perOf(key, a)\n    do return a.per end\n"), nil, "x").ok)
+expect("no brain lookup for a crew member away from the map (King's 1 Dec log)", NIL_BRAIN_CALLS == 0)
 realprint(n .. " checks, " .. fails .. " failed")
