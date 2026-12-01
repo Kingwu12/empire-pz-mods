@@ -519,5 +519,55 @@ expect("without NPC Crew: not ready, nothing done, one line", M.ready() == false
   and said("nothing done: NPC Crew isn't running") ~= nil)
 BanditsNPC = saved
 
+-- 17. with 79 Crew hands off filing: a plain box beats a food box, our crate leaves a food box, King's stays
+local plainOn = true
+EmpireCrewHandsOff = {plainDrops = function() return plainOn end, isPlainBox = function(c) return c.kind == "general" end}
+reset()
+S = site(100, 100)
+field(S, "F1", 1, 120, 100, 125, 105)
+seeds(S, "Carrots", 5)
+local fr = box(121, 101, {kind = "fridge", title = "Fridge"})          -- food box, right at the field
+local plainB = box(110, 100, {title = "Crate"})                          -- plain, 10 from the field
+box(126, 104, {kind = "tagged", tags = {Tools = true}, title = "Toolbox"})   -- tagged, not plain
+M.auto()
+expect("hands-off filing: the plain box beats the nearer food box", S.storage.yieldCrate == plainB.key
+  and said("produce crate set to Crate at 110,100 (plain box, the harvest is filed into the fridge from there") ~= nil)
+reset()
+S = site(100, 100)
+field(S, "F1", 1, 120, 100, 125, 105)
+seeds(S, "Carrots", 5)
+fr = box(121, 101, {kind = "fridge", title = "Fridge"})
+plainOn = false
+M.auto()
+expect("filing off: the food box first, as before", S.storage.yieldCrate == fr.key)
+plainB = box(110, 100, {title = "Crate"})
+plainOn = true
+M.resetSession()
+M.auto()
+expect("filing on: our crate on a food box moves to a plain box with room", S.storage.yieldCrate == plainB.key
+  and data().crate[SK] == plainB.key and said("produce crate moved off the food box to Crate at 110,100") ~= nil)
+local nCalls = #yieldCalls
+M.auto()
+expect("next pass: the plain crate is fine, no write", #yieldCalls == nCalls)
+reset()
+S = site(100, 100)
+field(S, "F1", 1, 120, 100, 125, 105)
+fr = box(121, 101, {kind = "fridge", title = "Fridge"})
+plainOn = false
+M.auto()
+plainOn = true
+M.resetSession()
+M.auto()
+expect("filing on, no plain box with room: our crate stays on the food box, one line", S.storage.yieldCrate == fr.key
+  and #yieldCalls == 1 and said("produce crate stays on a food box: no plain Empire box") ~= nil)
+reset()
+S = site(100, 100)
+fr = box(121, 101, {kind = "fridge", title = "Fridge"})
+box(110, 100, {title = "Crate"})
+S.storage.yieldCrate = fr.key
+M.auto()
+expect("filing on: King's produce crate on a fridge is never moved", S.storage.yieldCrate == fr.key and #yieldCalls == 0)
+EmpireCrewHandsOff = nil
+
 realprint(string.format("%d checks, %d failed", n, fails))
 if fails > 0 then os.exit(1) end
