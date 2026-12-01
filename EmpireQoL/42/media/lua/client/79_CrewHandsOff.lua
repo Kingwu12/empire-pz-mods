@@ -13,30 +13,39 @@
 --      and this file empties them into the right Empire home with the base sorter's own rules (EmpireSortAll.run,
 --      deposit only, the crates as sources): fresh food to the fridge, raw meat and fish to the freezer, the rest where
 --      the sorter files it. Only while you stand in the Empire base (the sorter files into that base) and are not busy.
+--      Only a crate on a plain box is a drop crate (M.isDropBox): one you set by hand on a fridge, a tagged, PRIMARY or
+--      affinity box keeps its Empire job, stays in Sort all and the base index, and is never filed from here.
 --      STAYS where it is, because a crew job reads it there:
 --        * seeds and seed packets of every crop (the farmer's seed count reads the collection and produce crate), and
 --          up to KEEP_VEG_SEED of a vegetable that a field of this base sows from vegetables (field rule vegSeed);
---        * animal feed (feed, grass and sheaves an animal zone of this base allows) in the collection crate, the
---          keeper's feed source;
---        * what a crew standing order makes (an order with a target): NPC Crew counts a line's stock only in crew bins
---          and drop crates (Storage.CountStock), so filed away the line would never reach its target and keep making;
---        * food in a crate that is itself a fridge or freezer; favourites; rotten food (the deposit never moves rot).
+--        * in the collection crate (the crew look for these only in crew bins and the collection crate, Lv.FeedSources):
+--          animal feed an animal zone of this base allows, and the crew's tools and vessels, by NPC Crew's own tests:
+--          rake, scythe, shears (Lv.TOOL_RANK), butchering knives while butchering is live, cleaning tools, milk
+--          buckets, water carriers, dig, cut and felling tools: KEEP_TOOLS of each (KEEP_CARRIERS buckets and carriers);
+--          plant care supplies (spray, fertilizer, compost bags, also in the produce crate): KEEP_CARE of each;
+--        * what a crew standing order makes, up to the order's keep target: NPC Crew counts a line's stock only in crew
+--          bins and drop crates (Storage.CountStock), so filed away the line would never reach its target. The rest
+--          is filed;
+--        * favourites and rotten food (the deposit never moves rot).
 --      Never touched: the manure crate (its manure feeds the crew's ammo chain), delivery, ingredient and "Never touch"
 --      crates (EmpireSortAll_Config section 5).
 --      ONE OWNER PER BOX: NPC Crew's hauler only moves a drop crate's goods into crew bins (and delivers to order
 --      crates); the sorter only moves goods between boxes that are not crew job crates. Neither puts anything into a drop
 --      crate, so nothing goes back and forth. Workers still get their inputs through 69 Crew restock.
---   2. AUTO CRATES. A crew base with no collection crate gets one: the nearest Empire box within 45 tiles of the beacon
---      with ROOM_KG free, a plain untagged box first (an empty one first), never a fridge, freezer, compost bin or
---      trough, never a box with another crew job or a crew label, never one you keep the crew out of. Set through NPC
---      Crew's own door (Storage.SetIntake, the "Set collection crate" button). A base with an animal zone and no manure
---      crate gets one the same way through Storage.SetDungCrate: inside the Empire base, a compost bin first, then the
---      box nearest the pen. A crate you set, changed or cleared is yours and is never touched (remembered in the save).
---      The crate this file set moves on when it is gone or full.
---   3. ANIMALS. For every animal zone NPC Crew counts for a crew base (within 75 tiles of the beacon):
+--   2. AUTO CRATES. A crew base with no collection crate gets one: the nearest EMPTY PLAIN Empire box within 45 tiles of
+--      the beacon with ROOM_KG free (M.autoBoxOk: no Empire storage tag, not PRIMARY, no type affinity, not a fridge,
+--      freezer, compost bin or trough, nothing in it, no other crew job or crew label, not one you keep the crew out
+--      of). Set through NPC Crew's own door (Storage.SetIntake, the "Set collection crate" button). A base with an
+--      animal zone of its own and no manure crate gets one the same way through Storage.SetDungCrate, the box nearest
+--      the pens. No box qualifies: nothing is set, and one halo and console line asks for an empty crate. A crate you
+--      set, changed or cleared is yours and is never touched (remembered in the save). The crate this file set moves
+--      on when it is gone; a full collection crate stays while filing is on (it is full of what the crew keep there).
+--   3. ANIMALS. For every animal zone NPC Crew counts for a crew base (within 75 tiles of the beacon) and for no other of
+--      your crew bases (a pen between two beacons belongs to both in NPC Crew, Lv.ZonesOfSite; it is left to you):
 --        * a zone no keeper tends is added to the zone list of every keeper of this base (Interact.AssignLivestock, the
---          Animals tab's assign button). A keeper on "all zones" already tends it; a zone left out of "all zones" by
---          hand, or taken off a keeper by hand after this file added it, stays yours;
+--          Animals tab's assign button); the keepers it went to are remembered by uid. A keeper on "all zones" already
+--          tends it; a zone left out of "all zones" by hand stays yours, and so does one a living keeper of this base
+--          had taken off by hand. A keeper who died, left the crew or stopped keeping animals is replaced by the next;
 --        * every trough with no role gets one (Livestock.SetRule "troughs", the Animals tab's role buttons): a trough
 --          holding water is a water trough, one holding feed a feed trough; empty troughs nearest the zone's water barrel
 --          are water first, then at least one feed trough, then they alternate. Never feed on a trough holding water;
@@ -45,6 +54,10 @@
 --   4. One console line per change: "[EmpireCrewHandsOff] beacon x,y,z: ...". EmpireCrewHandsOff.status(player) returns
 --      per base the drop crates (where, set by whom), the manure crate, each animal zone (keepers, raking, trough
 --      roles) and the last items filed and where they went.
+--   5. CHEAP FILING: one sorter run per pass for the Empire base you stand in, whatever number of crew bases share it.
+--      A run that moves nothing backs off (the next run waits 2, 4, 8, then 12 passes: 2 game hours) until a drop
+--      crate holds something new, and leaves the base index alone (EmpireSortAll.run keepCache; invalidated here only
+--      when something moved).
 --   SWITCH: CFG.ENABLED (false = this file does nothing and the drop crates are plain storage again). Automatic mode on by
 --   default: EmpireCrewHandsOff.setAuto / isAuto / toggleAuto (EmpireQoL_CrewHandsOffToggle), saved in the save's ModData.
 --
@@ -73,22 +86,27 @@ local CFG = {
     RANGE         = 45,   -- tiles from the beacon (NPC Crew's St.INTAKE_RANGE) when its reach call is missing
     MAX_FILE      = 200,  -- items filed from one base's drop crates in one pass
     KEEP_VEG_SEED = 20,   -- vegetables of one kind kept for a field that sows from vegetables
+    KEEP_TOOLS    = 3,    -- crew tools of one kind kept in the collection crate (rake, shears, dig tool...)
+    KEEP_CARRIERS = 6,    -- buckets and water carriers kept in the collection crate
+    KEEP_CARE     = 10,   -- plant care supplies of one kind kept (spray, fertilizer, compost bag)
+    MAX_BACKOFF   = 12,   -- passes (10 game minutes each) a filing run that moved nothing waits at most: 2 game hours
     LAST_N        = 12,   -- filed items remembered per base for status()
 }
 M.cfg = CFG
 
 local TAG = "[EmpireCrewHandsOff] "
 local STORE = "EmpireCrewHandsOff"
-local COLD = { "fridge", "freezer", "icecream" }
 local NOT_PLAIN = { "fridge", "freezer", "icecream", "compost", "trough", "wardrobe", "clothingrack", "dresser", "medicine" }
+local NO_BOX = "No free box for the crew's %s within %d tiles of the beacon. Place an empty crate there."
 local FEED_GROUPS = { feed = true, grass = true, sheaf = true }   -- animal feed proper (NPC Crew's Lv.FeedInfo groups)
 
 local told = {}   -- key -> the last line printed for it: one line per change
 local idle = {}   -- key -> passes left before a crate with no box is looked at again
 local last = {}   -- sk -> the last items filed { name, from, to }
 local seedSet = nil
+local backoff = {}   -- Empire base key -> { gap, skip, seen = { [item id] = true } }: filing runs that moved nothing
 
-function M.resetSession() told, idle, last, seedSet = {}, {}, {}, nil end
+function M.resetSession() told, idle, last, seedSet, backoff = {}, {}, {}, nil, {} end
 
 local function isFn(t, k) return type(t) == "table" and type(t[k]) == "function" end
 
@@ -147,9 +165,9 @@ local function hasWord(s, words)
     return false
 end
 
-local function isCold(c) return hasWord(ctypeOf(c), COLD) end
-
--- a plain box: untagged, and not a fridge, freezer, compost bin, trough or a box the sorter gives a job by its type
+-- a plain box: no Empire storage tag, not marked PRIMARY, and not a fridge, freezer, compost bin, trough or a box the
+-- sorter gives a job by its type (wardrobe, clothing rack, dresser, medicine cabinet). EmpireSortAll keys both marks by
+-- "x|y|z|type" (EmpireSortAll_Client containerKey).
 function M.isPlainBox(c)
     if not c then return false end
     local ct = ctypeOf(c)
@@ -160,12 +178,52 @@ function M.isPlainBox(c)
         key = sq:getX() .. "|" .. sq:getY() .. "|" .. sq:getZ() .. "|" .. ct
     end)
     if key then
-        local tags = nil
-        pcall(function() tags = ModData.getOrCreate("EmpireStorageTags") end)
-        local t = type(tags) == "table" and tags[key] or nil
-        if t ~= nil and t ~= "" then return false end
+        for _, name in ipairs({ "EmpireStorageTags", "EmpireStoragePrimary" }) do
+            local t = nil
+            pcall(function() t = ModData.getOrCreate(name) end)
+            local v = type(t) == "table" and t[key] or nil
+            if v ~= nil and v ~= "" and v ~= false then return false end
+        end
     end
     return true
+end
+
+-- a box an automatic crate may go on (the collection, manure and produce crate): an Empire storage row (Storage.list)
+-- of an untagged general box, not PRIMARY, with nothing in it, no crew job (EmpireSortConfig.crewRoleOf) and plain.
+function M.autoBoxOk(row)
+    if type(row) ~= "table" or not row.c or row.canTag == false then return false end
+    if row.kind ~= "general" or row.primary == true then return false end
+    if (tonumber(row.items) or 0) ~= 0 then return false end
+    if isFn(EmpireSortConfig, "crewRoleOf") then
+        local r = nil
+        pcall(function() r = EmpireSortConfig.crewRoleOf(row.c) end)
+        if r ~= nil then return false end
+    end
+    return M.isPlainBox(row.c)
+end
+
+-- the sentence for a crate with no box to go on (halo and console)
+function M.noBoxText(name) return string.format(NO_BOX, name, CFG.RANGE) end
+
+-- true when the crew crate at key may be the crew's alone, a drop or manure crate (EmpireSortAll_Config reads it): its
+-- box is plain. A crate you set on a fridge, a tagged, PRIMARY or affinity box keeps that box's Empire job. A crate whose
+-- tile isn't loaded counts as plain (the sorter can't reach it either); the claims are rebuilt every 10 seconds.
+function M.isDropBox(key)
+    local St = type(BanditsNPC) == "table" and BanditsNPC.Storage or nil
+    if not (isFn(St, "ParseKey") and isFn(St, "ResolveBin")) then return true end
+    local c = nil
+    pcall(function()
+        local pk = St.ParseKey(key)
+        if pk then c = St.ResolveBin(pk) end
+    end)
+    if not c then return true end
+    return M.isPlainBox(c)
+end
+
+local function halo(player, msg)
+    pcall(function()
+        HaloTextHelper.addTextWithArrow(player or getSpecificPlayer(0), msg, "[br/]", false, HaloTextHelper.getColorRed())
+    end)
 end
 
 local function claimsChanged()
@@ -358,6 +416,12 @@ local function cratePass(a, ctx, d, site, sk, spec)
         elseif c then
             local free = roomOf(a, c, nil)
             if type(free) ~= "number" or free >= CFG.MOVE_KG then return end
+            if spec.stayFull and spec.stayFull() then
+                -- filing empties it every pass: still full means it holds what the crew keep there (or the store is full)
+                say(ck, where .. spec.name .. " is full; it stays where it is (what the crew keep there fills it, or the"
+                    .. " Empire boxes have no room)")
+                return
+            end
             why = "full"
         else
             return   -- not loaded or unreadable: left as it is
@@ -383,43 +447,35 @@ local function cratePass(a, ctx, d, site, sk, spec)
         lastCode = code
     end
     idle[ck] = CFG.IDLE_PASSES
-    local lead = "no " .. spec.name .. " yet: "
-    if why == "full" then lead = spec.name .. " is full and " elseif why == "gone" then lead = spec.name .. " is gone and " end
+    local lead = ""
+    if why == "full" then lead = "The " .. spec.name .. " is full. " elseif why == "gone" then lead = "The " .. spec.name .. " is gone. " end
     if #list == 0 then
-        say(ck, where .. lead .. "no " .. spec.need .. " within " .. CFG.RANGE .. " tiles of the beacon has " .. CFG.ROOM_KG
-            .. " kg free (stand in the base so its boxes are loaded)")
+        local msg = lead .. M.noBoxText(spec.name)
+        if say(ck, where .. msg) then halo(ctx.player, msg) end
     else
+        lead = "no " .. spec.name .. " yet: "
+        if why == "full" then lead = spec.name .. " is full and " elseif why == "gone" then lead = spec.name .. " is gone and " end
         say(ck, where .. lead .. "NPC Crew refused every box (last: " .. tostring(lastCode) .. ")")
     end
 end
 
--- boxes for the collection crate, best first: plain boxes, empty ones, then nearest the beacon
+-- boxes for the collection crate, nearest the beacon first: empty plain boxes only (M.autoBoxOk)
 local function intakeCandidates(a, ctx, site, skip)
     local s = storageOf(site)
     local claims = claimsAt(a, site)
     local out = {}
     for _, row in ipairs(storageRows(ctx)) do
         local ad, key = nil, nil
-        local k = row.kind
-        if row.c and row.canTag ~= false and k ~= "compost" and k ~= "placed" and k ~= "fridge" and k ~= "freezer"
-                and not isCold(row.c) then
-            ad, key = rowKey(a, row)
-        end
+        if M.autoBoxOk(row) then ad, key = rowKey(a, row) end
         if ad and key and key ~= skip and inReach(a, site, ad.x, ad.y) and not busy(a, s, claims, key) then
             local free = roomOf(a, row.c, row)
             if free and free >= CFG.ROOM_KG then
-                local plain = (k == "general") and M.isPlainBox(row.c)
-                local empty = (tonumber(row.items) or 0) == 0
                 local dx, dy = ad.x - site.x, ad.y - site.y
-                out[#out + 1] = { key = key, plain = plain, empty = empty, dist = math.sqrt(dx * dx + dy * dy),
-                                  label = label(row, ad),
-                                  why = plain and (empty and "empty plain box" or "plain box") or "no plain box with room" }
+                out[#out + 1] = { key = key, dist = math.sqrt(dx * dx + dy * dy), label = label(row, ad), why = "empty plain box" }
             end
         end
     end
     table.sort(out, function(p, q)
-        if p.plain ~= q.plain then return p.plain end
-        if p.empty ~= q.empty then return p.empty end
         if p.dist ~= q.dist then return p.dist < q.dist end
         return p.key < q.key
     end)
@@ -444,32 +500,24 @@ local function zoneDist(a, groups, x, y, site)
     return best
 end
 
--- boxes for the manure crate, best first: a compost bin, a plain box, then nearest the pens. Inside the Empire base
--- (the storage list is the base's boxes).
+-- boxes for the manure crate, nearest the pens first: empty plain boxes only (M.autoBoxOk; a compost bin keeps its
+-- compost job). Inside the Empire base (the storage list is the base's boxes).
 local function dungCandidates(a, ctx, site, skip, groups)
     local s = storageOf(site)
     local claims = claimsAt(a, site)
     local out = {}
     for _, row in ipairs(storageRows(ctx)) do
         local ad, key = nil, nil
-        local k = row.kind
-        if row.c and row.canTag ~= false and k ~= "placed" and k ~= "fridge" and k ~= "freezer" and not isCold(row.c) then
-            ad, key = rowKey(a, row)
-        end
+        if M.autoBoxOk(row) then ad, key = rowKey(a, row) end
         if ad and key and key ~= skip and inReach(a, site, ad.x, ad.y) and not busy(a, s, claims, key) then
             local free = roomOf(a, row.c, row)
             if free and free >= CFG.ROOM_KG then
-                local compost = (k == "compost")
-                local plain = (not compost) and k == "general" and M.isPlainBox(row.c)
-                out[#out + 1] = { key = key, compost = compost, plain = plain, dist = zoneDist(a, groups, ad.x, ad.y, site),
-                                  label = label(row, ad),
-                                  why = compost and "compost bin" or (plain and "plain box" or "no compost bin or plain box with room") }
+                out[#out + 1] = { key = key, dist = zoneDist(a, groups, ad.x, ad.y, site), label = label(row, ad),
+                                  why = "empty plain box" }
             end
         end
     end
     table.sort(out, function(p, q)
-        if p.compost ~= q.compost then return p.compost end
-        if p.plain ~= q.plain then return p.plain end
         if p.dist ~= q.dist then return p.dist < q.dist end
         return p.key < q.key
     end)
@@ -483,6 +531,7 @@ local function intakePass(a, ctx, d, site, sk)
         current = function(st) local k = storageOf(st).intake; if type(k) == "string" and k ~= "" then return k end return nil end,
         set = function(st, key) return a.St.SetIntake(st, key) end,
         list = function(c, st, skip) return intakeCandidates(a, c, st, skip) end,
+        stayFull = function() return M.filing() end,
     })
 end
 
@@ -499,6 +548,36 @@ end
 -- ---------- animals ----------
 local function zoneName(g) return tostring(g.name or g.lead) end
 
+local function uidOf(e)
+    local b = type(e) == "table" and e.brain or nil
+    local u = (type(e) == "table" and e.uid) or (type(b) == "table" and (b.npcUid or b.id)) or nil
+    if u == nil then return nil end
+    return tostring(u)
+end
+
+-- true when the brain keeps animals at this base (an assignment with zones, or "all zones")
+local function keeperHere(a, b, sk)
+    local lv = type(b) == "table" and b.livestock or nil
+    if type(lv) ~= "table" or lv.s ~= sk then return false end
+    local has = true
+    if isFn(a.Lv, "HasAssignment") then pcall(function() has = a.Lv.HasAssignment(b) == true end) end
+    return has
+end
+
+-- The keepers this file gave a zone, by uid, came back with no keeper for it. A keeper of this base who still lives and
+-- keeps animals here had the zone taken off by hand: true. One who died, left the crew, went to another base or keeps
+-- no animals any more: false (the next keeper takes the zone).
+local function takenOffByHand(a, sk, mine)
+    if type(mine) ~= "table" then return false end
+    local crew = {}
+    pcall(function() crew = a.Q.Collect(nil) or {} end)
+    for _, e in ipairs(crew) do
+        local u = uidOf(e)
+        if u and mine[u] and keeperHere(a, e.brain, sk) then return true end
+    end
+    return false
+end
+
 local function keeperStep(a, ctx, d, site, sk, g)
     local Lv = a.Lv
     if not (isFn(Lv, "KeepersOf") and isFn(a.I, "AssignLivestock") and isFn(a.Q, "Collect")) then return end
@@ -509,12 +588,28 @@ local function keeperStep(a, ctx, d, site, sk, g)
     local kk = sk .. "|keeper|" .. lead
     local keepers = {}
     pcall(function() keepers = Lv.KeepersOf(site, g.lead) or {} end)
-    if #keepers > 0 then return end
-    if ours[lead] then
-        hand[lead] = true
-        ours[lead] = nil
-        say(kk, where .. "taken off its keeper by hand, so it's yours; no keeper will be added")
+    if #keepers > 0 then
+        -- remember who tends a zone this file set up, so a keeper later taken off by hand is told from one who died
+        if ours[lead] then
+            local now, same, n = {}, type(ours[lead]) == "table", 0
+            for _, e in ipairs(keepers) do
+                local u = uidOf(e)
+                if u then now[u] = true; n = n + 1; if same and not ours[lead][u] then same = false end end
+            end
+            if same then for u in pairs(ours[lead]) do if not now[u] then same = false end end end
+            if n > 0 and not same then ours[lead] = now end
+        end
         return
+    end
+    if ours[lead] then
+        if takenOffByHand(a, sk, ours[lead]) then
+            hand[lead] = true
+            ours[lead] = nil
+            say(kk, where .. "taken off its keeper by hand, so it's yours; no keeper will be added")
+            return
+        end
+        ours[lead] = nil
+        say(kk, where .. "its keeper died, left or stopped keeping animals here; the next keeper takes it")
     end
     local crew = {}
     pcall(function()
@@ -539,19 +634,25 @@ local function keeperStep(a, ctx, d, site, sk, g)
         say(kk, where .. "no animal keeper at this base yet (Crew auto jobs gives one, or assign one in the Animals tab)")
         return
     end
-    local names, waiting, lastCode = {}, 0, nil
+    local names, uids, waiting, lastCode = {}, {}, 0, nil
     for _, e in ipairs(list) do
         if e.zombie and not e.away then
             local ok, code = false, nil
             local okc, err = pcall(function() ok, code = a.I.AssignLivestock(e.zombie, sk, g.lead) end)
             if not okc then code = "error " .. tostring(err) end
-            if ok == true then names[#names + 1] = tostring(e.name or "?") else lastCode = code end
+            if ok == true then
+                names[#names + 1] = tostring(e.name or "?")
+                local u = uidOf(e)
+                if u then uids[u] = true end
+            else
+                lastCode = code
+            end
         else
             waiting = waiting + 1
         end
     end
     if #names > 0 then
-        ours[lead] = true
+        ours[lead] = uids
         ctx.changes = ctx.changes + 1
         say(kk, where .. "now tended by " .. table.concat(names, ", ") .. " (the base's animal keeper"
             .. (#names == 1 and "" or "s") .. ")")
@@ -702,18 +803,63 @@ local function zonesOf(a, site)
     return groups
 end
 
+-- Your crew bases' animal zones: { [sk] = groups } and { [zone key] = how many of your crew bases count it }. NPC Crew
+-- gives a zone to every base within 75 tiles of it (Lv.ZonesOfSite, no owner), so a pen between two beacons is in both.
+local function zoneOwners(a, sites)
+    local bySite, owners = {}, {}
+    if not isFn(a.Lv, "ZonesOfSite") then return bySite, owners end
+    for _, site in ipairs(sites) do
+        local sk = a.R.KeyFor(site.x, site.y, site.z or 0)
+        local groups = zonesOf(a, site)
+        bySite[sk] = groups
+        local seen = {}
+        for _, g in ipairs(groups) do
+            if type(g) == "table" then
+                for _, k in ipairs(type(g.keys) == "table" and g.keys or { g.lead }) do
+                    k = tostring(k)
+                    if not seen[k] then seen[k] = true; owners[k] = (owners[k] or 0) + 1 end
+                end
+            end
+        end
+    end
+    return bySite, owners
+end
+
+-- true when another of your crew bases counts any piece of this zone too
+local function shared(owners, g)
+    for _, k in ipairs(type(g.keys) == "table" and g.keys or { g.lead }) do
+        if (owners[tostring(k)] or 0) > 1 then return true end
+    end
+    return false
+end
+M.zoneOwners = zoneOwners
+
 local function animalPass(a, ctx, d, site, sk)
     if not isFn(a.Lv, "ZonesOfSite") then return end
-    local groups = zonesOf(a, site)
+    local groups = (ctx.zones and ctx.zones[sk]) or zonesOf(a, site)
     if #groups == 0 then return end
     if not keeperOn(a) then
         say("keeperoff", "animals: NPC Crew's animal keeping is switched off, nothing set up")
         return
     end
-    local ok, err = pcall(dungPass, a, ctx, d, site, sk, groups)
-    if not ok then say(sk .. "|derr", "beacon " .. sk .. ": manure crate failed: " .. tostring(err)) end
+    -- only the zones this base alone owns: a pen another crew base counts too is left to you (keepers, troughs, raking)
+    local own = {}
     for _, g in ipairs(groups) do
         if type(g) == "table" and g.lead ~= nil then
+            if shared(ctx.owners or {}, g) then
+                say(sk .. "|shared|" .. tostring(g.lead), "beacon " .. sk .. " zone " .. zoneName(g) .. ": also counts for"
+                    .. " another of your crew bases (within 75 tiles of both beacons), so it's left to you: no keeper, trough"
+                    .. " or raking is set")
+            else
+                own[#own + 1] = g
+            end
+        end
+    end
+    if #own == 0 then return end
+    local ok, err = pcall(dungPass, a, ctx, d, site, sk, own)
+    if not ok then say(sk .. "|derr", "beacon " .. sk .. ": manure crate failed: " .. tostring(err)) end
+    for _, g in ipairs(own) do
+        do
             ok, err = pcall(keeperStep, a, ctx, d, fresh(a, sk, site), sk, g)
             if not ok then say(sk .. "|kerr|" .. tostring(g.lead), "beacon " .. sk .. ": keeper failed: " .. tostring(err)) end
             ok, err = pcall(troughStep, a, ctx, d, site, sk, g)
@@ -807,8 +953,9 @@ local function feedFor(a, sk, groups)
     end
 end
 
--- what the crew's standing orders make, for every order with a target: [fullType] = true. NPC Crew's Production.StockOf
--- counts a line's stock in crew bins and drop crates only (Storage.CountStock), so these stay where the crew counts them.
+-- what the crew's standing orders make, for every order with a target: [fullType] = the largest target. NPC Crew's
+-- Production.StockOf counts a line's stock in crew bins and drop crates only (Storage.CountStock), so up to the target
+-- stays where the crew counts it.
 local function lineOutputs(a)
     local out = {}
     local P = a.B and a.B.Production
@@ -821,9 +968,10 @@ local function lineOutputs(a)
             local st = P.GetStationType(b)
             if type(st) ~= "string" then return end
             for _, line in ipairs(P.Plan(b) or {}) do
-                if type(line) == "table" and (tonumber(line.target) or 0) > 0 then
+                local t = type(line) == "table" and (tonumber(line.target) or 0) or 0
+                if t > 0 then
                     local r = P.RecipeByName(st, line.name)
-                    if type(r) == "table" and type(r.output) == "string" then out[r.output] = true end
+                    if type(r) == "table" and type(r.output) == "string" and t > (out[r.output] or 0) then out[r.output] = t end
                 end
             end
         end)
@@ -879,6 +1027,54 @@ local function activeBase(p)
     return b
 end
 
+-- The crew's tools and vessels: NPC Crew looks for them only in crew bins and the collection crate (Lv.FeedSources; the
+-- keeper's rake, scythe, shears and buckets, the farmer's dig, cut and felling tools and water carriers). Asked with NPC
+-- Crew's own tests. Returns the kind and how many of that kind stay, or nil.
+local function crewTool(a, ctx, it, ft)
+    local Lv, Fm = a.Lv, a.Fm
+    if isFn(Lv, "IsToolType") and type(Lv.TOOL_RANK) == "table" then
+        if ctx.toolKinds == nil then
+            local ks = {}
+            for k in pairs(Lv.TOOL_RANK) do if type(k) == "string" then ks[#ks + 1] = k end end
+            table.sort(ks)
+            local butcher = false   -- butchering knives only while butchering is live (Lv.ButcherLive)
+            if isFn(Lv, "ButcherLive") then pcall(function() butcher = Lv.ButcherLive() == true end) end
+            ctx.toolKinds = {}
+            for _, k in ipairs(ks) do
+                if k ~= "knife" or butcher then ctx.toolKinds[#ctx.toolKinds + 1] = k end
+            end
+        end
+        for _, k in ipairs(ctx.toolKinds) do
+            local yes = false
+            pcall(function() yes = Lv.IsToolType(ft, k) == true end)
+            if yes then return k, CFG.KEEP_TOOLS end
+        end
+    end
+    local function ask(t, fn, arg)
+        if not isFn(t, fn) then return false end
+        local yes = false
+        pcall(function() yes = t[fn](arg) and true or false end)
+        return yes
+    end
+    if ask(Lv, "MilkBucketType", ft) then return "bucket", CFG.KEEP_CARRIERS end
+    if ask(Lv, "IsCleanerType", ft) then return "cleaner", CFG.KEEP_TOOLS end
+    if ask(a.B and a.B.Water, "IsCarrier", it) then return "carrier", CFG.KEEP_CARRIERS end
+    if ask(Fm, "IsDigTool", it) then return "dig", CFG.KEEP_TOOLS end
+    if ask(Fm, "IsCutTool", it) then return "cut", CFG.KEEP_TOOLS end
+    if ask(Fm, "IsFellTool", it) then return "fell", CFG.KEEP_TOOLS end
+    return nil
+end
+
+-- plant care supplies the farmer reads from crew bins, the collection and the produce crate (Fm.CareKind)
+local function careKind(a, it)
+    if not isFn(a.Fm, "CareKind") then return nil end
+    local k = nil
+    pcall(function() k = a.Fm.CareKind(it) end)
+    if type(k) == "string" and k ~= "" then return "care:" .. k end
+    return nil
+end
+
+-- Gathers what this base's drop crates file: into ctx.file, filed in one sorter run per pass (fileRun).
 local function filePass(a, ctx, d, site, sk)
     if not M.filing() then return end
     if not isFn(EmpireSortAll, "run") then say("norun", "filing: Empire Sort isn't running, the crew's crates stay as they are"); return end
@@ -891,24 +1087,30 @@ local function filePass(a, ctx, d, site, sk)
     if ctx.busy then return end
     local drops = M.dropCrates(site)
     if #drops == 0 then return end
+    local F = ctx.file
+    if not F then F = { conts = {}, has = {}, allow = {}, snap = {} }; ctx.file = F end
     local beaconIn = inRect(base, site.x, site.y)
     local groups = nil
     local seeds, veg, feed, made = seedTypes(a), nil, nil, nil
-    local vegKept = {}
-    local conts, allow, snap = {}, {}, {}
+    local kept = {}   -- kind or fullType -> how many stay at this base
+    local function room(k, cap)
+        if (kept[k] or 0) >= cap then return false end
+        kept[k] = (kept[k] or 0) + 1
+        return true
+    end
     for _, dc in ipairs(drops) do
         local x, y = keyXY(a, dc.key)
         if x and (beaconIn or inRect(base, x, y)) then
             local c, state = resolveKey(a, dc.key)
-            if c and state == "ok" then
-                local cold = isCold(c)
+            -- only a crate on a plain box is a drop crate: one you set on a fridge or a tagged box keeps that box's job
+            if c and state == "ok" and M.isPlainBox(c) then
                 local items = nil
                 pcall(function() items = c:getItems() end)
                 local n = 0
                 pcall(function() n = items:size() end)
                 local added = false
                 for i = 0, n - 1 do
-                    if #snap >= CFG.MAX_FILE then break end
+                    if #F.snap >= CFG.MAX_FILE then break end
                     local it = nil
                     pcall(function() it = items:get(i) end)
                     local ft = nil
@@ -916,79 +1118,138 @@ local function filePass(a, ctx, d, site, sk)
                     if ft then
                         local keep = seeds[ft] == true or rotten(it)
                         if not keep then pcall(function() keep = it:isFavorite() == true end) end
-                        if not keep and cold and isFood(it) then keep = true end
                         if not keep then
                             if made == nil then made = ctx.made or lineOutputs(a); ctx.made = made end
-                            keep = made[ft] == true
+                            if made[ft] then keep = room("made|" .. ft, made[ft]) end
                         end
                         if not keep then
                             if veg == nil then veg = vegSeedTypes(a, site, sk) end
-                            if veg[ft] then
-                                vegKept[ft] = (vegKept[ft] or 0) + 1
-                                keep = vegKept[ft] <= CFG.KEEP_VEG_SEED
-                            end
+                            if veg[ft] then keep = room("veg|" .. ft, CFG.KEEP_VEG_SEED) end
                         end
                         if not keep and dc.role == "intake" then
-                            if groups == nil then groups = zonesOf(a, site); feed = feedFor(a, sk, groups) or false end
+                            if groups == nil then
+                                groups = (ctx.zones and ctx.zones[sk]) or zonesOf(a, site)
+                                feed = feedFor(a, sk, groups) or false
+                            end
                             if feed then keep = feed(it) end
+                            if not keep then
+                                local kind, cap = crewTool(a, ctx, it, ft)
+                                if kind then keep = room("tool|" .. kind, cap) end
+                            end
+                        end
+                        if not keep and (dc.role == "intake" or dc.role == "yield") then
+                            local ck = careKind(a, it)
+                            if ck then keep = room(ck, CFG.KEEP_CARE) end
                         end
                         local id = itemId(it)
-                        if not keep and id ~= nil then
-                            allow[id] = true
-                            snap[#snap + 1] = { it = it, src = c, from = dc.name, ft = ft }
+                        if not keep and id ~= nil and not F.allow[id] then
+                            F.allow[id] = true
+                            F.snap[#F.snap + 1] = { it = it, src = c, from = dc.name, ft = ft, sk = sk, id = id }
                             added = true
                         end
                     end
                 end
-                if added then conts[#conts + 1] = c end
+                if added and not F.has[c] then
+                    F.has[c] = true
+                    F.conts[#F.conts + 1] = c
+                end
             end
         end
     end
-    if #snap == 0 then return end
-    local ok, err = pcall(EmpireSortAll.run, p, {
+end
+
+local function baseKey(b)
+    return tostring(b.name or "base") .. "|" .. tostring(b.x1) .. "," .. tostring(b.y1) .. "," .. tostring(b.x2) .. "," .. tostring(b.y2)
+end
+
+-- One sorter run for the Empire base you stand in, whatever number of crew bases drop into it. A run that moves nothing
+-- backs off (the next waits 2, 4, 8, then MAX_BACKOFF passes) until a drop crate holds an item it hasn't seen, and the
+-- base index is invalidated only when something moved.
+local function fileRun(a, ctx)
+    local F = ctx.file
+    if not F or #F.snap == 0 or not ctx.base then return end
+    local bk = baseKey(ctx.base)
+    local bo = backoff[bk]
+    if not bo then bo = { gap = 1, skip = 0, seen = {} }; backoff[bk] = bo end
+    local new = false
+    for _, e in ipairs(F.snap) do
+        if not bo.seen[e.id] then new = true; break end
+    end
+    if new then
+        bo.gap, bo.skip = 1, 0
+    elseif bo.skip > 0 then
+        bo.skip = bo.skip - 1
+        return
+    end
+    local allow = F.allow
+    local ok, err = pcall(EmpireSortAll.run, ctx.player, {
         carriedOnly = true,   -- a deposit, not a base tidy
         noCarried   = true,   -- never the player's own inventory
         quiet       = true,
-        sources     = conts,  -- the crew's drop crates are the pile to file
+        keepCache   = true,   -- the base index is invalidated below, only when something moved
+        sources     = F.conts,  -- the crew's drop crates are the pile to file
         itemFilter  = function(it) local id = itemId(it); return id ~= nil and allow[id] == true end,
     })
-    if not ok then say(sk .. "|ferr", "beacon " .. sk .. ": filing failed: " .. tostring(err)); return end
-    -- what moved where
-    local groupsOut, order, moved = {}, {}, 0
-    local mem = sub(last, sk)
-    for _, e in ipairs(snap) do
+    if not ok then say("file|err", "filing failed: " .. tostring(err)); return end
+    -- what moved where, per crew base
+    local per, order, moved = {}, {}, 0
+    for _, e in ipairs(F.snap) do
+        local r = per[e.sk]
+        if not r then
+            r = { n = 0, moved = 0, groups = {}, order = {} }
+            per[e.sk] = r
+            order[#order + 1] = e.sk
+        end
+        r.n = r.n + 1
         local now = nil
         pcall(function() now = e.it:getContainer() end)
         if now and now ~= e.src then
             moved = moved + 1
+            r.moved = r.moved + 1
             local name = e.ft
             pcall(function() name = e.it:getDisplayName() or e.ft end)
             local to = where(now)
             local gk = name .. "|" .. e.from .. "|" .. to
-            local gr = groupsOut[gk]
+            local gr = r.groups[gk]
             if not gr then
                 gr = { name = name, from = e.from, to = to, n = 0 }
-                groupsOut[gk] = gr
-                order[#order + 1] = gr
+                r.groups[gk] = gr
+                r.order[#r.order + 1] = gr
             end
             gr.n = gr.n + 1
         end
     end
-    if moved == 0 then
-        say(sk .. "|file", "beacon " .. sk .. ": " .. #snap .. " item(s) in the crew's crates have no Empire home with room yet")
+    for _, sk in ipairs(order) do
+        local r = per[sk]
+        if r.moved == 0 then
+            say(sk .. "|file", "beacon " .. sk .. ": " .. r.n .. " item(s) in the crew's crates have no Empire home with room yet")
+        else
+            told[sk .. "|file"] = nil
+            local mem = sub(last, sk)
+            local parts = {}
+            for _, gr in ipairs(r.order) do
+                parts[#parts + 1] = gr.n .. " " .. gr.name .. " (" .. gr.from .. " -> " .. gr.to .. ")"
+                table.insert(mem, 1, { name = gr.name, n = gr.n, from = gr.from, to = gr.to })
+            end
+            while #mem > CFG.LAST_N do table.remove(mem) end
+            print(TAG .. "beacon " .. sk .. ": filed " .. r.moved .. " item" .. (r.moved == 1 and "" or "s")
+                .. " from the crew's crates: " .. table.concat(parts, ", "))
+        end
+    end
+    if moved > 0 then
+        pcall(function() if isFn(EmpireBaseCache, "invalidate") then EmpireBaseCache.invalidate() end end)
+        pcall(function() if isFn(EmpireSortAll, "refreshUI") then EmpireSortAll.refreshUI() end end)
+        bo.gap, bo.skip, bo.seen = 1, 0, {}
+        ctx.changes = ctx.changes + 1
+        ctx.filed = (ctx.filed or 0) + moved
         return
     end
-    told[sk .. "|file"] = nil
-    local parts = {}
-    for _, gr in ipairs(order) do
-        parts[#parts + 1] = gr.n .. " " .. gr.name .. " (" .. gr.from .. " -> " .. gr.to .. ")"
-        table.insert(mem, 1, { name = gr.name, n = gr.n, from = gr.from, to = gr.to })
-    end
-    while #mem > CFG.LAST_N do table.remove(mem) end
-    ctx.changes = ctx.changes + 1
-    ctx.filed = (ctx.filed or 0) + moved
-    print(TAG .. "beacon " .. sk .. ": filed " .. moved .. " item" .. (moved == 1 and "" or "s") .. " from the crew's crates: "
-        .. table.concat(parts, ", "))
+    -- nothing could move (no home with room, a bag with items in it, an item the sorter never moves): wait longer
+    bo.gap = math.min(bo.gap * 2, CFG.MAX_BACKOFF)
+    bo.skip = bo.gap - 1
+    local seen = {}
+    for _, e in ipairs(F.snap) do seen[e.id] = true end
+    bo.seen = seen
 end
 
 -- ---------- the pass ----------
@@ -1005,6 +1266,7 @@ function M.auto()
     local ctx = { player = p, changes = 0, rows = nil }
     local sites = mySites(a)
     if #sites == 0 then return 0 end
+    ctx.zones, ctx.owners = zoneOwners(a, sites)
     for _, site in ipairs(sites) do
         local sk = a.R.KeyFor(site.x, site.y, site.z or 0)
         local ok, err = pcall(intakePass, a, ctx, d, site, sk)
@@ -1014,6 +1276,8 @@ function M.auto()
         ok, err = pcall(filePass, a, ctx, d, fresh(a, sk, site), sk)
         if not ok then say(sk .. "|ferr", "beacon " .. sk .. ": filing failed: " .. tostring(err)) end
     end
+    local ok, err = pcall(fileRun, a, ctx)
+    if not ok then say("file|err", "filing failed: " .. tostring(err)) end
     return ctx.changes
 end
 
@@ -1025,7 +1289,8 @@ local function crateInfo(a, key, by)
 end
 
 -- Per crew base: { key, collection, produce, fish, dung (each { key, where = "x,y,z", by = "auto" | "you" } or nil),
---   extra = { more collection crates }, zones = { { lead, name, keepers = { names }, raking, slaughter,
+--   extra = { more collection crates }, zones = { { lead, name, shared (another crew base counts it too: left to you),
+--   keepers = { names }, raking, slaughter,
 --   troughs = { { key, role = "w" | "f" | nil, by } } } }, filed = { { name, n, from, to }, newest first } }.
 -- on = filing is on. Cheap: saved data, NPC Crew's cached zone list, and the troughs of loaded zones.
 function M.status(player)
@@ -1036,7 +1301,9 @@ function M.status(player)
     local farm = nil
     pcall(function() farm = ModData.getOrCreate("EmpireCrewFarmAuto") end)
     local farmCrate = type(farm) == "table" and type(farm.crate) == "table" and farm.crate or {}
-    for _, site in ipairs(mySites(a)) do
+    local sites = mySites(a)
+    local bySite, owners = zoneOwners(a, sites)
+    for _, site in ipairs(sites) do
         local sk = a.R.KeyFor(site.x, site.y, site.z or 0)
         local s = storageOf(site)
         local function by(key, rec) return (rec ~= nil and rec == key) and "auto" or "you" end
@@ -1052,8 +1319,8 @@ function M.status(player)
             end
         end
         local tOurs = type(d.trough) == "table" and d.trough[sk] or {}
-        for _, g in ipairs(zonesOf(a, site)) do
-            local z = { lead = g.lead, name = zoneName(g), keepers = {}, troughs = {} }
+        for _, g in ipairs(bySite[sk] or zonesOf(a, site)) do
+            local z = { lead = g.lead, name = zoneName(g), shared = shared(owners, g), keepers = {}, troughs = {} }
             pcall(function()
                 for _, e in ipairs(a.Lv.KeepersOf(site, g.lead) or {}) do z.keepers[#z.keepers + 1] = tostring(e.name or "?") end
             end)
