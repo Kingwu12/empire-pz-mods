@@ -3245,10 +3245,25 @@ local function takeItem(bc, ft, ok)
     end
     return nil
 end
+-- the item takeItem would take, left where it is (84_CrewHunger eats part of it in place: a pot feeds several meals)
+local function peekItem(bc, ft, ok)
+    local e = bc.byType[ft]
+    if e == nil then return nil end
+    e = entryOf(bc, ft)
+    local refs = e.refs
+    for i = #refs, 1, -1 do
+        local r = refs[i]
+        if type(r) == "table" and type(r.s) == "table" and (num(r.u) or 0) > 0 and stillIn(r.s.c, r.it)
+            and (ok == nil or ok(r.it)) then
+            return r.it
+        end
+    end
+    return nil
+end
 M._cu = { dayPoints = dayPoints, growSkill = growSkill, lineOf = lineOf, batchOf = batchOf, stationOf = stationOf,
     store = store, uidOf = uidOf, siteOf = siteOf, siteKey = siteKey, hourNow = hourNow, roomFor = roomFor,
     indexAdd = indexAdd, unitsOf = unitsOf, weightOf = weightOf, rareFind = rareFind, PC = PC, LINE = LINE,
-    needsOf = needsOf, noteGranted = noteGranted, takeItem = takeItem, CFG = CFG }
+    needsOf = needsOf, noteGranted = noteGranted, takeItem = takeItem, peekItem = peekItem, CFG = CFG }
 end
 
 -- ---------- 1. the lines ----------

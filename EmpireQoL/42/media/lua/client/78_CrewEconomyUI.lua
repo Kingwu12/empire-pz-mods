@@ -444,7 +444,8 @@ function UI.tiles(d)
     elseif f.stock then fv, fc = f.stock .. " items", C.text end
     local fw = M.foodWords and M.foodWords(f, crew) or ""
     tiles[2] = { label = L[2], value = fv, col = fc,
-        tip = "Food items in base storage: " .. tostring(f.stock or "not read yet") .. ". The crew eat "
+        tip = "Food items in base storage: " .. tostring(f.stock or "not read yet")
+            .. ((f.stockKcal and M.kcalText) and (" (" .. M.kcalText(f.stockKcal) .. ")") or "") .. ". The crew eat "
             .. M.fmt1(f.avg or f.today or 0) .. " meals a day." .. (fw ~= "" and (" " .. fw) or "") }
     local first = nil
     for _, r in ipairs(d.stock or {}) do if r.daysLeft then first = r; break end end
@@ -724,8 +725,10 @@ function UI.buildTabs()
             for _, r in ipairs(d.chainRows or {}) do if r.slow then n = n + 1 end end
             return n > 0 and { n = tostring(n), col = C.redBtn } or nil
         elseif key == "hands" then
-            local n = #(((d.hands or {}).needs) or {})
-            return n > 0 and { n = tostring(n), col = C.amberFill } or nil
+            local list = ((d.hands or {}).needs) or {}
+            local n, red = #list, false
+            for _, nd in ipairs(list) do if type(nd) == "table" and nd.tone == "bad" then red = true end end
+            return n > 0 and { n = tostring(n), col = red and C.redBtn or C.amberFill } or nil
         elseif key == "areas" then
             -- areas nobody works (a wood yard is every forester's)
             local n = 0
@@ -1604,9 +1607,12 @@ function UI.buildProd()
         local words = M.foodWords and M.foodWords(f, (d.totals or {}).crew) or ""
         inL[1] = { name = "Food", value = M.fmt1(f.perDay or f.today or 0) .. " meals", today = f.today, note = note, noteCol = noteCol,
             noteLong = why and (note .. "; " .. why) or nil,
-            tip = "Meals a day (7-day average): " .. M.fmt1(f.perDay or f.today or 0) .. "; " .. tostring(f.today or 0) .. " today."
-                .. " Food the crew eat in the base: " .. tostring(f.stock or "not read yet")
-                .. (f.daysLeft and (", about " .. UI.daysText(f.daysLeft) .. " at this rate") or "") .. "."
+            tip = "Meals a day (7-day average): " .. M.fmt1(f.perDay or f.today or 0)
+                .. ((f.kcalAvg and M.kcalText) and (" (" .. M.kcalText(f.kcalAvg) .. ")") or "") .. "; " .. M.fmt1(f.today or 0)
+                .. " today." .. " Food the crew eat in the base: " .. tostring(f.stock or "not read yet")
+                .. ((f.stockKcal and M.kcalText) and (" items, " .. M.kcalText(f.stockKcal)) or "")
+                .. (f.daysLeft and (", about " .. UI.daysText(f.daysLeft)
+                    .. ((f.stockKcal and " for the whole crew at 2 meals a day each") or " at this rate")) or "") .. "."
                 .. (words ~= "" and (" " .. words) or "") }
         local w = fl.water or {}
         inL[2] = { name = "Water", value = M.fmt1(w.perDay or w.today or 0) .. " drinks", today = w.today,
@@ -2146,8 +2152,9 @@ function UI.buildHands()
             local cut = table.concat(lines, " ") ~= nd.text
             local ch = math.max(#lines * m.fh, (fw > 0) and m.btnH or 0) + 2 * m.bp
             blocks[#blocks + 1] = { h = ch + G, draw = function(p, y)
-                p:fill(0, y, W, ch, C.amberFill, 0.55)
-                p:line(0, y, W, ch, C.amberLine, 0.8)
+                local bad = nd.tone == "bad"
+                p:fill(0, y, W, ch, bad and C.redRow or C.amberFill, bad and 0.95 or 0.55)
+                p:line(0, y, W, ch, bad and C.bad or C.amberLine, 0.8)
                 local ty = y + floor((ch - #lines * m.fh) / 2)
                 for i, l in ipairs(lines) do p:text(l, m.bp, ty + (i - 1) * m.fh, C.text, m.F) end
                 p:hit(0, y, W - ((fw > 0) and (fw + m.bp) or 0), ch, "need", nd, cut and (nd.text .. " " .. (nd.tip or "")) or nd.tip)

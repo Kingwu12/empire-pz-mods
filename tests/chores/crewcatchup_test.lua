@@ -12,12 +12,15 @@
 -- Stand-ins: NPC Crew and base storage as in crewpipes_test.lua, plus food items (Food: getHungChange, getOffAgeMax,
 -- isRotten), NPC Crew's water spots (Base.SpotsCached, Base.P.water, Water.IsVessel / HasFluid / IsEndless; a lake, a
 -- barrel), OptStore's NeedsRateMult, 74's horde count, and a recording stand-in for 76 (or the real 76).
+-- 2 Dec 2026: with 84_CrewHunger (the 6th argument) a day away is two meals of 1,100 kcal, paid by calories (H below).
 -- Run: NODE_PATH=$HOME/node_modules node tests/chores/runner.js EmpireQoL/42/media/lua/client/81_CrewCatchUp.lua \
 --          tests/chores/crewcatchup_test.lua EmpireQoL/42/media/lua/client/75_CrewWork.lua \
---          EmpireQoL/42/media/lua/client/62_CrewReloader.lua EmpireQoL/42/media/lua/client/76_CrewEconomy.lua
+--          EmpireQoL/42/media/lua/client/62_CrewReloader.lua EmpireQoL/42/media/lua/client/76_CrewEconomy.lua \
+--          EmpireQoL/42/media/lua/client/84_CrewHunger.lua
 assert(type(SRC2) == "string" and SRC2:find("EmpireCrewWork", 1, true), "75_CrewWork.lua as the 3rd argument")
 assert(type(SRC3) == "string" and SRC3:find("EmpireCrewReloader", 1, true), "62_CrewReloader.lua as the 4th argument")
 assert(type(SRC4) == "string" and SRC4:find("EmpireCrewEconomy", 1, true), "76_CrewEconomy.lua as the 5th argument")
+assert(type(SRC5) == "string" and SRC5:find("EmpireCrewHunger", 1, true), "84_CrewHunger.lua as the 6th argument")
 local lines = {}
 local realprint = print
 function print(...) local t = {}; for i = 1, select("#", ...) do t[#t + 1] = tostring((select(i, ...))) end; lines[#lines + 1] = table.concat(t, " ") end
@@ -380,11 +383,14 @@ end
 
 -- ---- food (vanilla-like: a tin keeps, venison spoils in days) ----
 local FOOD = {
-  ["Base.TinnedBeans"] = {cls = {Food = true}, hc = -20, off = 1e9},
-  ["Base.Crisps"] = {cls = {Food = true}, hc = -10, off = 1e9},
-  ["Base.Venison"] = {cls = {Food = true}, hc = -30, off = 2},
+  ["Base.TinnedBeans"] = {cls = {Food = true}, hc = -20, off = 1e9, kcal = 560},
+  ["Base.Crisps"] = {cls = {Food = true}, hc = -10, off = 1e9, kcal = 150},
+  ["Base.Venison"] = {cls = {Food = true}, hc = -30, off = 2, kcal = 400},
+  ["Base.Stew"] = {cls = {Food = true}, hc = -100, off = 1e9, kcal = 5000},   -- a big pot
 }
 function IT:getHungChange() return self.hc or 0 end
+function IT:getCalories() return self.kcal or 0 end
+function IT:multiplyFoodValues(f) self.hc, self.kcal = (self.hc or 0) * f, (self.kcal or 0) * f end   -- vanilla Food
 function IT:getOffAgeMax() return self.off or 1e9 end
 function IT:isRotten() return self.rotten == true end
 local function food(ft, extra) local o = rcopy(FOOD[ft]); for k, v in pairs(extra or {}) do o[k] = v end; return o end
@@ -435,7 +441,7 @@ local function boot(o)
     md.EmpireCrewWork = {mig = {todo = {}}}   -- the one-time switch is done (crewwork_test.lua)
     if o.pipes == false then md.EmpireCrewWork.pipes = false end
   end
-  EmpireCrewReloader, EmpireCrewWork, EmpireCrewEconomy, EmpireCrewCatchUp = nil, nil, nil, nil
+  EmpireCrewReloader, EmpireCrewWork, EmpireCrewEconomy, EmpireCrewCatchUp, EmpireCrewHunger = nil, nil, nil, nil, nil
   EmpireSortAll = {storage = {}}   -- the sorter without its homeFor (o.homeFor plays the sorter's)
   if o.homeFor then EmpireSortAll.storage.homeFor = o.homeFor end
   MS_STEP = 0
@@ -484,6 +490,7 @@ local function boot(o)
   f()
   M = EmpireCrewWork
   if o.econ then assert(load(SRC4, "76_CrewEconomy"))() else econMock() end
+  if o.hunger then assert(load(o.src84 or SRC5, "84_CrewHunger"))() end
   local g, err2 = load(o.src or SRC, "81_CrewCatchUp")
   if not g then error(err2) end
   g()
@@ -549,7 +556,7 @@ local function haloText() local t = {}; for _, h in ipairs(halos) do t[#t + 1] =
 local function scA(o)
   o = o or {}
   boot({src = o.src, src75 = o.src75, pipes = o.pipes or false, needs = o.needs, homeFor = o.homeFor, water = o.water,
-    litres = o.litres, fr = o.fr, econ = o.econ, rate = o.rate, crit = o.crit, noNeeds = o.noNeeds})
+    litres = o.litres, fr = o.fr, econ = o.econ, rate = o.rate, crit = o.crit, noNeeds = o.noNeeds, hunger = o.hunger, src84 = o.src84})
   for k, v in pairs(o.cfg or {}) do C.CFG[k] = v end
   for _, x in ipairs(o.food or {}) do put(x.box or BOX2, x.ft, x.n, food(x.ft, x.o)) end
   local b, z = npc(o.name or "Sam Smith", {st = o.st or "smithing", plan = rcopy(o.plan or SMITH), prog = o.prog})
@@ -839,6 +846,34 @@ do
     and lastLine("a settle tick took") ~= nil, lastLine("a settle tick took"))
 end
 
+-- =========================== H. realistic hunger (84_CrewHunger): two meals a day by calories ===========================
+do
+  needsRun({hunger = true, water = "none"})
+  expect("H 84 loaded: a day's hunger is 140 (two meals from 70), NeedsRateMult 1", near(C.needRates().hunger, 140)
+    and C.needRates().at == 70 and near(C.needRates().thirst, 48))
+  scA({hunger = true, needs = 3, water = "none"})
+  expect("H NeedsRateMult 3: still 140 (divided out); thirst stays NPC Crew's (144)", near(C.needRates().hunger, 140)
+    and near(C.needRates().thirst, 144))
+  local pot = needsRun({hunger = true, econ = true, food = {{ft = "Base.Stew", n = 1}}})
+  expect("H three days away on one 5,000 kcal pot: 2 meals a day eaten from it in part, the last 600 kcal on day 4, then short",
+    pot.console and pot.console:find("ate 5, drank 1", 1, true) ~= nil and pot.console:find("short of: food", 1, true) ~= nil
+    and cnt("Base.Stew") == 0, pot.console)
+  local E = EmpireCrewEconomy
+  local d2, d4 = E.state().days["2"], E.state().days["4"]
+  expect("H the books: day 2 two parts (2,200 kcal away, no item), day 4 the pot's last 600 kcal (one item)", d2 and d4
+    and near(d2.kcal, 2200) and near(d2.kcalAway, 2200) and d2.ate["Base.Stew"] == nil and (d2.ateAway or 0) == 0
+    and d4.ate["Base.Stew"] == 1 and d4.ateAway == 1 and near(d4.kcal, 600) and near(d4.kcalAway, 600), d2 and d2.kcal)
+  local beans = needsRun({hunger = true, food = {{ft = "Base.TinnedBeans", n = 12}}})
+  local left = 0
+  for _, x in ipairs(BOX2.items) do if x.ft == "Base.TinnedBeans" then left = left + x.kcal end end
+  expect("H enough tins (12 x 560 kcal): 6 meals over 3 days, 6,600 kcal eaten, 120 kcal left in one tin, short of nothing",
+    beans.console and beans.console:find("ate 6, drank 1", 1, true) ~= nil and beans.console:find("short of: nothing", 1, true) ~= nil
+    and cnt("Base.TinnedBeans") == 1 and near(left, 120), beans.console .. " left " .. left)
+  local off = scA({hunger = true, needs = 0, food = {{ft = "Base.TinnedBeans", n = 4}}})
+  expect("H NeedsRateMult 0: needs off, nothing eaten", off.console and off.console:find("ate 0,", 1, true) ~= nil
+    and cnt("Base.TinnedBeans") == 4, off.console)
+end
+
 -- =========================== L. mutations (the checks catch a broken file) ===========================
 local function mutate(from, to, src)
   src = src or SRC
@@ -884,6 +919,16 @@ expect("L mutation: the night plan's day job not read -> the back-at-night check
   not consoleHas(asleepRun(mutate('if isFn(EmpireCrewSleep, "dayProg") then', "if false then"), true), "days 2-4 settled"))
 expect("L mutation: 75's window row grants a member with no body -> the peek check fails",
   not consoleHas(peekRun(mutate("if today and m.day ~= today and not peek then", "if today and m.day ~= today then", SRC2)), "days 2-4 settled"))
+
+expect("L mutation: the realistic day not used -> the pot check fails",
+  not consoleHas(needsRun({hunger = true, food = {{ft = "Base.Stew", n = 1}}, src = mutate("        h = hungerDay(job, bc, r)\n",
+    "        h = h\n")}), "ate 5, drank 1"))
+expect("L mutation: 84's day of hunger not read -> the pot check fails",
+  not consoleHas(needsRun({hunger = true, food = {{ft = "Base.Stew", n = 1}}, src = mutate(
+    'if isFn(H, "dayRise") then pcall(function() hDay = tonumber(H.dayRise()) or hDay end) end', "")}), "ate 5, drank 1"))
+expect("L mutation: no part eaten in place -> the tins check fails",
+  not consoleHas(needsRun({hunger = true, food = {{ft = "Base.TinnedBeans", n = 12}}, src = mutate(
+    "local part = kc and H.eatPart(it, need - ate, kc) or nil", "local part = nil")}), "ate 6, drank 1, short of: nothing"))
 
 realprint(n .. " checks, " .. fails .. " failed")
 if fails > 0 then os.exit(1) end

@@ -430,6 +430,11 @@ function SC.food()
   ok = chk("1 food short: the ammo job waits for crew", shortOf(p):find("Reloader", 1, true) ~= nil, shortOf(p)) and ok
   ok = chk("1 the head says how long food lasts", tostring(p.food.text):find("Food lasts 1 day (6 eaten a day, 9 in storage)", 1, true) ~= nil,
     p.food.text) and ok
+  -- 2 Dec 2026, 84_CrewHunger: the days and meals by calories, the calories in storage named
+  FOOD = {daysLeft = 1.5, stock = 9, avg = 4.5, stockKcal = 13200, needKcal = 8800}
+  p = PL.plan(PLAYER)
+  ok = chk("1 by calories: the head says the meals a day and the kcal in storage", p.food.days == 1.5 and p.food.kcal == 13200
+    and tostring(p.food.text):find("Food lasts 1 day (4.5 meals a day, 13,200 kcal in storage)", 1, true) ~= nil, p.food.text) and ok
   FOOD = {daysLeft = 30, stock = 180, avg = 6}
   p = PL.plan(PLAYER)
   ok = chk("1 food plenty: the levelled reloader stays", job(p, "Ana") == "reloading" and row(p, "Ana").changed == false
