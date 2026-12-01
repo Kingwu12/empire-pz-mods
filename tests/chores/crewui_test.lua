@@ -548,10 +548,12 @@ for i = 1, 30 do
 end
 for b = 1, 8 do ITEMS["Base.Made" .. b] = {FINALS[b], "Normal"} end
 function getScriptManager()
+  ItemType = ItemType or {FOOD = {"ItemType.FOOD"}, NORMAL = {"ItemType.NORMAL"}}
   return {FindItem = function(_, ft)
     local it = ITEMS[ft]
     if not it then return nil end
-    return {getDisplayName = function() return it[1] end, getTypeString = function() return it[2] end}
+    return {getDisplayName = function() return it[1] end,   -- 42.22: no getTypeString
+      isItemType = function(_, t) return t ~= nil and t == ItemType.FOOD and it[2] == "Food" end}
   end}
 end
 local STOCK, SEEDECON = {}, nil
@@ -1358,6 +1360,39 @@ for _, f in ipairs({"Medium", "Large"}) do
   name, p = runScene(f, 800, 600, "demo", "production", "stopped", nil, toStopped)
   expect("B " .. name .. ": the stopped chains in a narrow window, clean", #p == 0 and has("Open the Animals tab") ~= nil,
     table.concat(p, " | "))
+end
+-- sealed cans and no can opener (2 Dec 2026, 84_CrewHunger): one state through the real 76. The Food lasts tile, the
+-- tab's food line, the Hands off food line and its "3 cans: needs a can opener." to-do all come from 76's foodDays
+-- (crew x 2,200 kcal a day, 6 days of food the crew can eat; 3 sealed tins not counted)
+do
+  local keepH = EmpireCrewHunger
+  local function cansState(win)
+    local crew = #DATA.rows
+    EmpireCrewHunger = {meals = function(k) return k / 1100 end, dayKcal = function() return 2200 end,
+      crewCount = function() return crew end, cansShut = function() return {n = 3, kinds = {"Base.TinnedBeans"}} end,
+      model = function() return {realistic = true, on = true, perDay = 2, every = 0.5, kcalDay = 2200, mealKcal = 1100} end}
+    local byType = {["Base.Stew"] = {food = true, kcal = crew * 2200 * 6, n = 4, items = 4, refs = {{s = {c = {}}}}}}
+    EmpireCrewWork.storeList = function() return {{kcal = true, byType = byType}} end
+    E._forgetFoodDays()
+    local fd = E.foodDays(true)
+    local ef = DATA.econ.food
+    ef.model = {realistic = true, perDay = 2, kcalDay = 2200, mealKcal = 1100}
+    ef.kcalAvg, ef.kcalToday = crew * 2200, crew * 1100
+    ef.stockKcal, ef.needKcal, ef.crew, ef.daysLeft, ef.cansShut = fd.stockKcal, fd.needKcal, fd.crew, fd.days, fd.cansShut
+    win:refresh(true)
+  end
+  local name, p = runScene("Medium", 1280, 800, "demo", "hands", "cans", nil, cansState)
+  local crewN = #DATA.rows
+  local line = "for 6 days (" .. E.kcalText(crewN * 2200 * 6) .. " in storage, the crew of " .. crewN .. " eat "
+    .. E.kcalText(crewN * 2200) .. " a day)"
+  expect("B " .. name .. ": Hands off with sealed cans and no opener: the to-do \"3 cans: needs a can opener.\" and the food"
+    .. " line from the same 6 days, clean", #p == 0 and has("3 cans: needs a can opener.") ~= nil and has(line) ~= nil,
+    table.concat(p, " | ") .. " / " .. line)
+  name, p = runScene("Medium", 1280, 800, "demo", "production", "cans", nil, cansState)
+  expect("B " .. name .. ": the Economy tab: Food lasts 6 days, and the food line says \"3 cans: needs a can opener\", clean",
+    #p == 0 and has("3 cans: needs a can opener") ~= nil and has("6 days") ~= nil, table.concat(p, " | "))
+  EmpireCrewHunger = keepH
+  E._forgetFoodDays()
 end
 -- realistic hunger (84_CrewHunger): 76's food by calories, 1.4 days of food in storage (76's foodDays)
 do

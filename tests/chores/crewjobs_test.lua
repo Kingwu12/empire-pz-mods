@@ -842,5 +842,50 @@ for _, mu in ipairs(MU) do
 end
 M = EmpireCrewJobs
 
+-- whereOf (2 Dec 2026, King's log: "__concat not defined" at 63:1147 from the Work areas tab): which way an area lies,
+-- in all 8 directions, negative dx/dy too, under Kahlua's math (no math.atan2, a one-argument math.atan). y grows south.
+do
+  local function whereWith(src)
+    local keepA2, keepA = math.atan2, math.atan
+    local one = keepA
+    math.atan2, math.atan = nil, function(y) return one(y) end
+    local ok = pcall(function() assert(load(src, "63_CrewAutoJobs"))() end)
+    local w = ok and EmpireCrewJobs._whereOf or nil
+    local site = {x = 100, y = 100}
+    local function at(dx, dy)
+      local r = nil
+      pcall(function() r = w(site, {{x1 = 100 + dx - 2, x2 = 100 + dx + 2, y1 = 100 + dy - 2, y2 = 100 + dy + 2}}) end)
+      return r
+    end
+    local out = {
+      at(50, 0), at(40, 40), at(0, 50), at(-40, 40), at(-50, 0), at(-40, -40), at(0, -50), at(40, -40),
+      at(50, 15), at(50, 25), at(-15, -50), at(3, 4),
+    }
+    math.atan2, math.atan = keepA2, keepA
+    load63(SRC)
+    return out
+  end
+  local WANT = {"50 tiles east of the base", "57 tiles south-east of the base", "50 tiles south of the base",
+    "57 tiles south-west of the base", "50 tiles west of the base", "57 tiles north-west of the base",
+    "50 tiles north of the base", "57 tiles north-east of the base", "52 tiles east of the base",
+    "56 tiles south-east of the base", "52 tiles north of the base", "At the base"}
+  local function allRight(out)
+    for i, w in ipairs(WANT) do if out[i] ~= w then return false, i .. ": " .. tostring(out[i]) end end
+    return true
+  end
+  local ok, bad = allRight(whereWith(SRC))
+  expect("whereOf: 8 directions and near-axis cases, negative dx/dy, Kahlua's math (no atan2)", ok, bad)
+  local old = SRC:gsub("return d %.%. \" tiles \" %.%. dirOf%(dx, dy%) %.%. \" of the base\"",
+    "local i = math.floor((math.atan2 or math.atan)(dy, dx) / (2 * math.pi) * 8 + 0.5) %% 8\n"
+    .. "    local DIRS = { \"east\", \"south-east\", \"south\", \"south-west\", \"west\", \"north-west\", \"north\", \"north-east\" }\n"
+    .. "    return d .. \" tiles \" .. DIRS[i + 1] .. \" of the base\"")
+  expect("whereOf mutation 'the old atan index' applies", old ~= SRC)
+  expect("whereOf mutation 'the old atan index' caught", not allRight(whereWith(old)))
+  local wide = SRC:gsub("local TAN22 = 0%.41421356", "local TAN22 = 1")
+  expect("whereOf mutation 'diagonals never chosen (tan 45)' caught", wide ~= SRC and not allRight(whereWith(wide)))
+  local flip = SRC:gsub('local ns = %(dy >= 0%) and "south" or "north"', 'local ns = (dy >= 0) and "north" or "south"')
+  expect("whereOf mutation 'north and south swapped' caught", flip ~= SRC and not allRight(whereWith(flip)))
+end
+
 realprint(string.format("%d checks, %d failed", n, fails))
 if fails > 0 then os.exit(1) end

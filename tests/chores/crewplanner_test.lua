@@ -18,7 +18,9 @@
 -- (one halo, trade leavers first, the bench handed over), the morning re-plan (one move a day at most, never a pinned
 -- or hand-given member), away, unwell and asleep members marked and applied later, following, guard and Stay never
 -- moved, the preview laid out without overlaps at several sizes and text sizes (2x font too), no she/her in what a
--- player reads, and a mutation of each key rule caught.
+-- player reads, and a mutation of each key rule caught. Also (2 Dec 2026) one food-days figure: the real 76 and 78
+-- reloaded at the end, and the Economy tab's header, its Food lasts tile, the Hands off food line and the plan's "Food
+-- lasts N days" all read 76's foodDays from one state.
 -- Run: NODE_PATH=$HOME/node_modules node tests/chores/runner.js EmpireQoL/42/media/lua/client/80_CrewPlanner.lua \
 --        tests/chores/crewplanner_test.lua EmpireQoL/42/media/lua/client/63_CrewAutoJobs.lua \
 --        EmpireQoL/42/media/lua/client/76_CrewEconomy.lua EmpireQoL/42/media/lua/client/78_CrewEconomyUI.lua [PLANNER_DUMP]
@@ -1529,6 +1531,75 @@ for _, mu in ipairs(MUTANTS) do
   else expect("M mutation '" .. mu[1] .. "' is caught", probe(src, mu[2]) == false) end
 end
 DUMP = wasDump
+
+-- ===================== one food-days figure (2 Dec 2026) =====================
+-- A Hands off preview said "for 9 days (39,600 kcal in storage, the crew of 3 eat 6,600 kcal a day)" beside a "Food
+-- lasts 5.3 days" tile (preview fixtures, crewui_test). In the mod every food-days number is one figure from one source,
+-- 76's foodDays: kcal the crew can eat in base storage / kcal the crew eat a day. From one state (3 crew, 2,200 kcal a
+-- day each, 39,600 kcal of food in storage = 6 days) the header line, the Economy tab's Food lasts tile, the Hands off
+-- food line and Best jobs' "Food lasts N days" must all say 6.
+local function oneFigure(src76)
+  local keepH, keepStore, keepNeeds, keepFR = EmpireCrewHunger, EmpireCrewWork.storeList, BanditsNPC.Needs, BanditsNPC.FoodRules
+  local out = {}
+  local okF, err = pcall(function()
+    -- the real 76 and 78 (the tests above stub E.economy), or a mutated 76
+    assert(load(src76 or SRC3, "76_CrewEconomy"))()
+    assert(load(SRC4, "78_CrewEconomyUI"))()
+    local E2 = EmpireCrewEconomy
+    EmpireCrewHunger = {dayKcal = function() return 2200 end, crewCount = function() return 3 end,
+      meals = function(k) return k / 1100 end, cansShut = function() return nil end,
+      model = function() return {realistic = true, on = true, perDay = 2, every = 0.5, kcalDay = 2200, mealKcal = 1100} end}
+    BanditsNPC.Needs, BanditsNPC.FoodRules = {}, nil
+    local byType = {}
+    for ft, k in pairs({["Base.TinnedBeans"] = 12000, ["Base.Stew"] = 18000, ["Base.Bass"] = 9600}) do
+      byType[ft] = {food = true, kcal = k, n = 1, items = 1, refs = {{s = {c = {}}}}}
+    end
+    EmpireCrewWork.storeList = function() return {{kcal = true, byType = byType}} end
+    NOW = NOW + 100000
+    E2._forgetFoodDays()
+    local econ = E2.economy()
+    out.econ = econ.food.daysLeft
+    out.header = select(2, E2.headerLines({crew = 3, working = 3, food = econ.food}))   -- the food line
+    out.tile = E2.UI.tiles({totals = {crew = 3, working = 3}, econ = econ})[2].value
+    local v = E2.handsOff(PLAYER)
+    local sec = v and v.sections and v.sections[1]
+    out.hands = sec and sec.title == "Food" and sec.lines[1] and sec.lines[1].value or nil
+    local p = PL.plan(PLAYER)
+    out.plan = p and p.food and p.food.text
+    out.planDays = p and p.food and p.food.days
+  end)
+  EmpireCrewHunger, EmpireCrewWork.storeList, BanditsNPC.Needs, BanditsNPC.FoodRules = keepH, keepStore, keepNeeds, keepFR
+  if src76 then
+    assert(load(SRC3, "76_CrewEconomy"))()
+    assert(load(SRC4, "78_CrewEconomyUI"))()
+  end
+  if not okF then out.err = tostring(err) end
+  return out
+end
+local function allSix(o)
+  return o.econ ~= nil and math.abs(o.econ - 6) < 1e-9 and o.planDays ~= nil and math.abs(o.planDays - 6) < 1e-9
+    and type(o.header) == "string" and o.header:find("food for about 6 days (39,600 kcal in storage)", 1, true) ~= nil
+    and o.tile == "6 days"
+    and o.hands == "for 6 days (39,600 kcal in storage, the crew of 3 eat 6,600 kcal a day)"
+    and type(o.plan) == "string" and o.plan:find("Food lasts 6 days", 1, true) == 1
+end
+local one = oneFigure(nil)
+local detail = table.concat({tostring(one.econ), tostring(one.header), tostring(one.tile), tostring(one.hands),
+  tostring(one.plan), tostring(one.err)}, " | ")
+expect("one food-days figure: the Economy tab's numbers, its header, the Food lasts tile, the Hands off food line and Best"
+  .. " jobs all say 6 days for 39,600 kcal and a crew of 3 eating 6,600 kcal a day", allSix(one), detail)
+local function mut76(a, b)
+  local s, e = SRC3:find(a, 1, true)
+  if not s then return nil end
+  return SRC3:sub(1, s - 1) .. b .. SRC3:sub(e + 1)
+end
+local M1 = mut76("            fd.daysLeft = fdays.days   -- the one food-days figure", "            -- (no days)")
+expect("one food-days figure mutation 'the tab keeps the old count by pieces' applies and is caught", M1 ~= nil and not allSix(oneFigure(M1)))
+local M2 = mut76("    local d = tonumber(fd.days) or 0\n", "    local d = (tonumber(fd.stockKcal) or 0) / (crew * 1100)\n")
+expect("one food-days figure mutation 'the Hands off line works out its own days (by meals)' applies and is caught",
+  M2 ~= nil and not allSix(oneFigure(M2)))
+local after = oneFigure(nil)
+expect("one food-days figure: 76 and 78 back to the real source after the mutants", allSix(after))
 
 realprint(string.format("%d checks, %d failed", n, fails))
 if fails > 0 then os.exit(1) end

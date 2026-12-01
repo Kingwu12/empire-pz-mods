@@ -112,6 +112,11 @@ fi
 bg=$(find Empire* -name '*.lua' -print0 | xargs -0 perl -ne 'if (/pcall\(function\(\).*?BanditBrain\.Get\(([\w.]+)\)/) { my $q = quotemeta($1); print "$ARGV:$.\n" unless /if $q then|$q and BanditBrain\.Get/ } close ARGV if eof')
 if [ -n "$bg" ]; then failed=1; echo "FAIL brainget: pcall'd BanditBrain.Get without a nil check at:"; printf '%s\n' "$bg"
 else echo "ok   brainget: every pcall'd BanditBrain.Get checks its argument"; fi
+# King's 2 Dec log: 84_CrewLedger called si:getTypeString(), which 42.22's script Item does not have. A pcall catches
+# it, but the game prints "tried to call nil" with a stack trace every time. Methods 42.22 lacks, called as :name(.
+gone=$(find Empire* -name '*.lua' -print0 | xargs -0 perl -ne 's/--.*$//; print "$ARGV:$.\n" if /:(getTypeString)\(/; close ARGV if eof')
+if [ -n "$gone" ]; then failed=1; echo "FAIL gonemethods: a call to a method 42.22 does not have at:"; printf '%s\n' "$gone"
+else echo "ok   gonemethods: no calls to methods 42.22 does not have (getTypeString)"; fi
 # PC tool (PowerShell): adds new preset mods to an existing save. Skips itself when pwsh is missing.
 if out=$(bash tests/tools/add_to_save_test.sh 2>&1); then printf '%s\n' "$out" | tail -1
 else failed=1; printf '%s\n' "$out" | grep -E 'FAIL' | head -20; fi

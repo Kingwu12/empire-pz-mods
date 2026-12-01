@@ -1135,8 +1135,18 @@ local function basesOf(a, entries)
     return by, order
 end
 
-local DIRS = { "east", "south-east", "south", "south-west", "west", "north-west", "north", "north-east" }
-local atan2 = math.atan2 or math.atan
+-- which way (dx, dy) points, of eight (the game's y grows south). No atan: Kahlua's math has no atan2 and its % of a
+-- negative number is negative, so the old index went nil ("__concat not defined", King's log, 2 Dec 2026). A side within
+-- 22.5 degrees of an axis is that axis: |dy| <= |dx| * tan(22.5) is east or west, |dx| <= |dy| * tan(22.5) south or north.
+local TAN22 = 0.41421356
+local function dirOf(dx, dy)
+    local ax, ay = math.abs(dx), math.abs(dy)
+    local ew = (dx >= 0) and "east" or "west"
+    local ns = (dy >= 0) and "south" or "north"
+    if ay <= ax * TAN22 then return ew end
+    if ax <= ay * TAN22 then return ns end
+    return ns .. "-" .. ew
+end
 
 -- how far and which way from the base an area lies (the game's north is -y), never its coordinates
 local function whereOf(site, parts)
@@ -1151,9 +1161,9 @@ local function whereOf(site, parts)
     local dx, dy = sx / n - site.x, sy / n - site.y
     local d = math.floor(math.sqrt(dx * dx + dy * dy) + 0.5)
     if d < 10 then return "At the base" end
-    local i = math.floor(atan2(dy, dx) / (2 * math.pi) * 8 + 0.5) % 8
-    return d .. " tiles " .. DIRS[i + 1] .. " of the base"
+    return d .. " tiles " .. dirOf(dx, dy) .. " of the base"
 end
+M._whereOf = whereOf
 
 local function sizeOf(parts)
     if type(parts) ~= "table" or not parts[1] then return nil end
