@@ -1698,6 +1698,7 @@ function UI.buildProd()
         for _, r in ipairs(rows) do if tonumber(r.stock) then stockW = math.max(stockW, T.w(m.F, T.num(r.stock))) end end
         local stW = T.w(m.F, "building up")
         for _, r in ipairs(rows) do stW = math.max(stW, T.w(m.F, (EmpireCrewLedger.stateWords(r.state, r.days)))) end
+        local stFull = stW
         stW = math.min(stW, math.max(T.w(m.F, "building up"), floor(W * 0.26)))
         local c = { P = P, G = G, small = small, sh = T.h(small) }
         c.nameX, c.nameW = P, nameW
@@ -1705,6 +1706,7 @@ function UI.buildProd()
         c.barX = c.inR + 2 * G
         c.stateX = W - P - stW
         c.stateW = stW
+        c.stateShort = stFull > stW
         c.stockR = c.stateX - 2 * G
         c.barW = c.stockR - stockW - 2 * G - c.barX
         -- a narrow window: the name gives way first, so the bar keeps at least 8 letters' room
@@ -1718,9 +1720,9 @@ function UI.buildProd()
     end
 
     -- a row's state words: in full, else short, else cut
-    local function stateText(m, r, w)
+    local function stateText(m, r, w, short1)
         local full, short = EmpireCrewLedger.stateWords(r.state, r.days)
-        if T.w(m.F, full) <= w then return full end
+        if T.w(m.F, full) <= w and not short1 then return full end
         if T.w(m.F, short) <= w then return short end
         return T.fit(m.F, short, w)
     end
@@ -1847,7 +1849,7 @@ function UI.buildProd()
         self:text(T.fit(c.small, pw, c.barW), c.barX, y2, C.dim, c.small)
         local st = tonumber(r.stock) and T.num(r.stock) or "-"
         self:text(st, c.stockR - T.w(m.F, st), y1, tonumber(r.stock) and C.text or C.faint, m.F)
-        if r.state then self:text(stateText(m, r, c.stateW), c.stateX, y1, toneCol(r.tone), m.F) end
+        if r.state then self:text(stateText(m, r, c.stateW, c.stateShort), c.stateX, y1, toneCol(r.tone), m.F) end
         self:hit(0, y, W, c.rh - 2, "good", r.key, rowTip(r))
     end
 
@@ -1881,11 +1883,17 @@ function UI.buildProd()
     end
 
     -- "Logs 4, Nails 2 -> 8" (or "work points -> 8")
-    local function takesText(b)
+    -- what a bench takes -> what it makes a day; in a width, the materials are cut and "-> N" stays whole
+    local function takesText(b, font, maxW)
         local parts = {}
         for _, i in ipairs(b.inputs or {}) do parts[#parts + 1] = i.label .. " " .. T.num(i.v) end
         local takes = (#parts > 0) and table.concat(parts, ", ") or "work points"
-        return takes .. " -> " .. T.num(b.madeD)
+        local tail = " -> " .. T.num(b.madeD)
+        if font and maxW and T.w(font, takes .. tail) > maxW then
+            if T.w(font, tail) >= maxW then return T.fit(font, takes .. tail, maxW) end
+            return T.fit(font, takes, maxW - T.w(font, tail)) .. tail
+        end
+        return takes .. tail
     end
     UI.takesText = takesText
 
@@ -1904,8 +1912,7 @@ function UI.buildProd()
         self:text(v, c.inR - T.w(m.F, v), y1, ((b.madeD or 0) > 0.05) and C.text or C.dim, m.F)
         local ts = "today " .. T.num(b.madeT or 0)
         self:text(ts, c.inR - T.w(c.small, ts), y2, C.faint, c.small)
-        local tk = takesText(b)
-        self:text(T.fit(m.F, tk, c.barW), c.barX, y1, C.dim, m.F)
+        self:text(takesText(b, m.F, c.barW), c.barX, y1, C.dim, m.F)
         if b.worst then
             local ws = b.worst.label .. ": " .. (EmpireCrewLedger.stateWords(b.worst.state, b.worst.days))
             self:text(T.fit(c.small, ws, c.barW), c.barX, y2, toneCol(EmpireCrewLedger.TONE[b.worst.state]), c.small)
@@ -1913,7 +1920,7 @@ function UI.buildProd()
         local stock = b.row and b.row.stock
         local st = tonumber(stock) and T.num(stock) or "-"
         self:text(st, c.stockR - T.w(m.F, st), y1, tonumber(stock) and C.text or C.faint, m.F)
-        if b.state then self:text(stateText(m, b, c.stateW), c.stateX, y1, toneCol(b.tone), m.F) end
+        if b.state then self:text(stateText(m, b, c.stateW, c.stateShort), c.stateX, y1, toneCol(b.tone), m.F) end
         local tip = b.label .. ": made " .. T.num(b.madeD) .. " a day (" .. T.num(b.madeT or 0) .. " today) from "
             .. ((#(b.inputs or {}) > 0) and takesText(b):gsub(" %->.*$", "") or "daily work points") .. "."
             .. (b.worst and (" " .. b.worst.label .. " runs down: " .. EmpireCrewLedger.stateWords(b.worst.state, b.worst.days) .. ".") or "")
@@ -1986,8 +1993,10 @@ function UI.buildProd()
             blocks[#blocks + 1] = { h = m.hh + G, draw = function(p, y)
                 p:fill(0, y + floor(G / 2), W, 1, C.line, 0.8)
                 p:text(title, 0, y + G, C.white, m.H)
-                local ts = T.num(total) .. " a day"
-                p:text(ts, W - P - T.w(m.F, ts), y + G + (m.hh - m.fh), C.dim, m.F)
+                if total then
+                    local ts = T.num(total) .. " a day"
+                    p:text(ts, W - P - T.w(m.F, ts), y + G + (m.hh - m.fh), C.dim, m.F)
+                end
             end }
         end
         local lh = m.fh + 4
@@ -2014,18 +2023,26 @@ function UI.buildProd()
         for i, l in ipairs(det.ins) do line(l, i) end
         local otherTip = "You / other: the change in stock since the day's first count, minus everything booked in and out."
             .. " It is what you haul in or take out, what spoils, and what nobody books."
-        if det.other then
+        local otherOut = det.other and det.other < -0.05
+        if det.other and not otherOut then
             local v = det.other
-            line({ label = "You / other" }, #det.ins + 1, ((v > 0.05) and "+" or "") .. T.num(v), (v < -0.05) and C.warn or C.text,
+            line({ label = "You / other" }, #det.ins + 1, ((v > 0.05) and "+" or "") .. T.num(v), C.text,
                 otherTip .. " Counted over " .. T.num(det.otherSpan) .. " days.")
+        elseif otherOut then
+            -- less in the base than booked: it went out unbooked, so it is listed with what goes out
         else
             line({ label = "You / other" }, #det.ins + 1, (det.stock == nil) and "not stored" or "not counted yet", C.faint,
                 otherTip .. ((det.stock == nil) and " This good isn't kept in crates, so there is no count to compare."
                     or " The first count is taken on the next game hour; half a day after it, this line fills in."))
         end
         section("Goes out", det.outD)
-        if #det.outs == 0 then line({ label = "Nothing uses it yet" }, 1, "-", C.faint) end
+        if #det.outs == 0 and not otherOut then line({ label = "Nothing uses it yet" }, 1, "-", C.faint) end
         for i, l in ipairs(det.outs) do line(l, i) end
+        if otherOut then
+            line({ label = "You / other" }, #det.outs + 1, T.num(-det.other), C.warn,
+                otherTip .. " Here it is less than was booked: taken out, spoiled or used where nobody books it. Counted over "
+                .. T.num(det.otherSpan) .. " days.")
+        end
         -- the keep lines: a bench pauses its line once the base holds its keep
         local function btnLine(text, col, label, kind, data, tip)
             local bw = T.w(m.F, label) + 2 * P
@@ -2041,9 +2058,12 @@ function UI.buildProd()
                 p:hit(0, y, bx - G, #lines * m.fh, "dline", nil, text)
             end }
         end
-        if #det.keeps > 0 then blocks[#blocks + 1] = { h = G, draw = function() end } end
+        if #det.keeps > 0 then
+            section("Standing orders")
+            blocks[#blocks + 1] = { h = G, draw = function() end }
+        end
         for _, k in ipairs(det.keeps) do
-            btnLine(k.text .. " (" .. k.who .. ")", C.text, "Set keep", "keep", k,
+            btnLine(k.text .. " (" .. k.who .. "'s order)", C.text, "Set keep", "keep", k,
                 "Opens " .. k.who .. "'s standing order on the Crew tab with this line picked.")
         end
         if det.short then

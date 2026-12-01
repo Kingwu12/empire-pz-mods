@@ -5,8 +5,8 @@
 --       just doesnt look sright beacuse right now wit like over a dozen crew its showing consuming0.8 food a day".
 --
 -- WHAT IS BOOKED, AND WHERE (all as NPC Crew hands a good over, never guessed afterwards):
---   Gathered goods go into 76's books as r.got[job][fullType] (EmpireCrewEconomy.noteGathered when it is there; without
---   it L.bookGot writes the same records: the day record's got table and the member's "made" counts in who). Our wraps,
+--   Gathered goods go into 76's books as r.got[job][fullType] through EmpireCrewEconomy.noteGathered (76 owns those
+--   records; an older 76 without it: nothing gathered is booked, and the console line says so). Our wraps,
 --   all public table fields NPC Crew reads at call time (each installed once, and a second wrap books nothing twice):
 --     BanditsNPC.Storage.MoveItem     a fisher, farmer, animal keeper or forester putting a good into the base's fish,
 --                                     yield, intake or dung crate (Storage.lua:557; the crate's role from
@@ -147,39 +147,12 @@ function L.prune(t)
     end
 end
 
--- the fallback for 76's noteGathered, with its records: r.got[job][fullType] on the day, and the member's who counts
-function L.bookGot(brain, job, ft, n, day)
-    n = num(n)
-    if type(brain) ~= "table" or not uidOf(brain) then return false end
-    if not (n and n > 0 and type(ft) == "string" and ft ~= "") then return false end
-    local e = E()
-    local d = isFn(e, "state") and e.state() or nil
-    local k = bookDay(day)
-    if not (type(d) == "table" and type(d.days) == "table" and k) then return false end
-    local key = tostring(k)
-    local r = d.days[key]
-    if type(r) ~= "table" then r = { ate = {}, drank = 0, used = {}, made = {} }; d.days[key] = r end
-    if type(r.got) ~= "table" then r.got = {} end
-    local j = tostring(job or "other")
-    r.got[j] = type(r.got[j]) == "table" and r.got[j] or {}
-    bump(r.got[j], ft, n)
-    if type(d.who) ~= "table" then d.who = {} end
-    local uid = uidOf(brain)
-    d.who[uid] = type(d.who[uid]) == "table" and d.who[uid] or {}
-    local per = d.who[uid]
-    per[key] = type(per[key]) == "table" and per[key] or {}
-    bump(per[key], ft, n)
-    return true
-end
-
--- a good gathered: 76's noteGathered when it is there, else our fallback (the same records)
+-- a good gathered, into 76's books (76's noteGathered; never a record of ours in 76's days)
 function L.gathered(brain, job, ft, n, day)
     local e = E()
-    if isFn(e, "noteGathered") then
-        local ok, r = pcall(e.noteGathered, brain, job, ft, n, day)
-        return ok and r == true
-    end
-    return L.bookGot(brain, job, ft, n, day)
+    if not isFn(e, "noteGathered") then return false end
+    local ok, r = pcall(e.noteGathered, brain, job, ft, n, day)
+    return ok and r == true
 end
 
 -- after 76 booked a batch (the noteJob decorator): scavenged for free, or which trade used which material for what
@@ -449,7 +422,8 @@ function L.install()
     if n ~= L._said then
         L._said = n
         print(TAG .. n .. " of 5 NPC Crew deliveries booked (catch, harvest, eggs, logs, water)"
-            .. (job and "; which trade uses what, from 76's batches" or "; 76's batches not found"))
+            .. (job and "; which trade uses what, from 76's batches" or "; 76's batches not found")
+            .. (isFn(E(), "noteGathered") and "" or "; 76 has no noteGathered, so nothing gathered is booked"))
     end
     return job, n
 end
@@ -1106,6 +1080,7 @@ function L.detail(model, key, data, keeps)
                         local word = tradeWord(r.st)
                         local s = L.label(l.out) .. " keep: " .. floor(l.target) .. (have and (", have " .. floor(have)) or "")
                         if have and have >= l.target then s = s .. " -> " .. word .. " pauses" end
+                        if l.out ~= key then s = s .. "; it uses " .. string.lower(L.label(key)) end
                         det.keeps[#det.keeps + 1] = { text = s, uid = r.uid, index = l.index, who = firstName(r.name),
                             makes = l.out == key }
                     end

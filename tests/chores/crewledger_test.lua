@@ -145,13 +145,19 @@ expect("B a crate's role is asked once, not per item", BanditsNPC.roleAsks == as
 local bag = {getParent = function() return nil end, getContainingItem = function() return {getContainer = function() return inv(za) end} end}
 BanditsNPC.Storage.MoveItem(bag, fishCrate, item("Base.Bass", "Food"))
 expect("B from a bag on the fisher: still the fisher's", got(10, "fish", "Base.Bass") == 7)
--- with 76's own noteGathered: that books it, not our fallback
+-- every good goes through 76's own noteGathered (76 owns its day records)
+local realNG = E.noteGathered
+expect("B 76 has noteGathered (the books are 76's)", type(realNG) == "function")
 local calls = {}
 E.noteGathered = function(b, job, ft, k, day) calls[#calls + 1] = {b.npcUid, job, ft, k, day}; return true end
 BanditsNPC.Storage.MoveItem(inv(za), fishCrate, item("Base.Bass", "Food"))
-expect("B with 76's noteGathered: booked through it", #calls == 1 and calls[1][1] == "u-ana" and calls[1][2] == "fish"
+expect("B booked through 76's noteGathered: who, job, good, count", #calls == 1 and calls[1][1] == "u-ana" and calls[1][2] == "fish"
   and calls[1][3] == "Base.Bass" and calls[1][4] == 1 and got(10, "fish", "Base.Bass") == 7)
 E.noteGathered = nil
+local okN = pcall(BanditsNPC.Storage.MoveItem, inv(za), fishCrate, item("Base.Bass", "Food"))
+expect("B an older 76 without noteGathered: nothing booked, no record of ours in 76's days, no error",
+  okN and got(10, "fish", "Base.Bass") == 7)
+E.noteGathered = realNG
 mp = true
 BanditsNPC.Storage.MoveItem(inv(za), fishCrate, item("Base.Bass", "Food"))
 expect("B multiplayer: passes straight through", got(10, "fish", "Base.Bass") == 7)
@@ -376,10 +382,10 @@ local det = L.detail(m3, "Base.Log", data(), keeps)
 expect("I logs come in: logging, with who", det.ins[1].label == "Logging" and det.ins[1].names[1] == "Ben" and near(det.ins[1].v, 6))
 expect("I ... go out: carpentry, what it made, and who", det.outs[1].label == "Carpentry -> plank" and det.outs[1].names[1] == "Carl"
   and near(det.outs[1].v, 4), det.outs[1] and det.outs[1].label)
-expect("I the keep that pauses the bench", det.keeps[1] and det.keeps[1].text == "Plank keep: 30, have 30 -> carpentry pauses"
+expect("I the keep that pauses the bench", det.keeps[1] and det.keeps[1].text == "Plank keep: 30, have 30 -> carpentry pauses; it uses log"
   and det.keeps[1].uid == "u-carl" and det.keeps[1].index == 1, det.keeps[1] and det.keeps[1].text)
 local dn = L.detail(m3, "Base.Nails", data(), keeps)
-expect("I nails: the crate line's keep (a good made from it)", dn.keeps[1] and dn.keeps[1].text == "Crate keep: 5, have 2")
+expect("I nails: the crate line's keep (a good made from it)", dn.keeps[1] and dn.keeps[1].text == "Crate keep: 5, have 2; it uses nails", dn.keeps[1] and dn.keeps[1].text)
 expect("I a scavenged good running short: no job to add (scavenging is a trade)", dn.short == nil)
 reset()
 week(3, 10, {logs = 3})

@@ -1403,7 +1403,7 @@ local MUTANTS = {
   {"the food numbers lose who was near you", "fd.near = crewH > 0 and (nearH / crewH) or nil", "fd.near = nil", 7},
   {"the hunger line said every hour", "        M._saidHunger = true\n", "", 7},
   {"the Food lasts hover without the reason", '" meals a day." .. (fw ~= "" and (" " .. fw) or "") }', '" meals a day." }', 8},
-  {"no food reason on the Economy tab's top line", 's = s .. (why and (" Food: " .. why .. ".") or "")', "s = s", 8},
+  {"no food reason on the Economy tab's top line", 'if why then parts[#parts + 1] = "Food: " .. why .. "." end', "local _ = why", 8},
   {"the top line's hover without the reason", '" hunger while out of range." .. (words ~= "" and (" " .. words) or "")',
    '" hunger while out of range."', 8},
 }

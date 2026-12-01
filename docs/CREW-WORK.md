@@ -455,7 +455,7 @@ missed days are settled in one go when the body is back at the base.
   the day), so the 7-day averages count those days. A meal is booked as an away meal (`noteAte(brain, ft, true, day)`:
   also in `r.ateAway`), so the window's "meals a day each, near you" leaves it out. Members who are not settled (below) have nothing on those days.
   `noteGathered(brain, jobKey, fullType, n, day)` books goods gathered for free by base job (water as "water", in
-  drinks); nothing settled here calls it yet.
+  drinks); nothing settled here calls it (84_CrewLedger calls it as NPC Crew's live deliveries happen).
 - **Never twice:** the member is stamped to today before anything is paid. The days to settle and the progress (the day
   reached, the points left, what was made) are saved with the member's record and moved on a batch at a time, so a save
   and a reload in the middle carry on. Settled days join the granted days, so no grant pays them again. 75 never grants
@@ -514,17 +514,22 @@ Empire menu > Crew economy. One wide window (1180 x 720), a header and two tabs.
     snack on shows "drawing down", never "used up in 2 days"; the Food row counts the days for all of it). Water has
     no state: wells, lakes and rain are not counted. A bench row's state is its own good's; the material that runs
     down first is the coloured line under it, and that row moves to the top with a stripe in the material's colour.
+    One wording per list: when one row's "drawing down, 12 days" does not fit the column, every row says "12 days
+    left".
   - **Made at benches:** a stopped chain first, as a card: where it stopped, the reason in red, and its button when
     there is something to open (the Animals tab, Best jobs). Then one row per good a bench makes: "Log 4, Nails 2 ->
-    8" a day, stock, and the material that runs down first ("Log: short, under a day left"). With the production
+    8" a day (on a narrow window the materials are cut, "-> 8" never), stock, and the material that runs down first
+    ("Log: short, under a day left"). With the production
     chains off the tab says so and still lists what each trade made.
   - **A good's detail** (click a row; **< Back** returns): stock and state; COMES IN by job with who did it
     ("Fishing  Charles"); **You / other**: the change in stock since the day's first count minus everything booked in
     and out, a day (what you haul in or take out, what spoils, what nobody books; "not counted yet" for the first half
-    day, "not stored" for water and milk); GOES OUT: eaten, drunk, each trade and what it made ("Carpentry -> plank",
-    with who); the keep lines that pause a bench ("Plank keep: 200, have 140 (Sam)", **Set keep** opens that member's
-    standing order on the Crew tab with the line picked); and when it runs down, "Short of egg? Add an animal keeper."
-    with **Best jobs**.
+    day, "not stored" for water and milk; more than was booked sits under COMES IN, less is listed in amber under GOES
+    OUT); GOES OUT: eaten, drunk, each trade and what it made ("Carpentry -> plank", with who); STANDING ORDERS: the
+    keep lines that pause a bench, each with whose order it is and, for a line that only uses this good, what it
+    uses ("Plank keep: 200, have 140 (Sam's order)", "Wooden Crate keep: 4, have 1; it uses plank (Sam's order)";
+    **Set keep** opens that member's standing order on the Crew tab with the line picked); and when it runs down,
+    "Short of egg? Add an animal keeper." with **Best jobs**.
 - **Hands off tab:** the switch (the same one as "Crew hands off" in the Empire menu) and one sentence on what it does.
   Amber cards are what only you can do, each with the button that helps: no collection or manure crate, goods with no
   storage that has room, a pen two crew bases share (Open the Animals tab), a pen with no keeper (Best jobs). Then the
@@ -555,8 +560,9 @@ once which are on: "5 of 5 NPC Crew deliveries booked (catch, harvest, eggs, log
 | A batch with no materials on a scavenging line (75's SCAV) | `EmpireCrewEconomy.noteJob`, wrapped (its body untouched) | scavenged, by trade |
 | A batch with materials | the same wrap | which trade used which material for what |
 
-Gathered goods go into 76's day records (`got[job][item]`, through `EmpireCrewEconomy.noteGathered` when 76 has it,
-else 84 writes the same records). The rest is kept in ModData "EmpireCrewLedger" per day and pruned with 76's 8 days.
+Gathered goods go into 76's day records (`got[job][item]`) through 76's own `EmpireCrewEconomy.noteGathered`; 84
+never writes 76's records (an older 76 without it: nothing gathered is booked, and the console line says so). The
+rest is kept in ModData "EmpireCrewLedger" per day and pruned with 76's 8 days.
 
 **The daily count:** on the first game hour of a day the ledger notes what the base holds of the 60 busiest goods
 and the food the crew eat. It uses the reads already made (75's crew-base read, else 31's base index), never a

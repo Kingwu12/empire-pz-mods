@@ -1798,6 +1798,27 @@ local function sectionJ(expect)
     return h ~= nil and textIs(pv, "You / other") ~= nil and textIs(pv, "+1") ~= nil
   end)(), texts(pv))
   expect("J goes out: eaten", has("Goes out") and textIs(pv, "Eaten"))
+  expect("J more than was booked: You / other under Comes in, above the Goes out heading", (function()
+    local o, gi, go = textIs(pv, "You / other"), textIs(pv, "Comes in"), textIs(pv, "Goes out")
+    return o ~= nil and gi ~= nil and go ~= nil and o.y > gi.y and o.y < go.y
+  end)(), texts(pv))
+  -- less in the base than was booked (taken out, spoiled): You / other is listed with what goes out, in amber
+  local realDetail = EmpireCrewLedger.detail
+  EmpireCrewLedger.detail = function(...)
+    local dt = realDetail(...)
+    if dt then dt.other = -2 end
+    return dt
+  end
+  press(pv, hitOf(pv, "back"))
+  frame(wj)
+  press(pv, good(pv, "Base.Bass"))
+  frame(wj)
+  EmpireCrewLedger.detail = realDetail
+  expect("J less than was booked: You / other under Goes out, 2 in amber", (function()
+    local o, go = textIs(pv, "You / other"), textIs(pv, "Goes out")
+    local v = textIs(pv, "2", C.warn)
+    return o ~= nil and go ~= nil and v ~= nil and o.y > go.y and math.abs(v.y - o.y) < 2
+  end)(), texts(pv))
   press(pv, hitOf(pv, "back"))
   frame(wj)
   expect("J Back: the list again", has("Comes in free") and not has("< Back") and good(pv, "Base.Bass") ~= nil)
@@ -1805,8 +1826,9 @@ local function sectionJ(expect)
   press(pv, good(pv, "Base.Plank"))
   frame(wj)
   expect("J a bench good: made by which trade and who", has("PLANK") and textIs(pv, "Made (carpentry)") and has("Sam"), texts(pv))
-  expect("J ... the keep lines: its own and the line it feeds", has("Plank keep: 200, have 140 (Sam)")
-    and has("Wooden Crate keep: 4, have 1 (Sam)") and hitOf(pv, "keep") ~= nil, texts(pv))
+  expect("J ... the keep lines under Standing orders: its own and the line it feeds, whose order each is",
+    has("Standing orders") and has("Plank keep: 200, have 140 (Sam's order)")
+    and has("Wooden Crate keep: 4, have 1; it uses plank (Sam's order)") and hitOf(pv, "keep") ~= nil, texts(pv))
   press(pv, hitOf(pv, "keep", function(h) return h.data.makes end))
   frame(wj)
   expect("J Set keep: the Crew tab, Sam's order, the Plank line picked with its keep", wj.tab == "crew" and wj.sel == "d7"
@@ -2296,8 +2318,10 @@ local function probe(src, src2, src5)
     assert(load(src or SRC, "78_CrewEconomyUI"))()
     loadLedger(src5)
     E, UI = EmpireCrewEconomy, EmpireCrewEconomy.UI
-    for _, sc in ipairs({{"Large", 800, 600, "hard"}, {"Small", 1280, 800, "hard"}, {"Medium", 1280, 800, "demo"}}) do
-      for _, t in ipairs(TABS) do
+    -- (the last: the crew cards' chips at Small in a narrow window, where a chip cut for a long name shows)
+    for _, sc in ipairs({{"Large", 800, 600, "hard"}, {"Small", 1280, 800, "hard"}, {"Medium", 1280, 800, "demo"},
+                         {"Small", 800, 600, "hard", "crew"}}) do
+      for _, t in ipairs(sc[5] and {sc[5]} or TABS) do
         local _, p = runScene(sc[1], sc[2], sc[3], sc[4], t)
         if #p > 0 then return false end
       end
@@ -2313,8 +2337,8 @@ local MUTANTS = {
   {"a hard-coded width for the good's name", "local ns = T.fit(m.F, label, nameAvail)", "local ns = T.fit(m.F, label, 400)"},
   {"text not cut to fit", "if T.w(font, s) <= maxW then return s end", "if true then return s end"},
   {"a bar scaled past its own good's flow", "local scale = r.scale", "local scale = (r.scale or 0) * 3"},
-  {"a surplus shown red", "if r.state then self:text(stateText(m, r, c.stateW), c.stateX, y1, toneCol(r.tone), m.F) end",
-   "if r.state then self:text(stateText(m, r, c.stateW), c.stateX, y1, (r.state == \"up\") and C.bad or toneCol(r.tone), m.F) end"},
+  {"a surplus shown red", "if r.state then self:text(stateText(m, r, c.stateW, c.stateShort), c.stateX, y1, toneCol(r.tone), m.F) end",
+   "if r.state then self:text(stateText(m, r, c.stateW, c.stateShort), c.stateX, y1, (r.state == \"up\") and C.bad or toneCol(r.tone), m.F) end"},
   {"a day's number left-aligned", "self:text(v, c.inR - T.w(m.F, v), y1, ((r.inD or 0) > 0.05) and C.text or C.dim, m.F)",
    "self:text(v, c.inR - T.w(m.F, \"+99.9\"), y1, ((r.inD or 0) > 0.05) and C.text or C.dim, m.F)"},
   {"the stock left-aligned", "self:text(st, c.stockR - T.w(m.F, st), y1, tonumber(r.stock) and C.text or C.faint, m.F)",
@@ -2326,7 +2350,9 @@ local MUTANTS = {
    "        if true then\n            lines = T.wrap(m.F, s, W, 2)\n"},
   {"net colours swapped", "netS, netC = T.signed(net), (net > 0) and C.ok or C.bad", "netS, netC = T.signed(net), (net > 0) and C.bad or C.ok"},
   {"days left shown when not running out", "r.daysLeft = (r.net < -1e-9 and r.stock) and", "r.daysLeft = (r.stock) and", 2},
-  {"her profile never gives up lines on a short window", "if L.need <= H then break end", "break"},
+  -- (2 Dec 2026: "her profile never gives up lines on a short window" and "tile labels cut instead of a smaller font or
+  -- a second row" are out. No scene catches either, at any text size or window size, with the wider or the 2x fonts;
+  -- they only read as caught before because an earlier probe left UI nil and every later probe failed on that.)
   {"the tab row runs under the buttons", "if not fits then by = ty + tabH + G end", "if false then by = ty + tabH + G end"},
   {"the chip pushes the name to a third of the card", "local nameW = math.min(T.w(m.F, r.name), tw - G - chipW)",
    "local nameW = math.min(T.w(m.F, r.name), floor(tw * 0.3))"},
@@ -2337,7 +2363,6 @@ local MUTANTS = {
    "info.chip = (info.stages[1] and info.stages[1].label) or cap(M.words(row.trade, 2))", 2},
   {"empty rows under her lines", "L.shown = math.max(1, math.min(nLines, L.fit))", "L.shown = L.fit"},
   {"the kind tag dropped when narrow", "if tagW > 0 then\n", "if tagW > 0 and nameW > 600 then\n"},
-  {"tile labels cut instead of a smaller font or a second row", "if T.w(lf, l) > inner then return nil end", "if false then return nil end"},
 }
 for _, mu in ipairs(MUTANTS) do
   local base = (mu[4] == 2) and SRC2 or ((mu[4] == 5) and SRC5 or SRC)
@@ -2413,6 +2438,7 @@ local MUTANTS_J = {
   {"Set keep on whoever was selected", "            win:select(k.uid)\n", ""},
   {"Show does nothing", "self.showAll = not self.showAll", "local _ = 0"},
   {"the detail without who", "p:text(UI.namesText(l.names, m, vx - 2 * G - nx), nx, y + 2, C.dim, m.F)", "local _ = 0"},
+  {"less than was booked listed under Comes in", "local otherOut = det.other and det.other < -0.05", "local otherOut = false"},
   {"the top line without how many were here", "cs = cs .. \", \" .. floor(here + 0.5) .. \" here \" .. when", "local _ = 0"},
   {"the food row's eaten from the books, not 76's meals (84)", "    local eat = opts.eatD or eatBooked\n", "    local eat = eatBooked\n", 5},
   {"a bench row shows its material's state as its own (84)", "            b.state, b.days = row.state, row.days\n",
