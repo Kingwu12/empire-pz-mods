@@ -377,10 +377,25 @@ You said: "also teh crew away thing is kinda fucked beacuse they stop logging wh
 - **They eat and drink from the base for those days:** two meals a day by calories, as at home (see "The crew eat like people" above), and a drink every day or two. With no food or no water in the base they work less, and not at all once starving or parched.
 - **Up to 7 days.** A longer trip pays the last week.
 - **What you see:** a note over your head, "While you were away: Sam made 120 nails", with "(short of sheet metal)" when something ran out, and "While you were away: 2 horde nights came to the base" when a horde night hit it. The crew window's Made today tip shows the same for a day. Console lines start with `[EmpireCrewCatchUp]`.
-- **Not caught up:** fishers (NPC Crew already does that itself), farmers, foresters and animal keepers (the game grows crops and moves animals on while you're away anyway), cooking and other recipes that use NPC Crew's own crates, and the hunter's fresh meat (it would arrive days old in a warm box).
+- **Not caught up:** fishers (NPC Crew already does that itself), farmers and animal keepers (the game grows crops and moves animals on while you're away anyway), cooking and other recipes that use NPC Crew's own crates, and the hunter's fresh meat (it would arrive days old in a warm box). Foresters: see below.
 - A crew member who stays missing while you're in the base (the far side of a big base) is caught up once the body loads back in.
 
 Not seen in play yet: it was tested against stand-ins of NPC Crew and the base (food, water spots, a reload in the middle).
+
+## Foresters keep felling while you're away (2 Dec)
+
+Same request: "do they still do the jbo?"
+
+- **Yes, foresters now do.** When you come back and a forester is at work again with the Clear trees area loaded, the trees that forester would have felled while you were gone come down, a tree at a time over a minute or two, at the live speed. The speed comes from NPC Crew's own timings: the axe blows a tree needs, walking from tree to tree, and carrying and tying the logs.
+- **How much:** about 7 trees per game hour of work when the logs just lie where they fell, about 2 when they are also tied and carried to a wood yard 30 tiles away. Work hours are 6:00 to 22:00. At most the last 7 days count.
+- **The logs go where they would have gone:** tied 4 to a bundle with 2 ropes and stacked in the wood yard. The rope comes from the forester's bag first, then from your Empire storage. With no rope, no wood yard or a full yard, the logs wait where they fell, as they do live, and the forester carries them once you add rope or room.
+- **What you see:** a note over your head, "While you were away: Ana felled 12 trees (48 logs; 12 bundles tied and stacked in the wood yard)". The logs also count in the crew economy window for the days they were felled. Console lines start with `[EmpireCrewCatchUp]`.
+- **Quiet:** the catch-up makes no chopping or falling sounds and no noise that draws zombies, so arriving at the base doesn't set off minutes of axe noise. The trees just come down, and leave the same logs, branches and stumps a normal felling leaves.
+- **The axe wears as if it had done the work:** it loses about the condition (and sharpness) those blows would have cost it, and a dull axe takes more blows. If it would break, it breaks: the forester takes the spare axe from the bag if there is one, or waits for a new axe.
+- **It waits when it has to:** a forester who is in bed, downed or without an axe, or an area only partly loaded, carries on when that changes, for up to a day. Nothing is felled twice, even if you save and reload in the middle.
+- **Not caught up, and why:** farmers (the game already grows, dries and rots crops while you're away, so watering or harvesting afterwards would undo what it did), animal keepers (what the game does with animals while you're away can't be seen from a mod, so adding eggs or milk could double them), and replanting (the trees in planting areas keep growing while you're away, so they wait for the forester).
+
+Not seen in play yet: tested against stand-ins of NPC Crew's forester, the wood yard and the base. In a real save it still needs a look at the speed, that the trees come down quietly with their logs, and the bundles in the yard.
 
 ## New mods and house rules (1 Dec, evening)
 

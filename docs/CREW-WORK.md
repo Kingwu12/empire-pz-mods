@@ -461,7 +461,7 @@ missed days are settled in one go when the body is back at the base.
   only its calories, `noItem`), so the window's "near you" figure leaves it out. Members who are not settled (below)
   have nothing on those days.
   `noteGathered(brain, jobKey, fullType, n, day)` books goods gathered for free by base job (water as "water", in
-  drinks); nothing settled here calls it yet.
+  drinks); 84 books a forester's away logs with it (below).
 - **Never twice:** the member is stamped to today before anything is paid. The days to settle and the progress (the day
   reached, the points left, what was made) are saved with the member's record and moved on a batch at a time, so a save
   and a reload in the middle carry on. Settled days join the granted days, so no grant pays them again. 75 never grants
@@ -475,13 +475,122 @@ missed days are settled in one go when the body is back at the base.
 - **Not settled, and why:** fishing (NPC Crew settles a fisher's missed casts itself, Fishing.lua CatchUp); cook and
   other NPC Crew material lines (their inputs come from the crate through NPC Crew's own take, with food ages and
   tools); the hunter's fresh meat (it would be minted days late into a box that is not cold: "not made" on the
-  console); the forester, farmer and animal keeper (vanilla trees, crops and animals: no rate to copy, and the game
+  console); the forester (84 does, below), the farmer and animal keeper (vanilla crops and animals, below; the game
   moves crops and animals on with the clock while unloaded); junk breakdown, bird feeders and nitre beds (hourly chores
   of a loaded base); 63's base jobs. Nothing spawns: no zombie, no NPC, no raid. Singleplayer: a multiplayer client
   does nothing.
 - **Back at night:** a member asleep on 81_CrewSleep's night plan (NPCRoutine in bed until 6:00) is read by the job
   they hold by day (`EmpireCrewSleep.dayProg`, as 63 and 80 read it), so the days missed are still settled.
 - Test: `tests/chores/crewcatchup_test.lua` (79 checks, 14 mutations).
+
+### The forester while you're away (84_CrewAwayWork, 2 Dec 2026)
+
+Same request as above. A forester's work is felling, and with no body no tree falls. Now, when the forester is loaded
+again at work and the trees of the Clear trees area are loaded too, the trees the live job would have felled meanwhile
+are felled, silently, and the logs go where the live job puts them.
+
+- **The rate, measured in NPC Crew's source (3.14.93.1), not guessed:**
+  - NPC Crew times actions in frames, about 60 a real second (ForestJob.lua "THE UNIT IS FRAMES"). A game hour is
+    2.5 x the day length in minutes real seconds (NPC Crew's own conversion, LivestockCoop.lua `Lv.CallStillGameH`):
+    150 s at a 60-minute day.
+  - A blow is `TimeItem ChopTree 70` (clearFell, ForestJob.lua:4422). Live it goes through `BanditsNPC.ChopBlow`, the
+    vanilla `tree:WeaponHit`: the axe's tree damage off the tree's health, the tree falls at 0 (Base.Axe 35, a size-8
+    tree 560: 16 blows). Strength does not change it; a dull axe does (`getTreeDamage` is TreeDamage x (sharpness + 1)
+    / 2, at least 1), and so does Axeman (x 1.5). The settle counts the blows the same way. A stump is `ChopTree 170`
+    (ForestJob.lua:4681).
+  - Logs that reach the yard cost what 82's live carry costs: each log lifted and dropped on the heap (LootLow 130 +
+    130), 4 tied with 2 ropes (Loot 160), the bundle picked up and stacked (LootLow 130 + 130), logs a trip = 75 % of
+    the carry weight / a log's weight, bundles a trip = 75 % / 12.
+  - Walking 2.0 tiles a second (NPC Crew's measured walk, WalkDrive.lua: 2.0-2.5), straight lines: to the next tree,
+    log trips to the middle of the area, bundle trips from there to the yard tile.
+  - Example at a 60-minute day, Base.Axe, 560-health trees with 4 logs 5 tiles apart, the yard 30 tiles off: a tree
+    21.2 s, its logs to the heap 24 s, the bundle 37 s: about 1.8 trees a game hour. With no rope the logs stay and cost
+    nothing: about 7 trees a game hour. Each real tree is charged with its own blows and distances.
+  - Work hours 6:00-22:00 (NPC Crew's night block, 81_CrewSleep puts the crew in bed then). Not counted: NPC Crew's
+    breaks to eat and drink by day, and paths longer than a straight line.
+- **Which trees:** the forester's Clear trees area (`Forestry.ClearZone`), its standing wild trees on loaded squares
+  (`Forestry.WildTrees`: planted trees are skipped, as live), nearest first, the order clearFell picks. A tree another
+  forester (or this one) is felling live (`brain.clearAt`) is left. Once no tree stands in the loaded part, stumps are
+  cleared with `Forestry.RemoveStump` (only Jumbo trees leave one; one UnusableWood each). Nothing is replanted:
+  clear-fell never plants.
+- **Silent, nothing that draws zombies (2 Dec 2026).** Live felling is loud: each blow (`WeaponHit`) plays the chop
+  sound and adds a world sound of radius 20 (`IsoTree.WeaponHitEffects` -> `WorldSoundManager.addSound`, the kind
+  that draws zombies), and the fall plays FallingTree through the forester. A long absence settles hundreds of trees,
+  0.3 s apart: minutes of that right as King arrives. So the settle swings nothing: it counts the blows a tree would take, charges
+  their time, wears the axe by them, and then fells the tree with vanilla's own `IsoTree.toppleTree()`, the felling
+  half of `WeaponHit` with no one swinging. Read in the B42.22.2 game jar: in single player `toppleTree()` plays
+  nothing (FallingTree goes only through a character, or from a server) and adds no world sound. It removes the tree
+  (`transmitRemoveItemFromSquare`), drops exactly what a felled tree of that kind and size drops (`IsoTree.dropWood`:
+  `getLogYield() - 1` logs, plus branches, twigs, splinters, saplings and the kind's acorns, pine cones or holly
+  berries by vanilla's own dice, all on the tree's own tile), leaves a Jumbo tree's stump, and recalculates the square,
+  light and sight lines, the same as a felling blow. Nothing in 84 calls `WeaponHit`, `ChopBlow`, a sound or a world
+  sound; `Forestry.RemoveStump` (single player: `transmitRemoveItemFromSquare`, `RecalcAllWithNeighbours`, one
+  UnusableWood) and the wood yard (tile objects) make none either. A tree that would not fall (more than 300 blows)
+  is left to the live job untouched.
+- **The axe:** worn as the blows would have worn it. Each live blow runs `axe:damageCheck(level, 2.0, true, true,
+  forester)` (game jar, `InventoryItem.damageCheck`), with level = the forester's weapon level + the axe's maintenance
+  mod. Three dice: sharpness 1 in 2 x int(ConditionLowerChance + level / 2) loses its sharpness increment (at 0 that
+  roll takes head condition, or condition); head condition 1 in int(HeadConditionLowerChance x 2 + level) loses 1 (at 0
+  the condition goes to 0); condition 1 in int(ConditionLowerChance x 2 + level) loses 1 (`Rand.NextBool(n)` is 1 in n,
+  always for n of 1 or less). The settle takes the expected value of each die, blow by blow; the part of a point not
+  lost yet is carried on the member's record to the next tree, so the axe loses what the blows take on average. It is
+  written on the axe in hand without the item's damage sound (`setConditionNoSound`) between NPC Crew's own
+  `WearHeldWeapon` "sync" and "store", as live around a blow. It breaks at the blow where it would: NPC Crew's break
+  path puts it away and takes a spare from the bag, the tree keeps the health the blows left (`setHealth`), and the
+  spare finishes it; with no spare the rest waits for an axe. NPC Crew's NoGearWear sandbox: no wear, as live.
+- **The logs:** tied 4 to a bundle with 2 ropes and stacked in the wood yard, as live with 82: the first tile
+  `Forestry.FreeYardTile` gives, NPC Crew's slot offsets and rotation, `SetRopeItems` so the bundle gives its ropes back.
+  Rope from the forester's bag first (`Persistence.Consumed`, as NPC Crew's own tie), then from base storage (75's
+  sliced base read and `takeItem`). No rope, no yard, or a full yard: the logs stay where they fell, as live (82 only
+  starts carrying with rope and a free yard tile); under 4 left over stay too. 82's live carry picks them up later.
+- **When:** every ten game minutes each loaded member is stamped (ModData `EmpireCrewAwayWork`: the hour and the day
+  job). A member unseen for 30 game minutes or more is planned once, at the look that sees the return: the work hours
+  between the stamp and now, at most the last 7 days. The plan is saved before anything is felled and moved on after
+  every tree, bundle or stump. It is worked off while the forester is on the job (NPCForest, not downed, an axe in
+  hand), one tree, bundle or stump every 0.3 s of real time. What can't be done yet waits (part of the area not
+  loaded, no axe, in bed, the area finished and the next one not yet picked); 24 game hours after the return the rest
+  is dropped. A job changed while away settles nothing.
+- **Never twice:** King sleeping or fast-forwarding at the base keeps the crew loaded and stamped (no gap). A second
+  return only covers its own gap. A save and reload in the middle carries on from the saved plan. Logs King or the live
+  job took meanwhile are recounted on their tiles before a bundle is tied.
+- **The books:** each tree's logs go into 76 (`noteGathered`, "forest", Base.Log) on the game day the plan's clock had
+  reached. 76 keeps 8 days (today and the 7 before), so the whole 7-day window fits.
+- **What King sees:** one console line at the return (`[EmpireCrewCatchUp] Ana Lopez (forester): 1 h away, 1.0 work
+  hours to settle (6:00-22:00)`) and one a pass (`... 1 h away; felled 7 trees (16.0 blows a tree), 28 logs, 0 bundles
+  stacked in the wood yard (0 rope: ...), 28 logs where they fell (no rope), 0 stumps cleared; 0.9 of 1.0 work hours
+  used, day 1, 7.86 trees a work hour; done: the time away is used up`); a wait is said once per settle. One note
+  over his head: "While you were away: Ana felled 12 trees (48 logs; 12 bundles tied and stacked in the wood yard)",
+  with "8 logs where they fell: no rope" when it applies (3 names at most).
+- **Not settled, and why (engine facts):**
+  - **Planting areas:** NPC Crew's tree registry ages planted trees by the clock while unloaded
+    (`Forestry.StageAt`), so ripe trees wait and the live pass fells and replants them on return. Only the replanting
+    starts later.
+  - **The farmer:** vanilla grows, dries and rots crops while unloaded. `SFarmingSystem:EveryTenMinutes` walks every
+    plant (`checkPlant`, SFarmingSystem.lua:236, loaded or not), and a ripe crop rots after its `rotTime`
+    (farming_vegetableconf.lua:287). The farmer's watering and harvest would have had to run inside that clock while
+    away; doing them on return would mean undoing rot and growth the engine already did. Nothing is settled.
+  - **The animal keeper:** what B42 does with animals in an unloaded cell is engine code with no Lua view (only the
+    debug world map reads `getAnimalChunk`'s virtual animals, ISWorldMap.lua:945). Every keeper task needs the loaded
+    nest, udder or trough, and NPC Crew's own egg clock does not count unloaded gaps (LivestockClock.lua:55). What the
+    engine made meanwhile is collected live on return; anything added on top could double it. Nothing is settled.
+  - **Standing-order bench recipes:** 81 covers the work lines; material lines take inputs from the crate through NPC
+    Crew's own take, with food ages and tools, so running them N times is not safe.
+  - Strength experience for the away blows: NPC Crew throttles `Skills.Add` by time, so a burst would be thrown away.
+  - The luck in the axe's wear: a settle always wears the expected amount, never a lucky or unlucky run.
+- **Lifecycle walk (all in the mock test):** away 1 hour (1 work hour, 7 trees), a day and a half (20 work hours, logs
+  booked on days 1-3), 10 days (7 days, 112 work hours); away only at night (nothing); a reload mid-settle (the same
+  trees as without); the area partly loaded (the loaded trees, then the rest once loaded); no trees left (stumps, then a
+  wait); yard full, no yard, no rope (logs where they fell); in bed on the night plan (waits, said once, settles from
+  6:00); downed (waits); rebuilt by 82_CrewPresence (the old job stops, the new body carries on, no extra trees); job
+  changed while away (nothing); two bases (each in its own area); King sleeping at the base (nothing); the axe breaking
+  mid-tree (the tree keeps its lost health and waits; with a spare in the bag the spare finishes it); a dulling axe
+  (more blows); NoGearWear (no wear); no axe for a day (dropped after 24 h); a multiplayer client (nothing).
+  Winter: clear-fell has no season rule in NPC Crew, so the rate is the same.
+- **Not checked in the real game:** the frames-to-seconds rate at real frame rates; `toppleTree()` and the damage-check
+  getters called from Lua (read in the game jar, not run); the Lua names `CharacterTrait.AXEMAN` and
+  `WeaponCategory.AXE` (without them Axeman is not counted; NPC Crew never gives a crew member that trait); LogStacks4
+  placed by this file next to NPC Crew's own; `getMinutesPerDay` and `Haul.MaxCarry` read in a real save.
+- Test: `tests/chores/crewawaywork_test.lua` (102 checks, 21 mutations), with the real 76 for the books.
 
 ## The Crew economy window (76_CrewEconomy)
 

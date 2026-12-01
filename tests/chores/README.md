@@ -282,6 +282,17 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   tick and a slow tick said (mutations: a granted day settled, no cap, batches not held to the points, not stamped
   first, settled days not marked paid, no meal, the needs rate hard-coded, 75's same-day stamp, the body not checked
   each tick, 75's peek granting). 67 checks.
+- `crewawaywork_test.lua` (84_CrewAwayWork + 76_CrewEconomy; 2 Dec 2026): a forester's felling while King was away,
+  settled when the forester is back at work. The rate (16 blows of 70 frames a 560-health tree, the walk, the log and
+  bundle trips at NPC Crew's action times; 7 trees in a work hour with no rope), 6:00-22:00 and the 7-day cap, never
+  twice (two looks, two stream-ins, a reload in the middle, King asleep at the base), rope from the bag then storage, a
+  full / missing yard and no rope (logs where they fell), a partly loaded area, stumps, asleep, downed, rebuilt by
+  presence, the job changed, two bases, the 24-hour wait, a multiplayer client, logs taken meanwhile, 76's books on the
+  right days. Silent: trees fall by toppleTree() with no character, and no ChopBlow, WeaponHit, WeaponHitEffects or
+  sounding setCondition is called (the source is checked too). The axe: the expected value of vanilla's per-blow
+  damage-check dice (condition with the fraction carried between trees, head condition breaking the axe, sharpness making
+  more blows), Axeman, NoGearWear, a break mid-tree (the tree keeps its lost health; a spare from the bag finishes it).
+  102 checks, 21 mutations.
 - `crewui_test.lua` (78_CrewEconomyUI + 76_CrewEconomy): the Crew economy window's layout. Every drawText / drawRect /
   drawRectBorder, button, box and the portrait recorded with its absolute rect, text measured as characters x a per-font
   width (Small 7, Medium 9, Large 12; heights 13 / 17 / 23). In 108 scenes (Small / Medium / Large x 800x600 / 1280x800 x
