@@ -248,7 +248,7 @@ local COLUMNS = {
         { label = "Best jobs", tip = function()
               if EmpireCrewPlanner ~= nil and EmpireCrewPlanner.open ~= nil then
                   return "Plans every crew member's job for the chains, bottom-up (water and food first), and lists what"
-                      .. " you must do for it (an area to draw, a bench to build). You check it, then Apply."
+                      .. " you must do for it (an area to draw, a bench to build). One click on Assign all moves everyone."
               end
               return "Best jobs: the job planner isn't loaded (Empire QoL's 80_CrewPlanner)."
           end,

@@ -768,39 +768,62 @@ Orders tab; the ten-minute and hourly events keeping up while King sleeps throug
 
 King (1 Dec 2026): "auto sort each NPC with job that best efficient the supply chain... from giving NPC bottom work
 first like the farmer... and if the job requires me to do things like define areas or build things it will show and let
-me know". `EmpireCrewPlanner.open(player)` shows the plan; `plan(player)`, `apply(player, plan)` and `status()` do the
-same without the window. Single player only.
+me know". King (2 Dec 2026): "i can't just one click assign all to best positions right? most needed things... like
+right now we have two on foresting... no need". `EmpireCrewPlanner.open(player)` shows the plan; `plan(player)`,
+`apply(player, plan)` and `status()` do the same without the window. Single player only. The Empire menu's Best jobs
+and the Crew economy window's Best jobs button open the same window.
+
+**One click sorts everyone.** Assign all plans every member again from the most needed job down. A member keeps their
+job only when it is still the best place for them.
 
 **The order, per crew base (bottom up).**
 
-1. **Survival.** A water carrier, only when the base has a water list. Then food: farmer, animal keeper (only with an
-   animal zone), the hunter's work line, fisher, one cook. One food worker per 5 crew. One more under 7 days of food, a
-   third of the crew under 3 days, one fewer from 14 days (76's `foodDays`: the calories of the food the crew may eat
-   in base storage against the whole crew at 2,200 kcal a day each; without 84, meals eaten a day against food items
-   in storage). The line reads "Food lasts 6 days (8 meals a day, 52,800 kcal in storage)".
-2. **Upkeep.** No sorter (King, 1 Dec 2026): Empire Sort keeps the base storage and hands off files the crew's
+1. **Water.** A water carrier, only when the base has a water list.
+2. **Food.** Farmer, animal keeper (only with an animal zone), the hunter's work line, fisher, one cook. One food worker
+   per 5 crew. One more under 7 days of food, a third of the crew under 3 days, one fewer from 14 days (76's `foodDays`:
+   the calories of the food the crew may eat in base storage against the whole crew at 2,200 kcal a day each; without
+   84, meals eaten a day against food items in storage). The line reads "Food lasts 6 days (8 meals a day, 52,800 kcal
+   in storage)".
+3. **Upkeep.** No sorter (King, 1 Dec 2026): Empire Sort keeps the base storage and hands off files the crew's
    crates into it, so nobody is put on NPC Crew's Sorter job (Best jobs or the hourly pass). A member sorting today gets a real job.
-3. **Raw materials.** A forester, then the scavenging trades (75's work lines) that have a free bench. A trade the ammo
+4. **Raw materials.** A forester, then the scavenging trades (75's work lines) that have a free bench. A trade the ammo
    chain waits on goes first.
-4. **Processing.** The ammo chain's makers: medic (nitre, gunpowder), smith (heads, casings), reloader. One more worker
+5. **Processing.** The ammo chain's makers: medic (nitre, gunpowder), smith (heads, casings), reloader. One more worker
    for the trade that makes the good the chain is waiting on (75's bottleneck, a good under 3 days), but not while that
    trade is already short of inputs. A missing station or loot is a to-do, not a worker. With pipelines off: the
    reloader only.
-5. **Spare hands.** Anyone still free gets a ready job they are best at (two per base job at most).
+
+**No second one on a job without a need.** One worker per job. Crew left over go, in this order:
+
+1. food when it runs short: up to what the food jobs hold under 3 days of food, 2 under 7 days;
+2. the forest when 75 says logs are short (a maker short of logs, or logs the build chain's bottleneck);
+3. a needed job that can't start yet: they keep what they do until it can, and King gets a to-do;
+4. food by the days: 1 under 14 days or while the days are not known yet, none from 14 days;
+5. the raw-material trades with a free bench;
+6. any ready job, one nobody has before a second one on a job (two per base job at most).
+
+A second one's row says why: "second one: food lasts 4 days", "second one: logs run short", "second one: nothing else
+is ready". A member left over keeps the job they do now.
 
 **Who gets which job.**
 
 - **Fit.** NPC Crew's own skill for base jobs (farming, fishing, strength for the forester...), 75's trade level for
   trades, +2 when the NPC Crew profession matches (a Farmer on the fields).
-- **Staying put.** Whoever does a job now keeps it. A member at level 4 or more in their job moves only for 3 levels of
-  gain, or when food runs under 3 days. A lower rung pulls a worker from a higher one (food before ammo). Two members
-  swap when together they gain 3 levels.
-- **Never moved.** Anyone set by hand, following the player, on guard, on a shift plan, or not the player's to command.
-- **Set by hand** is the planner's own record (63 can't tell). It covers a job given in the Crew economy window, and a
-  job change seen between two looks (each game hour, each plan) that neither 63 nor the planner made, which means NPC
-  Crew's own windows. It clears when the member goes back to relaxing. A click on a row sets or clears it.
-- **Away, outside the base area, or unwell** (starving, parched, exhausted, knocked down): planned, marked "applies when
-  back" / "applies when well". Tried again every game hour for 3 days.
+- **Staying put.** Staying is worth a level. A member at level 4 or more in their job moves only for 3 levels of gain,
+  or when food runs under 3 days. A lower rung pulls a worker from a higher one (food before ammo). Two members swap
+  when together they gain 3 levels.
+- **Never moved.** Anyone following the player, on guard, told to stay (NPC Crew's Stay), on a shift plan, or not the
+  player's to command. They show under "No change" with what they do ("Following you", "On guard", "Staying put").
+- **Kept here.** A click on a name keeps that member where they are, until the next click or until they go back to
+  relaxing (ModData `EmpireCrewPlanner.pin`). Only this stops Assign all.
+- **Given by hand** is the planner's own record (63 can't tell): a job given in the Crew economy window, and a job
+  change seen between two looks (each game hour, each plan) that neither 63 nor the planner made, which means NPC
+  Crew's own windows. It keeps the morning re-plan off them and no more: Assign all moves them (the row shows it
+  first). It clears when the member goes back to relaxing or the planner moves them.
+- **Away, unwell or asleep** (outside the base area or not loaded; starving, parched, exhausted, knocked down; in bed
+  on 81's night plan, 22:00 to 6:00): planned, and the row says "starts when back", "starts when well" or "asleep
+  until 6:00". Busy right now (eating, resting or hurt, in the middle of something, in a vehicle, a bench hand-over):
+  planned, starts after. All of them are tried again every game hour for 3 days.
 
 **For you to do.** A planned job that can't start yet gets one line saying what to do, where, and who starts then:
 
@@ -810,31 +833,46 @@ same without the window. Single player only.
 - the stations 75 says the ammo chain lacks (furnace, forge, kiln, power for the Electrolysis Setup);
 - up to two things from 75's wanted list to bring back.
 
-The lines come in chain order, at most 10. A line gets an Open button when 63's check hands back the NPC Crew tool.
+The lines come in chain order, at most 10, one line each. A line gets an Open button when 63's check hands back the NPC
+Crew tool.
 
-**Apply.**
+**Assign all.**
 
 - Every move goes through 63's assignOne: the profession change, the bench, the crate, the standing order and Auto, or
   the base job's own order.
 - Members leaving a trade go first. Their bench is handed to whoever takes that trade up (NPC Crew's ReleaseBench).
 - One halo, and one console line per member.
 
-**Re-plan every morning** (on by default). At the first game hour from 6:00, at most one member moves, only for a clear
-gain: an idle member, food short, or 3 levels. Never a member set by hand. One halo, one console line.
+**Re-plan every morning** (on by default). At the first game hour from 6:00, at most one member moves, the most needed
+rung first, only for a clear gain: an idle member, food short, 3 levels, or leaving a job that has more workers than
+the plan wants. Never a member kept here or given a job by hand. One halo, one console line.
 
-**The window.** One row per member: name, now -> planned, a short reason (the skill and why the job is needed). Changed
-rows are lit, and a row whose job waits says what for. Below the rows: "For you to do" and "Not enough crew for: ...".
-When the to-dos are further down, the head says how many and the bottom line says "More below"; a click on either
-shows them.
-At the bottom: Re-plan every morning ON/OFF, Apply, Cancel. 78's kit and colours, the Crew economy window's text size,
-600 x 440 at the least. It plans again at most every 3 s while open, never per frame.
+**The window.** Built to read in seconds:
+
+- the top line counts the crew by area, one chip each: "Water 1 | Food 3 | Logs 1 | Benches 4 | Waiting 2 |
+  Following 1". One row in the heading font, else one row in the body font, else two rows, else as many as it takes;
+- one line under it: "6 of 12 crew move, 3 wait for you. 6 to-dos below. Food lasts 2 days." (shorter when narrow);
+- one lit line per member who moves: name, now -> planned, a short reason (a wait in amber, a later start in blue);
+- "For you to do": one line each, with its Open button;
+- "No change (N)": everyone else, quiet, one line each with their skill or the order they are on;
+- at the bottom: Re-plan every morning ON/OFF, **Assign all** (the coloured button), Cancel.
+
+When the to-dos are further down, the head says how many and the bottom line says "More below: 6 to-dos (click to
+show)"; a click on either shows them. 78's kit and colours, the Crew economy window's text size. It opens sized from
+the text height (44 text heights wide, 30 tall, so the game's 2x font gets a bigger window), within 90% of the screen,
+and 600 x 440 at the least. It plans again at most every 3 s while open, never per frame.
 
 **Not checked in the game yet (Best jobs).**
 
-- That NPC Crew's own job windows change the program the planner looks at (how a hand-set job is seen).
+- That NPC Crew's own job windows change the program the planner looks at (how a job given by hand is seen).
 - That EveryHours fires on the client in single player (63's hourly pass relies on it too).
 - The bench hand-over (ReleaseBench) inside one apply, and a waiting taker later finding the bench taken.
-- 63's OPEN.* third value: no OPEN returns one yet, so no Open button shows until a builder adds the tool.
+- A sleeper's move landing after 6:00: the tests stub 81's bedtime; the real hand-off from 81's night plan back to the
+  job, then the pending move, is not seen.
+- The window in the game's own fonts: the tests measure a fixed width per character (Small 7, Medium 9, Large 12 px,
+  twice that at 2x), so real proportional text is narrower or wider in places.
+- Old saves: a job remembered as set by hand no longer locks anyone, and a click made before this version (stored as
+  set by hand) is not a "kept here": click the name again.
 - Forest areas: NPC Crew keeps no tile range for them, so the to-do names none.
 
 ## Crew presence (82_CrewPresence)
@@ -863,7 +901,8 @@ Crew's own doors. Console lines are tagged `[EmpireCrewPresence]`.
   (relax at the base, then 63's relaxing-crew pass at once). After Bring here the row says when they go back, with a
   **Back to work** button.
 - **Not covered:** a post in a cell that isn't loaded (it comes back when you get close enough), other bases than the one
-  you stand in, members followed by hand on purpose. 80's plan still treats Stay as free (FREE_WORD).
+  you stand in, members followed by hand on purpose. 80's plan never moves a member told to stay (shown "Staying put"
+  under No change).
 - `crewpresence_test.lua` (90 checks, 13 mutations). Not checked in the game: that a body rebuilt past 25 tiles never
   meets a second copy from Bandits' population (NPC Crew's copy net is made for this, and Bring here already rebuilds
   at any distance); that EmpireBases and NPC Crew's AtBase agree on where the base is; the 30 s and 20 s waits.
