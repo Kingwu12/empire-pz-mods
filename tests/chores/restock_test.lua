@@ -85,6 +85,7 @@ local fails, n = 0, 0
 local function expect(name, cond) n = n + 1; if cond then print("PASS " .. name) else fails = fails + 1; print("FAIL " .. name) end end
 local S = EmpireAutoChores.state
 local A = EmpireAutoRestock
+expect("trip kit is off by default (King 1 Dec 2026: \"i think we just dont have it\")", A.cfg.KIT_ENABLED == false)
 local B9, R9 = "Base.9mmClip", "Base.Bullets9mm"
 local B223, R223 = "Base.223Clip", "Base.Bullets223"
 local function reset()

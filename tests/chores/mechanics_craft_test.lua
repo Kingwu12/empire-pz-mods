@@ -434,5 +434,25 @@ do
   activeBase = savedActive
 end
 
+-- lag hunt (1 Dec 2026): a slow shimmed build call names itself with its container count, at most once per 5 s
+do
+  local savedGC = ISInventoryPaneContextMenu.getContainers
+  ISInventoryPaneContextMenu.getContainers = function() now = now + 150; return list({ invC }) end
+  lines = {}
+  local pnl = { player = P }
+  now = now + 60000; ISBuildPanel.updateContainers(pnl)
+  local one = logged("CraftFromBase: ISBuildPanel:updateContainers took 150 ms (")
+  local named = logged("containers in its list)")
+  now = now + 1000; ISBuildPanel.updateContainers(pnl)
+  local two = logged(" took ")
+  ISInventoryPaneContextMenu.getContainers = function() now = now + 20; return list({ invC }) end
+  now = now + 10000; ISBuildPanel.updateContainers(pnl)
+  local quick = logged(" took ")
+  ISInventoryPaneContextMenu.getContainers = savedGC
+  expect("a 150 ms build-panel refresh prints one line naming the call and its list size", one == 1 and named == 1)
+  expect("a second slow refresh 1 s later is not printed", two == 1)
+  expect("a 20 ms refresh is silent", quick == 1)
+end
+
 realprint(string.format("%d checks, %d failed", n, fails))
 if fails > 0 then os.exit(1) end
