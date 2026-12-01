@@ -234,6 +234,27 @@ You asked why survivors sometimes show "away" ("Out of range - waiting where you
 - **What to do:** walk to where she was posted and wait about 10 seconds, or press "Bring here / unstick" on her card in the crew roster.
 - **To find the real cause:** our pack now writes one console line each time a crew member goes away or comes back (`[EmpireCrewAway]`): where her post is, how far you are, whether that spot is loaded, and whether you're in the base. It changes nothing in the game. I'll read these lines after you next play.
 
+## Crew hands off: one store, crates set for you, animals set up (1 Dec, night)
+
+You said: "do we really need produce crate? ... they just put things whereever appropraite best... like if food or meat needs fridge it puts into fridge space... and again atuomae as much as possible" and "i want to be as hands off as possible".
+
+What you no longer have to do:
+- **Empty the crew's crates.** What the crew drop in the collection crate, the produce crate and the fish crate is filed into your Empire boxes by the same rules as Sort all: fresh food to the fridge, raw meat and fish to the freezer, everything else to the box it belongs in. It happens every 10 game minutes while you are in the Empire base and not busy (no zombies close, not asleep, not driving).
+- **What stays in the crew's crates, because a crew job reads it there:** seeds and seed packets (the farmer sows from them), up to 20 of a vegetable a field grows from vegetables, animal feed in the collection crate (the keeper feeds from it), whatever a crew standing order makes (the crew count that stock only in their own crates), favourites, rotten food, and food in a crate that is itself a fridge. The manure crate is never emptied.
+- **No back and forth.** While this is on, the crew's crates belong to the crew: Sort all never puts anything into them, and the crew's hauler only takes out of them. Each box has one owner, so nothing moves back and forth. Workers still get their materials back through crew restock.
+- **Set a collection crate.** A crew base without one gets the nearest plain Empire box with room (empty first), never a fridge, freezer, compost bin, a labelled crew box or one you keep the crew out of. The produce crate now goes on a plain box too, since the food is filed into the fridge from there.
+- **Set a manure crate.** A base with an animal zone gets one: a compost bin first, else the box nearest the pen.
+- **Set up animal zones.** For every animal zone within 75 tiles of a crew beacon: a zone nobody tends goes to the base's animal keepers, every trough without a role gets one (a trough with water is a water trough, one with feed a feed trough; empty ones nearest the water barrel are water first, then at least one feed trough), and manure raking is switched on. Slaughter is never switched on.
+
+Your choices always win: a crate, keeper, trough role or raking switch you set, change or clear is yours from then on and is never touched again.
+
+What still needs your hands:
+- Recruit an animal keeper (Give the crew jobs does it) and keep a rake in crew storage, or manure raking does nothing.
+- If a crew worker can't find filed goods, use Empire menu > "Label my boxes for the crew" once, so the crew see your boxes as their bins.
+- Rotten food stays in the crew's crates; clear it out now and then.
+
+Console lines start with `[EmpireCrewHandsOff]`: one per crate set, zone set up and filing (what went where). Not seen in play yet: the filing from crates you are not standing next to, the keeper and trough buttons acting from the timer the way the Animals tab does, and the trough water and feed readings.
+
 ## Crew work days: the crew bring goods in every day, and one window runs the crew economy (1 Dec)
 
 You said: "make them basically stable source of income... they work and just gather and get those things instead of just being a crafting transform", "we want them to keep crafting 5.56 and 7.62 51s", and for the window: "show me what input im putting like what food consuming... and what output im getting... who is doing what job and see their stats and conditions and also assign them and see how much they produce".

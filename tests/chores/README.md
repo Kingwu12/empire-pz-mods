@@ -169,6 +169,19 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   in reach: one line), moved when full or gone, King's crate (set, moved, cleared) never touched, a gone-removed crate
   replaced, an unloaded crate left, boxes with crew jobs skipped and NPC Crew's refusal respected; single player only,
   the start countdown and the 10-minute timer (nothing per frame), automatic mode and the toggle, no NPC Crew.
+- `crewhandsoff_test.lua` (79_CrewHandsOff, with EmpireSortAll_Config): the crew's drop crates are role "drop" only
+  while filing is on (the sorter and base index skip them; off, CFG off or MP: plain storage again), a simulation of
+  NPC Crew's hauler, our filing and the sorter over four rounds where no item revisits a box and nothing goes into a drop
+  crate; filing by the sorter's rules (fridge, freezer, general box) with seeds, packets, a field's vegetable seed up to
+  KEEP_VEG_SEED, intake feed of a base with animals, standing-order outputs, favourites, rot and food in a cold crate kept,
+  the manure crate never a source, one deposit-only run, one console line and status().filed; nothing outside the base,
+  while busy, with auto off or an unloaded crate; the collection crate (plain, empty, nearest; never a fridge, freezer,
+  compost bin, labelled, kept-out, order, supply, parked or full box; full or gone moves on; refusals; King's crate set,
+  moved or cleared stays King's on later passes); the manure crate (compost bin first, else nearest the pen, only with a
+  zone, King's kept); keepers (this base's only, "all zones" exclusions and removals stay King's, none or away), trough
+  roles (water, feed, barrel-nearest, at least one of each, never feed on water, King's changes kept, unloaded zones
+  skipped), manure raking (on when unset, King's zone or base value kept, switched off by King stays off, slaughter never
+  written, keeper feature off); the timer, MP guard, status shape, toggle, no NPC Crew, and neutral console words.
 - `crewfastfwd_test.lua` (68_CrewFastForward): NPC Crew's fast-forward danger box becomes the game's own (7 tiles, same
   floor) whether NPC Crew loads before or after us (at once, or at game start), NPC Crew's other settings untouched, a
   smaller box kept, one console line, and no error without NPC Crew. Not checked: NPC Crew's real scan with the new box.

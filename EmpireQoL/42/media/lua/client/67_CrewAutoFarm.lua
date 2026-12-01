@@ -28,6 +28,10 @@
 --      ingredient, fish or dung crate) or one you told the crew to keep out of is never taken; NPC Crew's own
 --      refusals are respected and the next box is tried. When the crate it set is full (under MOVE_KG free) or gone,
 --      it moves to the next best box. A crate you set, changed or cleared is yours and is never touched.
+--      WITH 79 CREW HANDS OFF FILING (EmpireCrewHandsOff.plainDrops(), 1 Dec 2026): the harvest is filed from the
+--      produce crate into the fridge by 79, and a crate there is the crew's alone (hidden from the sorter and the base
+--      index), so a plain untagged box comes first instead of a food box, and a produce crate this file set on a food
+--      box moves to a plain box with room.
 --   3. One console line per field or base per change: "[EmpireCrewCrop] beacon x,y,z field N: ...".
 --   AUTOMATIC MODE: on by default. EmpireCrewFarmAuto.setAuto / isAuto / toggleAuto (EmpireQoL_CrewAutoFarmToggle), saved
 --   in the save's ModData.
@@ -565,6 +569,21 @@ local function distTo(rects, site, x, y)
     return best
 end
 
+-- 79 Crew hands off files the produce crate into the store: then a plain box beats a food box
+local function plainFirst()
+    local H = EmpireCrewHandsOff
+    local on = false
+    if isFn(H, "plainDrops") then pcall(function() on = H.plainDrops() == true end) end
+    return on
+end
+
+local function plainBox(c)
+    local H = EmpireCrewHandsOff
+    local yes = true
+    if isFn(H, "isPlainBox") then pcall(function() yes = H.isPlainBox(c) == true end) end
+    return yes
+end
+
 -- a box with another crew job, or one you told the crew to keep out of
 local function busy(a, s, claims, key)
     if s.intake == key or s.fishCrate == key or s.dungCrate == key then return true end
@@ -589,6 +608,7 @@ local function candidates(a, ctx, site, sk, skip)
         pcall(function() claims = a.St.ClaimedBins(site.x, site.y, site.z or 0) or {} end)
     end
     local rects = fieldRects(fieldsOf(a, ctx, site, sk))
+    local plainOn = plainFirst()
     local out = {}
     for _, row in ipairs(storageRows(ctx)) do
         local ad, key = nil, nil
@@ -597,12 +617,14 @@ local function candidates(a, ctx, site, sk, skip)
             local free = roomOf(a, row.c, row)
             if free and free >= CFG.ROOM_KG then
                 out[#out + 1] = { key = key, food = isFood(row), dist = distTo(rects, site, ad.x, ad.y),
+                                  plain = plainOn and row.kind == "general" and plainBox(row.c) or false,
                                   label = tostring(row.title or "box") .. " at " .. math.floor(ad.x) .. "," .. math.floor(ad.y) }
             end
         end
     end
     table.sort(out, function(p, q)
-        if p.food ~= q.food then return p.food end
+        if plainOn and p.plain ~= q.plain then return p.plain end
+        if not plainOn and p.food ~= q.food then return p.food end
         if p.dist ~= q.dist then return p.dist < q.dist end
         return p.key < q.key
     end)
@@ -655,14 +677,30 @@ local function cratePass(a, ctx, d, site, sk)
             why = "gone"
         elseif c then
             local free = roomOf(a, c, nil)
-            if type(free) ~= "number" or free >= CFG.MOVE_KG then return end
-            why = "full"
+            if type(free) == "number" and free < CFG.MOVE_KG then
+                why = "full"
+            elseif plainFirst() and not plainBox(c) then
+                why = "plain"   -- 79 files the harvest into the fridge: the crate itself belongs on a plain box
+            else
+                return
+            end
         else
             return   -- not loaded or unreadable: left as it is
         end
     end
     if (idle[ck] or 0) > 0 then idle[ck] = idle[ck] - 1; return end
     local list, hasFields = candidates(a, ctx, site, sk, yk)
+    if why == "plain" then
+        local keep = {}
+        for _, cand in ipairs(list) do if cand.plain then keep[#keep + 1] = cand end end
+        list = keep
+        if #list == 0 then
+            idle[ck] = CFG.IDLE_PASSES
+            say(ck, where .. "produce crate stays on a food box: no plain Empire box within " .. CFG.RANGE
+                .. " tiles of the beacon has " .. CFG.ROOM_KG .. " kg free")
+            return
+        end
+    end
     local last = nil
     for _, cand in ipairs(list) do
         local ok, code = false, nil
@@ -673,8 +711,12 @@ local function cratePass(a, ctx, d, site, sk)
             ctx.changes = ctx.changes + 1
             local lead = "produce crate set to "
             if why == "full" then lead = "produce crate was full, moved to "
-            elseif why == "gone" then lead = "produce crate was gone, moved to " end
-            say(ck, where .. lead .. cand.label .. " (" .. (cand.food and "food box" or "no food box with room, nearest box")
+            elseif why == "gone" then lead = "produce crate was gone, moved to "
+            elseif why == "plain" then lead = "produce crate moved off the food box to " end
+            local kindW = cand.food and "food box" or "no food box with room, nearest box"
+            if plainFirst() then kindW = cand.plain and "plain box, the harvest is filed into the fridge from there"
+                or "no plain box with room, nearest box" end
+            say(ck, where .. lead .. cand.label .. " (" .. kindW
                 .. ", " .. tiles(cand.dist) .. " from the " .. (hasFields and "fields" or "beacon") .. ")")
             return
         end
@@ -682,7 +724,8 @@ local function cratePass(a, ctx, d, site, sk)
     end
     idle[ck] = CFG.IDLE_PASSES
     local lead = "no produce crate yet: "
-    if why == "full" then lead = "produce crate is full and " elseif why == "gone" then lead = "produce crate is gone and " end
+    if why == "full" then lead = "produce crate is full and " elseif why == "gone" then lead = "produce crate is gone and "
+    elseif why == "plain" then lead = "produce crate stays on a food box: " end
     if #list == 0 then
         say(ck, where .. lead .. "no Empire box within " .. CFG.RANGE .. " tiles of the beacon has " .. CFG.ROOM_KG
             .. " kg free (stand in the base so its boxes are loaded)")
