@@ -732,7 +732,8 @@ Empire menu > Crew economy. One wide window (1180 x 720), a header and two tabs.
     left".
   - **Water** (2 Dec 2026): its own section after Comes in free (water is drunk, not gathered for the benches), one
     row "Water (litres)" (84_CrewLedger.waterRow) on the same columns: where it comes from ("from the taps", "from a
-    well", "from storage", and "Carrying water" when a member carries it), the litres the crew drink a day with today
+    well", "from storage"; "Carrying water" only when nothing else is known; short, so it reads whole at 800 x 600 with
+    large text), the litres the crew drink a day with today
     small under it, a bar of what is drunk ("drunk 16 l"), the stored litres, and the state: "taps: endless" / "a well:
     endless" (green), "3.3 days left" (amber under 5 days, red under 2: the Hands off card's FOOD_CARD_DAYS and
     FOOD_RED_DAYS), "not read yet". Its hover: "The crew of 8 drink 16 l a day; 8 l so far today." plus the taps, the
@@ -922,7 +923,7 @@ read them.
   "a well: endless" when they run, never a number that looks like stock; "needs off"; "not counted yet"; its hover:
   "The crew of 8 drink 16 l a day; 8 l so far today." and the taps, or the stored litres and their days), the Hands off
   card or line (the window hands it `econ.water`), the Economy tab's Water row, and 76's header text (not drawn; "Water: 8 l today,
-  16 l a day"). The water the carriers bring in is only in the row's "Carrying water" and its hover, never the a-day
+  16 l a day"). The water the carriers bring in is only in the row's hover ("Someone carries water in: 12 l a day.") and its page, never the a-day
   figure. crewui_test section W draws both tabs from one state and checks the figure is the same in every place.
 - **How long the water lasts** (`EmpireCrewThirst.days()`): a tap on running water (getFluidAmount 10000, NPC Crew's
   W.ENDLESS_CAP, Water.lua:2136, :2242) or a well among the base's water spots: free and endless. Else the clean water

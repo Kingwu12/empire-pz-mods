@@ -1969,9 +1969,11 @@ function UI.buildProd()
         local y1 = y + m.bp
         local y2 = y1 + m.fh
         self:text(T.fit(m.F, r.label, c.nameW), c.nameX, y1, C.text, m.F)
+        -- short, so it reads whole at 800 x 600 with large text: where the water comes from; who carries it is in the
+        -- hover (and the row's page), named here only when nothing else is known
         local from = r.endless and ((r.endlessWhat == "well") and "from a well" or "from the taps")
             or (tonumber(r.stock) and "from storage") or ""
-        if #(r.src or {}) > 0 then from = (from ~= "" and (from .. ", ") or "") .. r.src[1].label end
+        if from == "" and #(r.src or {}) > 0 then from = r.src[1].label end
         self:text(T.fit(c.small, from, c.nameW), c.nameX, y2, C.faint, c.small)
         local v, ts = UI.waterDayText(r)
         self:text(v, c.inR - T.w(m.F, v), y1, ((r.dayL or 0) > 0.05) and C.text or C.dim, m.F)
@@ -1989,7 +1991,7 @@ function UI.buildProd()
         if r.endless then tip = tip .. ((r.endlessWhat == "well") and " A well: free and endless." or " The taps run: free and endless.")
         elseif tonumber(r.stock) then tip = tip .. " Stored: " .. litresOf(r.stock)
             .. (r.days and (", " .. UI.daysText(r.days) .. " for the crew") or "") .. "." end
-        if (r.inD or 0) > 0.05 then tip = tip .. " The water carriers bring in " .. litresOf(r.inD) .. " a day." end
+        if (r.inD or 0) > 0.05 then tip = tip .. " Someone carries water in: " .. litresOf(r.inD) .. " a day." end
         self:hit(0, y, W, c.rh - 2, "good", r.key, tip .. " Click for who carries it and where it goes.")
     end
 

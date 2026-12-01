@@ -2330,6 +2330,7 @@ local function sectionW(expect)
       if d.k == "text" and d.el == pv and math.abs(d.y - lab.y) < 1 and d.s:match("^[%d%.,]+ l$") and d.x > lab.x
         and (not r.dayX or d.x < r.dayX) then r.day, r.dayX = tonumber((d.s:match("^([%d%.,]+)"):gsub(",", ""))), d.x end
       if d.k == "text" and d.el == pv and d.y > lab.y and d.y < lab.y + 3 * lab.h then
+        if math.abs(d.x - lab.x) < 1 then r.sub = d.s end
         local t = d.s:match("^today ([%d%.,]+) l$")
         if t then r.today = tonumber(t) end
         local b = d.s:match("^drunk ([%d%.,]+) l$")
@@ -2378,6 +2379,18 @@ local function sectionW(expect)
   end
   expect("W the stored water: 3.3 days left on the row, and on the Hands off card", row.state == "3.3 days left"
     and (got.hands or ""):find("Water for 3.3 days: 53 l stored", 1, true) ~= nil, tostring(row.state))
+  -- the small line under the name reads whole (the frame check, 2 Dec 2026: "from storage, Car..."); who carries the
+  -- water in is in the hover
+  expect("W the row's small line reads whole: \"from storage\"; the carriers in its hover", row.sub == "from storage"
+    and tostring(row.tip):find("Someone carries water in: ", 1, true) ~= nil, tostring(row.sub) .. " // " .. tostring(row.tip))
+  local _, p5 = runScene("Large", 800, 600, "demo", "production", "wlarge", nil, function(win)
+    baseState(win, {litres = 53, avg = 13.5})
+    toWater(win)
+    got.lrow = rowOf(win)
+  end)
+  local lrow = got.lrow or {}
+  expect("W at 800 x 600, large text: drawn clean, the row's small line whole, the one figure", #p5 == 0
+    and lrow.sub == "from storage" and lrow.day == need, table.concat(p5, " | ") .. " // " .. tostring(lrow.sub))
   -- running taps
   local tp = {}
   local _, p3 = runScene("Medium", 1280, 800, "demo", "hands", "wtaps", nil, function(win)
@@ -2397,7 +2410,8 @@ local function sectionW(expect)
   expect("W taps: the tile's hover still says what the crew drink, and that the taps run", lpd(tp.tileTip) == need
     and tostring(tp.tileTip):find("The taps run: free and endless.", 1, true) ~= nil, tostring(tp.tileTip))
   expect("W taps: the Hands off line, the row's state, the row's a day", (tp.hands or ""):find("the taps run: free and endless", 1, true)
-    ~= nil and trow.state == "taps: endless" and trow.day == need, tostring(trow.state) .. " " .. tostring(trow.day))
+    ~= nil and trow.state == "taps: endless" and trow.day == need and trow.sub == "from the taps",
+    tostring(trow.state) .. " " .. tostring(trow.day) .. " " .. tostring(trow.sub))
   baseDone()
 end
 sectionW(expect)
@@ -2861,6 +2875,8 @@ local MUTANTS_W = {
   {"the Water tile from the books' average (78)", "    local per = tonumber(wt.perDay)\n", "    local per = tonumber(wt.avg)\n"},
   {"the Water tile shows a number with running taps (78)", "    if wt.endless then value, col =", "    if false then value, col ="},
   {"the Water row's a day what was carried in (78)", "return litresOf(r.dayL or 0), \"today \"", "return litresOf(r.inD or 0), \"today \""},
+  {"the carriers back on the Water row's small line (78)", "if from == \"\" and #(r.src or {}) > 0 then from = r.src[1].label end",
+   "if #(r.src or {}) > 0 then from = (from ~= \"\" and (from .. \", \") or \"\") .. r.src[1].label end"},
   {"the one figure from the books, not the crew's 2 l each (76)", "if w.realistic and tonumber(w.crew) then w.perDay",
    "if false then w.perDay", 2},
   {"the Water row's a day from the books (84)", "local dayL = num(w.perDay) or per(", "local dayL = num(w.avg) or per(", 5},
