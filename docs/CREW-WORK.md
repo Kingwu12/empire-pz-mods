@@ -473,9 +473,15 @@ The old material lines stay in each trade's list for anyone who wants them, and 
 
 - Her standing order (NPC Crew's Job tab) still says what to make and "keep N in stock" still stops her when the
   shelves are full. Work lines take turns, so 7.62x51 is not starved by 5.56.
-- When her points are spent she stops with "Done for today", and Crew jobs gives her a base job (sorting, farming,
-  fishing...) until her points come back the next day. Too hungry or too tired: she stays at her bench; NPC Crew's own
-  routine feeds or beds her.
+- When her points are spent she stops with "Done for today" and stays at her bench until they come back the next day;
+  work days off the same (King, 2 Dec 2026: jobs stay put). Too hungry or too tired: she stays at her bench; NPC Crew's
+  own routine feeds or beds her.
+- Crew jobs lends a trade worker to a base job only when her bench has nothing to make (standing order met, no
+  materials, short of materials) and the base is short of what that job makes: food under 7 days (76's food days), the
+  forest while logs run short. Otherwise she stays at her bench and the console says why ("no job here needs more hands
+  (food lasts 41 days)"). She goes back when her bench has work again, or once the base is no longer short (food for 14
+  days or more, logs fine), also from a fishing spot past the base area's edge. The hourly pass puts crew relaxing at a
+  base on food only under 7 days (one per food job while the days are not known yet); from there Best jobs sizes food.
 - At 20:00 one console line and one halo: "Crew day 52: Mia 40 x 5.56x45mm (skill 3, fed, rested); Charles 3 venison;
   Noah 0 (starving)".
 - One-time switch on the first load: the reloader gets 5.56 (keep 2000) and 7.62x51 (keep 1000) at the top of her
@@ -1158,10 +1164,13 @@ job only when it is still the best place for them.
 3. a needed job that can't start yet: they keep what they do until it can, and King gets a to-do;
 4. food by the days: 1 under 14 days or while the days are not known yet, none from 14 days;
 5. the raw-material trades with a free bench;
-6. any ready job, one nobody has before a second one on a job (two per base job at most).
+6. crew with no job only: a ready job nobody has.
 
-A second one's row says why: "second one: food lasts 4 days", "second one: logs run short", "second one: nothing else
-is ready". A member left over keeps the job they do now.
+Jobs stay put (King, 2 Dec 2026): nobody is put on a job as a second one because nothing else is ready, and from 14
+days of food nobody is put on food at all (no new food slot, and a food slot is only for the member on it now). A
+second one's row says why: "second one: food lasts 4 days", "second one: logs run short". A member left over keeps the
+job they do now, and the row says so in one line, "keeps their job: food lasts 41 days" (Assign all prints the same
+line on the console); one with no job relaxes ("nothing needs more hands: food lasts 41 days").
 
 **Who gets which job.**
 
@@ -1181,7 +1190,9 @@ is ready". A member left over keeps the job they do now.
 - **Away, unwell or asleep** (outside the base area or not loaded; starving, parched, exhausted, knocked down; in bed
   on 81's night plan, 22:00 to 6:00): planned, and the row says "starts when back", "starts when well" or "asleep
   until 6:00". Busy right now (eating, resting or hurt, in the middle of something, in a vehicle, a bench hand-over):
-  planned, starts after. All of them are tried again every game hour for 3 days.
+  planned, starts after. All of them are tried again every game hour for 3 days, and made only if a plan made then
+  still wants the move; otherwise it is dropped with one line ("Lucy: stays Forester, the planned move to Fisher is not
+  needed now (food lasts 41 days)"). An Assign all whose plan leaves a member where they are drops their waiting move.
 
 **For you to do.** A planned job that can't start yet gets one line saying what to do, where, and who starts then:
 
@@ -1245,15 +1256,43 @@ tiles west of the base: "i never sent hm out? he is the forester wtf?". A fix he
 after a real session shows it: no "not rebuilt at their post" giving up after 5 tries, and no member whose post sits
 far outside the base unless King sent them. On 2 Dec the 1 Dec fix failed in the real game: NPC Crew refused every
 rebuild of members whose post was an upstairs bed (6116,5248,1, 6116,5250,1, 6083,5260,1), "no reason given", 5 tries
-each, then gave up.
+each, then gave up. The 2 Dec fix moves such a post to the nearest free floor beside it.
+A member who can't be brought back says so on their card, in plain words, with what King can do and a button that does
+it. Never a silent give-up.
 
 - **Missing at a loaded post.** NPC Crew rebuilds a missing member only when you stand within 25 tiles of their post
   (BanditsNPCPersistence.lua:9347 RESTORE_NEAR, a local in its sweep). While you are inside an Empire base, a member
   whose post is in that base, loaded, and more than 25 tiles from you is rebuilt after 30 real seconds missing: the
   sweep's own old-id parking, then P.BeginRestore (:5372), the same two steps as the roster card's "Bring here" for a
   member with no body. BeginRestore keeps its checks (warmup, already here, a neutral copy, a safe tile, the copy
-  net). Followers, downed, riding, taken at save and pending members are NPC Crew's. Two a pass, a pass at most every
-  5 s on EveryOneMinute, five tries a member a session.
+  net). Followers, downed, riding and pending members are NPC Crew's. Within 25 tiles, or taken at save (the sweep
+  builds those at any distance), the sweep goes first and ours tries only after 90 s missing. Two a pass, a pass at
+  most every 5 s on EveryOneMinute.
+- **Posts nobody can stand on (2 Dec).** King's 2 Dec console: six members posted on upstairs beds (6116,5248,1 three
+  of them, 6116,5250,1 two, 6083,5260,1 one) were refused five times each, "no reason given", while posts on open floor
+  came back. Root cause: NPC Crew writes the body's tile as the post (postFor, Persistence:776-805); a sleeper's
+  program is NPCStay with no stay spot, so the post becomes the bed tile when the cell unloads while they sleep.
+  BeginRestore builds only on Nav.IsSafeSquare (isFree(false) and a floor, BanditsNPCNav.lua:68), which a bed fails,
+  and its one fallback (vanilla AdjacentFreeTileFinder, closest to you) found nothing safe either, so it returned a
+  bare false (Persistence:5668-5677). Its own sweep fails the same way and stops after 30 tries (:9680, :9742). Now,
+  every pass (in the base or not, never in NPC Crew's warmup), a missing member whose loaded post is not free floor,
+  has someone standing on it, or is another missing member's post gets the nearest free floor within 4 tiles, walking
+  only between tiles you can step between (canReachTo: no wall, same level), each on a tile of their own, sorted by
+  id. The saved post is changed for good (it is ModData, so a reload keeps it), so NPC Crew's sweep and Bring here use
+  it too. One console line a move: old post, why, new post. Downed members' posts are left alone (83 and NPC Crew).
+  A member rebuilt beside their bed walks back into it from the sleep block (81 never writes posts; P.Record writes
+  the post again from the body while it is loaded).
+- **Not back: the reason, then one try a minute (2 Dec).** A refusal says NPC Crew's own answer and the plain words
+  ("a copy of them that left your crew stands there", "no free floor by their post", "NPC Crew could not make their
+  body"; an answer we don't know shows as NPC Crew said it). Five quick tries, one a pass; then one a minute while
+  King is in the base, never giving up. After the fifth, one line says so with what happens next, and the member's
+  card in the crew window (76's away card, wrapped from 82's install: no edit to 76) reads "Not back: <why>" with what
+  King can do and a **Bring here** button (NPC Crew's P.Unstuck: builds them next to King, job kept; works out of
+  range). A card with its own button (Help up) keeps it. A changed reason is said once; the same one isn't repeated.
+- **Bring here on a sleeper (2 Dec).** A member asleep in the sleep block of their shift plan (NPCRoutine to bed) who
+  is brought is noted "back to bed": 20 s after reaching the base at night, Schedule.ApplyBlock puts the sleep block
+  back (NPC Crew's own door). If the morning comes first, the note is dropped and their day block gives the job back.
+  The card says "back to bed once they stand in the base" with a **Back to bed** button.
 - **Bring here keeps the job.** NPC Crew's Bring here sets a member in the world to follow you (:10282). The file wraps
   P.Unstuck: a worker it turns into a follower goes back to the job once in a crew base (NPC Crew's AtBase) and 20 s
   on: Production.SetAuto for a bench, Interact.ApplyOrder for the other jobs, SetOrder for Stay and Guard (the saved
@@ -1270,9 +1309,14 @@ each, then gave up.
 - **Not covered:** a post in a cell that isn't loaded (it comes back when you get close enough), other bases than the one
   you stand in, members followed by hand on purpose. 80's plan never moves a member told to stay (shown "Staying put"
   under No change).
-- `crewpresence_test.lua` (90 checks, 13 mutations). Not checked in the game: that a body rebuilt past 25 tiles never
-  meets a second copy from Bandits' population (NPC Crew's copy net is made for this, and Bring here already rebuilds
-  at any distance); that EmpireBases and NPC Crew's AtBase agree on where the base is; the 30 s and 20 s waits.
+- `crewpresence_test.lua` (156 checks, 29 mutations; the 2 Dec bed case is section Q, King's upstairs as a mock with
+  walls, beds and a dresser, and its BeginRestore refuses an unsafe post with a bare false as the real one does).
+  `crewui_test.lua` draws the not-back card at four sizes (previews s1-s4 from `tools/dev/crewui_preview.py`). Not
+  checked in the game: that a body rebuilt past 25 tiles never meets a second copy from Bandits' population (NPC
+  Crew's copy net is made for this, and Bring here already rebuilds at any distance); that EmpireBases and NPC Crew's
+  AtBase agree on where the base is; the 30 s, 20 s and 90 s waits; that the game's canReachTo and isFree read beds,
+  walls and doors as the mock does; that BeginRestore accepts the moved tile; that a member rebuilt beside a bed
+  walks back into it at night.
 
 ## Stuck, downed and tool-less crew (76 statusOf, 83_CrewHelpUp, 80 to-dos; 1 Dec 2026)
 

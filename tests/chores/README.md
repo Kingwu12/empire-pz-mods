@@ -215,7 +215,10 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   (mutations). Since 1 Dec: assignOne (the Crew economy window's Assign) switches her profession through NPC Crew's
   SwitchTrade, then the same bench chain / base-job order, console lines and halo as the pass; every refusal is a reason
   (mid-craft, busy, outside a base, unknown job, unloaded, MP); with crew work days on, work lines come first (5.56 and
-  7.62x51 first, with their keep targets; 7.62x51 only on a tier-3 bench), off gives the old lines.
+  7.62x51 first, with their keep targets; 7.62x51 only on a tier-3 bench), off gives the old lines. Since 2 Dec (King:
+  jobs stay put): sections 1-16 run with food for 2 days (76's food days stand-in); section 17: with 41 days nobody
+  relaxing is put on fishing or farming (click and hourly pass, one line "no job here needs more hands (food lasts 41
+  days)"), days not known: the first fisher and farmer only, 2 days: a second fisher (3 mutations).
 - `crewwork_test.lua` (75_CrewWork + 62_CrewReloader): crew work days. Work lines registered once (23 lines, 3 not in the
   game), daily work points = 10 x skill x wellbeing x bench with carry-over, the PickNext gate (rotation, hunger,
   material lines untouched, the plan put back even on a throw), tier 3 vs 1, Start capped by points, an old frozen job,
@@ -369,7 +372,7 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   unused good, a delivery booked twice, the food's days from the pieces and not foodDays, 76's meal count and not the
   calories).
 - `crewplanner_test.lua` (80_CrewPlanner + 63_CrewAutoJobs, 76_CrewEconomy, 78_CrewEconomyUI; 75 stubbed): "Best jobs",
-  318 checks. Bottom-up: with food under 3 days the free member and a levelled reloader both farm and the reloader rung
+  340 checks. Bottom-up: with food under 3 days the free member and a levelled reloader both farm and the reloader rung
   waits for crew; with 30 days the reloader stays and the free member takes the forester rung. The ammo chain: one medic,
   smith and reloader; a gunpowder (grains) bottleneck gives a second medic, but not while the medics are short of nitre.
   Fit: each food job to the best at it, a Farmer by trade first (+2), a poor fisher who farms well farms; rows carry the
@@ -378,8 +381,15 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   click keeps a member ("kept here", never applied) and a second click lets go; relaxing clears both. No doubling
   (scene 14, King 2 Dec 2026: "two on foresting... no need"): two foresters with food for 4 days, the second goes to
   food ("second one: food lasts 4 days") and Assign all moves only that one; logs short (75's build chain) keeps two
-  foresters ("second one: logs run short"); logs fine, the second takes the job nobody has; every needed job staffed,
-  the second stays ("second one: nothing else is ready"); the top line's counts by area. To-dos in chain order with
+  foresters ("second one: logs run short"); logs fine with 30 days of food, the second keeps her job and nobody is sent
+  fishing ("keeps their job: food lasts 30 days"); the top line's counts by area. Jobs stay put (scenes 15-16, King
+  2 Dec 2026: "fisher had so many people go into it... even with 50 days of food left"): with 41 days no fisher or
+  farmer is added, neither the second forester (a good fisher) nor a relaxing member nor over a poor fisher, nobody put
+  on food when nobody holds it, Assign all prints "Ana: keeps their job: food lasts 41 days"; 2 days: food gets the
+  relaxing member and the second forester; days not known: at most one more. A planned move (pending) made later only
+  if a plan made then still wants it (Lucy, Forester -> Fisher planned at 4 days: dropped at 41 days with "stays
+  Forester, the planned move to Fisher is not needed now (food lasts 41 days)", made while food is still short), and
+  dropped by an Assign all whose plan keeps her (5 mutations). To-dos in chain order with
   who starts then: farm field (with the NPC Crew tool button from OPEN's third value), fishing zone, collection crate,
   forest area (no tile range made up), smithing bench, the furnace 75 says is missing (once), a thing to bring; two
   bases ordered by rung, not base. Assign all through assignOne: one halo, one console line each, the plan clean
@@ -437,7 +447,13 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   inputs carried from base storage into her crate (never from other crates, compost, stoves, vehicles, bags, the player or
   favourites; stops when the crate is full or at 40 items); idle workers ("done"/"nomats") go to a base job and come back
   when there is work; crew the player moved are never pulled back. Since 1 Dec: a work line (no inputs) is never restocked,
-  "points spent" (75's workdone) sends her to a base job until tomorrow, "too hungry" keeps her at her bench.
+  "too hungry" keeps her at her bench. Since 2 Dec (King: jobs stay put; sections run with food for 2 days): "points
+  spent" (75's workdone) and work days off keep her at her bench (never a base job, one console line why); "done",
+  "nomats" and "short of materials" lend her to a base job only while the base is short (food under 7 days), with 41
+  days she stays ("no job here needs more hands (food lasts 41 days)"); a borrowed worker keeps fishing at 10 days (no
+  bouncing) and goes back at 41 ("back to science (food lasts 41 days, nobody more is needed on food)"), also from a
+  fishing spot past the base area's edge (BeaconRegistry.Sites by her record's key) and from an old workdone record
+  (section 11, 6 mutations).
 - `crewtools_test.lua` (69_CrewRestock's tools() + 63_CrewAutoJobs): a forester with no axe gets the nearest usable one
   from an Empire box on the hourly pass (and a spade with a planting area, never with a clearing only), one of each, one
   console line each, no halo; never from the NEVER list (ingredient crates, dung, order and bench crates, compost, stoves,

@@ -14,8 +14,8 @@
 --    local inside P.Tick, so it can't be widened from outside; calling the door it guards is the smallest way round it.
 --    BeginRestore keeps all its own checks: the warmup after loading, "already in the world", a neutral copy standing
 --    there, a safe tile, and the copy net (OldGen scan, parked ids, RetireOrphans). Members NPC Crew handles itself are
---    skipped: followers, downed, riding or parking, taken at save, pending. At most 2 rebuilds a pass, one pass at most
---    every 5 real seconds (on EveryOneMinute), at most 5 tries per member per session.
+--    skipped: followers, downed, riding or parking, pending. At most 2 rebuilds a pass, one pass at most every 5 real
+--    seconds (on EveryOneMinute); 5 quick tries, then one a minute (7 below).
 -- 2. BRING HERE. NPC Crew's "Bring here / unstick" (P.Unstuck, roster card :1215) sets a member who is in the world to
 --    follow you (:10282), so a worker brought over lost their job. This file wraps P.Unstuck: when it turns a worker
 --    (a job, relaxing, staying or guarding) into a follower, we note the job and put them back on it through NPC Crew's
@@ -36,12 +36,43 @@
 --    with a "Give a job" button (relax at the base, then 63's relaxing-crew pass), and "back to <job> once at the base"
 --    with a "Back to work" button for a member Bring here turned into a follower.
 --
--- Console: one "[EmpireCrewPresence]" line per rebuild try, per Bring here noted, per job put back or not, per recruit
--- sent. Single player only. Saved: ModData "EmpireCrewPresence" (the Bring here notes and the order marks).
+-- Console: one "[EmpireCrewPresence]" line per post moved, per rebuild try (after 5 tries only when the reason changes),
+-- per Bring here noted, per job put back or not, per recruit sent. Single player only. Saved: ModData "EmpireCrewPresence" (the Bring here notes and the order marks).
+--
+-- 6. POSTS NOBODY CAN STAND ON (2 Dec 2026). King: "and many npc are missing didn't we say we fix this". Console 2 Dec:
+--    six members posted on upstairs beds (6116,5248,1 for three of them, 6116,5250,1 for two, 6083,5260,1) were refused
+--    five times each with no reason, while members posted on open floor came back. NPC Crew writes a member's post as the
+--    tile their body stands on (postFor, Persistence:776-805); a sleeper's resolves to Stay with no spot (the sleep
+--    block, Schedule.lua:1890-2010), so the post is the bed tile. BeginRestore builds only on a safe square
+--    (Nav.IsSafeSquare: free, a floor, not a station piece) and a bed is not free; its one fallback, vanilla
+--    AdjacentFreeTileFinder.Find, tries the four tiles beside it with canStand only and keeps the one nearest King, and
+--    when that one is not safe either it returns a bare false (Persistence:5668-5677, "nowhere safe to stand"). Its own
+--    sweep fails the same way within 25 tiles and gives up after 30 tries (:9680, :9742).
+--    Now, on every pass (inside a base or not), a missing member whose post square is loaded but is not safe, or holds
+--    someone, or is the post of another missing member, gets a new post: the nearest free floor within 4 tiles, found by
+--    stepping only between tiles you can walk between (canReachTo: no wall, no closed door, same level) over safe floor,
+--    and never a tile another missing member already holds. The post stays moved (it is only where NPC Crew rebuilds
+--    them; P.Record writes it again from the body once they are back), so NPC Crew's own sweep and Bring here use it too.
+--    One console line per move. Downed, riding, followers, pending: untouched (NPC Crew and 83 handle those).
+-- 7. NOT BACK AFTER 5 TRIES. Each refusal line now says why in plain words: BeginRestore's own reason ("warmup",
+--    "alreadyhere", "neutralhere"), or for its bare false what it looked at (no safe floor at the post, else NPC Crew
+--    could not make the body: createZombie, id 0 or an id taken, :5690-5754). After 5 quick tries (one a pass) it tries
+--    once a minute for as long as King is in the base, one console line when it switches and one more only when the
+--    reason changes. The crew window's card for them says "Not back: <why>" with a "Bring here" button (NPC Crew's
+--    P.Unstuck: builds them next to King, job kept), through a wrapper on 76's awayRow (76 calls M.awayRow through its
+--    table). A member within 25 tiles (NPC Crew's sweep builds after 8 s) or taken at save (its sweep builds them at any
+--    distance) gets our try too once they have been missing 90 s: the sweep may have spent its 30 tries on a bad post.
+-- 8. BRING HERE ON A SLEEPER. NPC Crew's Bring here wakes them (program follow, routineTask off) and its shift plan does
+--    not send them to bed again in the same night block (Schedule.Apply, :2262-2275). A member brought while their shift
+--    plan's block is Sleep (81's night plan or one King made) is noted "bed": once they stand in a crew base for 20 s and
+--    it is still the sleep block, Schedule.ApplyBlock (the Orders tab's "Test now", :2066) sends them back to bed. In the
+--    morning the note goes and the plan's day block (81's morning switch-off) gives the job back.
 --
 -- UNVERIFIED in game: that a body rebuilt by BeginRestore past 25 tiles never meets a second copy re-made by Bandits'
 -- population (NPC Crew's copy net is built for exactly this and "Bring here" rebuilds at any distance, but only the game
--- shows it); that EmpireBases.activeBase and NPC Crew's AtBase agree on where the base is; the 30 s and 20 s waits.
+-- shows it); that EmpireBases.activeBase and NPC Crew's AtBase agree on where the base is; the 30 s and 20 s waits; that
+-- IsoGridSquare.canReachTo and isFree(true) answer in the game as the bytecode reads (a tile beside a bed, through an
+-- open door; a tile with someone on it); that a member rebuilt beside their bed at night walks back into it.
 
 EmpireCrewPresence = EmpireCrewPresence or {}
 local M = EmpireCrewPresence
@@ -54,15 +85,19 @@ M.CFG = {
     START_MS = 30000,     -- nothing in the first 30 real seconds after the game starts
     MISSING_MS = 30000,   -- missing on every pass this long, at a loaded post, before a rebuild
     PER_PASS = 2,         -- rebuilds per pass
-    TRIES = 5,            -- rebuild tries per member per session
+    TRIES = 5,            -- quick rebuild tries (one a pass), then one a minute
+    SLOW_MS = 60000,      -- after the quick tries: one try a minute while King is in the base
     NEAR = 25,            -- NPC Crew's RESTORE_NEAR: inside it, NPC Crew's own sweep rebuilds them
+    NEAR_MS = 90000,      -- inside it (or taken at save), our try only once they have been missing this long
+    RADIUS = 4,           -- a post nobody can stand on moves to the nearest free floor within this many tiles
     BRING_MS = 20000,     -- after Bring here: back to work once in a crew base and this long has passed
     NEW_HOURS = 0.5,      -- a new recruit in a crew base this long (in-game hours) is sent to relax there
     MAX = 40,             -- members looked at per pass
 }
 local CFG = M.CFG
 
-M.miss = {}       -- [uid] = { since, last, seen, tries, gaveUp }   (session)
+M.miss = {}       -- [uid] = { since, last, seen, tries, lastTry, lastWhy, saidStuck }   (session)
+M.stuck = {}      -- [uid] = { why, what, tries }: not back after the quick tries (the crew window's card reads it)   (session)
 M.newAt = {}      -- [uid] = world hours they were first seen in a crew base, still new   (session)
 M.saidNew = {}    -- [uid] = true once a refused Send home for a new recruit has been said   (session)
 M.lastPass = nil
@@ -75,11 +110,18 @@ local RESTORE = { NPCWork = true, NPCHaul = true, NPCFarm = true, NPCLivestock =
 local WORD = { NPCWork = "their bench", NPCHaul = "sorting", NPCFarm = "farming", NPCLivestock = "animal keeping",
     NPCFish = "fishing", NPCForest = "forestry", NPCWater = "water carrying", NPCBoil = "boiling water",
     NPCStay = "staying put", NPCGuard = "guarding", NPCRelax = "relaxing at the base", NPCCompanion = "following you",
-    NPCLoot = "a loot run", NPCCorpse = "corpse duty" }
+    NPCLoot = "a loot run", NPCCorpse = "corpse duty", sleep = "bed" }
 local FOLLOW = { NPCCompanion = true, NPCCorpse = true, NPCLoot = true }   -- their post is the player (Persistence:9481)
 local TRANSIENT = { NPCRoutine = true, NPCDowned = true, NPCAnimPlay = true }   -- BanditsNPC.TRANSIENT_PROGRAMS
 local REFUSE = { down = "is down: help them up first", riding = "is riding with you", gone = "is not in the world right now",
     nobase = "has no crew base to go to", notmine = "is not in your crew" }
+-- why NPC Crew did not rebuild them, in plain words (BeginRestore's own reasons, and ours for its bare false)
+local WHY = { warmup = "the game is still loading the crew", alreadyhere = "NPC Crew sees their body in the world already",
+    neutralhere = "a copy of them that left your crew stands there", notile = "no free floor by their post",
+    nobody = "NPC Crew could not make their body", dying = "they just died" }
+-- what King can do about it (the card's line beside the Bring here button)
+local WHAT = { notile = "Clear a spot by their post, or press Bring here." }
+local DIRS = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }
 
 local floor, sqrt = math.floor, math.sqrt
 
@@ -203,11 +245,31 @@ end
 
 -- ---------- 2. Bring here ----------
 
+-- their shift plan's block now is Sleep (81's night plan or one King made): true and the block (Schedule.lua:140)
+local function sleepTime(a, b)
+    local S = a.B.Schedule
+    if not (isFn(S, "BlockForHour") and type(b) == "table" and type(b.schedule) == "table") then return false end
+    local sch = b.schedule
+    if sch.enabled ~= true or type(sch.blocks) ~= "table" then return false end
+    local idx = nil
+    pcall(function() idx = S.BlockForHour(getGameTime():getHour()) end)
+    local blk = idx and sch.blocks[idx]
+    return type(blk) == "table" and blk.type == "sleep", idx
+end
+
 -- back on their job through NPC Crew's doors; true, or false and why
 local function putBack(a, z, prog)
     local b = brainOf(z)
     if not b then return false, "not in the world" end
-    if prog == "NPCWork" then
+    if prog == "sleep" then
+        local on, idx = sleepTime(a, b)
+        if not on then return false, "morning came" end
+        if not isFn(a.B.Schedule, "ApplyBlock") then return false, "NPC Crew's shift plan isn't loaded" end
+        ours(a.B.Schedule.ApplyBlock, z, idx)            -- the Orders tab's "Test now": the sleep block again
+        local now = rawProg(brainOf(z))
+        if now == "NPCRoutine" or now == "NPCStay" then return true end   -- Stay: no bed found, they stay put the night
+        return false, "NPC Crew left them on " .. word(now)
+    elseif prog == "NPCWork" then
         if not isFn(a.Prod, "SetAuto") then return false, "NPC Crew's production isn't loaded" end
         local on, msg = ours(a.Prod.SetAuto, z, true)
         if on ~= true then return false, tostring(msg ~= "" and msg or "their bench isn't set up") end
@@ -234,6 +296,7 @@ function M.beforeBring(uid)
     local z = liveOf(a, { [uid] = true })[uid]
     local b = z and brainOf(z)
     if not b or b.downed then return nil end          -- no body: Bring here rebuilds them and keeps their program
+    if sleepTime(a, b) then return { prog = "sleep", name = nameOf(b, uid) } end   -- asleep (or due): back to bed
     local prog = a.B.ResolvedProgram(b)
     if not RESTORE[prog] then return nil end
     return { prog = prog, name = nameOf(b, uid) }
@@ -286,7 +349,10 @@ local function restoreBrought(a, d, mine, live)
             local z = live[uid]
             local b = z and brainOf(z)
             local raw = rawProg(b)
-            if b and raw ~= "NPCCompanion" and not TRANSIENT[raw or ""] then
+            if rec.prog == "sleep" and b and not sleepTime(a, b) then
+                d.brought[uid] = nil
+                say(tostring(rec.name) .. ": morning came, so not put back to bed; their shift plan's day block gives the job back")
+            elseif b and raw ~= "NPCCompanion" and not TRANSIENT[raw or ""] then
                 d.brought[uid] = nil
                 say(tostring(rec.name) .. ": now " .. word(raw) .. " by another order, so not put back to "
                     .. word(rec.prog))
@@ -359,7 +425,7 @@ local function newcomers(a, d, mine, live)
 end
 
 -- ---------- 1. missing at a loaded post ----------
--- true when NPC Crew's own sweep handles them, or nobody should rebuild them now (a follower's post is the player)
+-- true when nobody should rebuild them now: NPC Crew handles them another way (a follower's post is the player)
 local function leaveAlone(a, uid, entry)
     local b = entry.brain
     if entry.dismissed or entry.riding or entry.loggedOut or b.downed then return true end
@@ -370,9 +436,119 @@ local function leaveAlone(a, uid, entry)
     pcall(function()
         if (a.P.pending and a.P.pending[uid]) or (a.P.awaiting and a.P.awaiting[uid]) then skip = true end
         if isFn(a.P, "IsRidingOrParking") and a.P.IsRidingOrParking(uid) then skip = true end
-        if isFn(a.P, "TakenAtSave") and a.P.TakenAtSave(entry) then skip = true end   -- the sweep rebuilds those anywhere
     end)
     return skip
+end
+
+-- Bandits took their body at save: NPC Crew's sweep rebuilds them at any distance (Persistence:9506-9512)
+local function takenAtSave(a, entry)
+    local t = false
+    pcall(function() t = isFn(a.P, "TakenAtSave") and a.P.TakenAtSave(entry) and true or false end)
+    return t
+end
+
+local function keyOf(x, y, z) return x .. "," .. y .. "," .. z end
+
+local function squareAt(x, y, z)
+    local sq = nil
+    pcall(function() sq = getCell():getGridSquare(x, y, z) end)
+    return sq
+end
+
+-- NPC Crew's own test for a square to build on (Nav.IsSafeSquare, BanditsNPCNav.lua:68: free, a floor, not a station
+-- piece). A bed is not free.
+local function safe(a, sq)
+    local ok = false
+    if sq and isFn(a.B.Nav, "IsSafeSquare") then pcall(function() ok = a.B.Nav.IsSafeSquare(sq) == true end) end
+    return ok
+end
+
+-- nobody standing on it: isFree(true) also counts what moves (a crew member, a zombie, you)
+local function empty(sq)
+    local ok = false
+    pcall(function() ok = sq:isFree(true) == true end)
+    return ok
+end
+
+local function free(a, sq) return safe(a, sq) and empty(sq) end
+
+-- the nearest free floor to a post: steps only between tiles you can walk between (canReachTo: no wall or closed door
+-- between, same level), over safe floor, within RADIUS tiles; never a tile in taken. Nil when there is none.
+local function freeTile(a, x, y, z, taken)
+    local start = squareAt(x, y, z)
+    if not start then return nil end
+    local R = CFG.RADIUS
+    local queue, head, seen = { start }, 1, { [keyOf(x, y, z)] = true }
+    while head <= #queue do
+        local sq = queue[head]
+        head = head + 1
+        local sx, sy = sq:getX(), sq:getY()
+        for i = 1, #DIRS do
+            local nx, ny = sx + DIRS[i][1], sy + DIRS[i][2]
+            local k = keyOf(nx, ny, z)
+            if not seen[k] and math.abs(nx - x) <= R and math.abs(ny - y) <= R then
+                local n = squareAt(nx, ny, z)
+                local reach = false
+                if n then pcall(function() reach = sq:canReachTo(n) == true end) end
+                if reach and safe(a, n) then
+                    seen[k] = true
+                    if not taken[k] and empty(n) then return n end
+                    queue[#queue + 1] = n
+                end
+            end
+        end
+    end
+    return nil
+end
+
+-- 6. a missing member's post nobody can be built on (a bed), that someone stands on, or that another missing member
+-- holds: moved for good to the nearest free floor. Runs every pass, inside a base or not (NPC Crew's own sweep and Bring
+-- here read the same post).
+local function fixPosts(a, mine, live)
+    if not isFn(a.B.Nav, "IsSafeSquare") then return end
+    local list = {}
+    for uid, entry in pairs(mine) do
+        local p = type(entry.post) == "table" and entry.post or nil
+        local x, y = p and tonumber(p.x), p and tonumber(p.y)
+        if not live[uid] and x and y and not leaveAlone(a, uid, entry) then
+            local z = floor(tonumber(p.z) or 0)
+            local sq = squareAt(x, y, z)
+            if sq then list[#list + 1] = { uid = uid, entry = entry, x = x, y = y, z = z, sq = sq } end
+        end
+    end
+    table.sort(list, function(p, q) return tostring(p.uid) < tostring(q.uid) end)
+    local taken, move = {}, {}
+    for _, c in ipairs(list) do
+        local k = keyOf(c.x, c.y, c.z)
+        if not taken[k] and free(a, c.sq) then taken[k] = c.uid else move[#move + 1] = c end
+    end
+    for _, c in ipairs(move) do
+        local was = keyOf(c.x, c.y, c.z)
+        local other = taken[was] and mine[taken[was]]
+        local why = (not safe(a, c.sq)) and "is not free floor (a bed or other furniture)"
+            or (other and ("is also " .. nameOf(other.brain, taken[was]) .. "'s post"))
+            or "has someone standing on it"
+        local n = nil
+        pcall(function() n = freeTile(a, c.x, c.y, c.z, taken) end)
+        if n then
+            local nx, ny, nz = n:getX(), n:getY(), n:getZ()
+            taken[keyOf(nx, ny, nz)] = c.uid
+            c.entry.post = { x = nx, y = ny, z = nz }
+            say(nameOf(c.entry.brain, c.uid) .. ": post " .. was .. " " .. why .. "; moved to " .. keyOf(nx, ny, nz)
+                .. ", the nearest free floor, so NPC Crew can rebuild them there")
+        end
+    end
+end
+
+-- why BeginRestore said no: its own reason, or for its bare false what it looked at (Persistence:5665-5754). Returns
+-- NPC Crew's answer as given, the plain words and the key.
+local function reasonOf(a, entry, okC, res, why)
+    if not okC then return "error: " .. tostring(res), "NPC Crew's rebuild hit an error", "error" end
+    if why ~= nil then return tostring(why), WHY[tostring(why)] or ("NPC Crew said " .. tostring(why)), tostring(why) end
+    local p = type(entry.post) == "table" and entry.post or {}
+    local sq = squareAt(tonumber(p.x), tonumber(p.y), floor(tonumber(p.z) or 0))
+    if not safe(a, sq) then return "no, with no reason", WHY.notile, "notile" end
+    return "no, with no reason", WHY.nobody, "nobody"
 end
 
 local function rebuild(a, player, rect, mine, live)
@@ -387,25 +563,30 @@ local function rebuild(a, player, rect, mine, live)
         local m = M.miss[uid]
         local post = type(entry.post) == "table" and entry.post or nil
         local x, y, zz = post and tonumber(post.x), post and tonumber(post.y), post and (tonumber(post.z) or 0)
-        local d, ok = 0, false
+        local d, ok, sweep = 0, false, false
         if live[uid] then
-            M.miss[uid] = nil                                   -- in the world: a later miss starts afresh
+            M.miss[uid], M.stuck[uid] = nil, nil                -- in the world: a later miss starts afresh
             m = nil
         elseif x and y and not leaveAlone(a, uid, entry) then
             d = sqrt((px - (x + 0.5)) ^ 2 + (py - (y + 0.5)) ^ 2)
             local loaded = false
             pcall(function() loaded = getCell():getGridSquare(x, y, zz) ~= nil end)
-            ok = d > CFG.NEAR and inRect(x, y, rect) and loaded
+            ok = inRect(x, y, rect) and loaded
+            sweep = d <= CFG.NEAR or takenAtSave(a, entry)     -- NPC Crew's own sweep has them first
         end
         if not ok then
             if m then m.since, m.seen = nil, 0 end
+            M.stuck[uid] = nil
         else
             if not m then m = { tries = 0, seen = 0 }; M.miss[uid] = m end
             if not m.since or now - (m.last or 0) > 3 * CFG.PASS_MS then m.since, m.seen = now, 0 end
             m.last, m.seen = now, m.seen + 1
-            if not m.gaveUp and m.seen >= 2 and now - m.since >= CFG.MISSING_MS and built < CFG.PER_PASS then
+            local due = m.seen >= 2 and now - m.since >= (sweep and CFG.NEAR_MS or CFG.MISSING_MS)
+            local slow = m.tries < CFG.TRIES or now - (m.lastTry or 0) >= CFG.SLOW_MS
+            if due and slow and built < CFG.PER_PASS then
                 built = built + 1
                 m.tries = m.tries + 1
+                m.lastTry = now
                 local name = nameOf(b, uid)
                 local where = "post " .. x .. "," .. y .. "," .. zz .. " (" .. floor(d + 0.5)
                     .. " tiles from you, inside the base, post loaded, missing " .. floor((now - m.since) / 1000 + 0.5) .. " s)"
@@ -422,20 +603,61 @@ local function rebuild(a, player, rect, mine, live)
                 local okC, res, why = pcall(a.P.BeginRestore, uid, entry)
                 if okC and res == true then
                     m.since, m.seen = nil, 0
-                    say(name .. ": rebuilt at their " .. where .. "; NPC Crew rebuilds only within " .. CFG.NEAR .. " tiles")
+                    M.stuck[uid] = nil
+                    say(name .. ": rebuilt at their " .. where .. (m.tries > 1 and (" after " .. m.tries .. " tries") or "")
+                        .. "; " .. (sweep and ("NPC Crew's own sweep had not brought them back in " .. floor(CFG.NEAR_MS / 1000)
+                            .. " s") or ("NPC Crew rebuilds only within " .. CFG.NEAR .. " tiles")))
                 else
-                    local ans = okC and tostring(why or "no reason given") or ("error: " .. tostring(res))
-                    say(name .. ": not rebuilt at their " .. where .. ", NPC Crew said " .. ans .. " (try " .. m.tries
-                        .. " of " .. CFG.TRIES .. ")")
+                    local ans, plain, key = reasonOf(a, entry, okC, res, why)
+                    if m.tries <= CFG.TRIES or plain ~= m.lastWhy then
+                        say(name .. ": not rebuilt at their " .. where .. ": " .. plain .. " (NPC Crew's answer: " .. ans
+                            .. "; try " .. m.tries .. ")")
+                    end
+                    m.lastWhy = plain
                     if m.tries >= CFG.TRIES then
-                        m.gaveUp = true
-                        say(name .. ": no more rebuild tries this session; NPC Crew's own sweep still tries when you are"
-                            .. " within " .. CFG.NEAR .. " tiles of their post")
+                        M.stuck[uid] = { why = plain, what = WHAT[key] or "Press Bring here.", tries = m.tries }
+                        if not m.saidStuck then
+                            m.saidStuck = true
+                            say(name .. ": not back after " .. m.tries .. " tries (" .. plain .. "). Trying again every "
+                                .. floor(CFG.SLOW_MS / 1000) .. " s while you are in the base; Bring here on their card in"
+                                .. " the crew window builds them next to you")
+                        end
                     end
                 end
             end
         end
     end
+end
+
+-- 7. the crew window's card for a member with no body (76's awayRow, wrapped): not back after the quick tries, why, and
+-- NPC Crew's Bring here
+function M.bringHere(uid)
+    if not singlePlayer() then return false, "Crew jobs work in single player only" end
+    local a = api()
+    if not (a and isFn(a.P, "Unstuck")) then return false, "NPC Crew isn't loaded" end
+    local entry = (rosterMine(a) or {})[uid]
+    local name = nameOf(entry and entry.brain, uid)
+    local ok, r1, r2 = pcall(a.P.Unstuck, uid)
+    if ok and r1 == true then
+        M.stuck[uid], M.miss[uid] = nil, nil
+        say(name .. ": Bring here from the crew window: built next to you")
+        return true, name .. " is back, next to you"
+    end
+    local why = ok and r2 or ("error: " .. tostring(r1))
+    if why == "cooldown" then return false, "Bring here was just used on " .. name .. ": try again in a minute" end
+    return false, name .. ": Bring here didn't work (" .. (WHY[tostring(why or "")] or tostring(why or "no reason given")) .. ")"
+end
+
+function M.awayStuck(row, uid)
+    local s = M.stuck[uid]
+    if type(row) ~= "table" or type(s) ~= "table" or row.fix then return end
+    row.missing = true
+    row.where = "Not back: " .. s.why
+    row.status = "not back: " .. s.why .. ". " .. s.what
+    row.tip = "Tried " .. s.tries .. " times to bring them back at their post. Tries again every minute while you're in the base."
+    row.fix = { key = "presence", label = "Bring here", anyRange = true,
+                tip = "NPC Crew's Bring here: builds them next to you. They keep their job.",
+                run = function() return M.bringHere(uid) end }
 end
 
 -- ---------- the pass ----------
@@ -455,11 +677,14 @@ function M.pass()
     local live = any and liveOf(a, set) or {}
     restoreBrought(a, d, mine, live)
     newcomers(a, d, mine, live)
+    local warm = false
+    pcall(function() warm = isFn(a.P, "InWarmup") and a.P.InWarmup() == true end)
+    if not warm then fixPosts(a, mine, live) end
     local rect = activeBase(player)
-    if rect then rebuild(a, player, rect, mine, live) else M.miss = {} end
+    if rect then rebuild(a, player, rect, mine, live) else M.miss, M.stuck = {}, {} end
 end
 
--- wraps NPC Crew's P.Unstuck and Interact.SetOrder once each (again if something replaced them)
+-- wraps NPC Crew's P.Unstuck and Interact.SetOrder, and 76's awayRow, once each (again if something replaced them)
 function M.install()
     local B = BanditsNPC
     local P = type(B) == "table" and B.Persistence or nil
@@ -482,6 +707,16 @@ function M.install()
             return orig(z, prog, ...)
         end
         I.SetOrder = M._setOrder
+    end
+    local E = EmpireCrewEconomy                     -- 76 calls M.awayRow through its table (workerRows)
+    if isFn(E, "awayRow") and E.awayRow ~= M._awayRow then
+        local orig = E.awayRow
+        M._awayRow = function(row, uid, ...)
+            local r = orig(row, uid, ...)
+            pcall(M.awayStuck, row, uid)
+            return r
+        end
+        E.awayRow = M._awayRow
     end
 end
 
@@ -538,7 +773,8 @@ function M.row(row, b, z, prog, raw)
     local rec = d and uid ~= nil and d.brought[uid] or nil
     if prog == "NPCCompanion" and type(rec) == "table" then
         row.status = "following you after Bring here: back to " .. word(rec.prog) .. " once they stand in the base"
-        row.fix = { key = "presence", label = "Back to work", tip = "Puts them back to " .. word(rec.prog) .. " now.",
+        row.fix = { key = "presence", label = rec.prog == "sleep" and "Back to bed" or "Back to work",
+                    tip = "Puts them back to " .. word(rec.prog) .. " now.",
                     run = function(player, z2) return M.backToWork(uid, z2 or z) end }
         return
     end

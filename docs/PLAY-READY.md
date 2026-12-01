@@ -331,6 +331,17 @@ You asked why survivors sometimes show "away" ("Out of range - waiting where you
 - **New recruits:** they follow you at first. After half an hour in the base they go relax there and the hourly job pass gives them a job. Press Follow on their card to keep one with you. In the Crew economy window, anyone following you or staying put says so, with a "Give a job" button.
 - **In console.txt:** `[EmpireCrewPresence]` lines say each rebuild (name, post, how far), each worker put back after Bring here and each recruit sent to relax. The `[EmpireCrewAway]` lines still say who went away and when they came back.
 
+## Crew who slept upstairs come back (2 Dec)
+
+You said: "and many npc are missing didn't we say we fix this". The rule stays: everyone is in the world whenever you're in the base.
+
+- **What went wrong.** Your 2 Dec console had six crew (Lincoln, Mia, Luca, Charles, Noah, Gabriel) whose saved spot was an upstairs bed. When the base unloads while someone sleeps, NPC Crew saves the bed itself as their spot, and it only rebuilds someone on a tile you can stand on. A bed isn't one, so it said no every time, and our fix gave up after five tries without telling you. Wyatt and Lucy, whose spots were open floor, came back fine.
+- **Now:** a missing member whose spot is a bed or furniture, or a tile someone else already has, gets the nearest free floor in the same room, each their own tile. They come back there and walk to bed at night as usual. The new spot is saved, so a reload keeps it.
+- **If someone still isn't back** after five tries, their card in the crew window says "Not back" with the reason in plain words, what you can do, and a **Bring here** button that builds them next to you (they keep their job). It keeps trying once a minute while you're in the base.
+- **Bring here on someone asleep:** they go back to bed by themselves once they're in the base, unless it's morning by then; then their day job takes over.
+- **In console.txt:** `[EmpireCrewPresence]` lines say each spot moved (old spot, why, new spot), each refusal with NPC Crew's own answer and the plain reason, and when someone is not back after five tries.
+- **Not seen in play yet:** that the game agrees with the test about which tiles are free and reachable, and that the six come back next to their beds on your save.
+
 ## Cleared trees end up tied in the wood yard (1 Dec, night)
 
 You said: "i defined a log zone but the workers arent bringing the logs there and packing it nicely" and "i just want one to chop down all the wood of the near lake place so we can build farm".
