@@ -1,4 +1,4 @@
-# Crew work days and the Crew economy window (built 1 Dec 2026)
+# Crew work days, crew pipelines and the Crew economy window (built 1 Dec 2026)
 
 King, 1 Dec 2026: "i still feel like the crew things are kinda shit... like they use matierla to craft things instead
 of finding things... like make them basically stable source of income for certain things like maybe each has 'energy'
@@ -13,23 +13,214 @@ and shit and what output im getting and make sure the central UI allows me to co
 just directly who is doing what job and see their stats and conditions and also assign them and see how much they
 produce and what they produce".
 
-Files: `EmpireQoL/.../client/75_CrewWork.lua` (work days), `76_CrewEconomy.lua` (the window and its books),
-`62_CrewReloader.lua` (the reloader's lines, now with no materials), `63_CrewAutoJobs.lua` (work lines first, one-worker
-assign), `69_CrewRestock.lua` (no restock for a line with no materials). Tests: `tests/chores/crewwork_test.lua`,
-`crewecon_test.lua`, `crewreloader_test.lua`, `crewjobs_test.lua`, `crewrestock_test.lua`.
+Later the same day King asked for real supply chains (the crew pipelines below), and: "we have so much steel sheet but
+a lot of crafting need small version of it... how do we do it?"
 
-## What changed
+Files: `EmpireQoL/.../client/75_CrewWork.lua` (work days and pipelines), `76_CrewEconomy.lua` (the window and its
+books), `62_CrewReloader.lua` (the reloader's lines), `63_CrewAutoJobs.lua` (work lines first, one-worker assign),
+`69_CrewRestock.lua` (no restock for a work line), `21_EmpireMenu.lua` (the "Crew pipelines" switch),
+`77_HouseRules.lua` (crew cap 20, Ammo Maker primers on). Tests: `tests/chores/crewpipes_test.lua`, `crewwork_test.lua`,
+`crewecon_test.lua`, `crewreloader_test.lua`, `crewjobs_test.lua`, `crewrestock_test.lua`, `houserules_test.lua`,
+`empiremenu_test.lua`.
 
-Before (NPC Crew 3.14.93.1): a worker at a bench turned materials from her crate into a product. With no materials she
-stood at the bench on "no materials" for ever (Mia, Noah, Lucy and Lincoln in King's save on 1 Dec). The reloader needed
-gunpowder, which the crew can only make at a powered tier-3 lab.
+## Contract
 
-Now: every trade worker brings goods in each day from her work (scavenging, hunting, salvage), paid by her daily work
-points, not by materials. The base pays her upkeep: real food from base storage (NPC Crew's own meals), water, a bed,
-safety. A well-fed, rested, skilled worker on a good bench brings in the most.
+What the Crew economy window reads from 75_CrewWork. All of it is in `EmpireCrewWork`.
 
-The goods are made by NPC Crew's own production: a work line is an ordinary recipe line with no inputs, so the batch
-runs at her bench, lands in her collection crate and is filed by the crew sorter like any craft.
+```
+EmpireCrewWork.pipelinesOn() -> boolean
+EmpireCrewWork.chainStatus(player) -> array of chains, or nil when pipelines are off
+  chain = { key = "ammo", label = "Ammunition", stages = { stage, ... }, bottleneck = <stage key or nil>,
+            advice = "one plain sentence or nil" }
+  stage = { key = "nitre", label = "Nitre", kind = "good" | "work" | "station" | "loot",
+            stock = number or nil, madePerDay = number, usedPerDay = number,   -- 7-day averages from 75's own ledger
+            workers = { "Lucy", ... }, stations = { label = "Bird feeder", count = 2 } or nil,
+            short = "plain reason" or nil }
+EmpireCrewWork.lineInputs(lineName) -> array of { item = "Base.X", n = number, label = "planks" }
+                                       ({} for a from-nothing line, and {} while pipelines are off)
+EmpireCrewWork.wanted(player) -> up to 8, most urgent first:
+  { label = "Cookware", examples = "pots, pans, kettles", feeds = "Scrap metal -> bullet heads", urgency = 0..1 }
+EmpireCrewWork.recentFinds(player) -> the last 10 rare finds, newest first, {} when none:
+  { worker = "Lucy", label = "Car battery", day = <game day>, trade = "mechanic" }
+```
+
+The 8 chains, in this order: Gunpowder, Ammunition, Primers (only while Ammo Maker's Primers option is on), Salvage,
+Paper, Building materials, Metal, Medicine.
+
+Also there: `setPipelines(bool)` and `togglePipelines(player)` (the Empire menu switch). Every older field that 76 and
+63 use works as before.
+
+Details the coordinator's version did not fix:
+- **Which base.** `chainStatus` and `wanted` read the base with the most storage containers in this hour's scan. The
+  `player` argument is accepted and not used.
+- **stock.** `nil` on a station stage. On "Spare seeds" it counts seeds above each crop's sowing reserve. On a loot stage
+  it counts the junk of that kind in base storage.
+- **short.** A maker's short counts for 12 game hours, or until base storage covers it. Station stages say "no bird
+  feeder in the base", "build an Electrolysis Setup (needs power)" or "the Electrolysis Setup has no power".
+- **bottleneck.** The first stage, upstream first, that either a maker is short of, or is raw (good, loot) with under 3
+  days of stock at the 7-day use. A short further down the chain is a symptom, so the upstream cause wins.
+- **wanted urgency.** 1.0 when the entry's first good is a chain's bottleneck. 0.9 when another of its goods is. 0.8 when
+  a maker is short of one of its goods. Else up to 0.6 as base stock falls under its keep level (cookware 200 scrap,
+  brass 50, paper 20, clothing 50, seeds 40, logs 20, stones 12, electronics 50, sheet metal 10; salt 6 and tin cans 4
+  only with Primers on). Under 0.05 is left out. Animal dung has no stock level, so it shows only through nitre.
+
+## Crew pipelines in short
+
+The Empire menu has a "Crew pipelines: ON/OFF" switch in its Base section. It is saved, and ON by default.
+
+ON:
+- **Makers** (chemist, smith, reloader, and the carpenter's Cut Planks) take their inputs from base storage for each
+  batch. Work points still cap how many batches a day.
+- **Finders** (mechanic, electronics, tailoring, carpenter salvage, medicine scavenging) still bring goods from nothing
+  at the full rate. Each scavenge day they roll for a rare find. On top they break junk down as a bonus.
+- **Keepers**: a sorter or farmer on duty feeds spare seeds to Ammo Maker's bird feeders and dung to its nitre beds, and
+  brings the droppings and nitre back.
+
+OFF: every line works exactly as before the pipelines. Nothing is taken from storage. A pipeline line started by hand is
+refused with "Crew pipelines are off -- turn them on in the Empire menu first."
+
+Without Ammo Maker: its lines are left out (one console line says how many). 5.56 and the other rounds, and Scavenge
+Gunpowder, make their goods from nothing as before. Paper pulps into vanilla sheets of paper.
+
+Multiplayer client: nothing is installed, like the rest of our crew files.
+
+## Who makes what (pipelines ON)
+
+Points per batch = batch size x 10 / rate. A skill-1 worker with wellbeing 1 has 6.6 points a day.
+
+**Chemist (medicine and science)**
+
+| Line | Takes from base storage | Makes | Points |
+|---|---|---|---|
+| Make Nitre | 100 bird droppings (or chicken or turkey dung), 2 filter paper, 2 ripped sheets | 20 nitre | 5 |
+| Grind Charcoal | 1 charcoal | 80 charcoal powder | 1 |
+| Gather Stones | nothing | 6 stones | 2 |
+| Extract Sulfur | 6 stones | 10 sulfur | 2.5 |
+| Scavenge Gunpowder | 38 nitre, 8 charcoal powder, 5 sulfur | 1 full can (7000 grains) | 5 |
+| Make Potash (Primers on) | 5 wood ash, 2 filter paper, 2 ripped sheets | 5 potash | 2.5 |
+| Make Potassium Chlorate (Primers on) | 3 salt, 5 potash, a powered Electrolysis Setup | 2 potassium chlorate | 2.5 |
+| Find Stibnite (Primers on) | nothing | 1 stibnite | 5 |
+| Make Primer Compound (Primers on) | 2 potassium chlorate, 1 stibnite, 1 empty tin can | 1 compound (1000 uses) | 2.5 |
+| Fallback: Scavenge Painkillers | nothing | 1 painkillers | 5 |
+
+**Smith**
+
+| Line | Takes | Makes | Points |
+|---|---|---|---|
+| Burn Charcoal | 2 logs | 12 charcoal, plus 2 wood ash | 2 |
+| Cast Rifle Heads (S) | 1 scrap metal, 1 charcoal | 100 heads | 5 |
+| Other heads (rifle M, pistol S / M / L, buckshot, slugs) | 1 scrap metal, 1 charcoal | 50 / 100 / 50 / 25 / 3 / 35 | 5 |
+| Form Casings (each kind) | 2 brass, 2 charcoal | 10 to 50 casings (25 for 5.56) | 2.5 |
+| Form Hulls (Shotgun) | 2 brass, 2 charcoal, 1 plastic | 20 hulls | 2.5 |
+| Punch Primer Cups S / M / L (Primers on) | 1 brass | 1 cup piece (1000 uses) | 2.5 |
+| Cut Small Sheets | 1 sheet metal | 4 small sheet metal | 1 |
+| Smith Nails | 3 scrap metal | 10 nails | 2 |
+| Smith Metal Bars | 3 scrap metal | 1 metal bar | 3.3 |
+| Smith Metal Pipes | 2 scrap metal | 1 metal pipe | 5 |
+| Fallback: Smith Scrap Salvage | nothing | 5 scrap metal | 5 |
+
+**Reloader**
+
+| Line | Takes | Makes | Points |
+|---|---|---|---|
+| Each Marz calibre | 10 x its grains, 10 heads, 10 casings (and 10 primers with Primers on) | 10 rounds | 0.8 to 2 |
+| 5.56x45mm | 500 grains, 10 rifle heads (S), 10 casings (BottleneckS) | 10 rounds | 1.25 |
+| Make Primers S / M / L (Primers on) | 100 cup uses, 100 / 200 / 400 compound uses | 100 primers | 2 |
+| Fallback: Pick Up Spent Brass | nothing | 2 brass | 3.3 |
+
+- Grains per round come from Ammo Maker's own data (`ammoMakerAmmoData`) when it is there, else a table read from its
+  data file (names and numbers only).
+- Grains in storage = loose grains uses + gunpowder can uses x 700. She takes loose grains first, then one can use at a
+  time. What a use gives beyond the batch is kept as credit for her next batch.
+- Fired casings ("Old") count as casings.
+- **Bench tier.** A calibre counts toward the smith's heads and casings only when the reloader's bench can make it.
+  7.62x51 on a tier-1 bench asks for no parts.
+
+**Carpenter:** Cut Planks takes 2 logs and makes 6 planks (1.5 points). Fallback: Salvage Planks from nothing.
+
+**Chain lines.** The smith and chemist get the lines the reloader needs without King adding them. Each is offered at its
+keep level (for example Make Nitre 60, Burn Charcoal 40, Make Primers 300). Cut Small Sheets (keep 20) and Cut Planks
+(keep 100) are offered only while the base has their input, so a smith with no sheet metal is not "short".
+
+**Short of an input.** She runs her trade's fallback line. Her status says what is short, for example "Short of nitre
+(needs 38, base has 4) -- painkillers instead". When the fallback is also at its keep level she stops with "Short of
+materials -- short of sheet metal (needs 1, base has 0)." Starting a batch by hand in the window gives as many batches as
+storage has parts for, or says why it can't.
+
+## Finders: scavenging, car salvage and rare finds
+
+- Finders bring goods from nothing at the full rate, as before.
+- **The mechanic's run is a car salvage run.** She brings 1-2 real car parts per 10 points, on top of her goods.
+  Common parts come most (tyres, brakes, suspension, batteries, mufflers). Doors, hoods and windshields are rare. The
+  number at the end of a part's name is the car type: 1 normal (most), 2 heavy-duty, 3 sports. There are no spark plugs
+  in B42.22. Parts that are not in the game are skipped. Her status: "Out on a car salvage run (back with tyres, a
+  battery, scrap metal)".
+- Why a run and not "mark a car and the crew scraps it": King keeps taking cars apart himself for the Mechanics
+  experience. The crew's run never touches a real vehicle.
+- **Rare finds.** Once a scavenge day, at 20:00: 5% + 1% a level, at most 15%. One console line, one halo ("Max found:
+  Heavy-duty tyre set") and an entry in `recentFinds`. Tables: mechanic (tyre sets, a heavy-duty battery, brake and
+  suspension sets, blowtorch, propane tank, Mechanics and Metalworking books, Mechanics magazines); electronics (ham radio,
+  radio, battery charger, Electrical book); medicine (antibiotics, First Aid book, stibnite); tailoring (good backpack,
+  leather jacket); carpenter (toolbox, Carpentry book).
+
+## Junk, paper and books
+
+- **Breaking down is a bonus.** A finder breaks junk of her trade down at better yields: metal and brass junk (mechanic),
+  electronics, clothing (tailoring), wooden junk (carpenter), paper (chemist). It costs up to half her day's points, but
+  those points are extra: her runs still get all of hers.
+- **Never touched:** the player's inventory, anything equipped, weapons, ammo, gun parts, explosives, food, drink,
+  medicine, seeds, keys, maps, favourites, the crew's own materials, and any container marked "Crew: never salvage from
+  here" (right-click a container).
+- **Keep counts:** 2 of each cookware, 1 of each tool, 4 tin cans stay. A car part is junk only at condition 0.
+  Breaking stops while the base holds enough of what it makes (for example 200 scrap, 100 brass, 40 filter paper).
+- **Salvage bin:** right-click a container, "Crew: use as salvage bin". Everything in it is broken down, ignoring keep
+  counts and categories. The never-list still holds.
+- **Paper:** notebooks 10, journals 20, notepads 2 filter paper. A notebook someone wrote in is kept. A recipe magazine
+  is pulped only when King knows every recipe in it (kept when the check fails).
+- **Skill books:** one library copy of each stays. A spare is read before it is pulped: +1 level for that trade's
+  worker, at most +5. Pipelines off: no study bonus.
+
+## Bird feeders and nitre beds
+
+- Hourly, while the base is loaded, when someone is on sorter (NPCHaul) or farmer (NPCFarm) duty there.
+- Feeders get spare seeds: each crop keeps 20 for sowing, and a seed packet counts as 5. At most 6 in a feeder at once
+  and 20 a feeder a day. Droppings and feathers come back to base storage.
+- Nitre beds get animal dung, nettles and comfrey (20 at once). The nitre comes back.
+
+## The 14-day balance run (crewpipes_test.lua)
+
+Crew: a sorter, a farmer, a chemist, a smith and a reloader. Skill 1, wellbeing 1, tier-1 benches: 6.6 points a day
+each. The farm brings 50 seeds a day. Start: 100 brass, 30 scrap, 40 logs, 30 filter paper, 30 ripped sheets, 60 seeds,
+no nitre.
+
+| Setup | Rounds of 5.56 a day (14 days) | Days 8-14 | Nitre supply a day (days 8-14) | Rounds that nitre supports | Bottleneck |
+|---|---|---|---|---|---|
+| 2 feeders | 20.0 | 21.4 | 8.0 | 29.5 | droppings |
+| 3 feeders | 30.0 | 40.0 | 10.0 | 36.8 | seeds |
+| 2 feeders + nitre bed (5 cow dung a day) | 20.0 | 21.4 | 10.3 | 37.9 | droppings |
+| 2 feeders, Primers on | 20.0 | 40.0 | 8.0 | 29.5 | droppings |
+
+- The first rounds come on day 7: it takes 6 days to build the first 38 nitre from nothing.
+- Rounds come in bursts. A can is 140 rounds of 5.56, and the reloader carries up to 10 points, so she loads most of a
+  can in a day. 2 feeders, by day: 0 0 0 0 0 0 130 10 0 0 0 130 10 0.
+- The steady number is the nitre supply: 2 feeders support about 30 rounds a day. A third feeder raises it to about 37,
+  until the farm's 50 seeds a day run out. A nitre bed adds about 2 nitre a day once its first dung turns on day 8.
+- Advice at 2 feeders: "Nitre is the limit: add a bird feeder or a nitre bed, or bring more seeds." Wanted: seeds first.
+- Mechanic alone, 14 days: 12.9 scrap and 0.8 car parts a day. With 30 junk a day: 16.6 scrap a day (5.1 junk broken down
+  a day), the same 0.8 car parts. Rare finds at skill 1: 0.42 a week (20 runs; 7 x 6% expected).
+
+## Ammo Maker's primers and the crew cap (77_HouseRules)
+
+- 77 sets Ammo Maker's Primers option to true when it is false. Ammo Maker reads it when the game loads, so it applies
+  from the next load (save, quit and load once).
+- With Primers on, King's own hand-loading needs a primer per round too.
+- 77 raises NPC Crew's crew cap to 20 when it is lower, for a full chain crew. A higher cap is never lowered.
+
+## Cut Small Sheets: the real game needs snips or a saw
+
+The smith cuts 1 sheet metal into 4 small sheets at no station. In vanilla B42 a player needs one of: CutSmallMetalSheet
+(sheet metal snips), SawSheet (a metal saw), MakeSmallMetalSheet (blowtorch and welding mask, Metalworking 4, learned),
+Split_Steel_Sheet_Into_Small_Sheets (a forge, Blacksmithing 3) or Cut_Steel_Sheet_Into_Small_Sheets (a metal bandsaw).
 
 ## Work points, worked out once a day
 
@@ -37,25 +228,25 @@ runs at her bench, lands in her collection crate and is filed by the crew sorter
 
 - **Skill:** her trade level 1-10, our own (NPC Crew has no trade skill). It starts at 3 when her old job fits the trade
   (hunter for hunting, mechanic for mechanics, nurse or doctor for medicine...), else 1. Level N becomes N+1 after N x 2
-  days she worked. Factor 0.6 + 0.06 x level: 0.66 at 1, 0.9 at 5, 1.2 at 10.
+  days she worked. Factor 0.6 + 0.06 x level: 0.66 at 1, 0.9 at 5, 1.2 at 10. Studied skill books add up to 5 levels.
 - **Wellbeing,** 0.2 to 1.2: NPC Crew's own needs averaged over the day before (fed, watered, rested, not bored, clean),
   plus a bed of her own in the base and her affinity, minus hurt (0.2) and a crew death in the last 7 days (0.15).
   Starving, parched or exhausted at grant time: no work that day, and she says why.
 - **Bench tier:** x1.0, x1.25, x1.5.
 - Leftover points carry to the next day (at most 10), so a line that costs more than one day's points still gets made.
 
-## What each trade brings in (per 10 work points; `RATES` in 75_CrewWork)
+## What each trade brings in from nothing (per 10 work points; `RATES` in 75_CrewWork)
 
 | Trade | Goods per 10 points |
 |---|---|
-| Reloader | 60 of 9mm or .38; 40 of .45 / .44 / .357 / .50 AE; 30 shells or slugs; 40 of 5.56 / .223 / 7.62x39 / 5.45x39 / .30-30; 25 of 7.62x51 / .308 / .30-06 / 7.62x54R (tier 3 only) |
+| Reloader | Pipelines off or no Ammo Maker: 60 of 9mm or .38; 40 of .45 / .44 / .357 / .50 AE; 30 shells or slugs; 40 of 5.56 / .223 / 7.62x39 / 5.45x39 / .30-30; 25 of 7.62x51 / .308 / .30-06 / 7.62x54R (tier 3 only). Pipelines on: twice that, from parts |
 | Hunter | 3 venison, or 2 beef, or 4 rabbit, or 1 deer hide (fur), or 3 bones |
-| Mechanic | 20 scrap metal, or 3 small sheet metal, or 2 engine parts |
+| Mechanic | 20 scrap metal, or 3 small sheet metal, or 2 engine parts, plus the car parts of her run |
 | Carpenter | 20 planks, or 50 nails |
-| Medicine and science | 10 bandages, or 2 painkillers, or 1 antibiotics, or 3 gunpowder |
+| Medicine and science | 10 bandages, or 2 painkillers, or 1 antibiotics (and 3 gunpowder with pipelines off) |
 | Electronics | 3 batteries, or 10 electronics scrap |
 | Tailoring | 15 thread, or 10 leather strips, or 10 ripped sheets |
-| Smithing | 50 nails, or 3 metal bars, or 2 metal pipes |
+| Smithing | Pipelines off: 50 nails, or 3 metal bars, or 2 metal pipes. On: the same from scrap metal |
 
 Unchanged (they already do real things in the world): cook, farmer, fisher, forester, water carrier, hauler, guard.
 The old material lines stay in each trade's list for anyone who wants them, and they still use materials.
@@ -82,17 +273,18 @@ Empire menu > Crew economy. One wide window (1180 x 720), a header and two tabs.
   food items in base storage and how many days that lasts at that rate (red under 3 days); the top three goods per day;
   drinks of water. A "Work days: ON/OFF" switch at the right.
 - **Workers tab:** one row per crew member: name, job (trade and bench tier, or base job), status (working on what, or
-  idle / unwell / away and why: "points spent", "shelves full", "no materials", "starving", "no bench"...), trade skill
-  and days to the next level, work points today and left, wellbeing with its reasons, and what she made today and in the
-  last 7 days.
+  idle / unwell / away and why: "points spent", "shelves full", "no materials", "short of materials", "starving", "no
+  bench"...), trade skill and days to the next level, work points today and left, wellbeing with its reasons, and what
+  she made today and in the last 7 days.
   Pick a row and the right side shows her job box (every trade and base job; hers says "(now)") with **Assign**, and her
   standing order: each line with its keep target, what is in stock, work line (points per batch) or materials, and a
   warning when her bench tier is too low. **Set keep**, **Up**, **Down**, **Take out**, and **Add line** (work lines first).
   Assign uses the same doors as "Give the crew jobs": NPC Crew's own profession change for a new trade, then a free
   bench (or one taken over from an old, parked trade), her crate, a standing order and Auto; or the base job's order.
   When it can't, the window says why in her words (mid-craft, busy, outside a base, no free bench...).
-- **Economy tab:** IN (food eaten by item, water, materials used by material lines), OUT (goods made per trade) and NET
-  (made minus used, per item), each for today and as a day on the 7-day average. Green is a gain, red a loss.
+- **Economy tab:** IN (food eaten by item, water, materials used), OUT (goods made per trade) and NET (made minus used,
+  per item), each for today and as a day on the 7-day average. Green is a gain, red a loss. A pipeline batch is booked
+  with the items it took from storage.
 
 How the books are kept: meals are **counted, not estimated**. NPC Crew's eat calls (Routine.EatFromInventory /
 EatFromContainer) take the food out of a container and call Storage.TellServerRemoved for it; the window books the item
@@ -103,21 +295,26 @@ books, so the first day shows today's numbers only.
 
 ## Changed from the design
 
-- Hunter hides are Base.DeerLeather_Fur; the "random car part" line was dropped (no single item to make).
+- Hunter hides are Base.DeerLeather_Fur.
 - Each work line has its own keep target for the one-time switch and Crew jobs' default lines (for example 50 bandages,
   20 venison); the reloader's 5.56 and 7.62x51 lines come first.
 - 7.62x51 and the other full-power rifle rounds need a tier-3 bench (the powered press). Mia's tier-1 bench can't make
   them; her row says "needs tier 3".
 - A crew death is detected approximately: NPC Crew writes the same roster entry for a death and a dismissal, so a death
   counts when she was hurt or downed at the hour before, or the entry says died.
-- The reloader's Guns of Marz lines have no gunpowder any more (King: none).
+- Pipelines: the reloader's fallback is "Pick Up Spent Brass" only. Taking apart calibres nobody uses was left out.
+- Pipelines: ammo lines run twice as fast while they take parts (5.56: 80 per 10 points, not 40). Scavenge Gunpowder
+  makes a whole can from its inputs (rate 2), not 3 cans from nothing.
 
 ## Rules it keeps
 
-- Materials in base storage are never used by work lines.
+- Pipelines off: materials in base storage are never used by work lines.
+- Pipelines on: only makers take materials, only from base storage, and only what a batch needs. Finders never do.
 - Single player only, like the rest of our crew files.
-- No new walking or spawning: goods appear through NPC Crew's own batch finishing, like any craft.
-- Nothing runs every frame. The window rebuilds at most once a second, and only while it is open.
+- No new walking or spawning of people: goods appear through NPC Crew's own batch finishing, like any craft. Rare finds,
+  car parts and broken-down junk are added straight to a base storage container.
+- Nothing runs every frame. Pipelines run hourly while the base is loaded. The window rebuilds at most once a second,
+  and only while it is open.
 
 ## Not checked in the game yet
 
@@ -128,3 +325,13 @@ books, so the first day shows today's numbers only.
 - Goods landing in the collection crate and being filed by the sorter.
 - The window's look and column widths at 1920 x 1080; Assign in the live mod (tested against a mock of NPC Crew).
 - Food in storage counts every food item, also raw or rotten food the crew won't eat.
+- Pipelines (each call is in pcall and falls back or skips): setting uses on a part-used can or stack
+  (setCurrentUses, else setUsedDelta) and getCurrentUses; a magazine's recipe list and the player's known recipes; a
+  written notebook (isCustomName, getCustomPages); a car part's condition; item tags and metal value; clothing fabric
+  and covered parts; Ammo Maker's ModData lists of feeders, beds and Electrolysis Setups and their container types;
+  power on a square (haveElectricity, hasGridPower); NPC Crew's Storage calls for moving items; the container on a
+  right-clicked object.
+- Ammo Maker's Primers option taking effect after one reload, and its feeders and beds working as its data says
+  (about a dropping per seed from 5:00 to 21:00; dung turning to nitre after 7 days).
+- The balance numbers come from a mock with Ammo Maker played by the test. Watch the first real week: rounds per day,
+  nitre per day, and whether the advice names the right thing.

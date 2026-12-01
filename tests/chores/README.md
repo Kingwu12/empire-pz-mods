@@ -168,6 +168,16 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   the 20:00 report; crew deaths lower wellbeing for a week; MP / late load / fail-closed; every started batch handed to the
   crew economy books (76); openReport falls back to the console (mutations: no deduction, no rotation, no hunger gate,
   plan not restored, Produce not capped, running batch charged).
+- `crewpipes_test.lua` (75_CrewWork + 62_CrewReloader; 1 Dec 2026): crew pipelines over base storage made of mock
+  containers and items, with Ammo Maker's feeders, nitre beds and Electrolysis Setup played hour by hour. The lines and
+  their inputs per batch (grains from Ammo Maker's data first), the Empire menu switch (OFF: the old from-nothing lines,
+  nothing taken, a pipeline line refused by hand), makers taking inputs and booking them for 76, the fallback line and
+  its status, "short of materials", the reloader's grains (loose, then can uses, credit kept), fired casings, primers;
+  without Ammo Maker and on an MP client; the car salvage run and rare finds; junk broken down as a bonus with the
+  never-list, keep counts, never-salvage boxes and salvage bins; paper and skill books; feeders and beds only with a
+  sorter or farmer on duty, the seed reserve; the window contract (chainStatus, wanted, lineInputs, recentFinds). A
+  14-day run of a five-person crew prints the balance numbers (docs/CREW-WORK.md) and the mechanic with 0 vs 30 junk a
+  day (mutations: switch ignored, inputs not taken, no fallback, keep counts ignored, never-list dropped). About 30 s.
 - `crewecon_test.lua` (76_CrewEconomy): the Crew economy window. Meals booked by item from the TellServerRemoved inside
   NPC Crew's eat calls (a refused meal, a removal outside a meal, an unseen item), drinks from bottle and tap; batches
   booked per trade and per worker; economy: food / water / materials in, goods out per trade, net per item, today and the

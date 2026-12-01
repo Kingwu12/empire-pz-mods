@@ -226,6 +226,7 @@ end
 local M
 local function boot(src)
   md, handlers, halos, lines = {}, {}, {}, {}
+  md["EmpireCrewWork"] = {pipes = false}   -- crew pipelines off: every scenario here is the work days as before them
   EmpireCrewReloader, EmpireCrewWork = nil, nil
   newCrew()
   assert(load(SRC2, "62_CrewReloader"))()
@@ -631,8 +632,9 @@ M = EmpireCrewWork
 expect("H no TakeInputs to wrap: every work line put out of reach (tier 99), vanilla lines untouched",
   byName(Prod.Recipes.reloading, "5.56x45mm (Marz)").minTier == 99 and byName(Prod.Recipes.hunting, "Hunt Venison").minTier == 99
   and Prod.Recipes.reloading[1].minTier == 1 and Prod.Recipes.hunting[1].minTier == 1 and M.ready() == false)
-expect("H ... and says so", lastLine("no work-point gate (NPC Crew has no PickNext / TakeInputs): 40 work lines blocked") ~= nil
-  and lastLine("-- NOT gated: NPC Crew has no PickNext / TakeInputs") ~= nil)
+-- 40 work lines + 3 pipeline lines whose goods exist here (Smith Scrap Salvage, Cut Small Sheets, Cut Planks)
+expect("H ... and says so", lastLine("no work-point gate (NPC Crew has no PickNext / TakeInputs): 43 work lines blocked") ~= nil
+  and lastLine("-- NOT gated: NPC Crew has no PickNext / TakeInputs") ~= nil, lastLine("work lines blocked"))
 
 -- =========================== I. the source ===========================
 expect("I no next() (Kahlua has none) and no table.sort", not SRC:find("%f[%w_]next%s*%(") and not SRC:find("table.sort", 1, true))
@@ -676,7 +678,7 @@ local function miaDay2(src)
 end
 expect("J the mutation scenario passes on the real source", miaDay2(SRC) == true)
 local MUT = {
-  {"no points taken for a batch", "m.bal = (tonumber(m.bal) or 0) - count * 10 / line.rate", "m.bal = (tonumber(m.bal) or 0)"},
+  {"no points taken for a batch", "m.bal = (tonumber(m.bal) or 0) - cost", "m.bal = (tonumber(m.bal) or 0)"},
   {"no taking turns", "for k = 1, #work do if work[k].name == last then start = k + 1 end end", ""},
   {"no hunger gate", "if nd.hunger >= CFG.STARVING or nd.thirst >= CFG.STARVING then return \"workhungry\" end", ""},
   {"her plan not put back", "            brain.prodPlan = plan\n            M._inPick = false", "            M._inPick = false"},

@@ -8,9 +8,9 @@
 --
 --   Numpad 0   opens / closes the Empire menu          Right-click the ground > "Empire: Menu"
 --
---   SWITCHES (top strip, lit green when on, the menu stays open): Auto-chores, Crew auto jobs, Crew farm auto, Horde
---     nights, Base outline (one switch: was Show / Hide), Base yard (6 / 10 / 3 tiles / off), Easy aim, Zombies
---     attack walls.
+--   SWITCHES (top strip, lit green when on, the menu stays open): Auto-chores, Crew auto jobs, Crew farm auto, Crew
+--     pipelines, Horde nights, Base outline (one switch: was Show / Hide), Base yard (6 / 10 / 3 tiles / off), Easy
+--     aim, Zombies attack walls.
 --   ACTIONS in four columns (the menu closes and the action runs, unless it is a base-zone step):
 --     Base      Sort, Reorganize, Pack ammo, Storage overview, Base storage, Food store room, Set the base here /
 --               Add this area, Horde night tonight
@@ -22,9 +22,9 @@
 --               Clear this room
 --   Short labels; what a button does is in its hover tip. Buttons that delete or clear things are tinted red.
 --
--- DESIGN (references, internal only): Android Quick Settings and macOS Control Center (on/off tiles that light up,
---   kept apart from one-shot actions), Minecraft's options screen ("Name: ON" toggle buttons in a grid), Factorio's
---   shortcut bar (a lit button = the thing is on). Wide and short so it fits a 1080p screen without scrolling.
+-- DESIGN: a phone's quick-settings panel (on/off tiles that light up, kept apart from one-shot actions), an options
+--   screen of "Name: ON" toggle buttons in a grid, and a shortcut bar where a lit button means the thing is on. Wide
+--   and short so it fits a 1080p screen without scrolling.
 --
 -- Everything it calls is a public entry the features already had: EmpireSortAll, EmpireBaseStorage,
 -- EmpireAutoChores, EmpireZonesPaint, EmpireZones, EmpireCrewJobs, EmpireCrewFarmAuto, EmpireCrewWork, EmpireCheats,
@@ -160,6 +160,13 @@ local SWITCHES = {
       tip = "The crew farmers plant and harvest the Empire farm fields on their own.",
       ok = function() return EmpireCrewFarmAuto ~= nil and EmpireCrewFarmAuto.setAuto ~= nil and EmpireCrewFarmAuto.ready() end,
       run = function() EmpireCrewFarmAuto.setAuto(not EmpireCrewFarmAuto.isAuto()) end },
+    -- 1 Dec 2026: crew pipelines (75_CrewWork): makers take their inputs from base storage
+    { label = "Crew pipelines", on = function() return EmpireCrewWork.pipelinesOn() == true end,
+      tip = "ON: crew makers take their inputs from base storage (logs, scrap, brass, nitre) and scavengers break junk"
+          .. " down. OFF: every crew work line makes its goods from nothing, as before.",
+      ok = function() return EmpireCrewWork ~= nil and EmpireCrewWork.togglePipelines ~= nil and EmpireCrewWork.pipelinesOn ~= nil
+          and (EmpireCrewWork.ready == nil or EmpireCrewWork.ready()) end,
+      run = function(p) EmpireCrewWork.togglePipelines(p) end },
     { label = function() return (hordeFull():gsub("%s*%(.*%)%s*$", "")) end,
       on = function() return hordeFull():find(": ON", 1, true) ~= nil end,
       tip = function()

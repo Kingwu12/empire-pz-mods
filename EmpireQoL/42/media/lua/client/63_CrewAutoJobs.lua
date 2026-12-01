@@ -17,7 +17,7 @@
 --      (one per product, "keep N in stock" = STOCK_BATCHES batches, STOCK_BATCHES_FOOD for food and medicine lines;
 --      a reloader takes the calibres your crew's guns, your own guns and the guns in base storage fire first), then
 --      Production.SetAuto (she starts working).
---   2. A BASE JOB, each one filled once before any gets a second worker (RimWorld style): sorter (one per base, only
+--   2. A BASE JOB, each one filled once before any gets a second worker: sorter (one per base, only
 --      with a collection crate and storage boxes), farmer (fields with a crop picked), animal keeper (animal zones),
 --      fisher (a fishing zone), forester (a forest or clearing zone), water carrier (a water list). For each job the
 --      free member with the best matching skill goes (hauling, farming, animal care, fishing, strength, fitness),
@@ -38,9 +38,8 @@
 --   gives her another job, or she leaves her standing order, our claim on her ends: she is never moved back. Nobody
 --   the player put on a job by hand is ever moved back, and a worker with no base job free stays at her bench.
 --
--- DESIGN (references, internal only): RimWorld's work priorities (every colonist with nothing to do takes the most
---   needed job they are best at, each job staffed before any is doubled), Fallout 4 settlers (an unassigned settler
---   walks to a free workstation and starts on it). Ours: one Empire menu button plus an hourly pass, NPC Crew's own
+-- DESIGN: work priorities (every colonist with nothing to do takes the most needed job they are best at, each job
+--   staffed before any is doubled), and an unassigned settler walks to a free workstation and starts on it. Ours: one Empire menu button plus an hourly pass, NPC Crew's own
 --   order doors for every change, a halo with the result and one console line per member.
 -- PERFORMANCE: nothing runs per frame or per tick. One pass per click and one per game hour. A pass reads the crew list
 --   once (Squad.Collect); per worker on a standing order one restock (69: base storage read once per base per pass,
@@ -892,6 +891,9 @@ local BENCH_IDLE = {
                  stay = "her work points for today are spent" },
     workoff  = { move = "crew work days are off, back to her bench when they are on",
                  stay = "crew work days are off" },
+    -- crew pipelines: base storage is short of what her lines take, and her trade has no fallback left to run
+    workshort = { move = "short of materials for her trade, back to her bench when they come",
+                  stay = "short of materials for her trade" },
 }
 
 -- on a standing order: lines, an ingredient crate, Auto on (the fields Production.SetAuto checks, Production.lua:6718)

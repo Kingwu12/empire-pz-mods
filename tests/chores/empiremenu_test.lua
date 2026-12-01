@@ -54,7 +54,7 @@ expect("Numpad 0 opens the menu", win and win:isVisible() and uiManager[win])
 expect("menu is centred and sized by its content", win.x > 300 and win.height > 300 and win.height < 900)
 local allOff = true
 for _, b in ipairs(win.buttons) do if b.enable then allOff = false end end
-expect("with no feature installed every button is greyed out", allOff and #win.buttons == 41)
+expect("with no feature installed every button is greyed out", allOff and #win.buttons == 42)   -- 42 with Crew pipelines (1 Dec)
 expect("horde nights button reads plainly with 74_HordeNight missing", btn(win, "Horde nights").title == "Horde nights")
 fire("OnKeyPressed", 82)
 expect("Numpad 0 again closes it", not win:isVisible() and not uiManager[win] and UI.instance == nil)
@@ -232,6 +232,23 @@ EmpireCrewWork = {openReport = rec("report"), ready = function() return true end
 M.open(P); win = UI.instance
 click(btn(win, "Crew economy"))
 expect("crew report opens the report", calls[#calls] == "report" and UI.instance == nil)
+-- the Crew pipelines switch (1 Dec 2026): reads and flips 75's switch, the menu stays open
+local pipesOn = true
+EmpireCrewWork = {openReport = rec("report"), ready = function() return true end,
+  pipelinesOn = function() return pipesOn end,
+  togglePipelines = function() pipesOn = not pipesOn; calls[#calls + 1] = "pipes:" .. tostring(pipesOn); return pipesOn end}
+M.open(P); win = UI.instance
+local pipeBtn = btn(win, "Crew pipelines")
+expect("crew pipelines switch: ON by default, enabled", pipeBtn ~= nil and pipeBtn.enable == true
+  and pipeBtn.title:find("Crew pipelines: ON", 1, true) ~= nil, pipeBtn and pipeBtn.title)
+click(pipeBtn)
+expect("crew pipelines switch: a click turns them off and the menu stays open", calls[#calls] == "pipes:false"
+  and UI.instance ~= nil and btn(UI.instance, "Crew pipelines").title:find("OFF", 1, true) ~= nil)
+close()
+EmpireCrewWork = {openReport = rec("report"), ready = function() return true end}
+M.open(P); win = UI.instance
+expect("crew pipelines switch: greyed without the pipelines (an older 75)", btn(win, "Crew pipelines").enable == false)
+close()
 
 -- 6. right-click entry; reopening leaves one window
 local menu = {opts = {}}

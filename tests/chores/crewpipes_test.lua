@@ -1,0 +1,1008 @@
+-- Mock test for the crew pipelines in 75_CrewWork.lua (1 Dec 2026): makers take their inputs from base storage, the
+-- fallback line when short, scavengers (car salvage run, rare finds, junk broken down as a bonus), protections, paper and
+-- skill books, bird feeders and nitre beds, the Empire menu switch (ON and OFF), the window contract, and a 14-day
+-- balance run of a five-person chain.
+-- Stand-ins: NPC Crew as in crewwork_test.lua (PickNext / AutoStart / TakeInputs / Update / Start / StatusText), plus base
+-- storage made of real-looking containers (getItems / Remove / AddItem / contains / getType / getParent) and items
+-- (getFullType, isFavorite, getDisplayCategory, get/setCurrentUses, hasTag, getMetalValue, getActualWeight, getCondition,
+-- getTeachedRecipes, isCustomName). EmpireSortAll.storage.list hands the base's containers over. Ammo Maker's bird feeders,
+-- nitre beds and Electrolysis Setup are containers on squares listed in its ModData lists; amHour() plays Ammo Maker
+-- (a feeder turns a seed into a dropping between 5:00 and 21:00, a bed turns dung into nitre after 7 days).
+-- Run: NODE_PATH=$HOME/node_modules node tests/chores/runner.js EmpireQoL/42/media/lua/client/75_CrewWork.lua \
+--          tests/chores/crewpipes_test.lua EmpireQoL/42/media/lua/client/62_CrewReloader.lua
+local lines = {}
+local realprint = print
+function print(...) local t = {}; for i = 1, select("#", ...) do t[#t + 1] = tostring((select(i, ...))) end; lines[#lines + 1] = table.concat(t, " ") end
+local function lastLine(pat) for i = #lines, 1, -1 do if lines[i]:find(pat, 1, true) then return lines[i] end end return nil end
+local n, fails = 0, 0
+local function expect(name, c, detail)
+  n = n + 1
+  if c then realprint("PASS " .. name) else fails = fails + 1; realprint("FAIL " .. name .. (detail ~= nil and (" -- " .. tostring(detail)) or "")) end
+end
+local function near(a, b, tol) return type(a) == "number" and math.abs(a - b) < (tol or 1e-6) end
+local function joined(t) return table.concat(t, ",") end
+local mp = false
+function isClient() return mp end
+local halos = {}
+HaloTextHelper = {addTextWithArrow = function(_, m, _, _, col) halos[#halos + 1] = {msg = m, col = col} end,
+  getColorRed = function() return "red" end, getColorGreen = function() return "green" end}
+local function jlist(t) return {size = function() return #t end, get = function(_, i) return t[i + 1] end,
+  contains = function(_, v) for _, x in ipairs(t) do if x == v then return true end end return false end} end
+local KNOWN = {}
+local PLAYER = {cls = {IsoGameCharacter = true, IsoPlayer = true}}
+function PLAYER.getPlayerNum() return 0 end
+function PLAYER.getKnownRecipes() return jlist(KNOWN) end
+function getSpecificPlayer() return PLAYER end
+function instanceof(o, cls) return type(o) == "table" and type(o.cls) == "table" and o.cls[cls] == true end
+ResourceLocation = {of = function(s) return s end}
+ItemTag = {get = function(s) return s end}
+
+-- ---- clock ----
+local W = 0
+local function at(day, hour) W = (day - 1) * 24 + hour end
+function getGameTime() return {getWorldAgeHours = function() return W end, getTimeOfDay = function() return W % 24 end} end
+
+-- ---- item scripts ----
+local AMP = "ammomaker.ammomaker_"
+local SCRIPTS = {}
+local VANILLA = {"SWMG.9x19_Bullet", "SWMG.38_Bullet", "SWMG.45_Bullet", "SWMG.44_Bullet", "SWMG.357_Bullet",
+  "SWMG.50_Bullet", "SWMG.12Gauge_Shell_Buckshot", "SWMG.12Gauge_Shell_Slug", "SWMG.556x45_Bullet", "SWMG.223_Bullet",
+  "SWMG.762x39_Bullet", "SWMG.545x39_Bullet", "SWMG.3030_Bullet", "SWMG.762x51_Bullet", "SWMG.308_Bullet",
+  "SWMG.3006_Bullet", "SWMG.762x54_Bullet",
+  "Base.Venison", "Base.Beef", "Base.Rabbitmeat", "Base.DeerLeather_Fur", "Base.AnimalBone", "Base.ScrapMetal",
+  "Base.SmallSheetMetal", "Base.SheetMetal", "Base.Plank", "Base.Nails", "Base.Bandage", "Base.Pills", "Base.Antibiotics",
+  "Base.GunPowder", "Base.Battery", "Base.ElectronicsScrap", "Base.ElectricWire", "Base.Thread", "Base.LeatherStrips",
+  "Base.DenimStrips", "Base.RippedSheets", "Base.MetalBar", "Base.MetalPipe", "Base.Log", "Base.CharcoalCrafted",
+  "Base.Charcoal", "Base.Stone2", "Base.Nettles", "Base.Comfrey", "Base.Clay", "Base.TinCanEmpty", "Base.Salt",
+  "Base.Dung_Cow", "Base.Dung_Chicken", "Base.SheetPaper2", "Base.CarrotSeed", "Base.CarrotBagSeed2", "Base.TomatoSeed",
+  "Base.LightBulb", "Base.BlowTorch", "Base.PropaneTank", "Base.BookFirstAid1", "Base.BookCarpentry1", "Base.Toolbox",
+  "Base.HamRadio1", "Base.RadioRed", "Base.CarBatteryCharger", "Base.BookElectrician1", "Base.Bag_BigHikingBag",
+  "Base.Jacket_Leather", "Base.MechanicMag1", "Base.MechanicMag2", "Base.MechanicMag3"}
+for i = 1, 5 do VANILLA[#VANILLA + 1] = "Base.BookMechanic" .. i; VANILLA[#VANILLA + 1] = "Base.BookMetalWelding" .. i end
+for _, p in ipairs({"OldTire", "NormalTire", "ModernTire", "CarBattery", "OldBrake", "NormalBrake", "ModernBrake",
+  "NormalSuspension", "ModernSuspension", "OldCarMuffler", "NormalCarMuffler", "ModernCarMuffler", "SmallGasTank",
+  "NormalGasTank", "BigGasTank", "FrontWindow", "RearWindow", "Windshield", "RearWindshield", "FrontCarDoor",
+  "RearCarDoor", "RearCarDoorDouble", "EngineDoor", "TrunkDoor"}) do
+  for t = 1, 3 do VANILLA[#VANILLA + 1] = "Base." .. p .. t end
+end
+local AMMOMAKER = {"Nitre", "CharcoalPowder", "Sulfur", "Potash", "PotassiumChlorate", "PrimerCompound", "Stibnite",
+  "BirdExcrement", "BirdFeather", "FilterPaper", "WoodAsh", "Salt", "RecBrass", "RecPlastic", "GunPowderGrains",
+  "PrimerCupsS", "PrimerCupsM", "PrimerCupsL", "PrimerS", "PrimerM", "PrimerL", "BulletRifleS", "BulletRifleM",
+  "BulletHandgunS", "BulletHandgunM", "BulletHandgunL", "Balls00", "Slug12", "HullShotgunS", "HullFiredShotgunS"}
+for _, c in ipairs({"BottleneckS", "BottleneckM", "BottleneckMRim", "StraightS", "StraightM", "StraightL", "StraightMRim", "StraightLRim"}) do
+  AMMOMAKER[#AMMOMAKER + 1] = "Casing" .. c; AMMOMAKER[#AMMOMAKER + 1] = "Casing" .. c .. "Old"
+end
+local function setScripts(noAM)
+  SCRIPTS = {}
+  for _, ft in ipairs(VANILLA) do SCRIPTS[ft] = true end
+  if not noAM then for _, t in ipairs(AMMOMAKER) do SCRIPTS[AMP .. t] = true end end
+end
+function getScriptManager() return {FindItem = function(_, ft) return SCRIPTS[ft] and {ft = ft} or nil end} end
+
+-- ---- items and containers ----
+local DEF_USES = {[AMP .. "GunPowderGrains"] = 100, ["Base.GunPowder"] = 10, [AMP .. "PrimerCompound"] = 1000,
+  [AMP .. "PrimerCupsS"] = 1000, [AMP .. "PrimerCupsM"] = 1000, [AMP .. "PrimerCupsL"] = 1000}
+local CAT = {["Base.CarrotSeed"] = "Gardening", ["Base.CarrotBagSeed2"] = "Gardening", ["Base.TomatoSeed"] = "Gardening"}
+local IT = {}; IT.__index = IT
+function IT:getFullType() return self.ft end
+function IT:isFavorite() return self.fav == true end
+function IT:getDisplayCategory() return self.cat end
+function IT:getCurrentUses() return self.uses end
+function IT:setCurrentUses(k) self.uses = k end
+function IT:getUseDelta() return 1 / (DEF_USES[self.ft] or 1) end
+function IT:hasTag(t) return self.tags[t] == true end
+function IT:getMetalValue() return self.mv or 0 end
+function IT:getActualWeight() return self.w or 0.1 end
+function IT:getCondition() return self.cond or 100 end
+function IT:isEquipped() return false end
+function IT:isRanged() return self.ranged == true end
+function IT:getTeachedRecipes() if self.teach == "boom" then error("no recipe list") end return self.teach and jlist(self.teach) or nil end
+function IT:isCustomName() return self.custom == true end
+function IT:getCustomPages() return nil end
+function IT:getNbrOfCoveredParts() return self.parts or 2 end
+local function item(ft, o)
+  o = o or {}
+  local it = setmetatable({ft = ft, cat = o.cat or CAT[ft] or "Material", tags = o.tags or {}, cls = o.cls or {}}, IT)
+  for k, v in pairs(o) do if rawget(it, k) == nil then it[k] = v end end
+  if it.uses == nil and DEF_USES[ft] then it.uses = DEF_USES[ft] end
+  return it
+end
+
+local SQ, CNT, BOX, BOX2, ROWS, ZONE, FEEDERS, BEDS
+local SQM = {}; SQM.__index = SQM
+function SQM:getX() return self.x end
+function SQM:getY() return self.y end
+function SQM:getZ() return 0 end
+function SQM:getObjects() return jlist(self.objs) end
+function SQM:haveElectricity() return self.power == true end
+function SQM:hasGridPower() return false end
+function SQM:isInARoom() return true end
+local function square(x, y)
+  local k = x .. "," .. y .. ",0"
+  if not SQ[k] then SQ[k] = setmetatable({x = x, y = y, objs = {}}, SQM) end
+  return SQ[k]
+end
+function getCell() return {getGridSquare = function(_, x, y, z) return SQ[x .. "," .. y .. "," .. (z or 0)] end} end
+local CT = {}; CT.__index = CT
+function CT:getItems() return jlist(self.items) end
+function CT:getType() return self.ctype end
+function CT:getParent() return self.parent end
+function CT:getContainingItem() return nil end
+function CT:contains(it) for _, x in ipairs(self.items) do if x == it then return true end end return false end
+function CT:Remove(it)
+  for i, x in ipairs(self.items) do
+    if x == it then table.remove(self.items, i); if self.store then CNT[x.ft] = CNT[x.ft] - 1 end return end
+  end
+end
+function CT:AddItem(x)
+  local it = x
+  if type(x) == "string" then if not SCRIPTS[x] then return nil end it = item(x) end
+  it.born = W
+  self.items[#self.items + 1] = it
+  if self.store then CNT[it.ft] = (CNT[it.ft] or 0) + 1 end
+  return it
+end
+local function cont(ctype, x, y, o)
+  o = o or {}
+  local sq = square(x, y)
+  local c = setmetatable({ctype = ctype, items = {}, store = o.store, sq = sq}, CT)
+  local obj = {getSquare = function() return sq end, getContainer = function() return c end}
+  c.obj = obj
+  c.parent = o.parent or obj
+  sq.objs[#sq.objs + 1] = obj
+  return c
+end
+local function storeBox(ctype, x, y) local c = cont(ctype, x, y, {store = true}); ROWS[#ROWS + 1] = c; return c end
+local function put(c, ft, k, o) local it; for _ = 1, k or 1 do it = item(ft, o); c:AddItem(it) end return it end
+local function cntIn(c, ft) local k = 0; for _, x in ipairs(c.items) do if x.ft == ft then k = k + 1 end end return k end
+local function cnt(ft) return CNT[ft] or 0 end
+local function newBase()
+  SQ, CNT, ROWS, FEEDERS, BEDS = {}, {}, {}, {}, {}
+  BOX = storeBox("crate", 6079, 5228)
+  BOX2 = storeBox("shelves", 6080, 5228)
+  ZONE = {name = "base"}
+end
+EmpireSortAll = {storage = {list = function()
+  local out = {}
+  for i, c in ipairs(ROWS) do out[i] = {c = c, x = c.sq.x, y = c.sq.y, z = 0} end
+  return out end}}
+
+-- ---- save data, events ----
+local md, handlers
+ModData = {getOrCreate = function(k) md[k] = md[k] or {}; return md[k] end, get = function(k) return md[k] end}
+Events = setmetatable({}, {__index = function(t, k)
+  local ev = {Add = function(f) handlers[k] = handlers[k] or {}; handlers[k][#handlers[k] + 1] = f end}
+  rawset(t, k, ev); return ev end})
+local function fire(ev, ...) for _, f in ipairs(handlers[ev] or {}) do f(...) end end
+
+-- Ammo Maker's places (a container on a square, listed in its ModData list)
+local function amPlace(ctype, list, x, y)
+  local c = cont(ctype, x, y)
+  md[list] = md[list] or {}
+  md[list][#md[list] + 1] = x .. "," .. y .. ",0"
+  if ctype == "ammomaker_BirdFeeder" then FEEDERS[#FEEDERS + 1] = c elseif ctype == "ammomaker_NitreBed" then BEDS[#BEDS + 1] = c end
+  return c
+end
+-- Ammo Maker for one game hour: a feeder turns up to 2 seeds into droppings (5:00-21:00); a bed turns each dung or plant
+-- into nitre 7 days after it went in (cow 0.8, pig 0.7, sheep 0.5, rabbit 0.3, nettles and comfrey 0.1)
+local BED_VALUE = {["Base.Dung_Cow"] = 0.8, ["Base.Dung_Pig"] = 0.7, ["Base.Dung_Sheep"] = 0.5, ["Base.Dung_Rabbit"] = 0.3,
+  ["Base.Nettles"] = 0.1, ["Base.Comfrey"] = 0.1}
+local AMOUT = {drop = 0, bed = 0}   -- what the feeders and beds made (the 14-day run's nitre supply)
+local function amHour(h)
+  if h >= 5 and h < 21 then
+    for _, f in ipairs(FEEDERS) do
+      local k = 0
+      for i = #f.items, 1, -1 do
+        if k < 2 and f.items[i].ft:find("Seed", 1, true) then
+          table.remove(f.items, i); f:AddItem(AMP .. "BirdExcrement"); k = k + 1; AMOUT.drop = AMOUT.drop + 1
+        end
+      end
+    end
+  end
+  for _, b in ipairs(BEDS) do
+    for i = #b.items, 1, -1 do
+      local it = b.items[i]
+      if BED_VALUE[it.ft] and W - it.born >= 168 then
+        table.remove(b.items, i)
+        b.credit = (b.credit or 0) + BED_VALUE[it.ft]
+      end
+    end
+    while (b.credit or 0) >= 1 - 1e-9 do b.credit = b.credit - 1; b:AddItem(AMP .. "Nitre"); AMOUT.bed = AMOUT.bed + 1 end
+  end
+end
+
+-- ---- NPC Crew stand-in (as crewwork_test.lua; finished goods land in base storage, rounds on a counter) ----
+local function rcopy(v) if type(v) ~= "table" then return v end local c = {}; for k, x in pairs(v) do c[k] = rcopy(x) end; return c end
+local stock, crew
+local SITE = {x = 6079, y = 5228, z = 0}
+local Prod, E
+local function crateHas(b, inputs)
+  for k, need in pairs(inputs or {}) do if ((b.crate or {})[k] or 0) < need then return false end end
+  return true
+end
+local function newCrew()
+  stock, crew = {}, {}
+  Prod = {PLAN_MAX = 6, OutputMult = 1, TimeMult = 1 / 3, Recipes = {
+    reloading = {{ name = "9mm Rounds", inputs = {["Base.GunPowder"] = 1, ["Base.ScrapMetal"] = 1}, output = "Base.Bullets9mm", outCount = 10, time = 1, minTier = 1 }},
+    hunting = {{ name = "Smoked Jerky", inputs = {["Base.Steak"] = 2, ["Base.Salt"] = 1}, output = "Base.BeefJerky", outCount = 3, time = 3, minTier = 1 }},
+    science = {{ name = "Painkillers", inputs = {["Base.Disinfectant"] = 2}, output = "Base.Pills", outCount = 2, time = 1, minTier = 1 }},
+    chemistry = {{ name = "Alcohol Bandages", inputs = {["Base.Bandage"] = 1, ["Base.Disinfectant"] = 1}, output = "Base.AlcoholBandage", outCount = 1, time = 1, minTier = 2 }},
+    mechanical = {{ name = "Metal Pipe", inputs = {["Base.ScrapMetal"] = 4}, output = "Base.MetalPipe", outCount = 1, time = 1, minTier = 2 }},
+    carpentry = {{ name = "Planks", inputs = {["Base.Log"] = 1}, output = "Base.Plank", outCount = 3, time = 1, minTier = 1 }},
+    tailoring = {{ name = "Twine", inputs = {["Base.RippedSheets"] = 2}, output = "Base.Twine", outCount = 2, time = 1, minTier = 1 }},
+    smithing = {{ name = "Nails", inputs = {["Base.ScrapMetal"] = 1}, output = "Base.Nails", outCount = 5, time = 1, minTier = 1 }},
+  }}
+  function Prod.PlanMax(st) local k = #(Prod.Recipes[st] or {}); return (k > Prod.PLAN_MAX) and k or Prod.PLAN_MAX end
+  function Prod.InvalidatePlanRows() end
+  function Prod.RecipeByName(st, name)
+    for _, r in ipairs(Prod.Recipes[st] or {}) do if r.name == name then return r end end
+    return nil
+  end
+  function Prod.BatchOf(r, qty) return math.max(1, math.ceil((r.outCount or 1) * (qty or 1) * (Prod.OutputMult or 1))) end
+  function Prod.GetStationType(b) return b.st end
+  function Prod.StationTier(b) if not b.st then return nil end return b.tier or 1 end
+  function Prod.Plan(b) if type(b.prodPlan) ~= "table" then b.prodPlan = {} end return b.prodPlan end
+  function Prod.SetPlanTarget() return true end
+  function Prod.MovePlanItem() return true end
+  function Prod.StockOf(site, ft, z) if stock[ft] ~= nil then return stock[ft], false end return cnt(ft), false end
+  function Prod.LineIssue(b, r)
+    if (r.minTier or 1) > (b.tier or 1) then return "tier" end
+    if not crateHas(b, r.inputs) then return "nomats" end
+    return nil
+  end
+  function Prod.PickNext(z, b)
+    local plan = Prod.Plan(b)
+    if #plan == 0 then return nil, "noplan" end
+    local st = Prod.GetStationType(b)
+    if not st then return nil, "noplan" end
+    local site = BanditsNPC.Haul.FindSite(z, 60)
+    if not site then return nil, "nosite" end
+    local outstanding = false
+    for i = 1, #plan do
+      local e = plan[i]
+      local r = Prod.RecipeByName(st, e.name)
+      if r then
+        local have = Prod.StockOf(site, r.output, z)
+        if have < (tonumber(e.target) or 0) then
+          outstanding = true
+          if not Prod.LineIssue(b, r) then return r, e, have, e.target end
+        end
+      end
+    end
+    if outstanding then return nil, "nomats" end
+    return nil, "done"
+  end
+  function Prod.AutoStart(z, b, r)
+    if b.prodJob then return false, "busy" end
+    local totals = {}
+    for t, c in pairs(r.inputs) do totals[t] = c end
+    b.prodJob = {output = r.output, count = Prod.BatchOf(r, 1), name = r.name, qty = 1, inputs = totals, auto = true}
+    return true
+  end
+  function Prod.TakeInputs(z, b)
+    local job = b.prodJob
+    if type(job) ~= "table" then return false end
+    if job.finishHour then return true end
+    if not crateHas(b, job.inputs) then return false, nil, true end
+    job.finishHour = W + 1
+    return true
+  end
+  function Prod.Update(z)
+    local b = BanditBrain.Get(z)
+    local job = b.prodJob
+    if type(job) ~= "table" or not job.finishHour then return false end
+    if job.output:find("^SWMG%.") then stock[job.output] = (stock[job.output] or 0) + job.count
+    else for _ = 1, job.count do BOX:AddItem(job.output) end end
+    b.prodJob = nil
+    return true
+  end
+  function Prod.Start(z, st, r, qty)
+    local b = BanditBrain.Get(z)
+    b.prodJob = {output = r.output, count = Prod.BatchOf(r, qty), name = r.name, qty = qty, inputs = {}}
+    return true, "On it"
+  end
+  function Prod.StatusText(b) return "npc:" .. tostring(b.prodPause) end
+  E = {}
+  function E.BuiltinRecipes()
+    if E._builtin == nil and type(Prod.Recipes) == "table" then E._builtin = rcopy(Prod.Recipes) end
+    return E._builtin or {}
+  end
+  BanditsNPC = {Production = Prod, Editor = E,
+    Squad = {Collect = function()
+      local out = {}
+      for _, e in ipairs(crew) do out[#out + 1] = {brain = e.brain, zombie = (not e.away) and e.zombie or nil, away = e.away, name = e.brain.fullname} end
+      return out end},
+    Base = {HandState = function(b, key) if key == "bed" then return b.bed end return nil end, Zone = function() return ZONE end},
+    Zones = {Contains = function(_, x) return x < 7000 end},
+    Haul = {FindSite = function(z) return z and z.site or nil end},
+    AtBase = function(z) return z.site, z.site ~= nil end,
+    BeaconRegistry = {KeyFor = function(x, y, zz) return x .. "," .. y .. "," .. (zz or 0) end},
+    Persistence = {RecordSoon = function() end},
+    RosterStore = {Store = function() return {} end},
+    MayCommand = function() return true end,
+  }
+end
+BanditBrain = {Get = function(z) return z and z.brain end}
+
+local function npc(name, o)
+  o = o or {}
+  local b = {fullname = name, npcUid = "uid-" .. name:match("^(%S+)"), st = o.st, tier = o.tier or 1, recruited = true,
+    needs = {hunger = 0, thirst = 0, fatigue = 0, boredom = 0, hygiene = 0}, affinity = o.aff or 50,
+    occupationName = "office worker", bed = o.bed or "home", prodPlan = o.plan, prodAuto = true,
+    prodCrate = "crate", program = {name = o.prog or "NPCWork"}, crate = {}, health = 2, hp = 2}
+  local z = {brain = b, site = SITE}
+  function z.getHealth() return b.hp end
+  crew[#crew + 1] = {brain = b, zombie = z, away = o.away == true}
+  return b, z
+end
+
+-- the loaded files: 62 then 75 (src replaces 75 for a mutation)
+local M
+local function boot(src, o)
+  o = o or {}
+  md, handlers, halos, lines = {}, {}, {}, {}
+  md.EmpireCrewWork = {mig = {todo = {}}}   -- the one-time switch is done (its own test is crewwork_test.lua)
+  if o.pipes == false then md.EmpireCrewWork.pipes = false end
+  EmpireCrewReloader, EmpireCrewWork, EmpireCrewEconomy = nil, nil, nil
+  SandboxVars = {ammomakerOptions = {Primers = o.primers == true, BrassDoorknobs = false}}
+  ammoMakerAmmoData, ammoMakerAmmoParts = o.amData, nil
+  KNOWN = {}
+  setScripts(o.noAM)
+  newCrew(); newBase()
+  assert(load(SRC2, "62_CrewReloader"))()
+  local f, err = load(src or SRC, "75_CrewWork")
+  if not f then error(err) end
+  f()
+  M = EmpireCrewWork
+  return M
+end
+local function P() return BanditsNPC.Production end
+local function byName(list, nm) for _, r in ipairs(list or {}) do if r.name == nm then return r end end return nil end
+
+-- NPCWork's loop: pick, start, take, finish -- until PickNext says why not
+local function workRun(z, max)
+  local b = z.brain
+  local made = {}
+  for _ = 1, (max or 40) do
+    local r, why = P().PickNext(z, b)
+    if not r then b.prodPause = why; return made, why end
+    local ok, reason = P().AutoStart(z, b, r)
+    if not ok then b.prodPause = reason; return made, reason end
+    P().TakeInputs(z, b)
+    P().Update(z)
+    made[#made + 1] = r.name
+  end
+  return made, "max"
+end
+local function seq(t) local i = 0; return function() i = i % #t + 1; return t[i] end end
+local function lcg(seed) local s = seed; return function() s = (s * 1103515245 + 12345) % 2147483648; return s / 2147483648 end end
+local PTS = 10 * 0.66 * 1.15   -- skill 1, wellbeing 1.15 (fed, rested, own bed, affinity 50), tier-1 bench
+
+-- =========================== A. load, the lines, the switch ===========================
+boot()
+local PR = Prod.Recipes
+local cut = byName(PR.smithing, "Cut Small Sheets")
+expect("A load: console line for the pipeline lines", lastLine("Crew pipelines: added") ~= nil and lastLine("Crew pipelines: added"):find("switch: Empire menu", 1, true) ~= nil, lastLine("Crew pipelines"))
+expect("A pipelines ON by default", M.pipelinesOn() == true)
+expect("A Cut Small Sheets: a smith line, 4 small sheets a batch, no NPC Crew inputs, tier 1", cut ~= nil and cut.output == "Base.SmallSheetMetal"
+  and cut.outCount == 4 and cut.minTier == 1 and (function() for _ in pairs(cut.inputs) do return false end return true end)())
+expect("A chemist and science get Make Nitre, smith Burn Charcoal, reloader Make Primers (S), carpenter Cut Planks",
+  byName(PR.chemistry, "Make Nitre") and byName(PR.science, "Make Nitre") and byName(PR.smithing, "Burn Charcoal")
+  and byName(PR.reloading, "Make Primers (S)") and byName(PR.carpentry, "Cut Planks"))
+expect("A Cut Small Sheets: a work line that takes inputs, keep 20", M.isWorkLine("smithing", "Cut Small Sheets")
+  and M.REG.smithing["Cut Small Sheets"].pipe == true and M.keepOf("smithing", "Cut Small Sheets") == 20)
+local li = M.lineInputs("Cut Small Sheets")
+expect("A lineInputs(Cut Small Sheets) = 1 sheet metal", #li == 1 and li[1].item == "Base.SheetMetal" and li[1].n == 1 and li[1].label == "sheet metal")
+expect("A lineInputs of a from-nothing line is {}", #M.lineInputs("Salvage Scrap Metal") == 0 and #M.lineInputs("Hunt Venison") == 0)
+local l556 = M.lineInputs("5.56x45mm (Marz)")
+expect("A 5.56 batch of 10: 500 grains, 10 heads, 10 casings, no primer while Primers is off", #l556 == 3
+  and l556[1].item == AMP .. "GunPowderGrains" and l556[1].n == 500 and l556[1].label == "gunpowder"
+  and l556[2].item == AMP .. "BulletRifleS" and l556[2].n == 10 and l556[3].item == AMP .. "CasingBottleneckS" and l556[3].n == 10)
+local lg, ln, lp = M.lineInputs("Scavenge Gunpowder"), M.lineInputs("Make Nitre"), M.lineInputs("Make Primers (S)")
+expect("A a can of gunpowder: 38 nitre, 8 charcoal powder, 5 sulfur", #lg == 3 and lg[1].label == "nitre" and lg[1].n == 38
+  and lg[2].label == "charcoal powder" and lg[2].n == 8 and lg[3].label == "sulfur" and lg[3].n == 5)
+expect("A Make Nitre: 100 droppings, 2 filter paper, 2 ripped sheets", #ln == 3 and ln[1].item == AMP .. "BirdExcrement"
+  and ln[1].n == 100 and ln[2].item == AMP .. "FilterPaper" and ln[2].n == 2 and ln[3].item == "Base.RippedSheets" and ln[3].n == 2)
+expect("A Make Primers (S): 100 small cup uses, 100 compound uses", #lp == 2 and lp[1].label == "small primer cups" and lp[1].n == 100
+  and lp[2].label == "primer compound" and lp[2].n == 100)
+expect("A smith lines: Burn Charcoal 2 logs, Cast Rifle Heads (S) 1 scrap + 1 charcoal, Form Casings 2 brass + 2 charcoal, Cut Planks 2 logs",
+  M.lineInputs("Burn Charcoal")[1].label == "logs" and M.lineInputs("Burn Charcoal")[1].n == 2
+  and M.lineInputs("Cast Rifle Heads (S)")[1].label == "scrap metal" and M.lineInputs("Cast Rifle Heads (S)")[2].label == "charcoal"
+  and M.lineInputs("Form Casings (BottleneckS)")[1].n == 2 and M.lineInputs("Form Casings (BottleneckS)")[1].label == "brass"
+  and M.lineInputs("Cut Planks")[1].n == 2)
+expect("A ammo lines run at the pipeline rate while they take parts (5.56: 80 per 10 points, 40 from nothing)", M.REG.reloading["5.56x45mm (Marz)"].rate == 80)
+expect("A Ammo Maker's own grains: ammoMakerAmmoData is read first", (function()
+  boot(nil, {amData = {["556x45NATO"] = {grainsAmount = 40}}})
+  return M.lineInputs("5.56x45mm (Marz)")[1].n == 400 and M.ammoOf("5.56x45mm (Marz)").grains == 40 end)())
+boot()
+M.setPipelines(false)
+expect("A OFF: saved in the save, console line", md.EmpireCrewWork.pipes == false and lastLine("crew pipelines off") ~= nil)
+expect("A OFF: pipeline lines are not work lines; lineInputs {}, chainStatus nil, wanted {}",
+  not M.isWorkLine("smithing", "Cut Small Sheets") and #M.lineInputs("Cut Small Sheets") == 0 and #M.lineInputs("5.56x45mm (Marz)") == 0
+  and M.chainStatus(nil) == nil and #M.wanted(nil) == 0)
+expect("A OFF: 5.56 back at its rate from nothing (40), no inputs", M.REG.reloading["5.56x45mm (Marz)"].rate == 40
+  and not M.REG.reloading["5.56x45mm (Marz)"].pipe and M.REG.chemistry["Scavenge Gunpowder"].rate == 3)
+M.togglePipelines(PLAYER)
+expect("A toggle: ON again, green halo, pipeline rate back", M.pipelinesOn() and halos[#halos].msg == "Crew pipelines: on"
+  and halos[#halos].col == "green" and M.REG.reloading["5.56x45mm (Marz)"].rate == 80)
+expect("A the contract functions are there", type(M.pipelinesOn) == "function" and type(M.chainStatus) == "function"
+  and type(M.lineInputs) == "function" and type(M.wanted) == "function" and type(M.recentFinds) == "function")
+
+-- without Ammo Maker: its lines are left out, everything else runs as before
+boot(nil, {noAM = true})
+expect("B no Ammo Maker: no nitre line, Cut Small Sheets and Cut Planks still there", byName(Prod.Recipes.chemistry, "Make Nitre") == nil
+  and byName(Prod.Recipes.smithing, "Cut Small Sheets") ~= nil and byName(Prod.Recipes.carpentry, "Cut Planks") ~= nil
+  and lastLine("not in this game") ~= nil)
+expect("B no Ammo Maker: 5.56 and Scavenge Gunpowder make their goods from nothing at the old rates",
+  M.isWorkLine("reloading", "5.56x45mm (Marz)") and not M.REG.reloading["5.56x45mm (Marz)"].pipe and M.REG.reloading["5.56x45mm (Marz)"].rate == 40
+  and M.isWorkLine("chemistry", "Scavenge Gunpowder") and not M.REG.chemistry["Scavenge Gunpowder"].pipe)
+do
+  local b, z = npc("Rex Reload", {st = "reloading", plan = {{name = "5.56x45mm (Marz)", target = 100}}})
+  at(3, 9)
+  local made = workRun(z)
+  expect("B no Ammo Maker: the reloader still makes 5.56 from nothing", #made == 3 and stock["SWMG.556x45_Bullet"] == 30, joined(made))
+  local cl = M.classify(item("Base.Notebook", {cat = "Literature", w = 0.5}), "Base.Notebook", {})
+  expect("B no Ammo Maker: paper pulps into vanilla sheets of paper", cl and cl.out[1][1] == "Base.SheetPaper2" and cl.out[1][2] == 10)
+end
+
+-- multiplayer client: nothing installed
+mp = true
+boot()
+expect("B multiplayer client: no pipeline lines, no context options", byName(Prod.Recipes.chemistry, "Make Nitre") == nil
+  and (function() local opts = {}; M.onFillPipes(0, {addOption = function(_, t) opts[#opts + 1] = t end}, {BOX.obj}, false); return #opts == 0 end)())
+mp = false
+
+-- =========================== C. OFF = as before; ON takes the inputs ===========================
+local function scOff(src, on)
+  local o = {}
+  if not on then o.pipes = false end
+  boot(src, o)
+  put(BOX, "Base.SheetMetal", 2); put(BOX, "Base.ScrapMetal", 10)
+  local b, z = npc("Sam Smith", {st = "smithing", plan = {{name = "Cut Small Sheets", target = 20}, {name = "Smith Nails", target = 500}}})
+  at(3, 9)
+  local made, why = workRun(z)
+  local r = {made = made, why = why, sheet = cnt("Base.SheetMetal"), scrap = cnt("Base.ScrapMetal"), nails = cnt("Base.Nails"),
+    small = cnt("Base.SmallSheetMetal")}
+  b.prodJob = nil
+  r.ok, r.msg = P().Start(z, "smithing", byName(Prod.Recipes.smithing, "Cut Small Sheets"), 1)
+  return r
+end
+local off = scOff()
+local function offOk(r) return joined(r.made) == "Smith Nails,Smith Nails,Smith Nails" and r.sheet == 2 and r.scrap == 10 and r.nails == 30 and r.small == 0 end
+expect("C OFF: Cut Small Sheets never runs; Smith Nails from nothing as before (3 batches, 30 nails)", offOk(off), joined(off.made) .. " " .. off.nails)
+expect("C OFF: nothing taken from base storage (2 sheet metal, 10 scrap left)", off.sheet == 2 and off.scrap == 10)
+expect("C OFF: starting a pipeline line by hand is refused", off.ok == false and off.msg == "Crew pipelines are off -- turn them on in the Empire menu first.", off.msg)
+local on = scOff(nil, true)
+expect("C ON: 2 sheet metal cut into 8 small sheets, 2 nail batches take 6 scrap", on.small == 8 and on.sheet == 0 and on.nails == 20 and on.scrap == 4,
+  joined(on.made) .. " small " .. on.small .. " scrap " .. on.scrap)
+
+-- =========================== D. a short maker runs her fallback line ===========================
+local function scCut(src)
+  boot(src)
+  local booked = {}
+  EmpireCrewEconomy = {noteJob = function(_, job) booked[#booked + 1] = job end}
+  put(BOX, "Base.SheetMetal", 2)
+  local b, z = npc("Sam Smith", {st = "smithing", plan = {{name = "Cut Small Sheets", target = 20}}})
+  at(3, 9)
+  local made1 = workRun(z, 2)
+  local r = P().PickNext(z, b)
+  local res = {made1 = joined(made1), fb = r and r.name, booked = booked, b = b}
+  if r then P().AutoStart(z, b, r); P().TakeInputs(z, b) end
+  res.status = P().StatusText(b)
+  P().Update(z)
+  res.made2, res.why = workRun(z)
+  res.small, res.sheet, res.scrap = cnt("Base.SmallSheetMetal"), cnt("Base.SheetMetal"), cnt("Base.ScrapMetal")
+  res.m = M.pipeMember(b)
+  return res
+end
+local cs = scCut()
+expect("D smith: 2 batches of Cut Small Sheets use the 2 sheet metal (8 small sheets)", cs.made1 == "Cut Small Sheets,Cut Small Sheets" and cs.small == 8 and cs.sheet == 0, cs.made1)
+expect("D 76 books the batch with the item it took from storage", cs.booked[1] and type(cs.booked[1].inputs) == "table" and cs.booked[1].inputs["Base.SheetMetal"] == 1)
+expect("D short of sheet metal: she runs her fallback, Smith Scrap Salvage (5 scrap)", cs.fb == "Smith Scrap Salvage" and cs.scrap == 5, cs.fb)
+expect("D her status says what is short and what she does instead", cs.status == "Short of sheet metal (needs 1, base has 0) -- scrap metal instead", cs.status)
+expect("D then her points are spent: done for today", cs.why == "workdone" and #cs.made2 == 0, cs.why)
+expect("D her record keeps the short for the window", cs.m.short == "short of sheet metal (needs 1, base has 0)" and cs.m.shortKey == "sheetmetal" and cs.m.fb == "Smith Scrap Salvage")
+
+do  -- fallback stocked up: "short of materials", and 63 reads the code
+  boot()
+  put(BOX, "Base.ScrapMetal", 200)
+  local b, z = npc("Sam Smith", {st = "smithing", plan = {{name = "Cut Small Sheets", target = 20}}})
+  at(3, 9)
+  local made, why = workRun(z)
+  expect("D fallback at its target too: workshort, nothing made", why == "workshort" and #made == 0, why)
+  expect("D workshort status names the short", P().StatusText(b) == "Short of materials -- short of sheet metal (needs 1, base has 0).", P().StatusText(b))
+  expect("D workshort is a pause code with a word", M.PAUSE.workshort and M.PAUSE.workshort.word == "short of materials")
+end
+
+do  -- the chemist short of nitre: painkillers instead, then the can once the nitre is in
+  boot()
+  put(BOX, AMP .. "Nitre", 4); put(BOX, AMP .. "CharcoalPowder", 8); put(BOX, AMP .. "Sulfur", 5)
+  local b, z = npc("Cora Chem", {st = "chemistry", plan = {{name = "Scavenge Gunpowder", target = 5}}})
+  at(3, 9)
+  local r = P().PickNext(z, b)
+  expect("D chemist short of nitre picks Scavenge Painkillers", r and r.name == "Scavenge Painkillers", r and r.name)
+  if r then P().AutoStart(z, b, r); P().TakeInputs(z, b) end
+  local st = P().StatusText(b)
+  expect("D status: \"Short of nitre (needs 38, base has 4) -- painkillers instead\"", st == "Short of nitre (needs 38, base has 4) -- painkillers instead", st)
+  P().Update(z)
+  put(BOX, AMP .. "Nitre", 34)
+  at(4, 9)
+  local made = workRun(z)
+  local can = BOX.items[#BOX.items]
+  expect("D next day: one can of gunpowder (38 nitre, 8 powder, 5 sulfur gone), then painkillers again", made[1] == "Scavenge Gunpowder"
+    and cnt("Base.GunPowder") == 1 and cnt(AMP .. "Nitre") == 0 and cnt(AMP .. "CharcoalPowder") == 0 and cnt(AMP .. "Sulfur") == 0
+    and made[2] == "Scavenge Painkillers", joined(made))
+  local canUses = nil
+  for _, x in ipairs(BOX.items) do if x.ft == "Base.GunPowder" then canUses = x.uses end end
+  local led4 = M.pipeData().led[4] or {}
+  expect("D the can is full (10 uses) and the ledger books 7000 grains", canUses == 10 and led4.grains and led4.grains.m == 7000,
+    tostring(canUses) .. " " .. tostring(led4.grains and led4.grains.m))
+end
+
+-- =========================== E. the reloader: grains, partial cans, fired casings, primers ===========================
+local function scReload(o)
+  boot(nil, o)
+  put(BOX, AMP .. "GunPowderGrains", 1, {uses = 50})
+  put(BOX, "Base.GunPowder", 1, {uses = 3})
+  put(BOX, AMP .. "BulletRifleS", 30)
+  put(BOX, AMP .. "CasingBottleneckS", 5)
+  put(BOX2, AMP .. "CasingBottleneckSOld", 15)
+  if o and o.primers then put(BOX, AMP .. "PrimerS", 10) end
+  local b, z = npc("Rex Reload", {st = "reloading", plan = {{name = "5.56x45mm (Marz)", target = 1000}}})
+  at(3, 9)
+  local bc = M.baseFor(z, true)
+  local r = {before = M.haveOf(bc, "grains"), casingsBefore = M.haveOf(bc, AMP .. "CasingBottleneckS")}
+  r.made, r.why = workRun(z)
+  r.rounds = stock["SWMG.556x45_Bullet"] or 0
+  for _, x in ipairs(BOX.items) do if x.ft == "Base.GunPowder" then r.canUses = x.uses end end
+  r.credit = M.pipeData().credit[M._pipe.siteKey(SITE)].grains
+  r.after = M.haveOf(M.baseFor(z, true), "grains")
+  r.m, r.b, r.z = M.pipeMember(b), b, z
+  return r
+end
+local rl = scReload()
+expect("E grains in storage: 50 loose + a can with 3 uses (2100) = 2150; fired casings count (5 + 15)", rl.before == 2150 and rl.casingsBefore == 20, rl.before)
+expect("E two batches of 20 rounds, then short of casings: Pick Up Spent Brass", joined(rl.made) == "5.56x45mm (Marz),5.56x45mm (Marz),Pick Up Spent Brass"
+  and rl.rounds == 20 and cnt(AMP .. "RecBrass") == 2, joined(rl.made))
+expect("E grains: the loose 50 first, then one use of the can at a time; the rest is credit (450)", rl.canUses == 1 and near(rl.credit, 450)
+  and cnt(AMP .. "GunPowderGrains") == 0 and rl.after == 1150, tostring(rl.canUses) .. " " .. tostring(rl.credit))
+expect("E heads and casings taken (10 heads left, no casings)", cnt(AMP .. "BulletRifleS") == 10 and cnt(AMP .. "CasingBottleneckS") == 0
+  and cnt(AMP .. "CasingBottleneckSOld") == 0)
+expect("E her short says the calibre's casings", rl.m.short == "short of casings (BottleneckS) (needs 10, base has 0)", rl.m.short)
+local rp = scReload({primers = true})
+expect("E Primers on: a round takes a primer (10 primers: one batch)", rp.rounds == 10 and cnt(AMP .. "PrimerS") == 0, rp.rounds)
+expect("E Primers on: lineInputs adds the primer", #M.lineInputs("5.56x45mm (Marz)") == 4 and M.lineInputs("5.56x45mm (Marz)")[4].item == AMP .. "PrimerS")
+expect("E Primers on: the next batch is short of primers", (function()
+  local ok, why = M.canMake(M.baseFor(rp.z, true), "5.56x45mm (Marz)", 10)
+  return ok == false and why == "short of primers (S) (needs 10, base has 0)" end)())
+expect("E Primers on: her chain lines come in (Make Primers (S) at its keep 300)", (function()
+  for _, e in ipairs(M.autoLines(M.baseFor(rp.z, true), "reloading", rp.b.prodPlan)) do if e.name == "Make Primers (S)" and e.target == 300 then return true end end
+  return false end)())
+local manual = {}
+expect("E the window's starting a batch by hand: as many as storage has parts for", (function()
+  boot()
+  put(BOX, AMP .. "GunPowderGrains", 10, {uses = 100}); put(BOX, AMP .. "BulletRifleS", 100); put(BOX, AMP .. "CasingBottleneckS", 25)
+  local b, z = npc("Rex Reload", {st = "reloading", plan = {{name = "5.56x45mm (Marz)", target = 1000}}})
+  at(3, 9)
+  local ok = P().Start(z, "reloading", byName(Prod.Recipes.reloading, "5.56x45mm (Marz)"), 5)
+  local q = b.prodJob and b.prodJob.qty
+  b.prodJob = nil
+  put(BOX, AMP .. "CasingBottleneckS", 0)
+  for i = #BOX.items, 1, -1 do if BOX.items[i].ft == AMP .. "CasingBottleneckS" then BOX:Remove(BOX.items[i]) end end
+  local ok2, msg = P().Start(z, "reloading", byName(Prod.Recipes.reloading, "5.56x45mm (Marz)"), 5)
+  manual = {tostring(ok), tostring(q), tostring(ok2), tostring(msg)}
+  return ok and q == 2 and ok2 == false and msg == "Rex can't start it: short of casings (BottleneckS) (needs 10, base has 0)."
+end)(), joined(manual))
+
+-- =========================== F. scavengers: car salvage run, rare finds ===========================
+boot()
+do
+  local b, z = npc("Max Mech", {st = "mechanical", plan = {{name = "Salvage Scrap Metal", target = 100000}}})
+  at(4, 9)
+  local m = M.member(b, z)
+  M._rand = seq({0.5, 0.1, 0.5, 0.1, 0.1, 0.5, 0.1, 0.25, 0.0, 0.7})
+  local got = M.carRun(z, m, 20, 4)
+  expect("F car run: 20 points bring 3 parts (1-2 per 10 points), weighted: 2 tyres and a heavy-duty battery",
+    got == 3 and cnt("Base.NormalTire1") == 2 and cnt("Base.CarBattery2") == 1, got)
+  m.scavDay = 4
+  local txt = M.scavText("mechanical", m, M.REG.mechanical["Salvage Scrap Metal"])
+  expect("F status: \"Out on a car salvage run (back with tyres, a battery, scrap metal)\"", txt == "Out on a car salvage run (back with tyres, a battery, scrap metal)", txt)
+  M._rand = function() return 0.1 end
+  M._exists["Base.OldTire1"] = false
+  m.carCarry = 0
+  expect("F a part that is not in this game is skipped", M.carRun(z, m, 10, 4) == 0 and cnt("Base.OldTire1") == 0)
+  M._exists["Base.OldTire1"] = nil
+  M._rand = function() return 0.5 end
+  m.bal, m.carCarry = 20, 0
+  local made = workRun(z)
+  expect("F through her work: 4 batches of scrap (40) and 3 parts on top", #made == 4 and cnt("Base.ScrapMetal") == 40
+    and cnt("Base.NormalSuspension1") == 3, joined(made))
+  m.bal = 5
+  local r = P().PickNext(z, b)
+  if r then P().AutoStart(z, b, r); P().TakeInputs(z, b) end
+  local st = P().StatusText(b)
+  expect("F her status while she is out", st == "Out on a car salvage run (back with tyres, a battery, suspension, scrap metal)", st)
+  P().Update(z)
+  expect("F car parts count in the Salvage chain", (function()
+    for _, c in ipairs(M.chainStatus(nil)) do
+      if c.key == "salvage" then for _, s in ipairs(c.stages) do if s.key == "carparts" then return s.stock == 6 and s.workers[1] == "Max" end end end
+    end return false end)())
+  -- rare finds
+  at(4, 20)
+  M._rand = seq({0.01, 0.0, 0.0})
+  fire("EveryHours")
+  expect("F rare find at 20:00: console line, halo, the items in storage",
+    lastLine("rare find: Max Mech came back with heavy-duty tyre set (4) (mechanic, day 4)") ~= nil
+    and (function() for _, h in ipairs(halos) do if h.msg == "Max found: Heavy-duty tyre set" then return true end end return false end)()
+    and cnt("Base.NormalTire2") == 4, lastLine("rare find"))
+  local rf = M.recentFinds(nil)
+  expect("F recentFinds: { worker, label, day, trade }", #rf == 1 and rf[1].worker == "Max" and rf[1].label == "Heavy-duty tyre set"
+    and rf[1].day == 4 and rf[1].trade == "mechanic")
+  at(4, 21); M._rand = function() return 0.0 end; fire("EveryHours")
+  expect("F one roll a day", #M.recentFinds(nil) == 1)
+  at(5, 20); fire("EveryHours")
+  expect("F no roll on a day she did not go out", #M.recentFinds(nil) == 1)
+  at(6, 9); M._rand = function() return 0.5 end; workRun(z)
+  at(6, 20); M._rand = function() return 0.2 end; fire("EveryHours")
+  expect("F a roll over her chance finds nothing", #M.recentFinds(nil) == 1)
+  for d = 7, 17 do
+    at(d, 9); M._rand = function() return 0.5 end; workRun(z)
+    at(d, 20); M._rand = function() return 0.0 end; fire("EveryHours")
+  end
+  rf = M.recentFinds(nil)
+  local ds = {}; for _, f in ipairs(rf) do ds[#ds + 1] = f.day end
+  expect("F recentFinds keeps the last 10, newest first", #rf == 10 and rf[1].day == 17 and rf[10].day == 8, joined(ds))
+  expect("F chance: 5% + 1% a level, at most 15%", near(M.rareChance(1), 0.06) and near(M.rareChance(5), 0.10)
+    and near(M.rareChance(10), 0.15) and near(M.rareChance(14), 0.15))
+  M._rand = nil
+end
+
+-- =========================== G. junk: protections, keep counts, salvage bins ===========================
+local function scJunk(src)
+  boot(src)
+  local BIN = storeBox("crate", 6081, 5228)
+  local KEEPBOX = storeBox("crate", 6082, 5228)
+  local PINV = cont("none", 6079, 5229, {parent = PLAYER}); ROWS[#ROWS + 1] = PINV
+  M.setMark(BIN, "bin"); M.setMark(KEEPBOX, "keep")
+  put(BOX, "Base.Pot", 3, {cat = "Cooking", mv = 60})
+  put(BOX, "Base.Pot", 1, {cat = "Cooking", mv = 60, fav = true})
+  put(BOX, "Base.Hammer", 2, {cat = "Household", mv = 30, tags = {["base:hammer"] = true}})
+  put(BOX, "Base.Pistol", 1, {cat = "Weapon", cls = {HandWeapon = true}, ranged = true, mv = 60})
+  put(BOX, "Base.NormalTire1", 1, {cat = "VehicleMaintenance", cond = 0, w = 10})
+  put(BOX, "Base.NormalTire1", 1, {cat = "VehicleMaintenance", cond = 60, w = 10})
+  put(BOX, "Base.TrophyGold", 1, {cat = "Household"})
+  put(BIN, "Base.Pan", 3, {cat = "Cooking", mv = 30})
+  put(BIN, "Base.Machete", 1, {cat = "Weapon", cls = {HandWeapon = true}, mv = 60})
+  put(BIN, "Base.TinnedBeans", 1, {cat = "Food", cls = {Food = true}})
+  put(KEEPBOX, "Base.Kettle", 2, {cat = "Cooking", mv = 30})
+  put(PINV, "Base.Pot", 1, {cat = "Cooking", mv = 60})
+  local b, z = npc("Max Mech", {st = "mechanical", plan = {{name = "Salvage Scrap Metal", target = 200}}})
+  at(4, 9)
+  fire("EveryHours")
+  local m = M.pipeMember(b)
+  local r = {pots = cntIn(BOX, "Base.Pot"), hammers = cntIn(BOX, "Base.Hammer"), pistol = cntIn(BOX, "Base.Pistol"),
+    tyres = cntIn(BOX, "Base.NormalTire1"), trophy = cntIn(BOX, "Base.TrophyGold"), brass = cntIn(BOX, AMP .. "RecBrass"),
+    boxScrap = cntIn(BOX, "Base.ScrapMetal"), pans = cntIn(BIN, "Base.Pan"), machete = cntIn(BIN, "Base.Machete"),
+    beans = cntIn(BIN, "Base.TinnedBeans"), binScrap = cntIn(BIN, "Base.ScrapMetal"), kettles = cntIn(KEEPBOX, "Base.Kettle"),
+    carried = cntIn(PINV, "Base.Pot"), broken = m and m.made["junk broken down"], bal = m and m.bal, m = m, z = z, b = b}
+  for _, x in ipairs(BOX.items) do if x.ft == "Base.NormalTire1" then r.tyreCond = x.cond end end
+  at(4, 10); fire("EveryHours")
+  r.broken2 = m and m.made["junk broken down"]
+  r.made = workRun(z)
+  r.scrapAfter = cnt("Base.ScrapMetal")
+  return r
+end
+local jk = scJunk()
+local function keepOk(r) return r.pots == 3 and r.hammers == 1 end
+local function neverOk(r) return r.pistol == 1 and r.machete == 1 and r.beans == 1 and r.carried == 1 and r.kettles == 2 end
+expect("G keep counts: 2 pots kept (plus the favourite), 1 hammer kept", keepOk(jk), jk.pots .. " " .. jk.hammers)
+expect("G never touched: guns, a machete and food in a salvage bin, a never-salvage box, the player's inventory", neverOk(jk))
+expect("G a salvage bin is broken down whole (3 pans -> 3 scrap in the bin)", jk.pans == 0 and jk.binScrap == 3)
+expect("G broken car part (condition 0) -> scrap; the working one is kept", jk.tyres == 1 and jk.tyreCond == 60)
+expect("G brass junk -> brass (a gold trophy: 30)", jk.trophy == 0 and jk.brass == 30)
+expect("G 7 items broken down in one pass: up to half her day's points' worth, as a bonus (her points untouched)",
+  jk.broken == 7 and near(jk.bal, PTS) and jk.boxScrap == 4, tostring(jk.broken) .. " bal " .. tostring(jk.bal))
+expect("G the bonus is spent: nothing more that day", jk.broken2 == 7)
+expect("G she still goes out at the full rate (1 batch of 10 scrap on her 7.6 points)", #jk.made == 1 and jk.scrapAfter == 17, #jk.made)
+do
+  local c = function(o, ft) return M.classify(item(ft or "Base.X", o), ft or "Base.X", {}) end
+  local bin = function(o, ft) return M.classify(item(ft or "Base.X", o), ft or "Base.X", {bin = true}) end
+  expect("G never-list: favourite, weapon, ammo, gun part, food, seeds, key, map, medicine (even in a salvage bin)",
+    bin({cat = "Cooking", mv = 30, fav = true}) == nil and bin({cat = "Weapon", mv = 60}) == nil and bin({cat = "Ammo"}) == nil
+    and bin({cat = "WeaponPart", cls = {WeaponPart = true}}) == nil and bin({cat = "Food", cls = {Food = true}}) == nil
+    and bin({cat = "Gardening"}) == nil and bin({cls = {Key = true}}) == nil and bin({cls = {MapItem = true}}) == nil
+    and bin({cat = "FirstAid"}) == nil and bin({}, "Base.ScrapMetal") == nil)
+  expect("G a never-salvage box: nothing in it is junk", M.classify(item("Base.Pot", {cat = "Cooking", mv = 60}), "Base.Pot", {keep = true}) == nil)
+  expect("G a salvage bin ignores keep counts and categories (a tool, a doll by weight)", bin({cat = "Household", mv = 30, tags = {["base:hammer"] = true}}).keep == nil
+    and bin({cat = "Toy", w = 1}).out[1][1] == "Base.ScrapMetal")
+  expect("G a working car part is not junk; a broken door gives sheet metal and scrap", c({cat = "VehicleMaintenance", cond = 40}, "Base.FrontCarDoor1") == nil
+    and c({cat = "VehicleMaintenance", cond = 0, w = 30}, "Base.FrontCarDoor1").out[1][1] == "Base.SheetMetal"
+    and near(c({cat = "VehicleMaintenance", cond = 0, w = 30}, "Base.FrontCarDoor1").out[1][2], 3))
+  expect("G clothing -> ripped sheets by covered parts; a radio -> electronics scrap", c({cat = "Clothing", tags = {["base:ripclothingcotton"] = true}, parts = 3}).out[1][2] == 3
+    and c({cat = "Communications", cls = {Radio = true}, w = 1}).out[1][1] == "Base.ElectronicsScrap")
+end
+
+-- =========================== H. paper and skill books ===========================
+do
+  boot()
+  put(BOX, "Base.Notebook", 1, {cat = "Literature", w = 0.5})
+  put(BOX, "Base.Notebook", 1, {cat = "Literature", w = 0.5, custom = true})
+  put(BOX, "Base.Journal", 1, {cat = "Literature", w = 1})
+  put(BOX, "Base.Notepad", 1, {cat = "Literature", w = 0.2})
+  put(BOX, "Base.BookCarpentry1", 2, {cat = "SkillBook", w = 0.5})
+  put(BOX, "Base.MagazineA", 1, {cat = "RecipeResource", w = 0.2, teach = {"Make A"}})
+  put(BOX, "Base.MagazineB", 1, {cat = "RecipeResource", w = 0.2, teach = {"Make B"}})
+  put(BOX, "Base.MagazineC", 1, {cat = "RecipeResource", w = 0.2, teach = "boom"})
+  KNOWN = {"Make A"}
+  local bc_, zc = npc("Cora Chem", {st = "chemistry", plan = {{name = "Scavenge Painkillers", target = 10}}})
+  local bk, zk = npc("Cal Carpenter", {st = "carpentry", plan = {{name = "Salvage Planks", target = 100}}})
+  at(4, 9)
+  fire("EveryHours")
+  expect("H paper -> filter paper: notebook 10, journal 20, notepad 2, a skill book 5, a known magazine 2 = 39", cnt(AMP .. "FilterPaper") == 39, cnt(AMP .. "FilterPaper"))
+  expect("H kept: a notebook someone wrote in, a magazine with a recipe King lacks, one the check fails on",
+    cntIn(BOX, "Base.Notebook") == 1 and cntIn(BOX, "Base.MagazineB") == 1 and cntIn(BOX, "Base.MagazineC") == 1 and cntIn(BOX, "Base.MagazineA") == 0)
+  expect("H skill books: one library copy stays, the spare is read and pulped", cntIn(BOX, "Base.BookCarpentry1") == 1
+    and lastLine("Cal Carpenter read BookCarpentry1 before it was pulped: carpentry +1 (at most +5)") ~= nil)
+  local mk = M.pipeMember(bk)
+  expect("H the carpenter's study bonus: +1 level", M.studyOf(mk, "carpentry") == 1)
+  mk.study.carpentry.n = 9
+  expect("H study bonus at most +5", M.studyOf(mk, "carpentry") == 5)
+  at(5, 9); M.member(bk, zk)
+  expect("H her points count the studied levels (skill 1 + 5)", near(mk.pts, 10 * M.skillFactor(mk.lv + 5) * mk.wb), mk.pts)
+  M.setPipelines(false)
+  at(6, 9); M.member(bk, zk)
+  expect("H pipelines off: no study bonus", near(mk.pts, 10 * M.skillFactor(mk.lv) * mk.wb), mk.pts)
+  local mag = function(teach, bin) return M.classify(item("Base.Mag", {cat = "RecipeResource", w = 0.2, teach = teach}), "Base.Mag", {bin = bin}) end
+  KNOWN = {"Make A"}
+  expect("H magazines: pulped only when King knows every recipe (a salvage bin takes any)", mag({"Make A"}) ~= nil and mag({"Make A", "Make B"}) == nil
+    and mag("boom") == nil and mag(nil) == nil and mag({"Make B"}, true) ~= nil)
+end
+
+-- =========================== I. bird feeders and nitre beds ===========================
+local function scBirds(keeper)
+  boot()
+  local F1 = amPlace("ammomaker_BirdFeeder", "ammoMakerBirdFeeder", 6083, 5230)
+  local F2 = amPlace("ammomaker_BirdFeeder", "ammoMakerBirdFeeder", 6085, 5230)
+  local BED = amPlace("ammomaker_NitreBed", "ammoMakerNitreBeds", 6087, 5230)
+  put(BOX, "Base.CarrotSeed", 30); put(BOX, "Base.CarrotBagSeed2", 2); put(BOX, "Base.TomatoSeed", 15)
+  put(BOX, "Base.Dung_Cow", 25)
+  if keeper then npc("Sue Sorter", keeper) end
+  npc("Cora Chem", {st = "chemistry", plan = {{name = "Scavenge Painkillers", target = 10}}})
+  at(5, 8)
+  fire("EveryHours")
+  return F1, F2, BED
+end
+do
+  local F1, F2, BED = scBirds({prog = "NPCHaul"})
+  expect("I sorter on duty: 6 spare carrot seeds into each feeder (packets stay, tomatoes under 20 stay)",
+    #F1.items == 6 and #F2.items == 6 and cntIn(BOX, "Base.CarrotSeed") == 18 and cntIn(BOX, "Base.CarrotBagSeed2") == 2
+    and cntIn(BOX, "Base.TomatoSeed") == 15, #F1.items .. " " .. #F2.items)
+  expect("I nitre bed: 20 dung in (it holds 20)", cntIn(BED, "Base.Dung_Cow") == 20 and cntIn(BOX, "Base.Dung_Cow") == 5)
+  for i = #F1.items, 1, -1 do table.remove(F1.items, i) end
+  for _ = 1, 6 do F1:AddItem(AMP .. "BirdExcrement") end
+  for _ = 1, 3 do BED:AddItem(AMP .. "Nitre") end
+  for _ = 1, 4 do for i = #BOX.items, 1, -1 do if BOX.items[i].ft == "Base.CarrotSeed" then BOX:Remove(BOX.items[i]); break end end end
+  at(5, 9)
+  fire("EveryHours")
+  expect("I droppings and nitre come back to storage", cnt(AMP .. "BirdExcrement") == 6 and cnt(AMP .. "Nitre") == 3
+    and cntIn(F1, AMP .. "BirdExcrement") == 0 and cntIn(BED, AMP .. "Nitre") == 0)
+  expect("I each crop keeps 20 for sowing (a packet counts 5): 14 loose + 2 packets leave 4 to spare", #F1.items == 4
+    and cntIn(BOX, "Base.CarrotSeed") == 10, #F1.items .. " " .. cntIn(BOX, "Base.CarrotSeed"))
+end
+do
+  local F1 = scBirds(nil)
+  expect("I nobody on sorter or farmer duty: no feeding", #F1.items == 0 and cntIn(BOX, "Base.CarrotSeed") == 30)
+  F1 = scBirds({prog = "NPCHaul", away = true})
+  expect("I the sorter away from the base: no feeding", #F1.items == 0)
+  F1 = scBirds({prog = "NPCFarm"})
+  expect("I a farmer on duty feeds them too", #F1.items == 6)
+end
+do  -- a day's feeding is capped
+  local F1 = scBirds({prog = "NPCHaul"})
+  put(BOX, "Base.CarrotSeed", 100)
+  for h = 9, 16 do
+    for i = #F1.items, 1, -1 do table.remove(F1.items, i) end
+    at(5, h); fire("EveryHours")
+  end
+  expect("I at most 20 seeds a feeder a day", M.pipeData().feed["6083,5230,0"].n == 20, M.pipeData().feed["6083,5230,0"].n)
+end
+
+-- =========================== J. electrolysis, the window contract ===========================
+boot(nil, {primers = true})
+do
+  put(BOX, AMP .. "Salt", 3); put(BOX, AMP .. "Potash", 5)
+  local b, z = npc("Cora Chem", {st = "chemistry", plan = {{name = "Make Potassium Chlorate", target = 4}}})
+  at(4, 9)
+  local ok, why, key = M.canMake(M.baseFor(z, true), "Make Potassium Chlorate", 2)
+  expect("J no Electrolysis Setup: \"build an Electrolysis Setup (needs power)\"", ok == false and why == "build an Electrolysis Setup (needs power)" and key == "electro", why)
+  local cs0 = M.chainStatus(nil)
+  local prim = nil
+  for _, c in ipairs(cs0) do if c.key == "primers" then prim = c end end
+  expect("J the Primers chain says it too", prim and prim.bottleneck == "electro" and prim.advice == "Build an Electrolysis Setup in the base and give it power.", prim and prim.bottleneck)
+  local EL = amPlace("ammomaker_ElectrolysisSetup", "ammoMakerElectrolysisSetups", 6089, 5230)
+  ok, why = M.canMake(M.baseFor(z, true), "Make Potassium Chlorate", 2)
+  expect("J a setup without power: \"the Electrolysis Setup has no power\"", ok == false and why == "the Electrolysis Setup has no power", why)
+  EL.sq.power = true
+  ok = M.canMake(M.baseFor(z, true), "Make Potassium Chlorate", 2)
+  local made = workRun(z, 1)
+  expect("J powered: potassium chlorate made from 3 salt and 5 potash", ok == true and made[1] == "Make Potassium Chlorate"
+    and cnt(AMP .. "PotassiumChlorate") == 2 and cnt(AMP .. "Salt") == 0 and cnt(AMP .. "Potash") == 0)
+end
+
+-- context menu: the two marks
+boot()
+do
+  local opts = {}
+  local ctx = {addOption = function(_, t, target, fn) opts[#opts + 1] = {t = t, target = target, fn = fn} end}
+  M.onFillPipes(0, ctx, {BOX.obj}, false)
+  expect("J context menu on a box: never salvage, salvage bin", #opts == 2 and opts[1].t == "Crew: never salvage from here" and opts[2].t == "Crew: use as salvage bin")
+  opts[1].fn(opts[1].target)
+  expect("J the mark is saved in our mod data", M.markOf(BOX) == "keep" and lastLine("the crew never salvages from it") ~= nil)
+  opts = {}; M.onFillPipes(0, ctx, {BOX.obj}, false)
+  expect("J and can be taken back", opts[1].t == "Crew: may salvage from here again")
+  local F = amPlace("ammomaker_BirdFeeder", "ammoMakerBirdFeeder", 6083, 5230)
+  opts = {}; M.onFillPipes(0, ctx, {F.obj}, false); M.onFillPipes(0, ctx, {BOX.obj}, true)
+  expect("J no options on Ammo Maker's own places, none on the test pass", #opts == 0)
+end
+
+local KINDS = {good = true, work = true, station = true, loot = true}
+local function chainsOk(cs)
+  if type(cs) ~= "table" or #cs == 0 then return false, "no chains" end
+  for _, c in ipairs(cs) do
+    if type(c.key) ~= "string" or type(c.label) ~= "string" or type(c.stages) ~= "table" then return false, "chain fields" end
+    if (c.bottleneck ~= nil and type(c.bottleneck) ~= "string") or (c.advice ~= nil and type(c.advice) ~= "string") then return false, "bottleneck" end
+    local keys = {}
+    for _, s in ipairs(c.stages) do
+      keys[s.key] = true
+      if type(s.key) ~= "string" or type(s.label) ~= "string" or not KINDS[s.kind] then return false, "stage " .. tostring(s.key) end
+      if s.stock ~= nil and type(s.stock) ~= "number" then return false, "stock " .. s.key end
+      if type(s.madePerDay) ~= "number" or type(s.usedPerDay) ~= "number" then return false, "perDay " .. s.key end
+      if type(s.workers) ~= "table" then return false, "workers " .. s.key end
+      for _, w in ipairs(s.workers) do if type(w) ~= "string" then return false, "worker " .. s.key end end
+      if s.stations ~= nil and (type(s.stations.label) ~= "string" or type(s.stations.count) ~= "number") then return false, "stations " .. s.key end
+      if s.stations ~= nil and s.kind ~= "station" then return false, "stations on a " .. s.kind end
+      if s.short ~= nil and type(s.short) ~= "string" then return false, "short " .. s.key end
+    end
+    if c.bottleneck and not keys[c.bottleneck] then return false, "bottleneck " .. c.bottleneck .. " is not a stage" end
+  end
+  return true
+end
+local function labels(cs) local t = {}; for _, c in ipairs(cs or {}) do t[#t + 1] = c.label end; return joined(t) end
+local function wantedOk(w)
+  if type(w) ~= "table" or #w > 8 then return false end
+  for i, e in ipairs(w) do
+    if type(e.label) ~= "string" or type(e.examples) ~= "string" or type(e.feeds) ~= "string" or type(e.urgency) ~= "number"
+       or e.urgency < 0 or e.urgency > 1 or (i > 1 and e.urgency > w[i - 1].urgency) then return false end
+  end
+  return true
+end
+
+-- =========================== K. the 14-day balance run ===========================
+-- five crew: sorter, farmer, chemist, smith, reloader. Skill 1, wellbeing 1 (fed, rested, no bed of her own, affinity 0),
+-- tier-1 benches: 6.6 points a day each. The farm brings 50 seeds a day. Workers act every 2 hours.
+local function sim(o)
+  boot(nil, {primers = o.primers})
+  M.CFG.SKILL_MAX = 1
+  for i = 1, o.feeders do amPlace("ammomaker_BirdFeeder", "ammoMakerBirdFeeder", 6081 + 2 * i, 5230) end
+  for i = 1, (o.beds or 0) do amPlace("ammomaker_NitreBed", "ammoMakerNitreBeds", 6081 + 2 * i, 5232) end
+  if o.primers then
+    local EL = amPlace("ammomaker_ElectrolysisSetup", "ammoMakerElectrolysisSetups", 6089, 5234)
+    EL.sq.power = true
+    put(BOX, AMP .. "Salt", 12); put(BOX, "Base.TinCanEmpty", 4)
+  end
+  put(BOX, AMP .. "RecBrass", 100); put(BOX, "Base.ScrapMetal", 30); put(BOX, "Base.Log", 40)
+  put(BOX, AMP .. "FilterPaper", 30); put(BOX, "Base.RippedSheets", 30); put(BOX2, "Base.CarrotSeed", 60)
+  local function role(name, st, plan, prog) return npc(name, {st = st, plan = plan, prog = prog, bed = "none", aff = 0}) end
+  role("Sue Sorter", nil, nil, "NPCHaul"); role("Fay Farmer", nil, nil, "NPCFarm")
+  local _, zc = role("Cora Chem", "chemistry", {{name = "Scavenge Gunpowder", target = 2}})
+  local _, zs = role("Sam Smith", "smithing", {{name = "Cast Rifle Heads (S)", target = 50}, {name = "Form Casings (BottleneckS)", target = 50},
+    {name = "Burn Charcoal", target = 20}})
+  local rplan = {{name = "5.56x45mm (Marz)", target = 100000}}
+  if o.primers then rplan[2] = {name = "Make Primers (S)", target = 100} end
+  local _, zr = role("Rex Reload", "reloading", rplan)
+  local workers = {zc, zs, zr}
+  local out = {days = {}, nit = {}}
+  local cs, wanted
+  for day = 1, o.days or 14 do
+    local r0, d0, b0 = stock["SWMG.556x45_Bullet"] or 0, AMOUT.drop, AMOUT.bed
+    for h = 0, 23 do
+      at(day, h)
+      if h == 6 then put(BOX2, "Base.CarrotSeed", 50); if o.dung then put(BOX2, "Base.Dung_Cow", o.dung) end end
+      amHour(h)
+      if h % 2 == 0 then fire("EveryHours") end   -- the keepers every 2 hours (a feeder holds 3 hours of seed)
+      if h % 4 == 0 and h >= 8 then for _, z in ipairs(workers) do workRun(z, 60) end end
+      if day == (o.days or 14) and h == 22 then cs, wanted = M.chainStatus(nil), M.wanted(nil) end
+    end
+    out.days[day] = (stock["SWMG.556x45_Bullet"] or 0) - r0
+    out.nit[day] = (AMOUT.drop - d0) * 20 / 100 + (AMOUT.bed - b0)   -- nitre the day's droppings and beds give
+  end
+  local function avg(t, a, b) local s = 0; for d = a, b do s = s + t[d] end return s / (b - a + 1) end
+  out.all, out.late = avg(out.days, 1, #out.days), avg(out.days, 8, #out.days)
+  out.nitreLate = avg(out.nit, 8, #out.days)
+  out.supports = out.nitreLate * 7000 / 38 / 50   -- rounds of 5.56 a day that much nitre makes gunpowder for
+  out.cs, out.wanted = cs, wanted
+  for _, c in ipairs(cs or {}) do if c.key == "gunpowder" then out.neck, out.advice = c.bottleneck, c.advice end end
+  return out
+end
+local function line(nm, r) return string.format("%s: %.1f rounds of 5.56 a day (days 8-14: %.1f); days 8-14 nitre supply %.1f a day, enough for %.1f rounds a day; gunpowder bottleneck %s",
+  nm, r.all, r.late, r.nitreLate, r.supports, tostring(r.neck)) end
+local base = sim({feeders = 2})
+realprint("BALANCE " .. line("2 feeders", base))
+realprint("BALANCE days: " .. joined(base.days))
+realprint("BALANCE wanted: " .. (function() local t = {}; for _, w in ipairs(base.wanted or {}) do t[#t + 1] = w.label .. " " .. w.urgency end; return joined(t) end)())
+expect("K 2 feeders: the nitre supply makes gunpowder for 25-40 rounds of 5.56 a day (days 8-14)", base.supports >= 25 and base.supports <= 40, base.supports)
+expect("K 2 feeders: the reloader turns it into rounds (days 8-14 at least 20 a day; cans come 140 rounds at a time)", base.late >= 20, base.late)
+expect("K nitre is the first bottleneck, and the advice says what to build", (base.neck == "nitre" or base.neck == "droppings")
+  and base.advice and base.advice:find("Nitre is the limit", 1, true) == 1, tostring(base.neck))
+local cok, cwhy = chainsOk(base.cs)
+expect("K chainStatus: contract shape", cok, cwhy)
+expect("K chainStatus: 7 chains while Primers is off", labels(base.cs) == "Gunpowder,Ammunition,Salvage,Paper,Building materials,Metal,Medicine", labels(base.cs))
+expect("K chainStatus: Metal has Small sheet metal (the smith), Gunpowder counts the 2 feeders", (function()
+  local okM, okF = false, false
+  for _, c in ipairs(base.cs) do for _, s in ipairs(c.stages) do
+    if c.key == "metal" and s.key == "smallsheet" and s.label == "Small sheet metal" and s.workers[1] == "Sam" then okM = true end
+    if c.key == "gunpowder" and s.key == "feeders" and s.stations.count == 2 and s.stations.label == "Bird feeder" then okF = true end
+  end end
+  return okM and okF end)())
+expect("K wanted: at most 8, most urgent first, with labels, examples, feeds", wantedOk(base.wanted) and #base.wanted > 0)
+expect("K wanted: seeds are most wanted while nitre is short", base.wanted[1] and base.wanted[1].label == "Seeds", base.wanted[1] and base.wanted[1].label)
+local feeder3 = sim({feeders = 3})
+realprint("BALANCE " .. line("3 feeders", feeder3))
+expect("K a third feeder raises the nitre supply (until seeds run short)", feeder3.nitreLate > base.nitreLate + 1, feeder3.nitreLate)
+expect("K with 3 feeders the farm's seeds are the limit", feeder3.neck == "seeds", tostring(feeder3.neck))
+local bed1 = sim({feeders = 2, beds = 1, dung = 5})
+realprint("BALANCE " .. line("2 feeders + nitre bed (5 cow dung a day)", bed1))
+expect("K a nitre bed raises the nitre once its first dung turns (day 8 on)", bed1.nitreLate > base.nitreLate + 1, bed1.nitreLate)
+local prim = sim({feeders = 2, primers = true})
+realprint("BALANCE " .. line("2 feeders, Primers on", prim))
+expect("K Primers on: the primer chain runs and rounds keep coming (days 8-14 at least 20 a day)", prim.late >= 20, prim.late)
+expect("K Primers on: 8 chains", labels(prim.cs) == "Gunpowder,Ammunition,Primers,Salvage,Paper,Building materials,Metal,Medicine", labels(prim.cs))
+
+-- the mechanic over 14 days: 0 or 30 junk a day, rare finds a week
+local function simMech(junk, seed)
+  boot()
+  M.CFG.SKILL_MAX = 1
+  M._rand = lcg(seed)
+  local _, z = npc("Max Mech", {st = "mechanical", plan = {{name = "Salvage Scrap Metal", target = 100000}}, bed = "none", aff = 0})
+  for day = 1, 14 do
+    at(day, 7)
+    if junk > 0 then put(BOX2, "Base.Pan", junk / 2, {cat = "Cooking", mv = 30}); put(BOX2, "Base.Spoon", junk / 2, {cat = "Cooking", mv = 10}) end
+    at(day, 8); fire("EveryHours")    -- breaking junk down (her bonus)
+    at(day, 9); workRun(z, 60)        -- her runs
+    at(day, 20); fire("EveryHours")   -- the rare-find roll
+  end
+  local carp = 0
+  for ft, k in pairs(CNT) do if ft:find("%d$") and ft ~= "Base.ScrapMetal" then carp = carp + k end end
+  M._rand = nil
+  return {scrap = cnt("Base.ScrapMetal") / 14, parts = carp / 14, finds = #M.pipeData().finds,
+    broken = (junk * 14 - cnt("Base.Pan") - cnt("Base.Spoon")) / 14}
+end
+local mech0, mech30 = simMech(0, 7), simMech(30, 7)
+realprint(string.format("BALANCE mechanic, no junk: %.1f scrap a day, %.1f car parts a day, %d rare finds in 2 weeks", mech0.scrap, mech0.parts, mech0.finds))
+realprint(string.format("BALANCE mechanic, 30 junk a day: %.1f scrap a day, %.1f car parts a day, %.1f junk broken down a day, %d rare finds in 2 weeks",
+  mech30.scrap, mech30.parts, mech30.broken, mech30.finds))
+expect("K junk raises the mechanic's scrap (a bonus on top of her runs)", mech30.scrap > mech0.scrap + 3, mech30.scrap)
+expect("K her runs are the same with or without junk (car parts)", near(mech30.parts, mech0.parts, 0.01))
+local finds = 0
+for s = 1, 20 do finds = finds + simMech(0, s * 7919).finds end
+realprint(string.format("BALANCE rare finds at skill 1: %.2f a week (20 runs of 2 weeks; 0.42 expected)", finds / 40))
+expect("K rare finds at skill 1: about 0.4 a week", finds / 40 > 0.15 and finds / 40 < 0.8, finds / 40)
+
+-- =========================== L. mutations (the checks catch a broken file) ===========================
+local function mutate(from, to)
+  local i = SRC:find(from, 1, true)
+  assert(i, "mutation anchor missing: " .. from)
+  return SRC:sub(1, i - 1) .. to .. SRC:sub(i + #from)
+end
+local mut = scOff(mutate("return not (d and d.pipes == false)", "return true"))
+expect("L mutation: switch ignored -> the OFF check fails", not offOk(mut))
+local cm = scCut(mutate("used = M.pipeTake(zombie, job.name, count)", "used = nil"))
+expect("L mutation: inputs not taken -> the sheet metal check fails", not (cm.sheet == 0 and cm.small == 8 and cm.fb == "Smith Scrap Salvage"))
+cm = scCut(mutate("local fbName = M.FALLBACK[st]", "local fbName = nil"))
+expect("L mutation: no fallback -> the fallback check fails", cm.fb ~= "Smith Scrap Salvage")
+local jm = scJunk(mutate("if j.cls.keep and e and e.items <= j.cls.keep then return false end", ""))
+expect("L mutation: keep counts ignored -> the keep-count check fails", not keepOk(jm), jm.pots)
+jm = scJunk(mutate("if favourite(it) or HARD_CAT[cat] or NOT_JUNK[ft] then return true end", "if NOT_JUNK[ft] then return true end"))
+expect("L mutation: never-list dropped -> the never-touched check fails", not neverOk(jm))
+
+realprint(n .. " checks, " .. fails .. " failed")

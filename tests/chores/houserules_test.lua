@@ -1,6 +1,7 @@
 -- Mock test for 77_HouseRules.lua: values that break King's no-respawn / no-new-zombies rules are fixed and
 -- saved once; values already fine are not rewritten; a missing mod option is skipped; an MP client does nothing.
--- Generator fuel goes back to normal (King 1 Dec: "Normal fuel use").
+-- Generator fuel goes back to normal (King 1 Dec: "Normal fuel use"). The crew cap is raised to 20 and Ammo Maker's
+-- Primers turned on for the crew pipelines.
 local handlers = {}
 Events = setmetatable({}, {__index = function(t, name)
   local e = {Add = function(f) handlers[name] = handlers[name] or {}; table.insert(handlers[name], f) end}
@@ -97,6 +98,21 @@ local keep = getSandboxOptions
 getSandboxOptions = function() error("no sandbox") end
 expect("no sandbox options: no throw", select(1, pcall(fire, "OnGameStart")) == true)
 getSandboxOptions = keep
+
+-- the crew pipelines (1 Dec 2026): crew cap at least 20 (never lowered), Ammo Maker's primers on (from the next load)
+v = broken(); v["BanditsNPC.MaxCrewPerPlayer"] = 10; v["ammomakerOptions.Primers"] = false
+reset(v); fire("OnGameStart")
+expect("crew cap 10 -> 20", VALS["BanditsNPC.MaxCrewPerPlayer"] == 20 and has("BanditsNPC.MaxCrewPerPlayer 10 -> 20"))
+expect("primers false -> true, and it says this applies from the next load", VALS["ammomakerOptions.Primers"] == true
+  and has("ammomakerOptions.Primers false -> true") and has("next load") and has("11 value(s) changed"))
+v = broken(); v["BanditsNPC.MaxCrewPerPlayer"] = 30; v["ammomakerOptions.Primers"] = true
+reset(v); fire("OnGameStart")
+expect("a crew cap of 30 is never lowered; primers already on are untouched", VALS["BanditsNPC.MaxCrewPerPlayer"] == 30
+  and VALS["ammomakerOptions.Primers"] == true and not has("MaxCrewPerPlayer") and not has("Primers") and has("9 value(s) changed"))
+v = broken(); v["BanditsNPC.MaxCrewPerPlayer"] = 20
+reset(v); fire("OnGameStart")
+expect("a cap of exactly 20 is left alone; without Ammo Maker the primers rule is skipped", VALS["BanditsNPC.MaxCrewPerPlayer"] == 20
+  and not has("MaxCrewPerPlayer") and not has("next load"))
 
 print = realPrint
 realPrint(n .. " checks, " .. fails .. " failed"); if fails > 0 then error("failures") end

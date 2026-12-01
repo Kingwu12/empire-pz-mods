@@ -484,6 +484,14 @@ expect("points spent: console says why",
 wen.workPause = nil
 fireHour()
 expect("next day, points back: back at her bench", prog(wen) == "NPCWork")
+-- crew pipelines: base storage short of what her lines take and no fallback left -> a base job until materials come
+wen.workPause = "workshort"
+fireHour()
+expect("short of materials: she takes a base job, and the console says why", prog(wen) == "NPCFish"
+  and lastLine("Wen -> fishing (her trade: short of materials for her trade, back to her bench when they come)") ~= nil)
+wen.workPause = nil
+fireHour()
+expect("materials back: back at her bench", prog(wen) == "NPCWork")
 table.remove(Prod.Recipes.science)
 
 realprint(string.format("%d checks, %d failed", n, fails))
