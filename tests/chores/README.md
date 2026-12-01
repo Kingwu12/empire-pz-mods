@@ -51,6 +51,26 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   switches close the menu).
 - `waypoints_test.lua` (18_Waypoints): seed, save/update/cap, chase and re-entry guards, truck carry (world-delta transform with physics offsets, relative layout vs saved truck spot, seat re-entry, missing truck, trailer refusal; long trips through the vehicle database: out of the seat, row written with no square, out of the world, jump after STASH_TICKS, found by database id under a new runtime id, trailer rows, no-sqlId and failed-write fallbacks, level height in metres), which vehicle qualifies, Numpad 1 home/back, blocked-arrival search, right-click menu, world-map right-click, the landing outline (a wall, a straddled fence or a parked vehicle under the truck moves it to the nearest clear spot; none in reach leaves it and points at Unstick), the vanilla exit and seat steps (outside/Idle before the jump, inside/idle seat anim/OnEnterVehicle on arrival). Engine behaviour of the real teleport is NOT covered: read the `[EmpireWaypoints]` lines in console.txt after the first trip.
 - `loothaul_test.lua` (53_LootHaul): haul a building into the truck value first (rotten food, clothes, junk, bags, held items, power boxes and worn bags left), floors, a refusing box, the 8-tile reach outside, which vehicle, moving a load, a hitched trailer, seats kept clear, the 600-a-click cap, and (1 Dec) a plank then 700 rounds through a copy of the game's quicksort with a depth guard (with a mutation showing the old sort overflows).
+- `eventtimer_test.lua` (01_EventTimer): vehicle-event handlers added after it are timed and named, Remove still works,
+  errors pass through, one line per slow firing, the enter->tick stall line, and (1 Dec) each firing kept for 03_CarLag.
+  Lag hunt (1 Dec): the four game-clock events (EveryOneMinute/TenMinutes/Hours/Days) are timed too, with their own
+  50 ms limit and at most one line per event per 10 s (the next line counts the ones held back); per-frame events are not.
+  chores_test: a chore over 50 ms names itself, once per 10 s. mechanics_craft_test: a build-panel call over 100 ms
+  names itself with its list size, once per 5 s. restock_test: the trip kit is off by default.
+- `carlag_test.lua` (03_CarLag + 01_EventTimer, 1 Dec): the car-entry lag probe. Wraps at OnGameStart around what mods
+  left there (a perform override made after EmpireQoL loads is inside the wrapper); args, several return values with a nil
+  hole and errors pass through unchanged; the car window opens on E (onEnter), a car right-click (not the joypad test pass),
+  an enter action, or a slow key/menu handler, and never for a crew member; closes 4 s after perform or 8 s after the last
+  opener (30 s cap); the worst frame lands in the right phase (walking up, enter animation, the perform tick, after); a big
+  frame with little timed Lua is called engine-side, a slow perform is called Lua; prints only over 100 ms or one call
+  over 30 ms (100 ms exactly and five 10 ms calls stay quiet), at most 2 lines, the second from 01_EventTimer; the at-once
+  line for a slow right-click names the outermost call; no OnTick handler outside a window; a 12 s gap counts as a pause;
+  the swap of the three registered ISVehicleMenu handlers is off by default (nothing swapped, fields untouched, a car
+  right-click still opens the window); turned on, the Remove/Add swap, and no swap (field left alone) without Remove, when
+  a mod repointed the field after load, or when the file is unknown; missing vanilla functions skipped. Ten mutations each
+  break it (wrap at load, tick handler never removed, perform tick unmarked, every window reported, totals instead of one
+  call, swap without the file check, errors swallowed, anyone's E press, swap on by default, nested calls counted twice). Not checked: the real
+  game (whether Events.X.Remove/Add from Lua swaps a vanilla handler, what getFilenameOfClosure returns there).
 - `cheats_test.lua` (50_Cheats): Numpad 4 / 6 and the right-click submenu open the vanilla item list and spawn-vehicle windows; one vehicle window at a time; a missing vanilla UI never throws.
 - `houserules_test.lua` (77_HouseRules, 1 Dec): at game start a save that breaks King's no-respawn / no-new-zombies rules is fixed and saved once
   (ZombieMigrate off, RedistributeHours 0, population peak down to the start multiplier, Reactive Sound Events zombie and scream scenes off,

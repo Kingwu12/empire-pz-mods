@@ -49,6 +49,8 @@ local CFG = {
     SORT_COOLDOWN   = 3,      -- beats (10 game-min each) between auto sorts
     LOOT_COOLDOWN   = 1,      -- beats between auto-loot attempts that found nothing
     MAX_FAILS       = 3,      -- consecutive throws before a chore disables itself
+    CHORE_SLOW_MS   = 50,     -- a chore slower than this says so in console.txt (lag hunt, 1 Dec 2026)
+    CHORE_GAP_MS    = 10000,  -- at most one such line per chore per this many real ms
     LOOT_NEEDS_KILL = true,   -- only look for corpses after something died (idle beats cost nothing)
     UNLOAD_ENABLED  = true,   -- auto "Transfer loot to base" when you park at the base dock
     UNLOAD_MIN_ITEMS= 6,      -- the truck must hold this many items (a spare tire never triggers it)
@@ -200,8 +202,22 @@ local function busy(player)
 end
 
 -- Returns ok, result. A chore that throws MAX_FAILS beats in a row switches itself off.
+-- 1 Dec 2026, King: "the game is lagging more and more could you spot what?". The EventTimer sees the whole beat as
+-- one handler, so each chore is timed here and a slow one names itself (one line per CHORE_GAP_MS per chore).
+local function stampMs()
+    local t = 0
+    pcall(function() t = getTimestampMs() end)
+    return t
+end
+local slowAt = {}
 local function guard(name, fn, player, ctx)
+    local t0 = stampMs()
     local ok, res = pcall(fn, player, ctx)
+    local ms = stampMs() - t0
+    if ms > CFG.CHORE_SLOW_MS and (slowAt[name] == nil or (t0 - slowAt[name]) >= CFG.CHORE_GAP_MS) then
+        slowAt[name] = t0
+        print("[EmpireAutoChores] chore '" .. name .. "' took " .. ms .. " ms this beat")
+    end
     if ok then
         state.fails[name] = 0
         return true, res
