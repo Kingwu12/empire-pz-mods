@@ -48,7 +48,8 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   the switch strip above four action columns, every button with a hover tip, red for Delete / Clear this room, switches
   lit green when on and dark when off, Base outline as one switch (also without EmpireZonesPaint.isShown), Easy aim and
   walls switches in place, Crew economy greyed until 75_CrewWork is in (mutations: no green, outline never hides,
-  switches close the menu).
+  switches close the menu). Best jobs in place of "Give the crew jobs": lit with its tip and opening
+  EmpireCrewPlanner.open when 80 is loaded, greyed with "isn't loaded" when not (3 more mutations).
 - `waypoints_test.lua` (18_Waypoints): seed, save/update/cap, chase and re-entry guards, truck carry (world-delta transform with physics offsets, relative layout vs saved truck spot, seat re-entry, missing truck, trailer refusal; long trips through the vehicle database: out of the seat, row written with no square, out of the world, jump after STASH_TICKS, found by database id under a new runtime id, trailer rows, no-sqlId and failed-write fallbacks, level height in metres), which vehicle qualifies, Numpad 1 home/back, blocked-arrival search, right-click menu, world-map right-click, the landing outline (a wall, a straddled fence or a parked vehicle under the truck moves it to the nearest clear spot; none in reach leaves it and points at Unstick), the vanilla exit and seat steps (outside/Idle before the jump, inside/idle seat anim/OnEnterVehicle on arrival). Engine behaviour of the real teleport is NOT covered: read the `[EmpireWaypoints]` lines in console.txt after the first trip.
 - `loothaul_test.lua` (53_LootHaul): haul a building into the truck value first (rotten food, clothes, junk, bags, held items, power boxes and worn bags left), floors, a refusing box, the 8-tile reach outside, which vehicle, moving a load, a hitched trailer, seats kept clear, the 600-a-click cap, and (1 Dec) a plank then 700 rounds through a copy of the game's quicksort with a depth guard (with a mutation showing the old sort overflows).
 - `eventtimer_test.lua` (01_EventTimer): vehicle-event handlers added after it are timed and named, Remove still works,
@@ -268,13 +269,14 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   width (Small 7, Medium 9, Large 12; heights 13 / 17 / 23). In 108 scenes (Small / Medium / Large x 800x600 / 1280x800 x
   six data sets: a believable base; 20 crew with 24-character names, 8 chains of 8 stages, numbers to 99999, 8 things to
   bring back and 10 rare finds with long names; no finds; chains off; chainStatus failing; no crew x the three tabs) plus
-  78 more (scrolled to the end, every chain open or shut, the Raw filter, a long message, an away member, no skill, no
-  wellbeing, the 3D portrait): no text overlaps text or runs under a button, text stays inside its panel, everything
+  89 more (scrolled to the end, the chains in view, the Raw filter, a long message, an away member, no skill, no
+  wellbeing, the 3D portrait, the refusal's button, the Economy tab at 1920x1080 and its chains at 800x600): no text overlaps text or runs under a button, text stays inside its panel, everything
   stays inside the window, buttons don't overlap and their titles fit, no item id on screen, and each tab shows its parts:
   all five tiles with whole labels and the days of the good that runs out first; each crew card's name (12+ letters before
   "...") and status (26+ letters over two lines) and her whole trade word on the chip; the Keep and Have columns; only her
-  order lines with the Add row right under them; Bring back cards of one width; every arrow pointing at a card; short
-  stage names; the amber bottleneck card; net green / red; a kind tag on every stock row; "steady" and "-" for still and
+  order lines with the Add row right under them; on the Economy tab the Goes in / Comes out headings, Food and Water a
+  line each (no line per kind of food), the chains starting in the top 60% with the first chain in view, every slow
+  step red with a red border and its reason in red; net green / red; a kind tag on every stock row; "steady" and "-" for still and
   empty cells; with no crew one grey message, no profile and no "click a card". One 3D model for every member and window,
   hidden on another tab and for an away member; no chain read per frame; the hover tip stays inside its panel. Fonts
   10-15% wider (800x600, 1280x800) and a 2x font scale (1440x900, 1280x800, 800x600): the profile fits at every text
@@ -285,10 +287,18 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   content. A refresh opens one squad read and builds only the shown tab; a stock wheel notch words and measures no cell
   again. With
   CREWUI_DUMP as a 4th argument it prints the draw lists for `tools/dev/crewui_preview.py` (mutations, each caught by a
-  probe of three scenes a tab: a hard-coded name width, no "..." cut, bottleneck not amber, net colours swapped, days
-  left when not running out, the profile never shortened on a small window, fixed-width stage cards, a row ending in an
-  arrow, the name squeezed by the chip, the chip cut for the name, the card status on one line, the chip showing a chain
-  stage, empty rows under her lines, the kind tag dropped, tile labels cut).
+  probe of three scenes a tab: a hard-coded name width, no "..." cut, the slow step not red, net colours swapped, days
+  left when not running out, the profile never shortened on a small window, a fixed-width today column, the ledger never
+  giving way, the ledger pushing the first chain out of view, steps that never wrap, step names not cut, the tab row
+  under the buttons, the name squeezed by the chip, the chip cut for the name, the card status on one line, the chip
+  showing a chain stage, empty rows under her lines, the kind tag dropped, tile labels cut). Section J, the Economy tab
+  on demo data (75's chain shape, day 40): the tab badge counts the held-up chains in red; Food "12 meals", "lasts 5.3
+  days", "today 9", Water "10 drinks", no lollipop; one materials line per chain, one line per good out (a good made by
+  two steps on one line); the red reasons; the Open the Animals tab and Best jobs buttons (and none where there is
+  nothing to do), their answer in green or red on the tab, a drag tool closing the window and its later answer
+  reopening it on the Economy tab; the answer gone after a tab switch; Best jobs on the tab row lit and opening the
+  planner, greyed with why without it; the rare finds whole on a 1280 window; chains off: one line and the trades; and
+  at a 2x font scale the tab row clear of its buttons from 800 to 1920 wide (9 more mutations, one in 76).
 - `crewplanner_test.lua` (80_CrewPlanner + 63_CrewAutoJobs, 76_CrewEconomy, 78_CrewEconomyUI; 75 stubbed): "Best jobs".
   Bottom-up: with food under 3 days the free member and a levelled reloader both farm and the reloader rung waits for
   crew; with 30 days the reloader stays and the free member takes the forester rung. The ammo chain: one medic, smith and
@@ -314,7 +324,9 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   --planner`. 22 mutations, each caught (food after ammo, food never urgent, no bottleneck worker, skill ignored, no
   food re-pick, no profession bonus, levelled moved, hand lock off, NPC Crew windows unseen, no to-dos, no station
   to-dos, to-dos unsorted, apply faked, no bench hand-over, morning moves all, away unmarked, pending never retried,
-  kept planned, plan every frame, a heading alone at the bottom, no "more below" line, to-dos unwrapped).
+  kept planned, plan every frame, a heading alone at the bottom, no "more below" line, to-dos unwrapped). Scene T: a
+  forest-area to-do carries 63's tool (OPEN's third value) and its Open button starts NPC Crew's forest cursor for that
+  site with the player (2 mutations: a bare-function-only Open, a to-do that drops its tool).
 - `homebags_test.lua` (64_HomeBags + 13_AutoChores): what you take out of a kept bag goes back after two idle looks (not during
   a timed action, not from your hands, belt, worn or favourites), an ejected mag goes to the pouch holding that kind, a kept bag
   inside a plain backpack, a bag you moved it to on purpose makes it forget, full or refusing bags, the bag off you, the 2 s

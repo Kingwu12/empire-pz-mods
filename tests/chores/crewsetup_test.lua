@@ -294,6 +294,27 @@ local function suite(src, expect)
   local word = nil
   for _, j in ipairs(M.JOBS or {}) do if j.key == "forest" then word = j.word end end
   expect("F the job is called forester", word == "forester", word)
+
+  -- ===== G. the base's next step with no member in hand (the Economy tab's chain rows) =====
+  crew = {}
+  local S8 = site(1500, 100)
+  local _, kimZ = npc("Kim", S8)
+  local SK8 = tk(1500, 100)
+  local gf, gwhy = M.baseStep(P, "forest")
+  expect("G a base with no forest area: the forest step, with the reason",
+    type(gf) == "table" and gf.label == "Draw a forest area" and gwhy == "draw a forest zone" and gf.sk == SK8, gwhy)
+  S8.forest = {forest = {{fid = "T1", x1 = 0, y1 = 0, x2 = 1, y2 = 1}}}
+  expect("G ... none once the base has one", M.baseStep(P, "forest") == nil)
+  opened = {}
+  local ga = M.baseStep(P, nil, "animals")
+  local ga1 = ga and ga.run(P, nil, done)
+  expect("G a tab step: the Animals tab of that base", ga and ga.label == "Open the Animals tab" and ga1 == true
+    and opened[#opened] == "beacon " .. SK8 .. " animals")
+  expect("G an unknown job: nothing", M.baseStep(P, "nosuchjob") == nil)
+  local col = BanditsNPC.Squad.Collect
+  BanditsNPC.Squad.Collect = function() return {{brain = kimZ.brain, zombie = kimZ, away = true}} end
+  expect("G nobody loaded at a base (out of range, even with a body): nothing", M.baseStep(P, nil, "animals") == nil)
+  BanditsNPC.Squad.Collect = col
 end
 
 suite(SRC, realExpect)
@@ -321,6 +342,9 @@ local MUTANTS = {
   {"the crate step opens the Animals tab", 'if not beaconTab(c, "storage") then return false, "NPC Crew\'s Storage tab didn\'t open" end\n        return true, "NPC Crew\'s Storage tab is open: press Set intake',
    'if not beaconTab(c, "animals") then return false, "NPC Crew\'s Storage tab didn\'t open" end\n        return true, "NPC Crew\'s Storage tab is open: press Set intake'},
   {"the job called forestry again", 'word = "forester"', 'word = "forestry"'},
+  {"the base step skips the job's check", "            if not job then return act(setup, a, ctx) end\n            if not OPEN[job] then return nil end\n            local ok, yes, why, nxt = pcall(OPEN[job], a, ctx)",
+   "            if not job then return act(setup, a, ctx) end\n            if not OPEN[job] then return nil end\n            local ok, yes, why, nxt = true, false, \"x\", act(job, a, ctx)"},
+  {"the base step takes a member out of range", "if z and not entries[i].away then site, sk = baseOf(a, z) end", "if z then site, sk = baseOf(a, z) end"},
 }
 for _, mu in ipairs(MUTANTS) do
   local a, b = SRC:find(mu[2], 1, true)

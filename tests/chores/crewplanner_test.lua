@@ -918,7 +918,8 @@ function SC.ui()
     and win.morningBtn.title == "Re-plan every morning: ON") and ok
   -- the Open button: NPC Crew's tool
   local hit = nil
-  for _, h in ipairs(body.hits) do if h.kind == "act" then hit = h end end
+  -- (the farm line's stand-in tool: 63's real ones come with the other lines, scene T)
+  for _, h in ipairs(body.hits) do if h.kind == "act" and type(h.data.act) == "function" then hit = h end end
   opened = 0
   if hit then body:onMouseDown(hit.x + 1, hit.y + 1) end
   ok = chk("U the to-do's Open button opens the NPC Crew tool", hit ~= nil and opened == 1) and ok
@@ -964,8 +965,43 @@ function SC.ui()
   return ok
 end
 
+-- with 63's OPEN.* third value (the real one, not a stand-in): the planner's "Draw a forest area" to-do shows its Open
+-- button, and the button starts NPC Crew's forest tool for that base and a member standing in it (the crew window's
+-- refusal buttons, 1 Dec 2026)
+function SC.tool()
+  local ok = true
+  local began = nil
+  local realCommit = I.CommitForestZone
+  BanditsNPCForestCursor = {Begin = function(player, z, kind, opts) began = {player = player, z = z, kind = kind, opts = opts} end}
+  I.CommitForestZone = function() return true, "F9" end
+  local S = nil
+  local p = PL.plan(PLAYER)
+  local win = openPreview("Medium", 1920, 1080, function() S = todoScene() end)
+  p = win and win.plan or p
+  local tr = todo(p, "Draw a forest area for the base: ")
+  ok = chk("T the forest to-do carries 63's tool (label, run)", tr ~= nil and type(tr.act) == "table" and tr.act.label == "Draw a forest area"
+    and type(tr.act.run) == "function", todos(p)) and ok
+  local hit = nil
+  if win then
+    win.body.first = math.min(win.body.todoAt or 1, win.body.lastFirst or 1)
+    win.body:build()
+    frame(win)
+    for _, h in ipairs(win.body.hits) do if h.kind == "act" and h.data == tr then hit = h end end
+  end
+  ok = chk("T the planner shows that to-do's Open button", hit ~= nil) and ok
+  if hit then win.body:onMouseDown(hit.x + 1, hit.y + 1) end
+  local sk = S and tk(S.x, S.y, 0)
+  ok = chk("T the button starts NPC Crew's forest tool for that base and one of its members", began ~= nil and began.kind == "forest"
+    and began.player == PLAYER and type(began.opts) == "table" and began.opts.sk == sk and began.z ~= nil and began.z.site == S,
+    began and (tostring(began.kind) .. " " .. tostring(began.opts and began.opts.sk)) or "not started") and ok
+  if win then win:close() end
+  BanditsNPCForestCursor = nil
+  I.CommitForestZone = realCommit
+  return ok
+end
+
 -- ===================== run =====================
-for _, k in ipairs({"food", "bottleneck", "fit", "keep", "hand", "todo", "apply", "morning", "away", "kept", "ui"}) do
+for _, k in ipairs({"food", "bottleneck", "fit", "keep", "hand", "todo", "apply", "morning", "away", "kept", "ui", "tool"}) do
   local okR, err = pcall(SC[k])
   if not okR then expect("scenario " .. k .. " ran", false, err) end
 end
@@ -1032,6 +1068,10 @@ local MUTANTS = {
   {"a heading left alone at the bottom", "ui", {{"if (it.kind == \"head\" or it.kind == \"base\") and nx and y + it.h + G + nx.h > H then break end", ""},
     {"if (it.kind == \"head\" or it.kind == \"base\") and nx and y + it.h + G + nx.h > Hh then break end", ""}}},
   {"no line saying the to-dos are further down", "ui", {{"local peek = self.todoAt ~= nil and", "local peek = false and"}}},
+  {"the Open button only runs a bare function, not 63's tool", "tool",
+    {{"local fn = type(act) == \"function\" and act or (type(act) == \"table\" and (act.fn or act.run or act.open)) or nil",
+      "local fn = type(act) == \"function\" and act or nil"}}},
+  {"a to-do drops its tool", "tool", {{"act = e.s.act }", "act = nil }"}}},
   {"to-do lines not wrapped", "ui", {{"local lines = T.wrap(m.F, i .. \". \" .. t.text, tw, 6)", "local lines = { i .. \". \" .. t.text }"}}},
 }
 expect("M the probe passes on the real source", probe(SRC, "food") and probe(SRC, "todo") and probe(SRC, "apply"))

@@ -558,7 +558,7 @@ expect("I opens", E.open(PLAYER) == true)
 local win = E.UI.instance
 expect("I one window, titled, sized to the screen", win and win.title == "Crew economy" and win.width >= 800 and win.width <= 1280
   and win.height >= 600 and win.height <= 800 and UIM[win] and win.resizable == true)
-expect("I three tabs: Crew | Production | Stock; Crew first", E.UI.TABS[1].label == "Crew" and E.UI.TABS[2].label == "Production"
+expect("I three tabs: Crew | Economy | Stock; Crew first", E.UI.TABS[1].label == "Crew" and E.UI.TABS[2].label == "Economy"
   and E.UI.TABS[3].label == "Stock" and win.tab == "crew" and win.crewView.visible and not win.prodView.visible and not win.stockView.visible)
 expect("I a card per worker", win.roster.total == 6 and #win.data.rows == 6 and win.data.rows[1].name == "Charles")
 win:prerender()
@@ -628,9 +628,9 @@ expect("I a tab click switches and reads fresh data", clickHit(win.tabStrip, "ta
   and win.prodView.visible and not win.crewView.visible and collectCalls > calls1)
 drawn = {}
 win.prodView:render()
-expect("I Production with the chains off: what each trade makes", drew("Production chains are off") and drew("Daily work")
+expect("I Production with the chains off: what each trade makes", drew("Production chains are off") and not drew("Daily work")
   and drew("Reloading"))
-expect("I Production: what to bring back, and the finds with when and who", drew("Bring back (boosts output)")
+expect("I Economy: what to bring back, and the finds with when and who", drew("Bring back (boosts output)")
   and drew("Car battery") and drew("by Mia"))
 clickHit(win.tabStrip, "tab", "stock")
 drawn = {}
@@ -919,6 +919,169 @@ local function probeAway(src)
   return ok and res
 end
 
+-- ===================== Q. the Economy tab: what goes in, what comes out, a row a chain (1 Dec 2026) =====================
+-- King: "right now economy UI stil shows useless shitlike lollipop being consumed used up in2 days... like just have a
+-- what goes into the pipeline and what comes out... make things simple and clear".
+local function flowCases()
+  reset()
+  local Em = EmpireCrewEconomy
+  local bad = {}
+  local function chk(name, c, d) if not c then bad[#bad + 1] = name .. (d ~= nil and (" -- " .. tostring(d)) or "") end end
+  -- food in the base: only what the crew eat (NPC Crew's own food rules)
+  local function piece(ft, cooked) local f = food(ft); f.isCooked = function() return cooked end; return f end
+  local cooked = false
+  local function cont() return {getFirstTypeRecurse = function(_, ft) return piece(ft, cooked) end} end
+  EmpireBaseCache = {peek = function() return {byType = {["Base.CannedBeans"] = {count = 14, containers = {cont()}},
+    ["Base.Lollipop"] = {count = 5, containers = {cont()}}, ["Base.Worm"] = {count = 3, containers = {cont()}},
+    ["Base.Steak"] = {count = 2, containers = {cont()}}, ["Base.Nails"] = {count = 50, containers = {{getFirstTypeRecurse =
+      function(_, ft) return {class = "Item"} end}}}}} end}
+  EmpireBaseCache.getNear = EmpireBaseCache.peek
+  BanditsNPC.FoodRules = {OwnerKey = function() return "_sp" end,
+    FixedReason = function(ft) return ft == "Base.Worm" and "bait" or nil end,
+    IsMarked = function(key, ft) return key == "_sp" and ft == "Base.Lollipop" end,
+    RawOnlyCooked = function(ft) return ft == "Base.Steak" end}
+  chk("food the crew eat: no bait, no kind you marked, nothing raw that must be cooked", Em.foodStock(true) == 14, Em.foodStock(true))
+  cooked = true
+  chk("... a cooked steak counts", Em.foodStock(true) == 16, Em.foodStock(true))
+  BanditsNPC.FoodRules = nil
+  chk("... without NPC Crew's rules, any food", Em.foodStock(true) == 24, Em.foodStock(true))
+  -- the Stock tab has no row per kind of food
+  local sr = Em.stockRows(nil, {outputs = {}, inputs = {{kind = "food", ft = "Base.Lollipop", label = "Lollipop", avg = 2},
+    {kind = "water", ft = "water", label = "Water (drinks)", avg = 4}, {kind = "material", ft = "Base.Nails", label = "Nails", avg = 1}}})
+  chk("the Stock tab: materials, never a lollipop", #sr == 1 and sr[1].label == "Nails", #sr)
+  -- the chains as 75 gives them
+  local function st(key, label, kind, o)
+    local x = {key = key, label = label, kind = kind}
+    for k, v in pairs(o or {}) do x[k] = v end
+    return x
+  end
+  local chains = Em.cleanChains({
+    {key = "nitre", label = "Nitre", stages = {
+      st("dung", "Animal dung", "loot", {usedPerDay = 4, stock = 12}),
+      st("beds", "Nitre beds", "station", {stations = {label = "Nitre bed", count = 2}}),
+      st("fertilizer", "Fertilizer (uses)", "loot", {usedPerDay = 1}),
+      st("filterpaper", "Filter paper", "good", {madePerDay = 1, usedPerDay = 1}),
+      st("nitre", "Nitre", "work", {madePerDay = 2, usedPerDay = 2, workers = {"Ruby"}})}},
+    {key = "paper", label = "Paper", stages = {
+      st("loot:paper", "Books, magazines, paper", "loot", {usedPerDay = 3}),
+      st("filterpaper", "Filter paper", "work", {madePerDay = 1, usedPerDay = 1, workers = {"Ruby"}})}},
+    {key = "powder", label = "Gunpowder", bottleneck = "kiln", stages = {
+      st("nitre", "Nitre", "good", {madePerDay = 2, usedPerDay = 2}),
+      st("kiln", "Charcoal kiln", "station", {stations = {label = "Charcoal pit or kiln", count = 0},
+        short = "needs a charcoal pit or kiln in the base"}),
+      st("charcoal", "Charcoal", "work", {}),
+      st("grains", "Gunpowder (grains)", "work", {madePerDay = 1, usedPerDay = 0.5, workers = {"Mia"}})}},
+    {key = "ammo", label = "Ammunition", stages = {
+      st("grains", "Gunpowder (grains)", "good", {madePerDay = 1, usedPerDay = 0.5}),
+      st("scrap", "Scrap metal", "good", {usedPerDay = 4}),
+      st("rounds", "Rounds", "work", {madePerDay = 40, workers = {"Mia"}})}},
+    {key = "build", label = "Building materials", bottleneck = "logs", advice = "Bring logs.", stages = {
+      st("logs", "Logs", "loot", {stock = 0}),
+      st("planks", "Planks", "work", {workers = {"Sam"}})}},
+  })
+  local W = EmpireCrewWork
+  W.today = function() return 10 end
+  W.pipeData = function() return {led = {[10] = {rounds = {m = 12, u = 0}, dung = {m = 0, u = 1}}}} end
+  local fl = Em.flow(chains, {food = {avg = 3.5, today = 1, stock = 14, daysLeft = 4}, water = {avg = 4, today = 2}})
+  chk("food: one line, meals a day and days left", fl.food.perDay == 3.5 and fl.food.today == 1 and fl.food.daysLeft == 4)
+  chk("water: one line", fl.water.perDay == 4 and fl.water.today == 2)
+  local mt = {}
+  for _, m in ipairs(fl.mats) do
+    local it = {}
+    for _, i in ipairs(m.items) do it[#it + 1] = i.label .. " " .. i.perDay end
+    mt[#mt + 1] = m.label .. ": " .. table.concat(it, ", ")
+  end
+  chk("in: what no step makes, one line a chain", table.concat(mt, " | ")
+    == "Nitre: Animal dung 4, Fertilizer 1 | Paper: Books 3 | Ammunition: Scrap metal 4 | Building materials: Logs 0",
+    table.concat(mt, " | "))
+  chk("in: today from 75's ledger", fl.mats[1].items[1].today == 1, fl.mats[1].items[1].today)
+  local ot = {}
+  for _, o in ipairs(fl.out) do ot[#ot + 1] = o.label .. " " .. o.perDay end
+  chk("out: made and not used up, and a chain's last good", table.concat(ot, ", ") == "Gunpowder 0.5, Rounds 40, Planks 0",
+    table.concat(ot, ", "))
+  chk("out: today", fl.out[2].today == 12, fl.out[2].today)
+  -- the same good from two steps: one line, added up
+  local twice = Em.flow({{key = "a", label = "A", stages = {st("p1", "Planks", "work", {madePerDay = 3})}},
+    {key = "b", label = "B", stages = {st("p2", "Planks", "work", {madePerDay = 2})}}}, {})
+  chk("out: one line a product, added up", #twice.out == 1 and twice.out[1].perDay == 5, #twice.out)
+  -- with no chains: the books
+  local fb = Em.flow(nil, {inputs = {{kind = "food", ft = "Base.Lollipop", label = "Lollipop", avg = 2},
+    {kind = "material", ft = "Base.RippedSheets", label = "Ripped Sheets", avg = 2, today = 1}},
+    outputs = {{ft = "Base.Bandage", label = "Bandage", avg = 4, today = 3, trade = "Medicine"}}})
+  chk("no chains: the materials as one line, no food", #fb.mats == 1 and #fb.mats[1].items == 1 and fb.mats[1].items[1].perDay == 2)
+  chk("no chains: each good made", #fb.out == 1 and fb.out[1].perDay == 4 and fb.out[1].today == 3)
+  -- a row a chain: rates, the slowest link and why, the button
+  local rows = {{uid = "u-hal", name = "Hal", jobKey = "forest"}}
+  local stepAsk = {}
+  EmpireCrewJobs.baseStep = function(player, job, setup)
+    stepAsk[#stepAsk + 1] = tostring(job) .. "/" .. tostring(setup)
+    return {key = job or setup, label = (job == "forest") and "Draw a forest area" or "Open the Animals tab",
+      run = function() return true, "opened" end}, "draw a forest zone"
+  end
+  local cr = Em.chainRows(chains, rows, PLAYER)
+  local function nodes(r) local t = {}; for _, n in ipairs(r.nodes) do t[#t + 1] = n.label .. " " .. n.value end; return table.concat(t, " > ") end
+  chk("a chain row: each step and its rate", nodes(cr[1]) == "Animal dung 4 > Nitre beds x2 > Fertilizer 1 > Filter paper 1 > Nitre 2",
+    nodes(cr[1]))
+  chk("a running chain has no slowest link", cr[1].slow == nil and cr[1].fix == nil)
+  chk("the slowest link: 75's bottleneck, its reason", cr[3].slow == 2 and cr[3].nodes[2].slow == true
+    and cr[3].why == "Needs a charcoal pit or kiln in the base", cr[3].why)
+  chk("a missing station reads none, in red", cr[3].nodes[2].value == "none" and cr[3].nodes[2].tone == "bad")
+  chk("a step nobody works reads no one", cr[3].nodes[3].value == "no one" and cr[3].nodes[3].tone == "warn")
+  chk("a station to build: no button", cr[3].fix == nil)
+  chk("logs with a forester: draw their forest area", cr[5].fix and cr[5].fix.label == "Draw a forest area" and cr[5].fix.uid == "u-hal"
+    and cr[5].why == "No forest area: Hal has nowhere to cut logs", cr[5].why)
+  EmpireCrewJobs.baseStep = function(player, job, setup) stepAsk[#stepAsk + 1] = tostring(job) .. "/" .. tostring(setup); return nil end
+  cr = Em.chainRows(chains, rows, PLAYER)
+  chk("... the base has one: no button, 75's words", cr[5].fix == nil and cr[5].why == "Bring logs", cr[5].why)
+  EmpireCrewPlanner = {open = function(p) EmpireCrewPlanner.opened = p end}
+  cr = Em.chainRows(chains, {}, PLAYER)
+  chk("logs and no forester: the planner", cr[5].fix and cr[5].fix.label == "Best jobs" and cr[5].why == "No forester: nobody cuts logs", cr[5].why)
+  EmpireCrewPlanner = nil
+  cr = Em.chainRows(chains, {}, PLAYER)
+  chk("... no planner: no button, 75's words", cr[5].fix == nil and cr[5].why == "Bring logs", cr[5].why)
+  -- a step nobody works holds a chain up; dung opens the Animals tab
+  local c2 = Em.cleanChains({{key = "x", label = "X", stages = {st("a", "A", "loot", {usedPerDay = 1}), st("b", "B", "work", {})}},
+    {key = "n", label = "N", bottleneck = "dung", advice = "Nitre is the limit: the nitre beds need animal dung.",
+     stages = {st("dung", "Animal dung", "loot", {})}}})
+  EmpireCrewJobs.baseStep = function(player, job, setup)
+    if setup == "animals" then return {key = "animals", label = "Open the Animals tab", run = function() return true end} end
+    return nil
+  end
+  EmpireCrewPlanner = {open = function(p) EmpireCrewPlanner.opened = p end}
+  local cr2 = Em.chainRows(c2, {}, PLAYER)
+  chk("nobody works a step: it is the slowest link, the planner's button", cr2[1].slow == 2 and cr2[1].why == "No one works it"
+    and cr2[1].fix and cr2[1].fix.label == "Best jobs", cr2[1].why)
+  chk("dung: the Animals tab", cr2[2].fix and cr2[2].fix.label == "Open the Animals tab" and cr2[2].why == "Nitre is the limit", cr2[2].why)
+  local okP, msgP = Em.runStep(PLAYER, cr2[1].fix)
+  chk("the planner's button opens it", okP == true and EmpireCrewPlanner.opened == PLAYER, msgP)
+  EmpireCrewPlanner = nil
+  local fbc = Em.chainRows({{key = "t", label = "Reloading", fallback = true, stages = {{key = "t|work", label = "Daily work", kind = "work", workers = {}}}}}, {})
+  chk("with no chains: no slowest link", fbc[1].slow == nil)
+  chk("a trade with nobody on it starts with No one", fbc[1].nodes[1].label == "No one" and fbc[1].nodes[1].value == "", fbc[1].nodes[1].label)
+  local fb2 = Em.chainRows({{key = "t", label = "Reloading", fallback = true, stages = {{key = "t|work", label = "Daily work", kind = "work",
+    workers = {"Mia", "Lucy"}}, {key = "556", label = "5.56 rounds", kind = "good", madePerDay = 36}}}}, {})
+  chk("a trade starts with who works it, then what it makes", nodes(fb2[1]) == "Mia +1  > 5.56 rounds 36", nodes(fb2[1]))
+  -- the steps run: a member's through runSetup (their body), the base's with none, its later answer to the tab
+  local gotZ, shown = "unset", nil
+  Em.showStep = function(p, ok, msg) shown = {ok, msg} end
+  local okM = Em.runStep(PLAYER, {uid = "u-mia", run = function(p, zz, done) gotZ = zz; return true, "drag it" end})
+  chk("a member's step gets their body", okM == true and gotZ == crew[1].z)
+  local okB, mB = Em.runStep(PLAYER, {run = function(p, zz, done) gotZ = zz; done(true, "Fishing area drawn."); return true, "drag" end})
+  chk("the base's step: no body, the answer shown on the tab", okB == true and mB == "drag" and gotZ == nil and shown and shown[2] == "Fishing area drawn.")
+  local okE, mE = Em.runStep(PLAYER, {run = function() error("boom") end})
+  chk("a step that breaks: said, no error", okE == false and mE:find("didn't open", 1, true) ~= nil, mE)
+  return bad
+end
+local qb = flowCases()
+expect("Q the Economy tab: food and water one line each, in and out per day, a row a chain", #qb == 0, table.concat(qb, " | "))
+local function probeFlow(src)
+  local saved = SRC
+  SRC = src
+  local ok, res = pcall(function() return #flowCases() == 0 end)
+  SRC = saved
+  return ok and res
+end
+
 -- ===================== K. mutations =====================
 local function probe(src, src2)
   local ok, res = pcall(function()
@@ -990,6 +1153,7 @@ end
 expect("K the stock probe passes on the real source", probeStock(SRC) == true)
 expect("K the status probe passes on the real source", probeStatus(SRC) == true)
 expect("K the out-of-range probe passes on the real source", probeAway(SRC) == true)
+expect("K the Economy tab probe passes on the real source", probeFlow(SRC) == true)
 local MUTANTS = {
   {"a refused meal is booked", "        if ate(r1) then\n", "        if true then\n"},
   {"a meal whose item wasn't seen goes uncounted", 'if #ctx.fts == 0 then M.noteAte(b, "?") end', ""},
@@ -1022,6 +1186,20 @@ local MUTANTS = {
    'if false then return enqueue(uid, tostring(b.fullname or "This crew member"), { op = "keep"', 5},
   {"queued orders never go out", "if q and e.zombie and not e.away then", "if false then", 5},
   {"a new job queued beside the old one", '(op.op == "job" or (op.op == "keep" and o.name == op.name))', '(op.op == "keep" and o.name == op.name)', 5},
+  {"a kind of food the player marked counts", "FR.IsMarked(isFn(FR, \"OwnerKey\") and FR.OwnerKey() or nil, ft) then yes = false",
+   "FR.IsMarked(isFn(FR, \"OwnerKey\") and FR.OwnerKey() or nil, ft) then yes = true", 6},
+  {"raw meat counts as food", "if not (it and it:isCooked()) then yes = false end", "", 6},
+  {"a good from two steps on two lines", "local same = outBy[o.label]", "local same = nil", 6},
+  {"a row per kind of food in the Stock tab", 'if e.kind == "material" and e.ft ~= "?" then', 'if e.kind ~= "water" and e.ft ~= "?" then', 6},
+  {"a good a step makes counts as going in", '(s.kind == "loot" or (s.kind == "good" and not made[s.key]))', '(s.kind == "loot" or s.kind == "good")', 6},
+  {"a good the chains use up comes out", "if net > 0.05 or (i == lastWork and not taken[s.key]) then", "if net > 0.05 or i == lastWork then", 6},
+  {"no today from the ledger", "r = type(day) == \"table\" and day[key] or nil", "r = nil", 6},
+  {"the slowest link not marked", "            r.nodes[slow].slow = true\n", "", 6},
+  {"a step nobody works never holds a chain up", "if not slow and idle and not r.fallback then slow = idle end", "", 6},
+  {"the forest step for nobody", "if a then a.uid = r.uid; return a,", "if a then return a,", 6},
+  {"a missing station reads as a count", '(k > 0) and ("x" .. floor(k)) or "none"', '"x" .. floor(k)', 6},
+  {"a member's step runs without them", "    if nxt.uid then return M.runSetup(player, nxt.uid, nxt) end\n", "", 6},
+  {"the base step's answer never reaches the tab", "pcall(M.showStep, player, ok == true, tostring(msg or \"\"))", "local _ = 0", 6},
 }
 for _, mu in ipairs(MUTANTS) do
   local base = (mu[4] == 2) and SRC2 or SRC
@@ -1031,7 +1209,7 @@ for _, mu in ipairs(MUTANTS) do
     local m = base:sub(1, a - 1) .. mu[3] .. base:sub(b2 + 1)
     local res
     if mu[4] == 2 then res = probe(SRC, m) elseif mu[4] == 3 then res = probeStock(m) elseif mu[4] == 4 then res = probeStatus(m)
-    elseif mu[4] == 5 then res = probeAway(m) else res = probe(m, SRC2) end
+    elseif mu[4] == 5 then res = probeAway(m) elseif mu[4] == 6 then res = probeFlow(m) else res = probe(m, SRC2) end
     expect("K mutation '" .. mu[1] .. "' is caught", res == false)
   end
 end

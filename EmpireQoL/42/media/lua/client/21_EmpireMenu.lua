@@ -14,7 +14,7 @@
 --   ACTIONS in four columns (the menu closes and the action runs, unless it is a base-zone step):
 --     Base      Sort, Reorganize, Pack ammo, Storage overview, Base storage, Food store room, Set the base here /
 --               Add this area, Horde night tonight
---     Crew      Give the crew jobs, Gear up, Label boxes, Crew area = Empire base, Crew economy; You: Find an item,
+--     Crew      Best jobs, Gear up, Label boxes, Crew area = Empire base, Crew economy; You: Find an item,
 --               Loot corpses, Top off mags
 --     Vehicle   Unload, Haul the building, Move the load, FIX, Quick repair, Quick replace, Unstick, Place trailer,
 --               Check, Delete
@@ -243,9 +243,17 @@ local COLUMNS = {
           run = function(p) EmpireHordeNight.tonight(p) end },
     } } },
     { { title = "Crew", items = {
-        { label = "Give the crew jobs", tip = "Crew relaxing at the base get a job: their trade first, then sorter, farmer, fisher...",
-          ok = function() return has("EmpireQoL_CrewAutoJobs") and EmpireCrewJobs ~= nil and EmpireCrewJobs.ready() end,
-          run = function(p) EmpireQoL_CrewAutoJobs(p) end },
+        -- 1 Dec 2026: Best jobs (80_CrewPlanner) plans every member's job for the chains; it replaces "Give the crew
+        -- jobs" (the hourly Crew auto jobs switch above still gives relaxing crew a job)
+        { label = "Best jobs", tip = function()
+              if EmpireCrewPlanner ~= nil and EmpireCrewPlanner.open ~= nil then
+                  return "Plans every crew member's job for the chains, bottom-up (water and food first), and lists what"
+                      .. " you must do for it (an area to draw, a bench to build). You check it, then Apply."
+              end
+              return "Best jobs: the job planner isn't loaded (Empire QoL's 80_CrewPlanner)."
+          end,
+          ok = function() return EmpireCrewPlanner ~= nil and EmpireCrewPlanner.open ~= nil end,
+          run = function(p) EmpireCrewPlanner.open(p) end },
         -- 30 Nov: one click for guns, ammo, armour, a bag and a melee weapon (61_CrewGear runs the old arm step first)
         { label = "Gear up the crew", tip = "Guns, ammo, armour, a bag and a melee weapon for each crew member, from base storage.",
           ok = function() return has("EmpireQoL_CrewGearUp") and EmpireCrewGear ~= nil and EmpireCrewGear.ready() end,

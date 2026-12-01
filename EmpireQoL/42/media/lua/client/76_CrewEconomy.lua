@@ -30,11 +30,22 @@
 --      fallbackChains() -- today's from-nothing work as one chain per trade when there are no chains; wantedList(),
 --      finds() -- 75's "bring back" list and rare finds; stockRows() -- one row per good, soonest to run out first;
 --      memberInfo() -- her job chip, status line and dot, what she is short of, her rare finds; lineUses().
+--      2c (1 Dec, the Economy tab; King: "just have a what goes into the pipeline and what comes out... make things
+--      simple and clear"): flow(chains, econ) -- what goes in (food as one line in meals a day and the days the food
+--      the crew eat lasts, crewEats; water as one line; each chain's materials that no step makes, a line per chain)
+--      and what comes out (one line per good, a good made by two steps merged), a day as the 7-day average with
+--      today beside it; chainRows(chains, rows, player) -- each chain as one row of steps with their rates, the
+--      slowest link (75's bottleneck, else the first step nobody works) with its reason and, when King has something
+--      to do, its button (stepFor: the Animals tab, Best jobs, 63's forest-area tool); a trade with no chains starts
+--      with who works it.
 --   3. CONTROLS: assign(player, uid, job) -- a trade or a base job through 63_CrewAutoJobs.assignOne, the very doors
---      "Give the crew jobs" uses (NPC Crew's profession switch, then bench, takeover, crate, standing order, Auto; or
---      the base job's order), same console line and halo; setTarget / moveLine / addLine on her standing order through
---      NPC Crew's own plan calls. A refusal comes back as the reason, never as an error.
---   4. THE WINDOW is 78_CrewEconomyUI (Crew | Production | Stock). EmpireCrewWork.openReport(player) (the Empire menu's
+--      the hourly auto-jobs pass uses (NPC Crew's profession switch, then bench, takeover, crate, standing order, Auto;
+--      or the base job's order), same console line and halo; setTarget / moveLine / addLine on her standing order
+--      through NPC Crew's own plan calls. A refusal comes back as the reason, never as an error. runStep(player, step)
+--      -- a chain row's button: a member's step through runSetup, the base's own with no member, its later answer
+--      shown on the Economy tab (showStep, 78). "Best jobs" (the window's tab row, the Empire menu) is
+--      EmpireCrewPlanner.open (80_CrewPlanner).
+--   4. THE WINDOW is 78_CrewEconomyUI (Crew | Economy | Stock). EmpireCrewWork.openReport(player) (the Empire menu's
 --      button) calls EmpireCrewEconomy.open, which 78 defines.
 --
 -- DESIGN: the references studied for the window are internal only and are never named in this repo.
@@ -45,7 +56,8 @@
 --   read when the window opens.
 -- NOT VERIFIED in the engine: that the eat / drink wrappers fire in the live mod (read in its source: the calls go
 --   through the tables); the assign path in the live mod (63's giveTrade is played in its mock test only); food items
---   the crew won't eat (raw, marked) count in "food in storage"; a day with the game closed still counts.
+--   the crew won't eat are left out of "food in storage" only through NPC Crew's BanditsNPC.FoodRules (mocked; without
+--   it every food counts); a day with the game closed still counts.
 
 EmpireCrewEconomy = EmpireCrewEconomy or {}
 local M = EmpireCrewEconomy
@@ -328,7 +340,29 @@ local function isFoodType(ft, rec)
     return f
 end
 
--- food items in the Empire base's storage (31_BaseCache's index), or nil when there is none. fresh: rebuild if stale.
+-- does the crew eat this kind of food? (1 Dec 2026, King: "food in base lasts N days" counted only from food the crew
+-- actually eat.) NPC Crew's own rules (BanditsNPC.FoodRules, the one question all three of its eating places ask):
+-- never bait or the inedible, never a kind the player marked (sealed cans are marked until unlocked), and a kind that is
+-- dangerous raw only once cooked (one piece in the base is asked). Without those rules: any food.
+local function crewEats(ft, rec)
+    local FR = type(BanditsNPC) == "table" and BanditsNPC.FoodRules or nil
+    if type(FR) ~= "table" then return true end
+    local yes = true
+    pcall(function()
+        if isFn(FR, "FixedReason") and FR.FixedReason(ft) then yes = false; return end
+        if isFn(FR, "IsMarked") and FR.IsMarked(isFn(FR, "OwnerKey") and FR.OwnerKey() or nil, ft) then yes = false; return end
+        if isFn(FR, "RawOnlyCooked") and FR.RawOnlyCooked(ft) then
+            local c = type(rec) == "table" and type(rec.containers) == "table" and rec.containers[1] or nil
+            local it = c and c:getFirstTypeRecurse(ft) or nil
+            if not (it and it:isCooked()) then yes = false end
+        end
+    end)
+    return yes
+end
+M.crewEats = crewEats
+
+-- food the crew eat in the Empire base's storage (31_BaseCache's index), or nil when there is none. fresh: rebuild if
+-- stale.
 function M.foodStock(fresh)
     local C = EmpireBaseCache
     if type(C) ~= "table" then return nil end
@@ -343,7 +377,7 @@ function M.foodStock(fresh)
             f = isFoodType(ft, rec)
             if f ~= nil then FOOD[ft] = f end
         end
-        if f then n = n + (tonumber(type(rec) == "table" and rec.count) or 0) end
+        if f and crewEats(ft, rec) then n = n + (tonumber(type(rec) == "table" and rec.count) or 0) end
     end
     return n
 end
@@ -875,7 +909,7 @@ end
 -- OPEN action: a button on the card).
 function M.assign(player, uid, key)
     local J = Jobs()
-    if not isFn(J, "assignOne") then return false, "Give the crew jobs (63_CrewAutoJobs) isn't loaded" end
+    if not isFn(J, "assignOne") then return false, "Crew auto jobs (63_CrewAutoJobs) isn't loaded" end
     local z, b = find(uid)
     if not b then return false, "not in the crew any more" end
     if not z then return enqueue(uid, tostring(b.fullname or "This crew member"), { op = "job", key = key, word = M.jobWord(key) }) end
@@ -1657,8 +1691,9 @@ function M.stockRows(chains, econ, idx, at)
             r.made = r.made + (num(o.avg or o.today) or 0)
             if r.stock == nil then r.stock = stockAt(at, o.ft, idx) end
         end
+        -- materials only: what the crew eat is one line on the Economy tab, never a row per kind of food
         for _, e in ipairs(econ.inputs or {}) do
-            if e.kind ~= "water" and e.ft ~= "?" then
+            if e.kind == "material" and e.ft ~= "?" then
                 local r = get(e.ft, e.label, "raw")
                 r.used = r.used + (num(e.avg or e.today) or 0)
                 if r.stock == nil then r.stock = stockAt(at, e.ft, idx) end
@@ -1676,6 +1711,234 @@ function M.stockRows(chains, econ, idx, at)
         rows[j + 1] = v
     end
     return rows
+end
+
+-- ---------- 2c. the Economy tab: what goes in, what comes out, one row a chain (1 Dec 2026) ----------
+-- King: "right now economy UI stil shows useless shitlike lollipop being consumed used up in2 days... like just have a
+-- what goes into the pipeline and what comes out... make things simple and clear". So food is one line (meals a day,
+-- and how long the food the crew eat lasts), water one line, the materials each chain takes in one line a chain, one
+-- line per good that comes out, and each chain one row with its slowest link. Rates are a day: the 7-day average (75's
+-- ledger for the chains, our books without them), today beside it.
+
+-- today's made and used of a chain stage from 75's ledger (the ledger's group is the stage's key for nearly every
+-- stage), or nil
+local function stageToday(key)
+    local W = Work()
+    if not (W and isFn(W, "pipeData") and isFn(W, "today")) then return nil end
+    local r = nil
+    pcall(function()
+        local P = W.pipeData()
+        local day = type(P) == "table" and type(P.led) == "table" and P.led[W.today()] or nil
+        r = type(day) == "table" and day[key] or nil
+    end)
+    if type(r) ~= "table" then return nil end
+    return num(r.m) or 0, num(r.u) or 0
+end
+
+-- a stage's name for a line or a row: its short name without the bracket ("Fertilizer (uses)" -> "Fertilizer")
+local function lineName(s)
+    local n = tostring(s.name or s.label or "?")
+    local cut = n:gsub("%s*%(.-%)%s*$", "")
+    return cut ~= "" and cut or n
+end
+
+-- flow(chains, econ) -> { food = { perDay, today, stock, daysLeft }, water = { perDay, today },
+--   mats = { { key, label (the chain), items = { { label, perDay, today } } } },
+--   out = { { key, label, perDay, today, made, used, chain } } }
+-- With chains: what goes in is what no step makes (loot, and goods from outside), under the first chain that takes it;
+-- what comes out is each made good the chains do not use up (made minus used), and a chain's last good when nothing
+-- else takes it. With none: the materials the trades used (one line) and each good made.
+function M.flow(chains, econ)
+    econ = type(econ) == "table" and econ or {}
+    local f, w = econ.food or {}, econ.water or {}
+    local res = { food = { perDay = f.avg, today = f.today or 0, stock = f.stock, daysLeft = f.daysLeft },
+                  water = { perDay = w.avg, today = w.today or 0 }, mats = {}, out = {} }
+    if type(chains) == "table" and #chains > 0 then
+        local made, taken, seenIn, seenOut, outBy = {}, {}, {}, {}, {}
+        for _, c in ipairs(chains) do
+            for _, s in ipairs(c.stages or {}) do
+                if s.kind == "work" then made[s.key] = true
+                elseif s.kind == "good" or s.kind == "loot" then taken[s.key] = true end
+            end
+        end
+        for _, c in ipairs(chains) do
+            local items, lastWork = {}, nil
+            for i, s in ipairs(c.stages or {}) do if s.kind == "work" then lastWork = i end end
+            for i, s in ipairs(c.stages or {}) do
+                if (s.kind == "loot" or (s.kind == "good" and not made[s.key])) and not seenIn[s.key] then
+                    seenIn[s.key] = true
+                    local _, tu = stageToday(s.key)
+                    items[#items + 1] = { key = s.key, label = lineName(s), perDay = s.usedPerDay or 0, today = tu }
+                elseif s.kind == "work" and not seenOut[s.key] then
+                    local net = (s.madePerDay or 0) - (s.usedPerDay or 0)
+                    if net > 0.05 or (i == lastWork and not taken[s.key]) then
+                        seenOut[s.key] = true
+                        local tm, tu = stageToday(s.key)
+                        local o = { key = s.key, label = lineName(s), perDay = math.max(0, net),
+                            today = tm and math.max(0, tm - (tu or 0)) or nil, made = s.madePerDay or 0,
+                            used = s.usedPerDay or 0, chain = c.label }
+                        -- one line a product: the same good from two steps is added up
+                        local same = outBy[o.label]
+                        if same then
+                            same.perDay, same.made, same.used = same.perDay + o.perDay, same.made + o.made, same.used + o.used
+                            if o.today then same.today = (same.today or 0) + o.today end
+                        else
+                            outBy[o.label] = o
+                            res.out[#res.out + 1] = o
+                        end
+                    end
+                end
+            end
+            if #items > 0 then res.mats[#res.mats + 1] = { key = c.key, label = c.label, items = items } end
+        end
+        return res
+    end
+    local items = {}
+    for _, e in ipairs(econ.inputs or {}) do
+        if e.kind == "material" then
+            items[#items + 1] = { key = e.ft, label = M.shortName(e.label), perDay = num(e.avg) or num(e.today) or 0, today = e.today }
+        end
+    end
+    if #items > 0 then res.mats[1] = { key = "materials", label = "Materials", items = items } end
+    local by = {}
+    for _, o in ipairs(econ.outputs or {}) do
+        local r = by[o.ft]
+        if not r then
+            r = { key = o.ft, label = M.shortName(o.label), perDay = 0, today = 0, made = 0, used = 0, chain = o.trade }
+            by[o.ft] = r
+            res.out[#res.out + 1] = r
+        end
+        r.perDay = r.perDay + (num(o.avg) or num(o.today) or 0)
+        r.today = r.today + (num(o.today) or 0)
+        r.made = r.perDay
+    end
+    return res
+end
+
+-- the planner's button (80_CrewPlanner, built beside this): EmpireCrewPlanner.open(player), or nil when it isn't there
+function M.plannerStep()
+    local P = EmpireCrewPlanner
+    if not isFn(P, "open") then return nil end
+    return { key = "plan", label = "Best jobs", tip = "Plans every crew member's job for the chains, and lists what you must do.",
+             run = function(player) P.open(player); return true, "The job planner is open." end }
+end
+
+local function rateText(v)
+    v = tonumber(v) or 0
+    if v <= 0.05 then return "0" end
+    return fmt1(v)
+end
+
+-- the first words of 75's advice: "Bring logs: the smith burns them into charcoal." -> "Bring logs"
+local function firstWords(s)
+    s = str(s)
+    if not s then return nil end
+    s = s:gsub("[:;].*$", ""):gsub("%.%s.*$", ""):gsub("%.$", "")
+    return s ~= "" and s or nil
+end
+
+-- what King can open for the slowest link: the Animals tab when dung holds it up; when logs do, a forest area for the
+-- forester (their base has none), or the planner when nobody is a forester; the planner for a step nobody works
+local function stepFor(s, text, rows, player)
+    local J = Jobs()
+    local t = tostring(text or ""):lower()
+    local function base(job, setup)
+        if not isFn(J, "baseStep") then return nil end
+        local ok, a = pcall(J.baseStep, player, job, setup)
+        return (ok and type(a) == "table") and a or nil
+    end
+    if t:find("dung", 1, true) or t:find("manure", 1, true) then return base(nil, "animals") end
+    if t:find("logs", 1, true) then
+        for _, r in ipairs(rows or {}) do
+            if r.jobKey == "forest" and not r.away then
+                local a = base("forest")
+                if a then a.uid = r.uid; return a, "No forest area: " .. r.name .. " has nowhere to cut logs" end
+                return nil
+            end
+        end
+        return M.plannerStep(), "No forester: nobody cuts logs"
+    end
+    if s.kind == "work" and #(s.workers or {}) == 0 then return M.plannerStep() end
+    return nil
+end
+
+local KIND_TIP = { loot = "loot you bring in", good = "a good", work = "crew work", station = "a station in the base" }
+
+-- one row a chain for the Economy tab: { key, label, nodes = { { label, full, kind, value, tone, slow, tip } }, slow
+-- (the node's index), why (plain words), fix (an action: label, tip, run, and uid when it is a member's) }. The
+-- slowest link is 75's bottleneck, else the first step nobody works; its reason is the stage's own ("needs a Forge in
+-- the base"), else the first words of 75's advice ("Bring logs"). The button is there only when King has something
+-- to open (stepFor).
+function M.chainRows(chains, rows, player)
+    local out = {}
+    for _, c in ipairs(type(chains) == "table" and chains or {}) do
+        local r = { key = c.key, label = c.label, nodes = {}, fallback = c.fallback == true }
+        local slow, idle = nil, nil
+        for i, s in ipairs(c.stages or {}) do
+            local n = { key = s.key, label = lineName(s), full = s.label, kind = s.kind }
+            local tip = s.label .. " (" .. (KIND_TIP[s.kind] or "a good") .. ")"
+            if s.kind == "station" then
+                local k = (s.stations and num(s.stations.count)) or 0
+                n.value, n.tone = (k > 0) and ("x" .. floor(k)) or "none", (k > 0) and "dim" or "bad"
+                tip = tip .. ": " .. ((k > 0) and (floor(k) .. " in the base") or "none in the base")
+            elseif s.kind == "work" and r.fallback then
+                -- a trade with no chains starts with who works it ("Mia", "Mia +2", "No one"), then what they make
+                local ws = s.workers or {}
+                n.label = (#ws == 0) and "No one" or ((#ws == 1) and tostring(ws[1]) or (tostring(ws[1]) .. " +" .. (#ws - 1)))
+                n.value, n.tone = "", (#ws == 0) and "warn" or "dim"
+                tip = c.label .. ": " .. ((#ws == 0) and "nobody works this trade now" or (table.concat(ws, ", ") .. " work it"))
+            elseif s.kind == "work" and #(s.workers or {}) == 0 then
+                n.value, n.tone = "no one", "warn"
+                tip = tip .. ": nobody works it"
+                idle = idle or i
+            elseif s.kind == "work" then
+                n.value, n.tone = rateText(s.madePerDay), ((s.madePerDay or 0) > 0.05) and "ok" or "dim"
+                tip = tip .. ": " .. table.concat(s.workers, ", ") .. " make " .. rateText(s.madePerDay) .. " a day"
+            else
+                local v = ((s.usedPerDay or 0) > 0.05) and s.usedPerDay or (s.madePerDay or 0)
+                n.value, n.tone = rateText(v), (v > 0.05) and "text" or "dim"
+                tip = tip .. ": " .. rateText(s.usedPerDay) .. " used and " .. rateText(s.madePerDay) .. " made a day"
+                    .. (s.stock and (", " .. fmt1(s.stock) .. " in stock") or "")
+            end
+            if s.short then tip = tip .. ". " .. cap(s.short) end
+            n.tip = tip .. "."
+            if s.bottleneck and not slow then slow = i end
+            r.nodes[#r.nodes + 1] = n
+        end
+        if not slow and idle and not r.fallback then slow = idle end
+        if slow then
+            local s = c.stages[slow]
+            r.slow = slow
+            r.nodes[slow].slow = true
+            local nobody = s.kind == "work" and #(s.workers or {}) == 0
+            r.why = (s.short and cap(s.short)) or (nobody and "No one works it") or firstWords(c.advice) or "Holds the chain up"
+            local fix, why = stepFor(s, tostring(s.short or "") .. " " .. tostring(c.advice or "") .. " " .. tostring(s.label), rows, player)
+            r.fix = fix
+            if why and fix then r.why = why end
+            r.advice = c.advice
+        end
+        out[#out + 1] = r
+    end
+    return out
+end
+
+-- a chain row's next step: a member's (fix.uid) goes through runSetup; the base's own (an NPC Crew tab, the planner)
+-- runs with no member, and its later answer comes back to the Economy tab (M.showStep, 78)
+function M.runStep(player, nxt)
+    if not (type(nxt) == "table" and isFn(nxt, "run")) then return false, "nothing to set up" end
+    if nxt.uid then return M.runSetup(player, nxt.uid, nxt) end
+    if mpClient() then return false, "Crew jobs work in single player only" end
+    if not player then pcall(function() player = getSpecificPlayer(0) end) end
+    local function done(ok, msg)
+        print(TAG .. tostring(msg))
+        if isFn(M, "showStep") then pcall(M.showStep, player, ok == true, tostring(msg or "")) end
+    end
+    local ok, r1, r2, r3 = pcall(nxt.run, player, nil, done)
+    if not ok then
+        print(TAG .. "setup error: " .. tostring(r1))
+        return false, "NPC Crew's window didn't open: " .. tostring(r1)
+    end
+    return r1 == true, tostring(r2 or ""), r3
 end
 
 -- ---------- the header and row text (also what the tests read) ----------

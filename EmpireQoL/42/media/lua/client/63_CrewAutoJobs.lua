@@ -983,6 +983,30 @@ SETUP.boxes = { label = "Label storage boxes",
             .. " Then press Assign again."
     end }
 
+-- (1 Dec 2026) the base's next step with no member in hand: the Crew economy window's chain rows ask it when a chain
+-- waits on a job's setup (logs: a forest area) or on an NPC Crew tab (dung: the Animals tab). job: an OPEN key, asked
+-- first (nil when the base already has it); setup: a SETUP key, given as it is. Nil when nobody is at a base.
+function M.baseStep(player, job, setup)
+    local a = jobApi()
+    if not a then return nil end
+    local entries = {}
+    pcall(function() entries = a.Q.Collect(nil) or {} end)
+    for i = 1, #entries do
+        local z = entries[i].zombie
+        local site, sk = nil, nil
+        if z and not entries[i].away then site, sk = baseOf(a, z) end
+        if site then
+            local ctx = { site = site, sk = sk, player = player, open = {}, blocked = {}, refusals = {} }
+            if not job then return act(setup, a, ctx) end
+            if not OPEN[job] then return nil end
+            local ok, yes, why, nxt = pcall(OPEN[job], a, ctx)
+            if ok and yes ~= true and type(nxt) == "table" then return nxt, why end
+            return nil
+        end
+    end
+    return nil
+end
+
 -- GIVE[job](a, ctx, zombie) -> ok, code. ok nil = the door returns nothing; her program then says if it worked.
 local GIVE = {}
 function GIVE.haul(a, ctx, z) return a.I.OrderHaul(z) end
@@ -1358,7 +1382,7 @@ M.TRADES = { "reloading", "hunting", "cooking", "chemistry", "science", "mechani
     "tailoring", "smithing", "farming" }
 M.TRADE_WORD, M.BENCH_LABEL = TRADE_WORD, BENCH
 
--- Gives one crew member a trade (a station type) or a base job (a JOBS key) through the doors "Give the crew jobs"
+-- Gives one crew member a trade (a station type) or a base job (a JOBS key) through the doors the hourly pass
 -- uses: a new trade first goes through NPC Crew's own profession switch (Production.SwitchTrade, the survivor
 -- window's profession list), then giveTrade (bench, takeover of a parked bench, crate, standing order, Auto); a base
 -- job goes through jobOpen + tryPair. The same console lines and halo as the pass. Returns ok, message, and for a
@@ -1490,6 +1514,6 @@ end
 function EmpireQoL_CrewAutoJobs(player) return EmpireCrewJobs.run(player, false) end
 function EmpireQoL_CrewAutoJobsToggle(player) return EmpireCrewJobs.toggleAuto(player) end
 
-print("[EmpireQoL] Crew auto jobs loaded: Empire menu > Base > Give the crew jobs (own trade first, then sorter, farmer,"
+print("[EmpireQoL] Crew auto jobs loaded: the hourly pass and the Assign button (own trade first, then sorter, farmer,"
     .. " animal keeper, fisher, forester, water carrier; " .. CFG.MAX_PER_JOB .. " per job), hourly auto for relaxing crew")
 M.OPEN, M.GIVE = OPEN, GIVE

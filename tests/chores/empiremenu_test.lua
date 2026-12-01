@@ -79,6 +79,7 @@ EmpireCrewQoL = {crewReady = function() return true end, armReady = function() r
 EmpireQoL_CrewGearUp = rec("crewgear"); EmpireCrewGear = {ready = function() return true end}
 local autoJobs = false
 EmpireQoL_CrewAutoJobs = rec("crewjobs")
+EmpireCrewPlanner = {open = rec("planner")}
 EmpireCrewJobs = {ready = function() return true end, isAuto = function() return autoJobs end,
   setAuto = function(on) autoJobs = on; calls[#calls + 1] = "crewauto:" .. tostring(on) end}
 local autoFarm = true
@@ -117,8 +118,8 @@ expect("switches sit in a strip above the actions", btn(win, "Auto-chores").y < 
 expect("four action columns side by side", (function()
   local xs, nx = {}, 0
   for _, b in ipairs(win.buttons) do if b.kind ~= "switch" and not xs[b.x] then xs[b.x] = true; nx = nx + 1 end end
-  return nx == 4 end)() and btn(win, "Sort the base").y == btn(win, "Give the crew jobs").y
-  and btn(win, "Give the crew jobs").y == btn(win, "Unload it into the base").y and btn(win, "Unload it").y == btn(win, "Travel window").y)
+  return nx == 4 end)() and btn(win, "Sort the base").y == btn(win, "Best jobs").y
+  and btn(win, "Best jobs").y == btn(win, "Unload it into the base").y and btn(win, "Unload it").y == btn(win, "Travel window").y)
 expect("every button has a hover tip", (function()
   for _, b in ipairs(win.buttons) do if type(b.tooltip) ~= "string" or #b.tooltip < 10 then return false end end return true end)())
 expect("buttons that delete or clear things are red", btn(win, "Delete it").backgroundColor == M.COLOURS.red
@@ -126,6 +127,20 @@ expect("buttons that delete or clear things are red", btn(win, "Delete it").back
 expect("a switch that is on is lit green, one that is off is not", btn(win, "Auto-chores").backgroundColor == M.COLOURS.on
   and btn(win, "Crew auto jobs").backgroundColor == M.COLOURS.off)
 expect("crew economy greyed until the crew work days are installed", btn(win, "Crew economy").enable == false)
+-- 1 Dec 2026: Best jobs (the job planner) replaces "Give the crew jobs"; greyed, saying why, without the planner
+expect("Best jobs in the Crew column, no Give the crew jobs", btn(win, "Best jobs") ~= nil and not pcall(btn, win, "Give the crew jobs")
+  and btn(win, "Best jobs").enable == true and btn(win, "Best jobs").tooltip:find("Plans every crew member's job", 1, true) ~= nil)
+do
+  local pl = EmpireCrewPlanner
+  EmpireCrewPlanner = nil
+  close()
+  M.open(P); win = UI.instance
+  expect("Best jobs greyed with why when the planner isn't there", btn(win, "Best jobs").enable == false
+    and btn(win, "Best jobs").tooltip:find("isn't loaded", 1, true) ~= nil, btn(win, "Best jobs").tooltip)
+  EmpireCrewPlanner = pl
+  close()
+  M.open(P); win = UI.instance
+end
 
 click(btn(win, "Sort the base"))
 expect("an action button runs the feature and closes the menu", calls[#calls] == "sort" and not win:isVisible() and UI.instance == nil)
@@ -134,7 +149,7 @@ for _, t in ipairs({{"Find an item", "find"}, {"Loot corpses", "vacuum"}, {"Top 
                     {"Reorganize the whole base", "reorg"}, {"Pack ammo", "packammo"}, {"Storage overview", "storage"}, {"This room = food store", "foodstore"}, {"Base storage", "basestorage"},
                     {"Haul the building", "haul"}, {"Move load to the other", "moveload"},
                     {"Crew area = Empire base", "crewbase"}, {"Label my boxes", "crewlabel"}, {"Gear up the crew", "crewgear"},
-                    {"Give the crew jobs", "crewjobs"}}) do
+                    {"Best jobs", "planner"}}) do
   M.open(P); win = UI.instance; click(btn(win, t[1]))
   expect("button '" .. t[1] .. "' calls " .. t[2], calls[#calls] == t[2] and UI.instance == nil)
 end
@@ -318,6 +333,50 @@ do
   click(b)
   expect("place trailer: the button starts placing on the nearest trailer", started == P and UI.instance == nil)
   EmpireTrailerPlace = nil
+end
+
+-- mutations (1 Dec 2026): the Best jobs button, broken, is caught
+do
+  local function bestJobs(src)
+    local ok, res = pcall(function()
+      close()
+      EmpireMenu, EmpireMenuUI = nil, nil
+      assert(load(src, "empiremenu"))()
+      M, UI = EmpireMenu, EmpireMenuUI
+      local pl = EmpireCrewPlanner
+      M.open(P); local w = UI.instance
+      local b = btn(w, "Best jobs")
+      local lit = b.enable ~= false and b.tooltip:find("Plans every crew member's job", 1, true) ~= nil
+      calls[#calls + 1] = "-"
+      click(b)
+      local runs = calls[#calls] == "planner" and UI.instance == nil
+      EmpireCrewPlanner = nil
+      M.open(P); w = UI.instance
+      b = btn(w, "Best jobs")
+      local grey = b.enable == false and b.tooltip:find("isn't loaded", 1, true) ~= nil
+      EmpireCrewPlanner = pl
+      close()
+      return lit and runs and grey
+    end)
+    EmpireCrewPlanner = EmpireCrewPlanner or {open = rec("planner")}
+    return ok and res == true
+  end
+  expect("M the Best jobs probe passes on the real source", bestJobs(SRC))
+  for _, mu in ipairs({
+    {"Best jobs runs the old one-shot job pass", "run = function(p) EmpireCrewPlanner.open(p) end",
+     "run = function(p) EmpireQoL_CrewAutoJobs(p) end"},
+    {"Best jobs lit without the planner", "ok = function() return EmpireCrewPlanner ~= nil and EmpireCrewPlanner.open ~= nil end",
+     "ok = function() return true end"},
+    {"Best jobs never says why it is greyed", "return \"Best jobs: the job planner isn't loaded (Empire QoL's 80_CrewPlanner).\"",
+     "return \"Plans every crew member's job\""},
+  }) do
+    local a, b2 = SRC:find(mu[2], 1, true)
+    if not a then expect("M mutation '" .. mu[1] .. "' applies", false)
+    else expect("M mutation '" .. mu[1] .. "' is caught", bestJobs(SRC:sub(1, a - 1) .. mu[3] .. SRC:sub(b2 + 1)) == false) end
+  end
+  EmpireMenu, EmpireMenuUI = nil, nil
+  assert(load(SRC, "empiremenu"))()
+  M, UI = EmpireMenu, EmpireMenuUI
 end
 
 print(n .. " checks, " .. fails .. " failed"); if fails > 0 then error("failures") end
