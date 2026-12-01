@@ -170,17 +170,23 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   replaced, an unloaded crate left, boxes with crew jobs skipped and NPC Crew's refusal respected; single player only,
   the start countdown and the 10-minute timer (nothing per frame), automatic mode and the toggle, no NPC Crew.
 - `crewhandsoff_test.lua` (79_CrewHandsOff, with EmpireSortAll_Config): the crew's drop crates are role "drop" only
-  while filing is on (the sorter and base index skip them; off, CFG off or MP: plain storage again), a simulation of
-  NPC Crew's hauler, our filing and the sorter over four rounds where no item revisits a box and nothing goes into a drop
-  crate; filing by the sorter's rules (fridge, freezer, general box) with seeds, packets, a field's vegetable seed up to
-  KEEP_VEG_SEED, intake feed of a base with animals, standing-order outputs, favourites, rot and food in a cold crate kept,
-  the manure crate never a source, one deposit-only run, one console line and status().filed; nothing outside the base,
-  while busy, with auto off or an unloaded crate; the collection crate (plain, empty, nearest; never a fridge, freezer,
-  compost bin, labelled, kept-out, order, supply, parked or full box; full or gone moves on; refusals; King's crate set,
-  moved or cleared stays King's on later passes); the manure crate (compost bin first, else nearest the pen, only with a
-  zone, King's kept); keepers (this base's only, "all zones" exclusions and removals stay King's, none or away), trough
-  roles (water, feed, barrel-nearest, at least one of each, never feed on water, King's changes kept, unloaded zones
-  skipped), manure raking (on when unset, King's zone or base value kept, switched off by King stays off, slaughter never
+  while filing is on and only on a plain box (a crate King set on a fridge, tagged, PRIMARY or affinity box keeps its
+  job: no drop or dung role, never filed from), a simulation of NPC Crew's hauler, our filing and the sorter over four
+  rounds where no item revisits a box and nothing goes into a drop crate; filing by the sorter's rules (fridge, freezer,
+  general box) with seeds, packets, a field's vegetable seed up to KEEP_VEG_SEED, intake feed of a base with animals,
+  crew tools, buckets and carriers per kind up to their caps (knives only while butchering is live), care supplies across
+  the collection and produce crate, standing-order outputs up to the target, favourites and rot kept; the manure crate
+  never a source; one deposit-only run per pass for two crew bases, keepCache, the base index invalidated only when
+  something moved, back-off on passes 1, 3, 7, 15, 27 and reset by a new item; one console line and status().filed;
+  nothing outside the base, while busy, with auto off or an unloaded crate; the collection crate (empty plain box
+  only: never a fridge, freezer, compost bin, tagged, PRIMARY, wardrobe, non-empty, labelled, kept-out, order, supply,
+  parked or full box; full stays; gone moves on; no box: nothing set, one halo and console line; refusals; King's crate
+  set, moved or cleared stays King's); the manure crate (empty plain box nearest the pen, never a compost bin, only with
+  a zone of its own, King's kept, halo when none); keepers (this base's only, "all zones" exclusions and removals stay
+  King's, none or away; a keeper who died, went to another base or stopped keeping is replaced, keepers King adds are
+  remembered); pens shared with another crew base left alone (no keeper, trough or raking, status shared); trough roles
+  (water, feed, barrel-nearest, at least one of each, never feed on water, King's changes kept, unloaded zones skipped),
+  manure raking (on when unset, King's zone or base value kept, switched off by King stays off, slaughter never
   written, keeper feature off); the timer, MP guard, status shape, toggle, no NPC Crew, and neutral console words.
 - `crewfastfwd_test.lua` (68_CrewFastForward): NPC Crew's fast-forward danger box becomes the game's own (7 tiles, same
   floor) whether NPC Crew loads before or after us (at once, or at game start), NPC Crew's other settings untouched, a
