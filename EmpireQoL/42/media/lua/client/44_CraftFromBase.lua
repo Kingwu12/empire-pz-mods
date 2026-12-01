@@ -371,6 +371,25 @@ end
 
 -- live = true for click paths (build / place): they read the freshly rebuilt index. Refresh paths
 -- (updateContainers, setSeeAllRecipe) read the cached list, see EmpireQoL_BaseContainersCached.
+-- LAG HUNT (1 Dec 2026, King: "the game is lagging more and more could you spot what?"). In his console the worst
+-- minutes of the session were floor building from base materials: the 1% low fell to 2-4 FPS while every placement
+-- also rebuilt the base index (~100 ms for ~23,000 items). Which call costs the rest is not known, so the shimmed build
+-- and craft calls and the consume-time resync time themselves: one line when a call takes more than SLOW_MS, at most
+-- one line per SLOW_GAP_MS, naming the call and how many containers its list had.
+local SLOW_MS, SLOW_GAP_MS = 100, 5000
+local _slowAt = nil
+local function slowNote(what, ms, list)
+    if ms <= SLOW_MS then return end
+    local now = getTimestampMs()
+    if _slowAt and (now - _slowAt) < SLOW_GAP_MS then return end
+    _slowAt = now
+    local n = "?"
+    if list ~= nil then
+        pcall(function() n = tostring(type(list) == "table" and #list or list:size()) end)
+    end
+    print("[EmpireQoL] CraftFromBase: " .. what .. " took " .. ms .. " ms (" .. n .. " containers in its list)")
+end
+
 local function shim(klassName, methodName, live)
     local k = _G[klassName]
     if not k or type(k[methodName]) ~= "function" then
@@ -389,11 +408,15 @@ local function shim(klassName, methodName, live)
             end
         end
         local gc = ISInventoryPaneContextMenu.getContainers
+        local lastList = nil
         ISInventoryPaneContextMenu.getContainers = function(...)
-            return augment(gc(...), live)
+            lastList = augment(gc(...), live)
+            return lastList
         end
+        local t0 = getTimestampMs()
         local r = { pcall(origMethod, self, ...) }
         ISInventoryPaneContextMenu.getContainers = gc   -- always restore, even on error
+        slowNote(klassName .. ":" .. methodName, getTimestampMs() - t0, lastList)
         if not r[1] then error(r[2]) end
         return r[2], r[3], r[4]
     end
@@ -608,6 +631,7 @@ Events.OnGameStart.Add(function()
         if bie and type(bie.create) == "function" then
             local prevCreate = bie.create
             bie.create = function(self, ...)
+                local tc = getTimestampMs()
                 local restoreLogic, restoreManual = nil, nil
                 _consumeHold = true
                 pcall(function()
@@ -664,6 +688,7 @@ Events.OnGameStart.Add(function()
                 end)
                 local r = { pcall(prevCreate, self, ...) }
                 _consumeHold = false   -- always off again, even if the game's create threw
+                slowNote("build placement (resync and the game's create)", getTimestampMs() - tc, nil)
                 if restoreLogic then
                     pcall(function() restoreLogic:setManualSelectInputs(restoreManual) end)
                 end

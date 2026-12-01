@@ -18,6 +18,11 @@
 -- water (fullest first), 2 food items (the ones that never spoil first, then the freshest, never rotten),
 -- 2 bandages (Base.Bandage, else the sterilized one), 1 painkillers (Base.Pills). Every item taken is
 -- held (EmpireAutoChores.hold) so the auto-sort does not put it straight back. CFG.KIT_ENABLED = false turns it off.
+-- TRIP KIT OFF (1 Dec 2026). King: "right now it just randomy goes off everynow and then when im in base... and it
+-- just gives me two food... so not much point... i think we just dont have it... if we want auto eat at base we could
+-- have a separate system desiened". It was also the car-entry hitch: his console showed OnEnterVehicle taking 555 ms in
+-- this file, the water/food pass walking all ~550 base boxes and ~23,000 items. The gun restock (mags and rounds,
+-- through the base index) stays on. The kit code stays here, off, so it can come back as its own designed system.
 -- It never takes guns, never takes favourites, never goes over 90% of his carry weight, and backs off for
 -- an hour of game time per ammo type the base has none of.
 --
@@ -36,7 +41,7 @@ local CFG = {
     TOPOFF        = true, -- queue the vanilla mag-loading afterwards (BASE path only)
     TOPOFF_EVERY  = 6,    -- beats between "are any mags part-empty?" checks when nothing was restocked
     -- trip kit
-    KIT_ENABLED   = true,
+    KIT_ENABLED   = false, -- off since 1 Dec 2026 (King: "i think we just dont have it"), see the header
     KIT_WATER     = 1,    -- water containers holding drinkable water
     KIT_FOOD      = 2,    -- food items (never-spoiling first, then fresh; never rotten)
     KIT_BANDAGE   = 2,
@@ -447,4 +452,5 @@ if AC and AC.register then
     AC.register("restock", 70, chore, { enabled = function() return CFG.ENABLED end })
 end
 
-print("[EmpireQoL] PreTripRestock loaded: stocks hand/hotbar guns with spare mags + rounds, plus a trip kit (water, food, bandages, painkillers), from base storage (base beat, vehicle boarding, just-left-base).")
+print("[EmpireQoL] PreTripRestock loaded: stocks hand/hotbar guns with spare mags + rounds from base storage (base beat, vehicle boarding, just-left-base); trip kit "
+    .. (CFG.KIT_ENABLED and "on" or "off") .. ".")

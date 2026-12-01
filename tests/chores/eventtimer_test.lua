@@ -17,7 +17,9 @@ local function mkEvent(name)
   }
 end
 Events = {OnEnterVehicle = mkEvent("OnEnterVehicle"), OnExitVehicle = mkEvent("OnExitVehicle"),
-  OnSwitchVehicleSeat = mkEvent("OnSwitchVehicleSeat"), OnTick = mkEvent("OnTick")}
+  OnSwitchVehicleSeat = mkEvent("OnSwitchVehicleSeat"), OnTick = mkEvent("OnTick"),
+  EveryOneMinute = mkEvent("EveryOneMinute"), EveryTenMinutes = mkEvent("EveryTenMinutes"),
+  EveryHours = mkEvent("EveryHours"), EveryDays = mkEvent("EveryDays"), OnPlayerUpdate = mkEvent("OnPlayerUpdate")}
 local function fire(name, ...) local list = {}; for i, h in ipairs(handlers[name]) do list[i] = h end for _, h in ipairs(list) do h(...) end end
 
 local lines = {}
@@ -34,6 +36,8 @@ local T = EmpireEventTimer
 local function reports() local c = 0; for _, l in ipairs(lines) do if l:find("%[EmpireEventTimer%]") then c = c + 1 end end return c end
 
 expect("load line printed", lines[#lines]:find("EventTimer loaded") ~= nil)
+expect("load line counts 3 vehicle and 4 game-clock events", lines[#lines]:find("on 3 vehicle events") ~= nil
+  and lines[#lines]:find("and 4 game%-clock events %(slow firing > 50 ms%)") ~= nil)
 expect("all three events wrapped", T.state.wrappers.OnEnterVehicle and T.state.wrappers.OnExitVehicle and T.state.wrappers.OnSwitchVehicleSeat)
 expect("zero cost until an event fires: OnTick not added yet", #handlers.OnTick == 0)
 
@@ -114,6 +118,50 @@ Events.OnExitVehicle.Add(function() runs = runs + 1 end)
 expect("disabled: Add passes the function through unwrapped", handlers.OnExitVehicle[#handlers.OnExitVehicle] ~= nil and runs == 0)
 fire("OnExitVehicle"); expect("disabled: handler still works", runs == 1)
 T.cfg.ENABLED = true
+
+-- game-clock events (1 Dec 2026 lag hunt): own 50 ms limit, at most one line per event per 10 s
+expect("the four game-clock events are wrapped, per-frame events are not",
+  T.state.wrappers.EveryOneMinute and T.state.wrappers.EveryTenMinutes and T.state.wrappers.EveryHours
+  and T.state.wrappers.EveryDays and not T.state.wrappers.OnPlayerUpdate and not T.state.wrappers.OnTick)
+fire("OnTick"); lines = {}; clock = 100000
+local hourCost = 40
+local function crewPass() clock = clock + hourCost end
+local function sorter() clock = clock + 15 end
+files[crewPass] = "/home/z/Zomboid/mods/EmpireQoL/42/media/lua/client/63_CrewAutoJobs.lua"
+Events.EveryHours.Add(crewPass); Events.EveryHours.Add(sorter)
+fire("EveryHours"); fire("OnTick")
+expect("a 55 ms hourly firing is reported, naming the slow handler first", reports() == 1
+  and lines[#lines]:find("EveryHours took 55 ms over 2 timed handlers; slowest: EmpireQoL/42/media/lua/client/63_CrewAutoJobs.lua:7") ~= nil)
+lines = {}; hourCost = 20; clock = 120000
+fire("EveryHours"); fire("OnTick")
+expect("a 35 ms hourly firing is under the 50 ms limit: silent", reports() == 0)
+local function vehQuick() clock = clock + 30 end
+Events.OnExitVehicle.Remove(slowC)
+Events.OnExitVehicle.Add(vehQuick)
+fire("OnExitVehicle"); fire("OnTick")
+expect("the vehicle limit is unchanged (30 ms exit still reported)", reports() == 1)
+Events.OnExitVehicle.Remove(vehQuick)
+lines = {}; hourCost = 100; clock = 130000
+fire("EveryHours"); fire("OnTick")       -- printed (more than 10 s since the last EveryHours line)
+clock = 131000; fire("EveryHours"); fire("OnTick")   -- held back
+clock = 132000; fire("EveryHours"); fire("OnTick")   -- held back
+expect("a burst of slow hourly firings (sleep, fast forward) prints one line", reports() == 1)
+clock = 141000; fire("EveryHours"); fire("OnTick")
+expect("after the gap the next line says how many were held back", reports() == 2
+  and lines[#lines]:find("%(%+2 more slow firings since the last line%)") ~= nil)
+clock = 142000; fire("EveryHours"); fire("OnTick")   -- held back again
+clock = 152000; fire("EveryHours"); fire("OnTick")
+expect("the held-back count starts again after each line (+1, not +3)", reports() == 3
+  and lines[#lines]:find("%(%+1 more slow firings since the last line%)") ~= nil)
+lines = {}; clock = 150000
+local function minuteSlow() clock = clock + 60 end
+Events.EveryOneMinute.Add(minuteSlow)
+fire("EveryOneMinute"); fire("OnTick")
+expect("each game-clock event has its own gap (a minute line right after an hour line)", reports() == 1
+  and lines[1]:find("EveryOneMinute took 60 ms") ~= nil)
+Events.EveryOneMinute.Remove(minuteSlow)
+expect("Remove works on game-clock events too", #handlers.EveryOneMinute == 0)
+expect("the reporter removed itself afterwards", #handlers.OnTick == 0)
 
 -- loading twice does not double-wrap
 local before = Events.OnEnterVehicle.Add

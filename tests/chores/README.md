@@ -53,6 +53,10 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
 - `loothaul_test.lua` (53_LootHaul): haul a building into the truck value first (rotten food, clothes, junk, bags, held items, power boxes and worn bags left), floors, a refusing box, the 8-tile reach outside, which vehicle, moving a load, a hitched trailer, seats kept clear, the 600-a-click cap, and (1 Dec) a plank then 700 rounds through a copy of the game's quicksort with a depth guard (with a mutation showing the old sort overflows).
 - `eventtimer_test.lua` (01_EventTimer): vehicle-event handlers added after it are timed and named, Remove still works,
   errors pass through, one line per slow firing, the enter->tick stall line, and (1 Dec) each firing kept for 03_CarLag.
+  Lag hunt (1 Dec): the four game-clock events (EveryOneMinute/TenMinutes/Hours/Days) are timed too, with their own
+  50 ms limit and at most one line per event per 10 s (the next line counts the ones held back); per-frame events are not.
+  chores_test: a chore over 50 ms names itself, once per 10 s. mechanics_craft_test: a build-panel call over 100 ms
+  names itself with its list size, once per 5 s. restock_test: the trip kit is off by default.
 - `carlag_test.lua` (03_CarLag + 01_EventTimer, 1 Dec): the car-entry lag probe. Wraps at OnGameStart around what mods
   left there (a perform override made after EmpireQoL loads is inside the wrapper); args, several return values with a nil
   hole and errors pass through unchanged; the car window opens on E (onEnter), a car right-click (not the joypad test pass),

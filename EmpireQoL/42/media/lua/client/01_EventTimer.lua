@@ -27,7 +27,12 @@
 --     whose number is not above the previous one's starts a new firing and the previous firing is reported.
 --     The last firing of a burst is reported on the next OnTick.
 --
--- PERFORMANCE: nothing runs unless one of the three events fires. A firing costs two timestamps per timed handler.
+-- GAME-CLOCK EVENTS (1 Dec 2026): EveryOneMinute / EveryTenMinutes / EveryHours / EveryDays are wrapped the same way,
+-- with their own limit (PERIODIC_SLOW_MS) and at most one line per event per PERIODIC_GAP_MS. The engine's Event.Add
+-- is a plain ArrayList.add (read from the 42.22 jar), so a wrapper per Add keeps the same order and the same
+-- duplicates as before.
+--
+-- PERFORMANCE: nothing runs unless one of the wrapped events fires. A firing costs two timestamps per timed handler.
 -- The OnTick handler is added when an event fires and removes itself on the tick that reports, so no per-tick
 -- work exists in between.
 --
@@ -41,11 +46,21 @@ local CFG = {
     SLOW_MS  = 15,    -- report a firing whose timed handlers took more than this in total
     STALL_MS = 50,    -- report OnEnterVehicle -> next OnTick when it is more than this
     TOP      = 3,     -- slowest handlers named in a report
+    -- 1 Dec 2026, King: "the game is lagging more and more could you spot what?". His console showed hundreds of
+    -- spikes over 50 ms that the perf mod could only call "uncategorised". The base-wide work (sorting, crew passes,
+    -- restocks, base index) runs on the game clock, so those events are timed too, with their own limit.
+    PERIODIC_SLOW_MS = 50,     -- report a game-clock firing whose timed handlers took more than this in total
+    PERIODIC_GAP_MS  = 10000,  -- at most one line per game-clock event per this many real ms (sleep and fast
+                               -- forward fire them many times a second); the next line says how many were held back
 }
 local EVENTS = { "OnEnterVehicle", "OnExitVehicle", "OnSwitchVehicleSeat" }
+local PERIODIC = { "EveryOneMinute", "EveryTenMinutes", "EveryHours", "EveryDays" }
+local isPeriodic = {}
+for _, n in ipairs(PERIODIC) do isPeriodic[n] = true end
 
 if EmpireEventTimer ~= nil then return end   -- loaded twice: keep the first wrapping
-local state = { seq = 0, ev = {}, enterAt = nil, armed = false, wrappers = {}, reports = 0, last = {} }
+local state = { seq = 0, ev = {}, enterAt = nil, armed = false, wrappers = {}, reports = 0, last = {},
+                printedAt = {}, held = {} }
 EmpireEventTimer = { cfg = CFG, state = state }
 
 local function now() return getTimestampMs() end
@@ -87,10 +102,20 @@ report = function(name, r)
         local slowest = table.concat(parts, " | ")
         -- kept for 03_CarLag's report (its second line), whether or not this firing was slow
         state.last[name] = { total = r.total, n = r.n, slowest = slowest, at = now() }
-        if r.total > CFG.SLOW_MS then
-            state.reports = state.reports + 1
-            print(string.format("[EmpireEventTimer] %s took %d ms over %d timed handlers; slowest: %s",
-                name, r.total, r.n, slowest))
+        local limit = isPeriodic[name] and CFG.PERIODIC_SLOW_MS or CFG.SLOW_MS
+        if r.total > limit then
+            local t = now()
+            if isPeriodic[name] and state.printedAt[name] and (t - state.printedAt[name]) < CFG.PERIODIC_GAP_MS then
+                state.held[name] = (state.held[name] or 0) + 1   -- too soon after the last line for this event
+            else
+                local held = state.held[name] or 0
+                state.held[name] = 0
+                state.printedAt[name] = t
+                state.reports = state.reports + 1
+                print(string.format("[EmpireEventTimer] %s took %d ms over %d timed handlers; slowest: %s%s",
+                    name, r.total, r.n, slowest,
+                    held > 0 and string.format(" (+%d more slow firings since the last line)", held) or ""))
+            end
         end
     end
     r.last, r.total, r.n, r.top = 0, 0, 0, {}
@@ -115,9 +140,11 @@ end
 onTick = function()
     state.armed = false
     Events.OnTick.Remove(onTick)
-    for _, name in ipairs(EVENTS) do
-        local r = state.ev[name]
-        if r and r.n > 0 then report(name, r) end
+    for _, list in ipairs({ EVENTS, PERIODIC }) do
+        for _, name in ipairs(list) do
+            local r = state.ev[name]
+            if r and r.n > 0 then report(name, r) end
+        end
     end
     local t0 = state.enterAt
     if t0 then
@@ -178,8 +205,9 @@ if Events.OnEnterVehicle and type(Events.OnEnterVehicle.Add) == "function" then
     Events.OnEnterVehicle.Add(state.stamp)
 end
 
-local wrapped = 0
+local wrapped, wrappedP = 0, 0
 for _, name in ipairs(EVENTS) do if wrapEvent(name) then wrapped = wrapped + 1 end end
+for _, name in ipairs(PERIODIC) do if wrapEvent(name) then wrappedP = wrappedP + 1 end end
 
-print(string.format("[EmpireQoL] EventTimer loaded: timing handlers added after this file on %d vehicle events (slow firing > %d ms, enter-to-tick stall > %d ms). Handlers from mods that load earlier are not seen.",
-    wrapped, CFG.SLOW_MS, CFG.STALL_MS))
+print(string.format("[EmpireQoL] EventTimer loaded: timing handlers added after this file on %d vehicle events (slow firing > %d ms, enter-to-tick stall > %d ms) and %d game-clock events (slow firing > %d ms). Handlers from mods that load earlier are not seen.",
+    wrapped, CFG.SLOW_MS, CFG.STALL_MS, wrappedP, CFG.PERIODIC_SLOW_MS))

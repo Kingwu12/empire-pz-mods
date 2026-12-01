@@ -334,5 +334,29 @@ do
   expect("fetch: the item reaches the inventory and the cache counts it down (no full rebuild)", got[1] == it and noted[1] == "Base.Nailsx1" and inval == 0)
   EmpireBases, EmpireBaseCache = savedBases, savedCache
 end
+-- lag hunt (1 Dec 2026): a chore slower than 50 ms names itself, once per 10 s per chore
+do
+  local captured, rp = {}, print
+  print = function(x) captured[#captured + 1] = tostring(x) end
+  local cost = 80
+  EmpireAutoChores.register("slowprobe", 1, function() clock = clock + cost; return false end)
+  local function slowLines() local c = 0; for _, l in ipairs(captured) do if l:find("chore 'slowprobe' took", 1, true) then c = c + 1 end end return c end
+  base = {name="Main"}; P.visible = 0; P.veh = nil; P.asleep = false; doing = false
+  clock = 1000000; reset(); fire("EveryTenMinutes")
+  local first = slowLines()
+  local line = captured[#captured] or ""
+  clock = clock + 2000; reset(); fire("EveryTenMinutes")
+  local second = slowLines()
+  clock = clock + 20000; cost = 20; reset(); fire("EveryTenMinutes")
+  local quick = slowLines()
+  clock = clock + 20000; cost = 90; reset(); fire("EveryTenMinutes")
+  local after = slowLines()
+  print = rp
+  for i = #EmpireAutoChores.chores, 1, -1 do if EmpireAutoChores.chores[i].name == "slowprobe" then table.remove(EmpireAutoChores.chores, i) end end
+  expect("a chore taking 80 ms names itself with its time", first == 1 and line:find("took 80 ms this beat", 1, true) ~= nil)
+  expect("the same slow chore 2 s later is not printed again", second == 1)
+  expect("a 20 ms chore is silent", quick == 1)
+  expect("after 10 s a slow chore is printed again", after == 2)
+end
 print(string.format("%d checks, %d failed", n, fails))
 if fails > 0 then error("failures") end
