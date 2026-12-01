@@ -319,6 +319,25 @@ Limits:
 
 Not checked in the game yet: how the tiles look, that the outline lines up with your mouse, how the trailer behaves after the move, and that trees, fences and furniture all show red. After your first try the console has a `[EmpireTrailerPlace] settled` line. It says where the trailer ended up and whether its real outline stayed inside the green tiles.
 
+## Building from base storage no longer stutters (1 Dec, night)
+
+You asked: "for base storage... why does it have to keep scanning? surely we can basically treat the whole base as one and jsut take and do things right? does that make even crafting and building better?"
+
+Yes, and now it does. The mod keeps one list of everything in your base (about 23,000 items in 550 boxes). It used to re-read the whole base inside a single frame (about a tenth of a second) every time something moved, and while you laid wood floors every plank taken set it off. That was the stutter.
+
+- **The base list is rebuilt in the background, a small piece each frame.** You keep using the last full list until the new one is ready, then it switches over in one go. The game no longer freezes for a tenth of a second.
+- **Building no longer triggers a rebuild.** When the quartermaster takes planks and nails from a box, it just subtracts them from the list.
+- **The build window only gets the boxes that hold building stuff.** That means materials and tools any build recipe can use (planks, nails, logs, metal, bricks, hammers, saws and so on), plus any box the list has not seen yet. Your food, clothes and books boxes are left out, so the game has far fewer items to re-read each time the window refreshes. On a base like yours that is roughly 90 boxes instead of 550. Everything you can build from base materials still shows. Right after you move items, the build window gets every box again until the background rebuild catches up (a second or two).
+- **The craft windows still get every box.**
+- **If a click comes up short** (build, craft or a Base storage take), the mod rebuilds the list once on the spot and tries again. That covers the case where you just put the planks in a new crate. If the base really has none, it does not keep rebuilding.
+- The Base storage window's Refresh button still rebuilds at once.
+
+What you should notice: laying floors and walls from base storage without the stutter every few placements, and a faster build window.
+
+Not checked in the game yet: how much each frame's slice really costs on your base, and how much faster the build window gets. Your console will tell us. Look for two kinds of line:
+- `[EmpireBaseCache] ... (built in N ms over K ticks (M ms worst tick))`. The worst tick should be a few ms.
+- `CraftFromBase: build window: N of M base boxes`.
+
 ## Crew jobs take benches from old trades; crated ammo counts (1 Dec, afternoon)
 
 - "No bench" with benches built: a crew member keeps a claim on the bench of every trade she was once put on. Lucy

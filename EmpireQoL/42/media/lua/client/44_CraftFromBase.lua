@@ -8,6 +8,22 @@
 -- Scoped shims (unchanged): swap ISInventoryPaneContextMenu.getContainers only for
 -- the duration of the build/craft panel methods. The global stays vanilla -- that's
 -- what keeps right-click menus lag-free.
+--
+-- FEWER BOXES FOR THE BUILD WINDOW (1 Dec 2026). King: "for base storage... why does it have to keep scanning? surely
+-- we can basically treat the whole base as one and jsut take and do things right? does that make even crafting and
+-- building better?" The build windows were handed all ~550 base boxes, and the game re-reads every item in every box
+-- it is handed on each refresh (BaseCraftingLogic.setContainers -> CraftRecipeManager.getAllItemsFromContainers, top
+-- level items only). Now the build windows (ISBuildPanel, ISEntityBuildMenu, NB_BuildingPanel) get only the base boxes
+-- holding at least one item some build recipe can use, tools included, plus any box the index has not seen. The item
+-- set is worked out once at game start from the game's own recipe data: ScriptManager.getAllBuildableRecipes() (the
+-- same list BuildLogic.getAllBuildableRecipes hands the vanilla build panel), each recipe's getInputs() and
+-- getToolBoth/Right/Left(), and InputScript.getPossibleInputItems() (filled in OnPostWorldDictionaryInit: explicit
+-- items, every item of each tag, and for "any item" inputs every item that fits). The craft windows keep every box.
+-- When the index is stale (items moved since its last rebuild) the build window keeps every box until it catches up.
+-- The quartermaster now reports what it took (EmpireBaseCache.noteConsumed) instead of marking the index stale, and a
+-- click that comes up short rebuilds the index once and tries again (EmpireBaseCache.rebuildIfShort).
+-- NOT verified in the real game: how much the shorter list saves per refresh (the console line "build window: N of M
+-- base boxes" gives the counts), and that every modded build recipe lists its inputs through the same InputScript.
 
 local DEBUG    = false   -- true: per-refresh and per-craft telemetry lines in console.txt
 local RADIUS   = 16
@@ -118,16 +134,19 @@ function EmpireQoL_BaseContainersCached(player)
     local base, outside = nil, false
     if EmpireBases and EmpireBases.nearBase then base, outside = EmpireBases.nearBase(p)
     elseif EmpireBases and EmpireBases.activeBase then base = EmpireBases.activeBase(p) end
+    -- 1 Dec 2026: a refresh also starts a background rebuild when one is due (a slice per tick, never in one go), so the
+    -- list catches up with moved items without a click having to rebuild it.
+    local function warm() if EmpireBaseCache and EmpireBaseCache.warm then pcall(EmpireBaseCache.warm) end end
     if base and not outside then
         local c = EmpireBaseCache and EmpireBaseCache.peek and EmpireBaseCache.peek()
-        if c and c.base == base.name and c.containers and #c.containers > 0 then return c.containers end
+        if c and c.base == base.name and c.containers and #c.containers > 0 then warm(); return c.containers end
         return EmpireQoL_BaseContainers(p)   -- first read in this base: build the index once
     end
     local ok, prox = pcall(proximityContainers, p, REFRESH_PROX_MS)
     if not ok then prox = nil end
     if base then   -- within REACH outside the base: its live boxes (last-built index) plus the ones by you
         local c = EmpireBaseCache and EmpireBaseCache.peekNear and EmpireBaseCache.peekNear()
-        if c and c.base == base.name and c.containers and #c.containers > 0 then return union(c.containers, prox) end
+        if c and c.base == base.name and c.containers and #c.containers > 0 then warm(); return union(c.containers, prox) end
         return EmpireQoL_BaseContainers(p)   -- first read near this base: build the index once
     end
     return prox
@@ -175,11 +194,72 @@ local function ncBatchLive()
     return false
 end
 
-local function augment(list, live)
+-- BUILD ITEM SET (1 Dec 2026, see the header): every item type a build recipe can take, tools included. nil = unknown
+-- (the recipe data could not be read): the build windows then keep every base box.
+local _buildTypes = nil
+local function buildItemTypes()
+    local set, types, recipes, failed = {}, 0, 0, 0
+    local ok, err = pcall(function()
+        local list = getScriptManager():getAllBuildableRecipes()
+        for i = 0, list:size() - 1 do
+            local r = list:get(i)
+            recipes = recipes + 1
+            local function add(input)
+                if not input then return end
+                local possible = input:getPossibleInputItems()
+                if not possible then return end
+                for m = 0, possible:size() - 1 do
+                    local ft = possible:get(m):getFullName()
+                    if ft and not set[ft] then set[ft] = true; types = types + 1 end
+                end
+            end
+            local okR = pcall(function()
+                add(r:getToolBoth()); add(r:getToolRight()); add(r:getToolLeft())
+                local ins = r:getInputs()
+                for k = 0, ins:size() - 1 do add(ins:get(k)) end
+            end)
+            if not okR then failed = failed + 1 end
+        end
+    end)
+    -- a recipe that could not be read might need anything: then no filter at all
+    if not ok or recipes == 0 or types == 0 or failed > 0 then
+        print("[EmpireQoL] CraftFromBase: build recipe items not readable (" .. tostring(ok and (failed .. " of " .. recipes .. " recipes failed") or err)
+            .. "): the build window keeps every base box")
+        return nil
+    end
+    print("[EmpireQoL] CraftFromBase: build window item set: " .. types .. " item types from " .. recipes .. " build recipes")
+    return set
+end
+
+-- The base boxes a build window needs: those holding a build item, and any box the index has not seen (a crate set
+-- down since, a box by you outside the base). Every box while the index is stale or the item set is unknown.
+local _bf = { src = nil, res = nil, out = nil }
+local _bfNote = nil
+local function buildBoxes(extra)
+    if not _buildTypes or not (EmpireBaseCache and EmpireBaseCache.containersHolding) then return extra end
+    local h = nil
+    pcall(function() h = EmpireBaseCache.containersHolding(_buildTypes) end)
+    if not h then return extra end
+    if _bf.src == extra and _bf.res == h then return _bf.out end
+    local out = {}
+    for _, c in ipairs(extra) do
+        if h.holding[c] or not h.known[c] then out[#out + 1] = c end
+    end
+    _bf.src, _bf.res, _bf.out = extra, h, out
+    local note = #out .. "/" .. #extra
+    if note ~= _bfNote then
+        _bfNote = note
+        print("[EmpireQoL] CraftFromBase: build window: " .. #out .. " of " .. #extra .. " base boxes (the rest hold nothing a build recipe uses)")
+    end
+    return out
+end
+
+local function augment(list, live, build)
     if _consumeHold then return list end
     if ncBatchLive() then return list end
     local extra = nil
     if live then extra = EmpireQoL_BaseContainers(nil) else extra = EmpireQoL_BaseContainersCached(nil) end
+    if build and extra then extra = buildBoxes(extra) end
     if not list or not extra then return list end
     pcall(function()
         local seen, added = {}, 0
@@ -207,30 +287,39 @@ end
 -- once, and only when you carry none (20 earbuds fetched 20+ screwdrivers before). picked = the items the craft window
 -- had chosen (its picker or the game's own pick): one of those on a base shelf is fetched itself, and more copies come
 -- in the types chosen first, so Neat's "same type as you picked" lock finds them on you.
-function EmpireQoL_FetchForRecipe(playerObj, recipe, times, picked)
+-- 1 Dec 2026: retry = true on a real click (build placement, craft button). If the boxes of the last index come up
+-- short, the index is rebuilt once (EmpireBaseCache.rebuildIfShort: only when it might be behind, once per recipe per
+-- index) and the fetch runs again over the new boxes. Panel refreshes never pass it.
+function EmpireQoL_FetchForRecipe(playerObj, recipe, times, picked, retry)
     if not playerObj or not recipe then return end
     times = times or 1
     local inv = playerObj:getInventory()
     local src = EmpireQoL_BaseContainers(playerObj)
     if not src or #src == 0 then return end
     local fetched = {}
+    local taken = {}     -- { ft, c } per item taken out of a box (the base index is told, not re-swept)
+    local short = false  -- some input could not be covered from these boxes
     local srcSet = {}
-    for _, c in ipairs(src) do srcSet[c] = true end
     local pickedTypes, pickedOnShelf = {}, {}
-    if type(picked) == "table" then
-        for _, it in ipairs(picked) do
-            pcall(function()
-                local ft = it:getFullType()
-                if not ft then return end
-                pickedTypes[ft] = true
-                local c = it:getContainer()
-                if c and srcSet[c] then
-                    pickedOnShelf[ft] = pickedOnShelf[ft] or {}
-                    table.insert(pickedOnShelf[ft], it)
-                end
-            end)
+    local function readSource()
+        srcSet, pickedOnShelf = {}, {}
+        for _, c in ipairs(src) do srcSet[c] = true end
+        if type(picked) == "table" then
+            for _, it in ipairs(picked) do
+                pcall(function()
+                    local ft = it:getFullType()
+                    if not ft then return end
+                    pickedTypes[ft] = true
+                    local c = it:getContainer()
+                    if c and srcSet[c] then
+                        pickedOnShelf[ft] = pickedOnShelf[ft] or {}
+                        table.insert(pickedOnShelf[ft], it)
+                    end
+                end)
+            end
         end
     end
+    readSource()
 
     local function usesOf(it)
         local u = 1
@@ -261,6 +350,9 @@ function EmpireQoL_FetchForRecipe(playerObj, recipe, times, picked)
         local nm = ft
         pcall(function() nm = got:getDisplayName() end)
         fetched[#fetched + 1] = nm
+        local gft = ft
+        pcall(function() gft = got:getFullType() or ft end)
+        taken[#taken + 1] = { ft = gft, c = c }
         return usesOf(got)
     end
     local function pullOne(ft)
@@ -337,36 +429,66 @@ function EmpireQoL_FetchForRecipe(playerObj, recipe, times, picked)
             if pulled <= 0 then break end
             missing = missing - pulled
         end
+        if missing > 0 then short = true end
     end
-    pcall(function() ensureInput(recipe:getToolBoth()) end)
-    pcall(function() ensureInput(recipe:getToolRight()) end)
-    pcall(function() ensureInput(recipe:getToolLeft()) end)
-    pcall(function()
-        local ins = recipe:getInputs()
-        for i = 0, ins:size() - 1 do
-            local input = ins:get(i)
-            local auto = false
-            pcall(function() auto = input:isAutomationOnly() end)
-            if not auto then ensureInput(input) end
+    local function fetchAll()
+        short = false
+        pcall(function() ensureInput(recipe:getToolBoth()) end)
+        pcall(function() ensureInput(recipe:getToolRight()) end)
+        pcall(function() ensureInput(recipe:getToolLeft()) end)
+        pcall(function()
+            local ins = recipe:getInputs()
+            for i = 0, ins:size() - 1 do
+                local input = ins:get(i)
+                local auto = false
+                pcall(function() auto = input:isAutomationOnly() end)
+                if not auto then ensureInput(input) end
+            end
+        end)
+    end
+    fetchAll()
+    if short and retry and EmpireBaseCache and EmpireBaseCache.rebuildIfShort then
+        local rn = "?"
+        pcall(function() rn = tostring(recipe:getName()) end)
+        local again = false
+        pcall(function() again = EmpireBaseCache.rebuildIfShort("recipe:" .. rn) == true end)
+        if again then
+            taken = {}   -- the rebuilt index already counts what the first pass took
+            local src2 = EmpireQoL_BaseContainers(playerObj)
+            if src2 and #src2 > 0 then
+                src = src2
+                readSource()
+                local before = #fetched
+                fetchAll()
+                print("[EmpireQoL] CraftFromBase: '" .. rn .. "' came up short with the last base index; rebuilt it and fetched "
+                    .. (#fetched - before) .. " more" .. (short and " (still short)" or ""))
+            end
         end
-    end)
+    end
     if #fetched > 0 then
         pcall(function()
             HaloTextHelper.addTextWithArrow(playerObj, "Quartermaster: " .. table.concat(fetched, ", "), "[br/]", true, HaloTextHelper.getColorGreen())
         end)
         print("[EmpireQoL] CraftFromBase: build quartermaster fetched " .. #fetched .. " item(s) to player")
-        pcall(function() if EmpireBaseCache and EmpireBaseCache.invalidate then EmpireBaseCache.invalidate() end end)
+        -- 1 Dec 2026: tell the index exactly what left which box (no re-sweep of the whole base per placement)
+        pcall(function()
+            if EmpireBaseCache and EmpireBaseCache.noteConsumed then
+                for _, t in ipairs(taken) do EmpireBaseCache.noteConsumed(t.ft, 1, t.c) end
+            elseif EmpireBaseCache and EmpireBaseCache.invalidate then
+                EmpireBaseCache.invalidate()
+            end
+        end)
     end
     return #fetched
 end
 
-local function fetchForBuild(panel)
+local function fetchForBuild(panel, retry)
     local playerObj = panel and panel.player
     if not playerObj then return end
     local recipe = nil
     pcall(function() recipe = panel.logic and panel.logic:getRecipe() end)
     if not recipe then return end
-    EmpireQoL_FetchForRecipe(playerObj, recipe, 1)
+    EmpireQoL_FetchForRecipe(playerObj, recipe, 1, nil, retry)
 end
 
 -- live = true for click paths (build / place): they read the freshly rebuilt index. Refresh paths
@@ -390,7 +512,8 @@ local function slowNote(what, ms, list)
     print("[EmpireQoL] CraftFromBase: " .. what .. " took " .. ms .. " ms (" .. n .. " containers in its list)")
 end
 
-local function shim(klassName, methodName, live)
+-- build = true for the build windows: their base boxes go through buildBoxes (see the header).
+local function shim(klassName, methodName, live, build)
     local k = _G[klassName]
     if not k or type(k[methodName]) ~= "function" then
         print("[EmpireQoL] CraftFromBase: " .. klassName .. ":" .. methodName .. " not found -- skipped (game update?)")
@@ -410,7 +533,7 @@ local function shim(klassName, methodName, live)
         local gc = ISInventoryPaneContextMenu.getContainers
         local lastList = nil
         ISInventoryPaneContextMenu.getContainers = function(...)
-            lastList = augment(gc(...), live)
+            lastList = augment(gc(...), live, build)
             return lastList
         end
         local t0 = getTimestampMs()
@@ -432,8 +555,9 @@ Events.OnGameStart.Add(function()
         if installed then return end
         installed = true
         Events.OnTick.Remove(install)
-        shim("ISBuildPanel", "updateContainers")        -- build menu material counts
-        shim("ISBuildPanel", "createBuildIsoEntity", true)  -- build placement / consume start
+        _buildTypes = buildItemTypes()   -- once per game: the item types build recipes can use
+        shim("ISBuildPanel", "updateContainers", false, true)        -- build menu material counts
+        shim("ISBuildPanel", "createBuildIsoEntity", true, true)  -- build placement / consume start
         shim("ISHandCraftPanel", "updateContainers")    -- handcraft panel counts
         shim("ISHandCraftPanel", "setSeeAllRecipe")     -- recipe list refresh path
         shim("ISCraftLogicPanel", "updateContainers")   -- crafting-station logic panel
@@ -441,13 +565,13 @@ Events.OnGameStart.Add(function()
         -- right-click Build clicks land in ISEntityBuildMenu.onBuildEntity.
         -- (29 Nov 2026: the ISCraftInputItems shim is gone -- 42.22 never builds that
         -- widget, vanilla and every installed mod included.)
-        shim("ISEntityBuildMenu", "onBuildEntity", true)  -- LIVE: world build-menu click -> place/consume
+        shim("ISEntityBuildMenu", "onBuildEntity", true, true)  -- LIVE: world build-menu click -> place/consume
         -- v5: King's ACTUAL windows are the Neat Rocco suite -- Neat_Building and
         -- Neat_Crafting replace the vanilla UIs entirely (telemetry: vanilla doors
         -- installed-but-silent, tuning window +52 proved the source is alive).
         -- Same getContainers chokepoint, the right classes this time:
-        shim("NB_BuildingPanel", "updateContainers")        -- Neat build menu counts
-        shim("NB_BuildingPanel", "createBuildIsoEntity", true)  -- Neat build place/consume
+        shim("NB_BuildingPanel", "updateContainers", false, true)        -- Neat build menu counts
+        shim("NB_BuildingPanel", "createBuildIsoEntity", true, true)  -- Neat build place/consume
         shim("NC_CraftLogicPanel", "updateContainers")      -- Neat craft-station logic
         shim("NC_HandCraftPanel", "updateContainers")       -- Neat handcraft window
         -- v6: quartermaster fetch runs FIRST on build click, then the shimmed original
@@ -458,7 +582,10 @@ Events.OnGameStart.Add(function()
                 -- v13: Neat Building calls this again from its "containers changed" listener while the build is
                 -- being paid for; the fetch is done by then and a refresh here would put the base shelves back.
                 if _consumeHold then return prev(self, ...) end
-                pcall(function() fetchForBuild(self) end)
+                -- a real start (no dontSetDrag) may rebuild the index once if it comes up short; the listener's
+                -- refreshes (dontSetDrag = true) never do
+                local dontSetDrag = ...
+                pcall(function() fetchForBuild(self, dontSetDrag ~= true) end)
                 -- re-resolve: the logic picked its input items BEFORE the fetch (they
                 -- pointed at far base shelves and fail range checks at action time).
                 -- Refreshing containers makes selection land on the items now carried.
@@ -496,7 +623,7 @@ Events.OnGameStart.Add(function()
                             local all = self.logic:getRecipeData():getAllInputItems()
                             for i = 0, all:size() - 1 do picked[#picked + 1] = all:get(i) end
                         end)
-                        fetchedN = EmpireQoL_FetchForRecipe(self.player, rec, craftTimes or 1, picked) or 0
+                        fetchedN = EmpireQoL_FetchForRecipe(self.player, rec, craftTimes or 1, picked, true) or 0
                         if fetchedN > 0 then
                             _qmStamp = getTimestampMs()
                             _qmRecipeName = nil
@@ -643,7 +770,7 @@ Events.OnGameStart.Add(function()
                     if cheat then return end   -- build cheat: the game consumes nothing
                     local recipe = self.craftRecipe or nil
                     if not recipe then pcall(function() recipe = logic:getRecipe() end) end
-                    if recipe then pcall(EmpireQoL_FetchForRecipe, ch, recipe, 1) end
+                    if recipe then pcall(EmpireQoL_FetchForRecipe, ch, recipe, 1, nil, true) end
                     local list, dropped, names = inReach(ch, ISInventoryPaneContextMenu.getContainers(ch), logic)
                     logic:setContainers(list)
                     local manual = logic:isManualSelectInputs()

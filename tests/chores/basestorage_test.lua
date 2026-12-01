@@ -422,5 +422,25 @@ local r3 = {ft = "Base.Plank", where = {{c = crate, d = 3}}}
 expect("inside the base the loaded check is not used (nothing changes there)", S.move(P, r3, 1, false) == 1)
 deadBox = nil
 
+-- 1 Dec 2026: the base index is rebuilt a slice per tick in the background, so a row's boxes can be a little behind.
+-- A take that comes up short asks for one rebuild (EmpireBaseCache.rebuildIfShort) and takes the rest from the boxes
+-- the rebuilt index knows, nearest first.
+reset(); inBase = true
+local newBox = container("crate", 12, 10, {plank(), plank(), plank()})
+local shortCalls = {}
+EmpireBaseCache.rebuildIfShort = function(k) shortCalls[#shortCalls + 1] = k; return #shortCalls == 1 end
+local savedGetNear = EmpireBaseCache.getNear
+EmpireBaseCache.getNear = function() return {base = base, containers = {crate, shelves, fridge, newBox},
+  byType = {["Base.Plank"] = {containers = {crate, shelves, newBox}}}} end
+local took4 = S.move(P, {ft = "Base.Plank", where = {{c = crate, d = 3}}}, 6, false)
+expect("a short take asks for one rebuild, keyed by the item", #shortCalls == 1 and shortCalls[1] == "take:Base.Plank")
+expect("... and takes the rest from the boxes the rebuilt index knows, nearest first",
+  took4 == 6 and #crate.items == 2 and #newBox.items == 0 and #shelves.items == 3)
+expect("... and says so in the console", lines[#lines - 1]:find("short with the last base index: rebuilt it, 3 more Base.Plank found", 1, true) ~= nil)
+expect("when the index has nothing to gain (no rebuild), the take stands short",
+  S.move(P, {ft = "Base.Plank", where = {{c = crate, d = 3}}}, 1, false) == 0 and #shortCalls == 2)
+expect("a take that finds enough never asks", S.move(P, {ft = "Base.Plank", where = {{c = shelves, d = 8}}}, 1, false) == 1 and #shortCalls == 2)
+EmpireBaseCache.rebuildIfShort, EmpireBaseCache.getNear = nil, savedGetNear
+
 realprint(string.format("%d checks, %d failed", n, fails))
 if fails > 0 then os.exit(1) end
