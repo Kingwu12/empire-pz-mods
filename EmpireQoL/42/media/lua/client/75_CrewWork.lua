@@ -408,9 +408,10 @@ local function recentLoss(d, today)
 end
 
 -- one reading: wellbeing (clamped), the needs, hurt, own bed, recent loss. noLoss: leave the loss out (the hourly
--- samples; the daily grant takes the loss as it stands then)
-local function reading(b, z, d, today, noLoss)
-    local nd = needsOf(b)
+-- samples; the daily grant takes the loss as it stands then). nd: needs to read instead of hers (81_CrewCatchUp: a day she
+-- was away, her hunger and thirst as they would have been)
+local function reading(b, z, d, today, noLoss, nd)
+    nd = nd or needsOf(b)
     local score = 0
     for k, w in pairs(CFG.NEED_WEIGHTS) do score = score + w * (1 - (nd[k] or 0) / 100) end
     local wb = CFG.WB_FLOOR + CFG.WB_NEEDS * score
@@ -484,28 +485,27 @@ local function benchOf(b)
     return t, CFG.BENCH[t] or 1
 end
 
-local function grant(d, m, b, z, today)
-    local st = stationOf(b) or m.st
-    if st then m.st = st end
-    -- a day she worked since the last grant counts once toward her next level
-    if st and type(m.worked) == "number" and m.worked > (tonumber(m.skDay) or -1) then
-        m.skDay = m.worked
-        local s = skillRec(m, b, m.wst or st)
-        s.d = (tonumber(s.d) or 0) + 1
-        if s.lv < CFG.SKILL_MAX and s.d >= s.lv * CFG.DAYS_PER_LEVEL then
-            s.lv, s.d = s.lv + 1, 0
-            print(TAG .. tostring(b.fullname or m.name) .. "'s " .. string.lower(M.TRADE[m.wst or st] or (m.wst or st))
-                .. " rose to level " .. s.lv)
-        end
+-- one worked day toward her next level of a trade
+local function growSkill(m, b, st)
+    local s = skillRec(m, b, st)
+    s.d = (tonumber(s.d) or 0) + 1
+    if s.lv < CFG.SKILL_MAX and s.d >= s.lv * CFG.DAYS_PER_LEVEL then
+        s.lv, s.d = s.lv + 1, 0
+        print(TAG .. tostring(b.fullname or m.name) .. "'s " .. string.lower(M.TRADE[st] or st) .. " rose to level " .. s.lv)
     end
+end
+
+-- one day's points for her at her station st (her record is not changed): points, wellbeing, level, bench tier, the
+-- reason she does no work at all (or nil), and the reading's needs, hurt, bed and loss. 81_CrewCatchUp prices the days
+-- she was away with it, the same sum as the daily grant (ndOver: her needs on that day, as reading's nd).
+local function dayPoints(d, m, b, z, today, st, ndOver)
     local lv = st and skillRec(m, b, st).lv or CFG.SKILL_START
-    local wbNow, nd, hurt, bed, loss = reading(b, z, d, today)
+    local wbNow, nd, hurt, bed, loss = reading(b, z, d, today, false, ndOver)
     local wb = wbNow
     local smp = m.smp
     if type(smp) == "table" and smp.day == today - 1 and (tonumber(smp.n) or 0) > 0 then
         wb = clamp(smp.sum / smp.n - (loss and CFG.LOSS_MALUS or 0), CFG.WB_MIN, CFG.WB_MAX)
     end
-    m.smp = { day = today, sum = 0, n = 0 }
     local tier, bench = benchOf(b)
     -- pipelines: skill books of her trade she read before they were pulped count as levels (at most +5)
     local elv = lv
@@ -513,6 +513,32 @@ local function grant(d, m, b, z, today)
     local pts = CFG.BASE * M.skillFactor(elv) * wb * bench
     local off = offWhy(nd)
     if off then pts = 0 end
+    return pts, wb, lv, tier, off, nd, hurt, bed, loss
+end
+
+-- the days her points were granted (the last GRANTED_KEEP), so a day is paid once: by the grant or by 81_CrewCatchUp.
+-- A record from before this list began counts every day up to its last grant as granted (gdFloor).
+local GRANTED_KEEP = 12
+local function noteGranted(m, today)
+    if type(m.gd) ~= "table" then
+        m.gd = {}
+        if type(m.day) == "number" then m.gdFloor = m.day end
+    end
+    m.gd[#m.gd + 1] = today
+    while #m.gd > GRANTED_KEEP do table.remove(m.gd, 1) end
+end
+
+local function grant(d, m, b, z, today)
+    local st = stationOf(b) or m.st
+    if st then m.st = st end
+    -- a day she worked since the last grant counts once toward her next level
+    if st and type(m.worked) == "number" and m.worked > (tonumber(m.skDay) or -1) then
+        m.skDay = m.worked
+        growSkill(m, b, m.wst or st)
+    end
+    local pts, wb, lv, tier, off, nd, hurt, bed, loss = dayPoints(d, m, b, z, today, st)
+    m.smp = { day = today, sum = 0, n = 0 }
+    noteGranted(m, today)
     m.bal = clamp(tonumber(m.bal) or 0, -CFG.CARRY_CAP, CFG.CARRY_CAP) + pts
     m.pts, m.wb, m.lv, m.tier, m.off, m.day = pts, wb, lv, tier, off, today
     m.why = wordsOf(nd, hurt, bed, loss, true)
@@ -521,8 +547,9 @@ local function grant(d, m, b, z, today)
     m.hurt = hurt
 end
 
--- her record (created when create ~= false), with today's points granted
-local function member(b, z, create)
+-- her record (created when create ~= false), with today's points granted -- unless peek (the crew window's row of a
+-- member with no body: her missed days are settled by 81_CrewCatchUp when she is back, never granted meanwhile)
+local function member(b, z, create, peek)
     local d = store()
     local uid = uidOf(b)
     if not (d and uid) then return nil end
@@ -534,7 +561,7 @@ local function member(b, z, create)
     end
     m.name = tostring(b.fullname or m.name or uid)
     local today = M.today()
-    if today and m.day ~= today then grant(d, m, b, z, today) end
+    if today and m.day ~= today and not peek then grant(d, m, b, z, today) end
     return m, d, today
 end
 M.member = member
@@ -1480,15 +1507,17 @@ end
 M.scanBase = readNow
 
 -- this hour's read of a base, a slice per tick (one at a time, whoever asks; readers keep the last complete read
--- meanwhile); cb(bc) once it is in. No read of the base yet: one in one go.
-local function whenRead(site, player, cb)
+-- meanwhile); cb(bc) once it is in. No read of the base yet: one in one go, unless sliced (81_CrewCatchUp: nobody
+-- waits on it, so even the first read runs a slice per tick; a worker asking meanwhile reads in one go and the
+-- sliced read's callbacks get that one)
+local function whenRead(site, player, cb, sliced)
     local key = siteKey(site)
     local r = READS[key]
     if r then
         if cb then r.cbs[#r.cbs + 1] = cb end
         return
     end
-    if not BC[key] then readNow(site, player, cb); return end
+    if not BC[key] and not sliced then readNow(site, player, cb); return end
     local t0 = msNow()
     r = newRead(site, player, false)
     r.ms = msNow() - t0
@@ -3196,6 +3225,30 @@ function M.installPipes()
 end
 
 M._pipe = { hourNow = hourNow, siteKey = siteKey, PC = PC, LINE = LINE }
+-- for 81_CrewCatchUp (the days a member was away, settled on her return): the same pieces live work runs on
+-- one item of a type out of a base's index and its box, the first (from the end, as takeGood) that ok(item) accepts:
+-- the item, or nil (81_CrewCatchUp: a meal of hers on a day she was away)
+local function takeItem(bc, ft, ok)
+    local e = bc.byType[ft]
+    if e == nil then return nil end
+    e = entryOf(bc, ft)
+    local refs = e.refs
+    for i = #refs, 1, -1 do
+        local r = refs[i]
+        if type(r) == "table" and type(r.s) == "table" and (num(r.u) or 0) > 0 and stillIn(r.s.c, r.it)
+            and (ok == nil or ok(r.it)) and removeItem(r.s.c, r.it) then
+            table.remove(refs, i)
+            e.n, e.items = e.n - r.u, e.items - 1
+            tookOut(bc, ft)
+            return r.it
+        end
+    end
+    return nil
+end
+M._cu = { dayPoints = dayPoints, growSkill = growSkill, lineOf = lineOf, batchOf = batchOf, stationOf = stationOf,
+    store = store, uidOf = uidOf, siteOf = siteOf, siteKey = siteKey, hourNow = hourNow, roomFor = roomFor,
+    indexAdd = indexAdd, unitsOf = unitsOf, weightOf = weightOf, rareFind = rareFind, PC = PC, LINE = LINE,
+    needsOf = needsOf, noteGranted = noteGranted, takeItem = takeItem, CFG = CFG }
 end
 
 -- ---------- 1. the lines ----------

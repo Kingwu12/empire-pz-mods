@@ -263,7 +263,25 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   only after a few game minutes and at least a second, or on a tab switch, and the selection kept; NPC Crew's squad read
   once a refresh or a click (fresh outside one); a failing 75 keep target still adds the line; no game named in 76 or
   78 (mutations: refused meal booked, unseen meal dropped, context left open, wrong average, brain instead of body, data
-  read every frame, a tab switch showing stale data).
+  read every frame, a tab switch showing stale data). Gathered goods (noteGathered) booked by base job and to the
+  worker; no brain, a bad count or no item books nothing and throws nothing; a batch, meal or drink for an earlier day
+  (81's settle) goes to that day, a day the books no longer keep or still to come books nothing.
+- `crewcatchup_test.lua` (81_CrewCatchUp + 75_CrewWork, 62_CrewReloader, 76_CrewEconomy; 1 Dec 2026): a crew member's
+  missed work days settled when the body is back at the base. The smith away days 2-4: 120 nails and 1.74 points carried,
+  the same as working those days live, and the same skill; one console line, King's note, the window's words, the
+  batches booked on their days. Pipelines: 5 sheet metal cut into 20 small sheets, then the fallback (15 scrap), "short
+  of sheet metal". Needs at NPC Crew's rate (28.8 hunger, 48 thirst a day at NeedsRateMult 1, eats at 70): one meal and
+  one drink over three days out of base storage and booked on day 4 (an away meal) and day 3 (the real 76 too); NPC
+  Crew's own Rate.hunger and GetCritical read (2.4 an hour or eating at 40: two meals), not readable: nothing charged; no food: starving days
+  earn nothing; no water spot: parched; a barrel drawn down 1.15 l then 0.85 l; NPC Crew's FoodRules (one not allowed,
+  the soonest to spoil first). At most DAY_BATCHES a day; away 13 days: only days 7-13; the keep target. Never twice: a
+  second stream-in, a reload after the settle, a reload and a lost body in the middle (the same totals), a day granted
+  meanwhile left out, the window's peek grants nothing, 75's hourly pass first on the return day, a save from before
+  the file; no body (away, or missing while King is in the base): nothing, and no brain asked for nil. A fisher and the
+  hunter's fresh meat not settled, said so; the sorter's box; horde nights; no she / her in what King reads; a step a
+  tick and a slow tick said (mutations: a granted day settled, no cap, batches not held to the points, not stamped
+  first, settled days not marked paid, no meal, the needs rate hard-coded, 75's same-day stamp, the body not checked
+  each tick, 75's peek granting). 67 checks.
 - `crewui_test.lua` (78_CrewEconomyUI + 76_CrewEconomy): the Crew economy window's layout. Every drawText / drawRect /
   drawRectBorder, button, box and the portrait recorded with its absolute rect, text measured as characters x a per-font
   width (Small 7, Medium 9, Large 12; heights 13 / 17 / 23). In 108 scenes (Small / Medium / Large x 800x600 / 1280x800 x

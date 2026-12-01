@@ -281,6 +281,19 @@ How the crew work now:
 
 Not checked in the game yet: the 3D picture in this window (NPC Crew's own windows show it the same way; when NPC Crew draws it, NPC Crew's framing is used), the real font widths and the resize corner, that meals and drinks really get counted in the live game, and Assign in the live game. The layout was tested with stand-in fonts at all three text sizes, at 800 x 600 and 1280 x 800, with long names everywhere, and with fonts 10-15% wider and at a 2x font scale. At a 2x font scale in a window narrower than 1440, the tab row is still too crowded. If a meal shows as "food (kind not seen)", the count is right but the food's name was not caught.
 
+## The crew keep working while you're away (1 Dec, night)
+
+You said: "also teh crew away thing is kinda fucked beacuse they stop logging when im away... like do they still do the jbo? didnt we say we can fake it by sure we dont render it but it all calculates after them rendering in?"
+
+- **Yes, now they do.** While you're away the game doesn't run the base, so nobody there works. When a crew member's body loads in at the base again, the days they missed are worked out in one go, at the same rates as live work: the same points, skill, lines and keep targets, and inputs taken from base storage. A smith away three days comes back with the same nails as three days worked in front of you.
+- **They eat and drink from the base for those days,** at NPC Crew's own rate (about a meal every two to three days and a drink every day or two). With no food or no water in the base they work less, and not at all once starving or parched.
+- **Up to 7 days.** A longer trip pays the last week.
+- **What you see:** a note over your head, "While you were away: Sam made 120 nails", with "(short of sheet metal)" when something ran out, and "While you were away: 2 horde nights came to the base" when a horde night hit it. The crew window's Made today tip shows the same for a day. Console lines start with `[EmpireCrewCatchUp]`.
+- **Not caught up:** fishers (NPC Crew already does that itself), farmers, foresters and animal keepers (the game grows crops and moves animals on while you're away anyway), cooking and other recipes that use NPC Crew's own crates, and the hunter's fresh meat (it would arrive days old in a warm box).
+- A crew member who stays missing while you're in the base (the far side of a big base) is caught up once the body loads back in.
+
+Not seen in play yet: it was tested against stand-ins of NPC Crew and the base (food, water spots, a reload in the middle).
+
 ## New mods and house rules (1 Dec, evening)
 
 New mods (nothing is on the PC yet; steps in `docs/ADD-MODS-2026-12-01.md`):

@@ -186,13 +186,34 @@ local function dayRec(d, day)
     local k = tostring(day)
     local r = d.days[k]
     if type(r) ~= "table" then
-        r = { ate = {}, drank = 0, used = {}, made = {} }
+        r = { ate = {}, drank = 0, used = {}, made = {}, got = {} }
         d.days[k] = r
     end
+    if type(r.got) ~= "table" then r.got = {} end
     return r
 end
 
+-- the day a booking goes to: today, or an earlier day still on the books (81_CrewCatchUp books a day a crew member was
+-- away on that day); nil for a day the books no longer keep or a day still to come
+local function bookDay(day)
+    local today = curDay()
+    day = tonumber(day) or today
+    if not (today and day) or day > today or day <= today - CFG.KEEP_DAYS then return nil end
+    return floor(day)
+end
+
 local function bump(t, k, n) t[k] = (tonumber(t[k]) or 0) + n end
+
+-- what one crew member made, per day (the window's "made in 7 days")
+local function bumpWho(d, brain, day, ft, n)
+    local uid = uidOf(brain)
+    if not uid then return end
+    d.who[uid] = type(d.who[uid]) == "table" and d.who[uid] or {}
+    local per = d.who[uid]
+    local dk = tostring(day)
+    per[dk] = type(per[dk]) == "table" and per[dk] or {}
+    bump(per[dk], ft, n)
+end
 
 -- drops days older than the books keep
 function M.prune(today)
@@ -214,10 +235,11 @@ function M.prune(today)
     end
 end
 
--- a batch started (75_CrewWork's TakeInputs wrapper): its goods made, its materials used
-function M.noteJob(brain, job, st, zombie)
+-- a batch started (75_CrewWork's TakeInputs wrapper): its goods made, its materials used. day: the day it counts for
+-- (81_CrewCatchUp: a day she was away), else today
+function M.noteJob(brain, job, st, zombie, day)
     if type(job) ~= "table" then return false end
-    local d, today = store(), curDay()
+    local d, today = store(), bookDay(day)
     if not (d and today) then return false end
     local r = dayRec(d, today)
     local n = tonumber(job.count) or 0
@@ -226,14 +248,7 @@ function M.noteJob(brain, job, st, zombie)
         local key = tostring(st or "other")
         r.made[key] = type(r.made[key]) == "table" and r.made[key] or {}
         bump(r.made[key], ft, n)
-        local uid = uidOf(brain)
-        if uid then
-            d.who[uid] = type(d.who[uid]) == "table" and d.who[uid] or {}
-            local per = d.who[uid]
-            local dk = tostring(today)
-            per[dk] = type(per[dk]) == "table" and per[dk] or {}
-            bump(per[dk], ft, n)
-        end
+        bumpWho(d, brain, today, ft, n)
     end
     if type(job.inputs) == "table" then
         for k, c in pairs(job.inputs) do
@@ -243,10 +258,28 @@ function M.noteJob(brain, job, st, zombie)
     return true
 end
 
+-- goods the crew gathered for free (no inputs), by base job: jobKey "fish", "forest", "farm", "livestock", "water",
+-- "forage", ...; water as fullType "water" in drinks' worth. day as noteJob's. Without a brain (whose work?) or with a
+-- count that is not a positive number it books nothing.
+function M.noteGathered(brain, jobKey, fullType, n, day)
+    n = tonumber(n)
+    if type(brain) ~= "table" or not uidOf(brain) then return false end
+    if not (n and n > 0 and n < math.huge and type(fullType) == "string" and fullType ~= "") then return false end
+    local d, today = store(), bookDay(day)
+    if not (d and today) then return false end
+    local r = dayRec(d, today)
+    local key = tostring(jobKey or "other")
+    r.got[key] = type(r.got[key]) == "table" and r.got[key] or {}
+    bump(r.got[key], fullType, n)
+    bumpWho(d, brain, today, fullType, n)
+    return true
+end
+
 -- away: a meal charged for time the member spent out of range (a catch-up, not NPC Crew's own meal): booked like any
--- meal, and also counted in r.ateAway so "meals a day each, near you" leaves it out
-function M.noteAte(brain, ft, away)
-    local d, today = store(), curDay()
+-- meal, and also counted in r.ateAway so "meals a day each, near you" leaves it out. day as noteJob's (81_CrewCatchUp
+-- books each meal on the day it was for)
+function M.noteAte(brain, ft, away, day)
+    local d, today = store(), bookDay(day)
     if not (d and today) then return false end
     local r = dayRec(d, today)
     bump(r.ate, type(ft) == "string" and ft or "?", 1)
@@ -333,8 +366,8 @@ function M.noteHour(today)
     return true, near, crew
 end
 
-function M.noteDrank(brain)
-    local d, today = store(), curDay()
+function M.noteDrank(brain, day)
+    local d, today = store(), bookDay(day)
     if not (d and today) then return false end
     local r = dayRec(d, today)
     r.drank = (tonumber(r.drank) or 0) + 1
@@ -914,13 +947,17 @@ function M.workerRows()
             -- skill and points (75: the trades with work lines)
             local covered = W and st and type(W.REG) == "table" and W.REG[st] ~= nil
             local m = nil
-            if W and isFn(W, "member") then pcall(function() m = W.member(b, z, covered and true or false) end) end
+            -- a member with no body is not granted her day here (81_CrewCatchUp settles it when she is back)
+            if W and isFn(W, "member") then pcall(function() m = W.member(b, z, covered and true or false, z == nil) end) end
             if type(m) == "table" then
                 local s = type(m.sk) == "table" and st and m.sk[st] or nil
                 row.skill = (type(s) == "table" and s.lv) or m.lv
                 row.skillDays = type(s) == "table" and (tonumber(s.d) or 0) or 0
                 row.skillNeed = (tonumber(row.skill) or 1) * ((W.CFG and W.CFG.DAYS_PER_LEVEL) or 2)
                 row.points, row.left = m.pts, m.bal
+                -- the work days settled when they were back (81_CrewCatchUp), for the "Made today" tip
+                local Cu = EmpireCrewCatchUp
+                if isFn(Cu, "lastOf") and isFn(Cu, "text") then pcall(function() row.caught = Cu.text(Cu.lastOf(m)) end) end
             end
             -- wellbeing
             local wb, words, off, nd, hurt = nil, nil, nil, nil, false
