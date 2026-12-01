@@ -415,8 +415,9 @@ function SC.kings()
   return ok
 end
 
--- 4. 63's "done for today" move (sweep item 12) and the night plan: bedtime wins from 22:00, the move still works by day,
---    and someone 63 moved keeps that record through the night
+-- 4. 63's "standing order met" move (sweep item 12) and the night plan: bedtime wins from 22:00, the move still works by
+--    day, and someone 63 moved keeps that record through the night. (2 Dec 2026, jobs stay put: 63 moves a worker off her
+--    idle bench only to a job the base is short of, so Tia's base has 2 days of food here.)
 function SC.move()
   local ok = true
   fresh()
@@ -424,7 +425,8 @@ function SC.move()
   bed(S, 90, 90); bed(S, 92, 90)
   local PLAN = {{name = "Painkillers", target = 8}}
   local sia = npc("Sia", {site = S, prog = "NPCWork", st = "science", auto = true, crate = "1:1:0:1", plan = PLAN})
-  at(22); hourly()                                          -- 63's hourly pass comes before the ten-minute look
+  EmpireCrewEconomy.economy = function() return {food = {daysLeft = 2}} end
+  at(22); hourly()                                        -- 63's hourly pass comes before the ten-minute look
   ok = chk("4 22:00: 63's hourly pass leaves Sia at the bench (bedtime wins over the move)", prog(sia) == "NPCWork"
     and not called("Sia:OrderFish"), table.concat(calls, ",")) and ok
   tenMin()
@@ -434,9 +436,10 @@ function SC.move()
   bed(S, 90, 90)
   local tia = npc("Tia", {site = S, prog = "NPCWork", st = "science", auto = true, crate = "1:1:0:1", plan = PLAN})
   tia.prevProgram = {name = "NPCStay"}
+  EmpireCrewEconomy.economy = function() return {food = {daysLeft = 2}} end
   at(21); hourly()
   local moved = ((md.EmpireCrewJobs or {}).moved or {})["uid-Tia"]
-  ok = chk("4 21:00: done for today, 63 still moves them to fishing", prog(tia) == "NPCFish" and type(moved) == "table", prog(tia)) and ok
+  ok = chk("4 21:00: standing order met and food short, 63 still moves them to fishing", prog(tia) == "NPCFish" and type(moved) == "table", prog(tia)) and ok
   at(22); tenMin(); tickAll()
   ok = chk("4 22:00: night plan on the job they hold now (fish), Auto remembered", sig(tia) == "fish|fish|sleep" and rec(tia).auto == true
     and prog(tia) == "NPCRoutine" and tia.prodAuto == false) and ok
@@ -654,7 +657,7 @@ local function probe(src81, src63, scen)
   return okL and res == true
 end
 local MUTANTS = {
-  {"63 gives a 'done for today' worker a base job at bedtime", "63", "move",
+  {"63 gives a 'standing order met' worker a base job at bedtime", "63", "move",
     {{"        if isFn(EmpireCrewSleep, \"bedtime\") then why = EmpireCrewSleep.bedtime(z, brain); if why then return end end\n", ""}}},
   {"63 forgets the move record of a sleeper", "63", "move",
     {{"if prog and isFn(EmpireCrewSleep, \"onPlan\") and EmpireCrewSleep.onPlan(b) then prog = nil end", ""}}},
