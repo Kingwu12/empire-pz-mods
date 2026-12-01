@@ -231,6 +231,7 @@ end
 -- the program she really holds: a meal or a knock-down resolves to the job she goes back to, a borrowed errand
 -- (auto-refill using the sorter program) to what she was doing before (NPC Crew's HoldsPost / ResolvedProgram)
 local function jobName(a, brain)
+    local dp = isFn(EmpireCrewSleep, "dayProg") and EmpireCrewSleep.dayProg(brain) or nil; if dp then return dp end   -- asleep
     local name = nil
     if isFn(a.B, "HoldsPost") then
         local ok, _, n = pcall(a.B.HoldsPost, brain)
@@ -249,6 +250,7 @@ local function busyWhy(a, z, brain)
     local why = nil
     local ok = pcall(function()
         if not a.B.MayCommand(z) then why = "not yours to command"; return end
+        if isFn(EmpireCrewSleep, "bedtime") then why = EmpireCrewSleep.bedtime(z, brain); if why then return end end
         if isFn(a.S, "IsOn") and a.S.IsOn(z) then why = "on a shift plan"; return end
         local raw = type(brain.program) == "table" and brain.program.name or nil
         local T = a.B.TRANSIENT_PROGRAMS
@@ -812,7 +814,7 @@ end
 
 local function nameOf(z)
     local n = nil
-    pcall(function() n = BanditBrain.Get(z).fullname end)
+    if z then pcall(function() n = BanditBrain.Get(z).fullname end) end
     return tostring(n or "This crew member")
 end
 
@@ -888,7 +890,7 @@ local function wrapCommit(a)
     local orig = I.CommitForestZone
     local function commit(zombie, x1, y1, x2, y2, zz, extend, opts)
         local fl, b = M._flow, nil
-        pcall(function() b = BanditBrain.Get(zombie) end)
+        if zombie then pcall(function() b = BanditBrain.Get(zombie) end) end
         if not (fl and fl.uid and not extend and uidOf(b) == fl.uid and nowMs() - fl.t <= CFG.FLOW_MS) then
             return orig(zombie, x1, y1, x2, y2, zz, extend, opts)
         end
@@ -1025,13 +1027,15 @@ SETUP.boxes = { label = "Label storage boxes",
 local AREA = {
     { key = "clear", title = "Clear trees", tool = "forest", cursor = "clear", fz = "fclear", slot = "c", job = "forest",
       prog = "NPCForest", doing = "clears trees there", draw = "Draw trees to clear",
-      line = "Fells the wild trees in the area, never the ones the crew planted. The area goes away once it is clear." },
+      line = "Fells the wild trees in the area, never the ones the crew planted, and plants nothing. With a wood yard, the"
+          .. " foresters then tie the logs in fours (2 ropes a bundle) and stack them there. The area goes away once it is clear." },
     { key = "plant", title = "Plant trees", tool = "forest", cursor = "forest", fz = "forest", slot = "f", job = "forest",
       prog = "NPCForest", doing = "plants trees there", draw = "Draw where to plant",
       line = "Plants saplings and grows new trees there. It does not cut down the trees already standing." },
     { key = "yard", title = "Wood yard", tool = "forest", cursor = "yard", fz = "fyard", shared = true, draw = "Draw a wood yard",
-      line = "Foresters stack their logs on the ground here, and the logs stay there: nothing brings them into your"
-          .. " storage. With no yard, logs go to the drop crate and into Empire storage." },
+      line = "Foresters tie their logs in fours (2 ropes a bundle) and stack them on the ground here, logs from Clear trees"
+          .. " areas too, and the logs stay there: nothing brings them into your storage. With no yard, a forester's logs go"
+          .. " to the drop crate and into Empire storage, and logs cut in a Clear trees area stay where they fell." },
     { key = "fish", title = "Fishing spot", tool = "zone", zkind = "fish", job = "fish", prog = "NPCFish",
       doing = "fishes at this base", draw = "Draw a fishing spot",
       line = "Water the crew fish in. A fisher works every fishing spot of the base." },
@@ -1056,6 +1060,12 @@ local EXTRA = {
         tip = "NPC Crew's boil window: pick where the crew boil water to make it safe." } },
 }
 M.AREA_EXTRA = EXTRA
+-- another file's kind of area (81_CrewSleep: crew quarters). It brings list(a, base), remove(base, id), worksOn(b, sk, id).
+function M.addAreaKind(K)
+    if type(K) ~= "table" or type(K.key) ~= "string" or AREA_BY[K.key] then return false end
+    AREA[#AREA + 1] = K; AREA_BY[K.key] = K
+    return true
+end
 
 -- a short list in order, stable (an insertion sort: no comparator contract for Kahlua's sort to trip on)
 local function inOrder(list, before)
@@ -1201,6 +1211,8 @@ local function rawAreas(a, base, K)
             if isFn(WL, "Name") then pcall(function() nm = WL.Name(l) end) end
             out[#out + 1] = { id = l.lid, name = nm or ("Water run " .. i), places = type(l.d) == "table" and #l.d or 0 }
         end
+    elseif isFn(K, "list") then
+        pcall(function() out = K.list(a, base) or out end)
     end
     return out
 end
@@ -1225,6 +1237,8 @@ local function worksOn(a, b, sk, K, id)
     elseif K.key == "water" then
         local w = b.wcarrier
         return type(w) == "table" and w.s == sk and w.l == id
+    elseif isFn(K, "worksOn") then
+        return K.worksOn(b, sk, id) == true
     end
     return false
 end
@@ -1264,6 +1278,7 @@ function M.workAreas(player, want)
         local k = { key = K.key, title = K.title, line = K.line, shared = K.shared == true, noDelete = K.noDelete == true,
                     draw = { label = K.draw, tip = K.drawTip or ("NPC Crew's own drag tool: drag out the area, then press"
                         .. " Finish. This window steps aside while you draw.") }, extra = EXTRA[K.key] or {}, areas = {} }
+        k.nobody, k.whoPre = K.nobody, K.whoPre
         if base then
             for _, r in ipairs(rawAreas(a, base, K)) do
                 local ar = { id = r.id, name = tostring(r.name), size = sizeOf(r.parts), where = whereOf(base.site, r.parts),
@@ -1280,6 +1295,10 @@ function M.workAreas(player, want)
                 local St, has = a.B.Storage, false
                 if isFn(St, "FishCrateOf") then pcall(function() has = St.FishCrateOf(base.site) ~= nil end) end
                 k.note = has and "The fish crate is set." or "No fish crate set yet."
+            end
+            -- 82_CrewWoodYard: logs waiting in cleared areas, no rope, a full yard (plain words, nil when all is well)
+            if (K.key == "clear" or K.key == "yard") and isFn(EmpireWoodYard, "kindNote") then
+                pcall(function() k.note = EmpireWoodYard.kindNote(sk, K.key) end)
             end
         end
         view.kinds[#view.kinds + 1] = k
@@ -1379,7 +1398,7 @@ function M.areaDraw(player, sk, kind, prefer)
         local z = drawerAt(a, sk, prefer)
         if not z then return false, "Nobody from the crew is at this base right now, and NPC Crew's forest tool needs one of them there." end
         local b = nil
-        pcall(function() b = BanditBrain.Get(z) end)
+        if z then pcall(function() b = BanditBrain.Get(z) end) end
         wrapCancel(C, "_cancelF")
         C.Begin(player, z, K.cursor, { sk = sk })
         M._flow = { kind = K.key, sk = sk, site = base.site, uid = uidOf(b), t = nowMs(), prefer = prefer, player = player }
@@ -1395,7 +1414,7 @@ function M.areaDraw(player, sk, kind, prefer)
             local a2, id = jobApi(), nil
             if a2 then for k in pairs(areaIds(a2, base, K)) do if not before[k] then id = k end end end
             showAreas(player, { sk = sk, kind = K.key, id = id, pick = id ~= nil, prefer = prefer, ok = id ~= nil,
-                msg = id and (K.title .. " drawn. Pick who works it.") or "Nothing new was saved. Draw it again." })
+                msg = id and (K.drawnMsg or (K.title .. " drawn. Pick who works it.")) or "Nothing new was saved. Draw it again." })
         end, {})
         M._flow = fl
         return true, "Drag out the " .. K.title:lower() .. ", then press Finish.", "tool"
@@ -1450,6 +1469,8 @@ function M.areaDelete(player, sk, kind, id)
     elseif K.key == "water" then
         if not isFn(I, "WaterListDelete") then return false, "NPC Crew's water list delete isn't there." end
         pcall(function() ok, code = I.WaterListDelete(sk, hit.id) end)
+    elseif isFn(K, "remove") then
+        pcall(function() ok, code = K.remove(base, hit.id) end)
     else
         local Z = a.B.Zones
         if not isFn(Z, "Remove") then return false, "NPC Crew's zone delete isn't there." end
@@ -1830,6 +1851,7 @@ local function tradePass(a, pass, out)
         if uid then known[uid] = true end
         local z = (e.zombie and not e.away) and e.zombie or nil
         local prog = (b and z) and jobName(a, b) or nil
+        if prog and isFn(EmpireCrewSleep, "onPlan") and EmpireCrewSleep.onPlan(b) then prog = nil end   -- asleep: kept as is
         local rec = uid and moved[uid] or nil
         local site, sk = nil, nil
         if prog and standingOrder(b) and (type(rec) == "table" or prog == "NPCWork") then site, sk = baseOf(a, z) end
@@ -1999,7 +2021,7 @@ function M.assignOne(player, z, key)
     local a, why = jobApi()
     if not a then return false, why end
     local b = nil
-    pcall(function() b = BanditBrain.Get(z) end)
+    if z then pcall(function() b = BanditBrain.Get(z) end) end
     if type(b) ~= "table" then return false, "not loaded (too far away)" end
     local name = tostring(b.fullname or "?")
     local busy = busyWhy(a, z, b)
@@ -2025,7 +2047,7 @@ function M.assignOne(player, z, key)
                 if r == nil or r == "" then r = "no reason given" end
                 return false, name .. ": NPC Crew didn't change the trade (" .. tostring(r) .. ")"
             end
-            pcall(function() b = BanditBrain.Get(z) or b end)
+            if z then pcall(function() b = BanditBrain.Get(z) or b end) end
             m.b = b
             print(LOG .. name .. ": trade changed to " .. (TRADE_WORD[key] or key) .. " (Crew economy window)")
         end

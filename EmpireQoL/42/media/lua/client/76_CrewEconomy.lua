@@ -186,13 +186,34 @@ local function dayRec(d, day)
     local k = tostring(day)
     local r = d.days[k]
     if type(r) ~= "table" then
-        r = { ate = {}, drank = 0, used = {}, made = {} }
+        r = { ate = {}, drank = 0, used = {}, made = {}, got = {} }
         d.days[k] = r
     end
+    if type(r.got) ~= "table" then r.got = {} end
     return r
 end
 
+-- the day a booking goes to: today, or an earlier day still on the books (81_CrewCatchUp books a day a crew member was
+-- away on that day); nil for a day the books no longer keep or a day still to come
+local function bookDay(day)
+    local today = curDay()
+    day = tonumber(day) or today
+    if not (today and day) or day > today or day <= today - CFG.KEEP_DAYS then return nil end
+    return floor(day)
+end
+
 local function bump(t, k, n) t[k] = (tonumber(t[k]) or 0) + n end
+
+-- what one crew member made, per day (the window's "made in 7 days")
+local function bumpWho(d, brain, day, ft, n)
+    local uid = uidOf(brain)
+    if not uid then return end
+    d.who[uid] = type(d.who[uid]) == "table" and d.who[uid] or {}
+    local per = d.who[uid]
+    local dk = tostring(day)
+    per[dk] = type(per[dk]) == "table" and per[dk] or {}
+    bump(per[dk], ft, n)
+end
 
 -- drops days older than the books keep
 function M.prune(today)
@@ -214,10 +235,11 @@ function M.prune(today)
     end
 end
 
--- a batch started (75_CrewWork's TakeInputs wrapper): its goods made, its materials used
-function M.noteJob(brain, job, st, zombie)
+-- a batch started (75_CrewWork's TakeInputs wrapper): its goods made, its materials used. day: the day it counts for
+-- (81_CrewCatchUp: a day she was away), else today
+function M.noteJob(brain, job, st, zombie, day)
     if type(job) ~= "table" then return false end
-    local d, today = store(), curDay()
+    local d, today = store(), bookDay(day)
     if not (d and today) then return false end
     local r = dayRec(d, today)
     local n = tonumber(job.count) or 0
@@ -226,14 +248,7 @@ function M.noteJob(brain, job, st, zombie)
         local key = tostring(st or "other")
         r.made[key] = type(r.made[key]) == "table" and r.made[key] or {}
         bump(r.made[key], ft, n)
-        local uid = uidOf(brain)
-        if uid then
-            d.who[uid] = type(d.who[uid]) == "table" and d.who[uid] or {}
-            local per = d.who[uid]
-            local dk = tostring(today)
-            per[dk] = type(per[dk]) == "table" and per[dk] or {}
-            bump(per[dk], ft, n)
-        end
+        bumpWho(d, brain, today, ft, n)
     end
     if type(job.inputs) == "table" then
         for k, c in pairs(job.inputs) do
@@ -243,10 +258,28 @@ function M.noteJob(brain, job, st, zombie)
     return true
 end
 
+-- goods the crew gathered for free (no inputs), by base job: jobKey "fish", "forest", "farm", "livestock", "water",
+-- "forage", ...; water as fullType "water" in drinks' worth. day as noteJob's. Without a brain (whose work?) or with a
+-- count that is not a positive number it books nothing.
+function M.noteGathered(brain, jobKey, fullType, n, day)
+    n = tonumber(n)
+    if type(brain) ~= "table" or not uidOf(brain) then return false end
+    if not (n and n > 0 and n < math.huge and type(fullType) == "string" and fullType ~= "") then return false end
+    local d, today = store(), bookDay(day)
+    if not (d and today) then return false end
+    local r = dayRec(d, today)
+    local key = tostring(jobKey or "other")
+    r.got[key] = type(r.got[key]) == "table" and r.got[key] or {}
+    bump(r.got[key], fullType, n)
+    bumpWho(d, brain, today, fullType, n)
+    return true
+end
+
 -- away: a meal charged for time the member spent out of range (a catch-up, not NPC Crew's own meal): booked like any
--- meal, and also counted in r.ateAway so "meals a day each, near you" leaves it out
-function M.noteAte(brain, ft, away)
-    local d, today = store(), curDay()
+-- meal, and also counted in r.ateAway so "meals a day each, near you" leaves it out. day as noteJob's (81_CrewCatchUp
+-- books each meal on the day it was for)
+function M.noteAte(brain, ft, away, day)
+    local d, today = store(), bookDay(day)
     if not (d and today) then return false end
     local r = dayRec(d, today)
     bump(r.ate, type(ft) == "string" and ft or "?", 1)
@@ -333,8 +366,8 @@ function M.noteHour(today)
     return true, near, crew
 end
 
-function M.noteDrank(brain)
-    local d, today = store(), curDay()
+function M.noteDrank(brain, day)
+    local d, today = store(), bookDay(day)
     if not (d and today) then return false end
     local r = dayRec(d, today)
     r.drank = (tonumber(r.drank) or 0) + 1
@@ -698,8 +731,19 @@ local PAUSE_STATUS = {
     norecipe   = { "needs", "needs you: a line in their order is missing" },
     cratego    = { "needs", "needs you: their crate is gone" },
     unreach    = { "needs", "needs you: can't reach their crate" },
+    -- (1 Dec 2026, King: the window said "working" for members who were stuck) the rest of NPC Crew's prodPause codes:
+    -- PickNext (Production.lua:7084 recipes, :7191 cratefgn), AutoStart (:8022-8040 busy, nostation, tier, nopower,
+    -- unknown), the "goods vanish" guard (Programs.lua:3822 sunk). NPC Crew's own sentences: StatusText :5479-5505.
+    recipes    = { "needs", "paused: waiting for the server's recipe list" },
+    cratefgn   = { "needs", "needs you: their crate is in another player's base" },
+    busy       = { "working", "working: at the bench" },
+    nostation  = { "needs", "needs you: their bench is gone" },
+    tier       = { "needs", "needs you: the next line needs a better bench" },
+    nopower    = { "needs", "needs you: their bench has no power" },
+    unknown    = { "needs", "needs you: a line makes an item this game doesn't have" },
+    sunk       = { "needs", "needs you: order stopped, what they make isn't staying in storage" },
 }
-M.PAUSE_STATUS = PAUSE_STATUS
+M.PAUSE_STATUS = PAUSE_STATUS   -- 75 may read the same map (75's own PAUSE / NPC_WORD stay as they are)
 function M.pauseStatus(code, W)
     local p = PAUSE_STATUS[code or ""]
     if p then return p[2], p[1] end
@@ -724,22 +768,306 @@ local function benchStep(uid, st)
     return { key = "bench", label = "Find a bench", tip = "Same as Assign for their trade: a free bench, or the one they parked.",
              run = function(player) return M.assign(player, uid, st) end }
 end
+-- a downed member: NPC Crew's own Help up (83_CrewHelpUp), also when they are out of range (NPC Crew brings them first)
+local function helpUpStep(uid)
+    return { key = "helpup", label = "Help up", anyRange = true,
+             tip = "NPC Crew's own Help up: they stand and go back to their job. Not loaded or moved off while down: brought to you first.",
+             run = function(player)
+                 local H = EmpireCrewHelpUp
+                 if not isFn(H, "helpUp") then return false, "Crew help-up (83_CrewHelpUp) isn't loaded" end
+                 return H.helpUp(uid, player)
+             end }
+end
+
+-- ---------- stuck at a base job or the bench: NPC Crew's own reasons (1 Dec 2026) ----------
+-- Base jobs: Fishing.StatusOf (BanditsNPCFishing.lua:3733, brain.fishWait), Farm.StatusOf (BanditsNPCFarm.lua:2522),
+-- Livestock.StatusOf (BanditsNPCLivestock.lua:2967) give a key; the forester has none, its last spoken line is
+-- brain.forestSaid (BanditsNPCForestJob.lua:113 sayOnce, cleared on real work :129). { kind, words }; a key not here
+-- (walking, harvesting, a break) leaves "working".
+local BASE_READ = { NPCFish = "Fishing", NPCFarm = "Farm", NPCLivestock = "Livestock" }
+local WAIT_ANY = {
+    unloaded = { "needs", "needs you: their work area isn't loaded, go nearer" },
+    nozone = { "needs", "needs you: no work area for this job at the base" },
+    nowater = { "needs", "needs you: no water near their work area" },
+    srcforeign = { "needs", "needs you: the nearest water is in another player's base" },
+    cantreach = { "needs", "needs you: can't reach where the work is" },
+    bagfull = { "needs", "needs you: their bag is too full" },
+    bagfullh = { "needs", "needs you: their bag is too full" },
+    bagfullc = { "needs", "needs you: their bag is too full" },
+    nocrate = { "needs", "needs you: no produce crate or intake crate" },
+    cratefull = { "needs", "needs you: the produce crate is full" },
+    crateaway = { "needs", "needs you: the produce crate isn't loaded, go nearer" },
+    crategone = { "needs", "needs you: the produce crate is gone" },
+    barrelempty = { "needs", "needs you: the water barrel is empty" },
+    barrelaway = { "needs", "needs you: the water barrel isn't loaded, go nearer" },
+    barrelgone = { "needs", "needs you: the water barrel is gone" },
+    barrelnotwater = { "needs", "needs you: the water barrel holds something other than water" },
+    barrelforeign = { "needs", "needs you: the water barrel is in another player's base" },
+    barrelcantreach = { "needs", "needs you: can't reach the water barrel" },
+}
+local BASE_WAIT = {
+    NPCFish = {
+        nobait = { "needs", "needs you: no bait" },
+        baitbanned = { "needs", "needs you: their bait isn't allowed in this fishing zone" },
+        baituseless = { "needs", "needs you: their bait is no use at their skill" },
+        full = { "needs", "needs you: nowhere to put the fish" },
+        nozone = { "needs", "needs you: no fishing zone" },
+        nowater = { "needs", "needs you: no water to fish in their zone" },
+        taken = { "needs", "needs you: every fishing spot in their zone is taken" },
+        unloaded = { "needs", "needs you: their fishing zone isn't loaded, go nearer" },
+        nocrate = { "needs", "needs you: no fish crate or intake crate" },
+        cratefull = { "needs", "needs you: the fish crate is full" },
+        crateunloaded = { "needs", "needs you: the fish crate isn't loaded, go nearer" },
+        cratestuck = { "needs", "needs you: can't reach the fish crate" },
+        crategone = { "needs", "needs you: the fish crate is gone" },
+    },
+    NPCFarm = {
+        idle = { "done", "done for now: nothing to do in the fields yet" },
+        nozone = { "needs", "needs you: no field at this base" },
+        noway = { "needs", "needs you: can't reach a free spot at the field" },
+        foreign = { "needs", "needs you: the field is in another player's base" },
+        off = { "needs", "needs you: field work is switched off" },
+        canlow = { "needs", "needs you: their bucket is almost empty and can't be topped up here" },
+        nowater = { "needs", "needs you: no water near the field" },
+        cantreach = { "needs", "needs you: can't reach the furrows that need water" },
+        rain = { "working", "working: it's raining, the furrows get water anyway" },
+        cratecantreach = { "needs", "needs you: can't reach the produce crate" },
+        craterefused = { "needs", "needs you: the produce crate didn't take the harvest (they try again later)" },
+        toheavy = { "needs", "needs you: the harvest won't fit in their bag" },
+    },
+    NPCLivestock = {
+        idle = { "done", "done for now: nothing to do for the animals" },
+        nozone = { "needs", "needs you: no animal zone at this base" },
+        noanimals = { "needs", "needs you: no animals in their zone yet" },
+        cantreach = { "needs", "needs you: can't reach a water trough" },
+        nopour = { "needs", "needs you: a water trough won't take water" },
+        nofeed = { "needs", "needs you: no feed they're allowed to use" },
+        feedwater = { "needs", "needs you: a feed trough has water in it" },
+        nofeedput = { "needs", "needs you: a feed trough won't take feed" },
+        feedcantreach = { "needs", "needs you: can't reach a feed trough" },
+        feedcrate = { "needs", "needs you: the feed is in a crate they can't use" },
+        feedbagfull = { "needs", "needs you: their bag is too full" },
+        bagfullclean = { "needs", "needs you: their bag is too full" },
+        bagfulleggs = { "needs", "needs you: their bag is too full" },
+        doorclosed = { "needs", "needs you: a coop with eggs is closed, open its door or egg hatch" },
+        cleanclosed = { "needs", "needs you: a dirty coop is closed, open its door" },
+        coopcantreach = { "needs", "needs you: can't reach a coop" },
+        groundcantreach = { "needs", "needs you: can't reach eggs, feathers or wool on the ground" },
+        birdout = { "working", "working: waiting for the birds to come back to the coop" },
+    },
+    NPCForest = {
+        norope = { "needs", "needs you: no rope to bundle the wood" },
+        nosapling = { "needs", "needs you: no saplings to plant" },
+        noroomkeep = { "needs", "needs you: their bag is too full" },
+        intakefull = { "needs", "needs you: the intake crate is full" },
+        nointake = { "needs", "needs you: no intake crate to empty their bag into" },
+        clearstuck = { "needs", "needs you: can't reach the last trees in their clearing area" },
+        clearfar = { "needs", "needs you: go nearer so they can finish the clearing" },
+        nozone = { "needs", "needs you: no forest area" },
+        yardfull = { "working", "working: the wood yard is full, bundles go to the intake" },
+        waiting = { "done", "done for now: the wood is planted and tidy" },
+    },
+}
+-- the waits that are a missing tool: { words, 69_CrewRestock's tool kind (TOOL_KINDS) to look for it in storage }
+local BASE_TOOL = {
+    NPCFish = { norod = { "fishing rod", "rod" } },
+    NPCFarm = { nocan = { "bucket or watering can", "bucket" }, nocuttool = { "cutting tool (knife, machete or axe)", "cut" },
+                nofelltool = { "axe", "fellaxe" } },
+    NPCLivestock = { nobucket = { "bucket", "bucket" }, norake = { "rake", nil } },
+    NPCForest = { noaxe = { "axe", "axe" }, nospade = { "shovel", "spade" } },
+}
+-- the jobs whose missing tool 69's hourly pass (63's auto jobs) carries over from base storage: a trade's tools for an
+-- outstanding line that takes inputs (69 wantsOf), the forester's, fisher's and farmer's (69 M.tools)
+local RESTOCKED = { NPCWork = true, NPCForest = true, NPCFish = true, NPCFarm = true }
+M.BASE_WAIT, M.WAIT_ANY, M.BASE_TOOL = BASE_WAIT, WAIT_ANY, BASE_TOOL
+
+local function baseKey(prog, b)
+    if prog == "NPCForest" then
+        local k = b.forestSaid
+        if type(k) ~= "string" then return nil end
+        return k:find("^nozone") and "nozone" or k
+    end
+    local Mo = BASE_READ[prog] and type(BanditsNPC) == "table" and BanditsNPC[BASE_READ[prog]] or nil
+    if not isFn(Mo, "StatusOf") then return nil end
+    local key = nil
+    pcall(function() key = Mo.StatusOf(b) end)
+    return type(key) == "string" and key or nil
+end
+
+-- "an axe", "a saw", "pliers"
+local function aTool(name)
+    local n = tostring(name):lower()
+    if n:find("s$") and not n:find("ss$") then return n end
+    return (n:find("^[aeiou]") and "an " or "a ") .. n
+end
+M.aTool = aTool
+
+-- base storage holds one: true / false, nil when not known. A trade's tool key: 31's storage index (the boxes Empire
+-- knows, by type, NPC Crew's KeyTypes). A base job's tool: 69's own tool test (TOOL_KINDS) on the items of those boxes.
+local STORE_SEEN = {}
+local function storeHas(key, kind)
+    local C = EmpireBaseCache
+    local idx = nil
+    if isFn(C, "peek") then pcall(function() idx = C.peek() end) end
+    if not (type(idx) == "table" and type(idx.byType) == "table") then return nil end
+    if key then
+        local types = nil
+        pcall(function() types = Prod().KeyTypes(key) end)
+        if type(types) ~= "table" then return nil end
+        -- a broken one doesn't count: 69 moves only what Storage.UsableTool passes (Storage.lua:5881), and the index (31)
+        -- counts every piece, so the boxes it names are asked through NPC Crew's CountUsableTypeIn (:6233)
+        local St = BanditsNPC and BanditsNPC.Storage
+        local count = isFn(St, "CountUsableTypeIn") and St.CountUsableTypeIn or nil
+        for _, ft in ipairs(types) do
+            local r = idx.byType[ft]
+            if type(r) == "table" and (tonumber(r.count) or 0) > 0 then
+                if not count then return true end
+                for _, c in ipairs(type(r.containers) == "table" and r.containers or {}) do
+                    local ok, n = pcall(count, c, ft)
+                    if ok and (tonumber(n) or 0) > 0 then return true end
+                end
+            end
+        end
+        return false
+    end
+    local R = EmpireCrewRestock
+    local K = kind and R and type(R.TOOL_KINDS) == "table" and R.TOOL_KINDS[kind] or nil
+    if not (K and type(K.fits) == "function") then return nil end
+    local seen = STORE_SEEN[kind]
+    if seen and nowMs() - seen.at < 30000 and seen.built == idx.builtMs then return seen.has end
+    local a, has = { B = BanditsNPC }, false
+    for _, c in ipairs(type(idx.containers) == "table" and idx.containers or {}) do
+        pcall(function()
+            local items = c:getItems()
+            for i = 0, items:size() - 1 do
+                if K.fits(a, items:get(i)) then has = true; return end
+            end
+        end)
+        if has then break end
+    end
+    STORE_SEEN[kind] = { at = nowMs(), built = idx.builtMs, has = has }
+    return has
+end
+
+-- the tool a member waits for, or nil: { key (NPC Crew's tool key, trades), name, store, restock }.
+-- The bench: the batch in hand waits for one (StatusText "Waiting for a tool", Production.lua:5561 MissingTool), or the
+-- order says "no materials" and an outstanding line has none (LineIssue "notool" :8010, which PickNext folds into
+-- "nomats" :7186-7201; outstanding = NPC Crew's own count below the line's target, :7178). A base job: its tool wait.
+local function toolNeed(b, z, prog, st)
+    if prog ~= "NPCWork" then
+        local t = BASE_TOOL[prog] and BASE_TOOL[prog][baseKey(prog, b) or ""]
+        if not t then return nil end
+        return { name = t[1], store = storeHas(nil, t[2]), restock = RESTOCKED[prog] == true }
+    end
+    local P = Prod()
+    if not (P and isFn(P, "MissingTool")) then return nil end
+    local crate, body, key, takes = nil, nil, nil, false
+    pcall(function() crate = P.CrateOf(b) end)
+    pcall(function() body = P.BodyOf(b) end)
+    body = body or z
+    local function takesSome(t) if type(t) == "table" then for _ in pairs(t) do return true end end return false end
+    if type(b.prodJob) == "table" then
+        if b.prodJob.finishHour then return nil end
+        pcall(function() key = P.MissingTool(body, crate, b.prodJob) end)
+        takes = takesSome(b.prodJob.inputs)
+    elseif b.prodPause == "nomats" and st then
+        local plan = type(b.prodPlan) == "table" and b.prodPlan or {}
+        local site = nil
+        pcall(function() site = BanditsNPC.Haul.FindSite(z, 60) end)
+        for i = 1, #plan do
+            local e, r = plan[i], nil
+            if type(e) == "table" then pcall(function() r = P.RecipeByName(st, e.name) end) end
+            if site and type(r) == "table" and type(r.tools) == "table" then
+                local have, unsure = 0, true
+                pcall(function() have, unsure = P.StockOf(site, r.output, z) end)
+                local issue = nil
+                if not unsure and (tonumber(have) or 0) < (tonumber(e.target) or 0) then
+                    pcall(function() issue = P.LineIssue(b, r) end)
+                end
+                if issue == "notool" then pcall(function() key = P.MissingTool(body, crate, r) end) end
+                if key then takes = takesSome(r.inputs); break end
+            end
+        end
+    end
+    if not key then return nil end
+    local name = tostring(key)
+    pcall(function() name = tostring(P.KeyName(key)) end)
+    return { key = key, name = name:lower(), store = storeHas(key), restock = takes }
+end
+
+local function autoOn()
+    local J, on = Jobs(), false
+    if isFn(J, "isAuto") then pcall(function() on = J.isAuto() == true end) end
+    return on
+end
+
+-- "needs you: no saw", or a wait when 69's hourly pass will carry one over from base storage
+local function toolStatus(row, b, z, prog, st)
+    local t = toolNeed(b, z, prog, st)
+    if not t then return nil end
+    row.tool = t
+    if t.store and t.restock and autoOn() then
+        return "waiting: the hourly restock brings " .. aTool(t.name) .. " from storage", "working"
+    end
+    if t.store then return "needs you: no " .. t.name .. " on them (one is in base storage)", "needs" end
+    return "needs you: no " .. t.name, "needs"
+end
+
+-- a base job's wait in our words, or nil (working)
+local function baseStatus(row, b, z, prog)
+    local key = baseKey(prog, b)
+    if not key then return nil end
+    if BASE_TOOL[prog] and BASE_TOOL[prog][key] then return toolStatus(row, b, z, prog, nil) end
+    local w = (BASE_WAIT[prog] and BASE_WAIT[prog][key]) or WAIT_ANY[key]
+    if w then return w[2], w[1] end
+    return nil
+end
+
+-- a finished batch they can't hand in (NPCWork's stuck delivery, Programs.lua:3470-3502: marks read by StatusText :5398-5415)
+local function dropStatus(b)
+    if not b.prodDropStuck then return nil end
+    local P, uid, now = Prod(), uidOf(b), nowMs()
+    local function marked(t) return type(t) == "table" and uid and type(t[uid]) == "number" and now < t[uid] end
+    if P and marked(P._dropUnreach) then return "needs you: can't reach storage to hand in what they made", "needs" end
+    if P and marked(P._dropNoSpot) then return "needs you: nowhere to put what they made (no intake crate, no bin with room)", "needs" end
+    return nil
+end
 
 function M.statusOf(row, b, z, prog, raw, st, off, hurt, W)
     local pause = b.prodPause
     local ps, pk = nil, nil
-    if st and pause then ps, pk = M.pauseStatus(pause, W) end
+    if st and pause then
+        ps, pk = M.pauseStatus(pause, W)
+        if not ps then ps, pk = "paused: " .. tostring(pause), "needs" end   -- a code nobody here knows: never "working"
+    end
     local s, k = nil, nil
-    if not z then s, k = "out of range", "away"
-    elseif b.downed then s, k = "unwell: downed", "unwell"
+    if not z and b.downed then
+        s, k = "unwell: downed, out of range", "unwell"
+        row.fix = helpUpStep(row.uid)
+    elseif not z then s, k = "out of range", "away"
+    elseif b.downed then
+        -- 83_CrewHelpUp helps them up once it is safe; its reason for waiting, when it has one
+        s, k = "unwell: downed", "unwell"
+        local H = EmpireCrewHelpUp
+        local w = isFn(H, "waitWord") and H.waitWord(row.uid) or nil
+        if type(w) == "string" and w ~= "" then s = s .. ", " .. w end
+        row.fix = helpUpStep(row.uid)
     elseif off then s, k = "unwell: " .. off, "unwell"
     elseif hurt then s, k = "unwell: hurt", "unwell"
     elseif raw == "NPCRoutine" then s, k = "resting: eating or sleeping", "resting"
-    elseif prog == "NPCWork" and type(b.prodJob) == "table" then s, k = "working: " .. tostring(b.prodJob.name or "a batch"), "working"
-    elseif prog == "NPCWork" and b.prodDrop then s, k = "working: carrying goods to storage", "working"
-    elseif prog == "NPCWork" and ps then s, k = ps, pk
+    elseif prog == "NPCWork" and type(b.prodJob) == "table" then
+        s, k = toolStatus(row, b, z, prog, st)
+        if not s then s, k = "working: " .. tostring(b.prodJob.name or "a batch"), "working" end
+    elseif prog == "NPCWork" and b.prodDrop then
+        s, k = dropStatus(b)
+        if not s then s, k = "working: carrying goods to storage", "working" end
+    elseif prog == "NPCWork" and ps then
+        if pause == "nomats" then s, k = toolStatus(row, b, z, prog, st) end
+        if not s then s, k = ps, pk end
     elseif prog == "NPCWork" then s, k = "working: at the bench", "working"
-    elseif WORKING[prog or ""] then s, k = "working: " .. tostring(row.job or "on the job"), "working"
+    elseif WORKING[prog or ""] then
+        s, k = baseStatus(row, b, z, prog)
+        if not s then s, k = "working: " .. tostring(row.job or "on the job"), "working" end
     elseif ps then s, k = ps, pk
     elseif st and not row.bench then
         local J = Jobs()
@@ -753,8 +1081,31 @@ function M.statusOf(row, b, z, prog, raw, st, off, hurt, W)
         s, k = "no job (" .. tostring(row.job or "?") .. ")", "idle"
     end
     if k == "needs" and pause == "workoff" then row.fix = workDaysOn() end
+    if k == "needs" and pause == "nostation" and st and prog == "NPCWork" then row.fix = benchStep(row.uid, st) end
     row.status, row.kind = s, k
     return s, k
+end
+
+-- (1 Dec 2026, tool wear) the planner's to-dos (80): one line per loaded member stopped for a tool, unless 69's hourly
+-- pass is about to carry one over from base storage. { uid, name, tool, text }
+function M.toolTodos()
+    local out = {}
+    if mpClient() then return out end
+    for _, e in ipairs(entries()) do
+        local b = liveBrain(e)
+        local z = (e.zombie and not e.away) and e.zombie or nil
+        local prog = b and progOf(b) or nil
+        if b and z and not b.downed and (prog == "NPCWork" or BASE_TOOL[prog or ""]) then
+            local t = nil
+            pcall(function() t = toolNeed(b, z, prog, stationOf(b)) end)
+            local name = tostring(b.fullname or e.name or uidOf(b))
+            local text = nil
+            if t and t.store ~= true then text = "Craft or find " .. aTool(t.name) .. " for " .. name
+            elseif t and not (t.restock and autoOn()) then text = "Give " .. name .. " " .. aTool(t.name) .. " from base storage" end
+            if text then out[#out + 1] = { uid = uidOf(b), name = name, tool = t.name, text = text } end
+        end
+    end
+    return out
 end
 
 -- ---------- out of range (1 Dec 2026) ----------
@@ -914,19 +1265,26 @@ function M.workerRows()
             -- skill and points (75: the trades with work lines)
             local covered = W and st and type(W.REG) == "table" and W.REG[st] ~= nil
             local m = nil
-            if W and isFn(W, "member") then pcall(function() m = W.member(b, z, covered and true or false) end) end
+            -- a member with no body is not granted her day here (81_CrewCatchUp settles it when she is back)
+            if W and isFn(W, "member") then pcall(function() m = W.member(b, z, covered and true or false, z == nil) end) end
             if type(m) == "table" then
                 local s = type(m.sk) == "table" and st and m.sk[st] or nil
                 row.skill = (type(s) == "table" and s.lv) or m.lv
                 row.skillDays = type(s) == "table" and (tonumber(s.d) or 0) or 0
                 row.skillNeed = (tonumber(row.skill) or 1) * ((W.CFG and W.CFG.DAYS_PER_LEVEL) or 2)
                 row.points, row.left = m.pts, m.bal
+                -- the work days settled when they were back (81_CrewCatchUp), for the "Made today" tip
+                local Cu = EmpireCrewCatchUp
+                if isFn(Cu, "lastOf") and isFn(Cu, "text") then pcall(function() row.caught = Cu.text(Cu.lastOf(m)) end) end
             end
             -- wellbeing
             local wb, words, off, nd, hurt = nil, nil, nil, nil, false
             if W and isFn(W, "wellbeing") then pcall(function() wb, words, off, nd, hurt = W.wellbeing(b, z) end) end
             row.wellbeing, row.why = wb, words or ""
             row.needs = type(nd) == "table" and nd or nil
+            if isFn(EmpireCrewSleep, "cardLine") then   -- 81: where they sleep (the card's "Sleeps in")
+                pcall(function() row.sleeps, row.sleepsOk, row.sleepsTip = EmpireCrewSleep.cardLine(b, z) end)
+            end
             -- status (1 Dec 2026, King: "right now it shows no one working"): working (at their job now), done for
             -- today (the day's work is done: counts with the working), needs you (can't work until King does
             -- something: the reason, and a button when there is one), resting, unwell, out of range; "no job" only
@@ -941,6 +1299,7 @@ function M.workerRows()
                     if KIND_OK[kind] and not (kind == "idle" and row.kind ~= "idle") then row.kind = kind end
                 end
             end
+            if isFn(EmpireCrewPresence, "row") then pcall(EmpireCrewPresence.row, row, b, z, prog, raw) end   -- 82: Follow/Stay
             -- made today and in 7 days
             local per = d and d.who[uid] or nil
             row.today = today and madeList(per, today, today) or {}
@@ -1242,7 +1601,7 @@ function M.runSetup(player, uid, nxt)
     if mpClient() then return false, "Crew jobs work in single player only" end
     local z, b = find(uid)
     if not b then return false, "not in the crew any more" end
-    if not z then return false, tostring(b.fullname or "This crew member") .. " is out of range: go near them first" end
+    if not z and not nxt.anyRange then return false, tostring(b.fullname or "This crew member") .. " is out of range: go near them first" end
     if not player then pcall(function() player = getSpecificPlayer(0) end) end
     local function done(ok, msg, again) return M.setupDone(uid, player, ok, msg, again) end
     local ok, r1, r2, r3 = pcall(nxt.run, player, z, done)
@@ -2242,8 +2601,22 @@ end
 -- the tab's data: EmpireCrewHandsOff.status, read once (the window calls it with every refresh)
 function M.handsOff(player)
     local H = EmpireCrewHandsOff
-    if not isFn(H, "status") then return M.handsOffView(nil, player) end
-    return M.handsOffView(H.status(player), player)
+    local v
+    if not isFn(H, "status") then v = M.handsOffView(nil, player) else v = M.handsOffView(H.status(player), player) end
+    -- 82_CrewWoodYard: no rope for the wood yard, a full wood yard (only King can fix either)
+    local WY = EmpireWoodYard
+    if type(v) == "table" and type(v.needs) == "table" and isFn(WY, "kingNeeds") then
+        local ok, list = pcall(WY.kingNeeds)
+        if ok and type(list) == "table" then
+            for _, n in ipairs(list) do
+                if type(n) == "table" and type(n.text) == "string" then v.needs[#v.needs + 1] = n end
+            end
+        end
+    end
+    if type(v) == "table" and type(v.needs) == "table" and isFn(EmpireCrewSleep, "needs") then   -- 81: the Beds line
+        pcall(function() for _, n in ipairs(EmpireCrewSleep.needs()) do v.needs[#v.needs + 1] = n end end)
+    end
+    return v
 end
 
 -- the tab's switch: 79's toggle (its halo says ON / OFF)

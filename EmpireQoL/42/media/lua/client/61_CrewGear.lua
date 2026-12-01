@@ -146,7 +146,7 @@ end
 
 local function liveBrain(m)
     local b = nil
-    pcall(function() b = BanditBrain.Get(m.z) end)
+    if m.z then pcall(function() b = BanditBrain.Get(m.z) end) end
     if type(b) ~= "table" then b = m.brain end
     return b
 end

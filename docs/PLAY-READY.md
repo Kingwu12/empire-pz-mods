@@ -224,15 +224,50 @@ Your calls: the crew's base should be the base you defined, it should reach some
 - **Your bed is yours.** The bed you sleep in becomes yours and the crew keeps off it. Sleep in another bed and that one is yours instead. Right-click a bed: "Empire: My bed (crew keep off)" marks it, "Empire: Let the crew use this bed" shares it. A crew member you gave your bed in the crew's window loses it and takes a free bed, so put enough beds in the crew quarters.
 - **Not seen in play yet.** The `[EmpireCrewBase]`, `[EmpireCrewFarm]` and `[EmpireKingsBed]` lines in console.txt say what happened each time.
 
-## Why crew show as "away" (30 Nov, night)
+## The crew go to bed at night, each in a bed of their own (1 Dec, night)
+
+You said: "NPCs arent going to bed and sleeping at night... coudl we have each NPC literally claims a bed and bed influences their happiness? so we need to build beds? and have rooms quaters?"
+
+Why they stayed up: NPC Crew only sends someone to bed while they stand around or relax and are already tired. Anyone with a job worked through the night until they dropped.
+
+What happens now, with nothing to click:
+- **Bed at 22:00, up at 6:00.** At 22:00 every crew member on a job at a crew base gets NPC Crew's own shift plan switched on: their job by day, Sleep at night. NPC Crew walks them to their bed and wakes them at 6:00, and then the plan is switched off again, so they go back to the job they had (and back on Auto if they were).
+- **Your own shift plans are never touched.** A plan you set up or switched on in NPC Crew's Orders tab stays yours, and so do followers, guards and crew you told to stay. Switch someone's plan off at night and they stay up that night.
+- **Each member takes a crew bed of their own.** Never your bed (the one you sleep in or marked "My bed"), never two in one bed. A bed you gave someone by hand in the Orders tab stays theirs. Pick a bed up, sleep in it yourself, or lose a member, and the bed goes to someone else within the hour.
+- **Crew quarters.** Crew economy window > Work areas > Crew quarters > "Draw crew quarters", then drag over the rooms. Beds in there are given out first, and by day someone sleeping elsewhere moves into a free one. The list shows who sleeps there.
+- **When beds run short,** the Hands off tab says "Beds: 4 of 6 crew have a bed. Build or bring 2 more beds." with a Crew quarters button. Until then the ones without a bed sleep in any free bed NPC Crew finds, or on the floor.
+- **Each crew card** says where they sleep: "Sleeps in: good bed, crew quarters", or "no bed of their own yet" in amber.
+
+Does a better bed make them happier? Honest answer: NPC Crew has no happiness, and it never looks at how good a crew member's bed is. What does count is ours: a member with a bed of their own gets a wellbeing bonus, and sleeping keeps tiredness down, so they earn more work points the next day. A good bed and a bad bed count the same for now. If you want a good bed to earn more, say so and it goes into the work points.
+
+Console lines start with `[EmpireCrewSleep]`: one per plan on or off and per bed taken or given up. Not seen in play yet: the crew really walking to bed for every kind of job, the 6:00 switch-off, and the night when you sleep through it.
+
+## Why crew show as "away" (30 Nov, night; fixed 1 Dec)
 
 You asked why survivors sometimes show "away" ("Out of range - waiting where you left them") when they never left the base.
 
-- **"Away" only means the game isn't running that crew member right now.** NPC Crew marks a card away whenever her body isn't loaded. Nobody is deleted: tonight's log has no crew removed.
+- **"Away" only means the game isn't running that crew member right now.** NPC Crew marks a card away whenever that member's body isn't loaded. Nobody is deleted: the 30 Nov log has no crew removed.
 - **When you're far away it's normal.** After a trip the base isn't loaded until you come back, so everyone there shows away for a moment.
-- **The case that looks like a bug:** if her body fails to load back in, NPC Crew rebuilds her at her post, but only when you are within 25 tiles of that post. Your base is about 87 by 72 tiles, so someone posted on the far side can stay missing while you're at the other end.
-- **What to do:** walk to where she was posted and wait about 10 seconds, or press "Bring here / unstick" on her card in the crew roster.
-- **To find the real cause:** our pack now writes one console line each time a crew member goes away or comes back (`[EmpireCrewAway]`): where her post is, how far you are, whether that spot is loaded, and whether you're in the base. It changes nothing in the game. I'll read these lines after you next play.
+- **The bug, now fixed:** when a body failed to load back in, NPC Crew only rebuilt that member at their post while you stood within 25 tiles of it, and your base is about 87 by 72 tiles. Your 1 Dec log showed it: posts 36 and 42 tiles from you stayed missing while the near ones came back. Now, while you are in the base, our pack rebuilds anyone whose post is in the base and loaded once they have been missing for 30 seconds, through NPC Crew's own rebuild.
+- **What you do now:** nothing. A post at the far edge of the base comes back once you are close enough for that spot to load. "Bring here / unstick" on a roster card still works, and a worker you bring over goes back to their job by themselves about 20 seconds after they reach the base. Press Follow on their card if you want them to keep following you.
+- **New recruits:** they follow you at first. After half an hour in the base they go relax there and the hourly job pass gives them a job. Press Follow on their card to keep one with you. In the Crew economy window, anyone following you or staying put says so, with a "Give a job" button.
+- **In console.txt:** `[EmpireCrewPresence]` lines say each rebuild (name, post, how far), each worker put back after Bring here and each recruit sent to relax. The `[EmpireCrewAway]` lines still say who went away and when they came back.
+
+## Cleared trees end up tied in the wood yard (1 Dec, night)
+
+You said: "i defined a log zone but the workers arent bringing the logs there and packing it nicely" and "i just want one to chop down all the wood of the near lake place so we can build farm".
+
+What you see now:
+- **The forester clears your Clear trees area and carries the logs to the wood yard.** Once 16 logs lie on the ground, felling pauses: the forester ties them 4 to a bundle, stacks the bundles in the wood yard, then goes back to felling. When the last tree is down, the area disappears as before, and the carrying goes on until every log in it is in the yard. Twigs and branches are picked up by NPC Crew's usual rules.
+- **Nothing is replanted.** No sapling goes into the cleared ground, and trees the crew planted are left standing.
+- **Leftovers:** under 4 logs left over (not a bundle) go to the collection crate, and from there into your Empire storage.
+
+What you do:
+- **Keep rope in Empire storage.** 2 ropes tie 4 logs (sheet rope works too). On the hour the crew take what the logs need, up to 16 ropes each (this rides on the hourly "Crew auto jobs" switch in the Empire menu, on unless you switched it off; with it off, the crew only use rope in their own crew bins, and the window says so). With no rope, nothing is carried and the logs wait where they fell: the Work areas tab shows "The wood yard needs rope to tie logs: 2 ropes per 4 logs" under Wood yard, and Hands off shows a "Needs you" card.
+- **Draw a wood yard** at the base if you haven't. Without one, cleared logs stay where they fell, and the Clear trees kind says so. A yard drawn later starts the carrying.
+- **If the yard fills up**, draw a bigger one or a second one. Until then, the logs left wait in the field, and Work areas and Hands off say so.
+
+Console lines start with `[EmpireWoodYard]`: when an area is cleared and how many logs wait, when carrying starts and stops, one line per batch stacked, when an area is done, and rope fetched or missing. Not seen in play yet: the whole thing against NPC Crew in a real save (tested on a stand-in of its forester), and a forester who also has a shift plan.
 
 ## Crew hands off: one store, crates set for you, animals set up (1 Dec, night)
 
@@ -285,6 +320,32 @@ How the crew work now:
 - With big text in a small window, the profile on the right uses a smaller text size so every box and button fits. If even the smallest size does not fit (a 2x game font scale), the profile scrolls with the wheel or its bar.
 
 Not checked in the game yet: that NPC Crew's catches, harvests, eggs, logs and water really get booked on the Economy tab (the console says "5 of 5 NPC Crew deliveries booked" when they are; milk in buckets, eggs picked off the ground and anything you haul show only in You / other); the 3D picture in this window (NPC Crew's own windows show it the same way; when NPC Crew draws it, NPC Crew's framing is used), the real font widths and the resize corner, that meals and drinks really get counted in the live game, and Assign in the live game. The layout was tested with stand-in fonts at all three text sizes, at 800 x 600 and 1280 x 800, with long names everywhere, and with fonts 10-15% wider and at a 2x font scale. At a 2x font scale in a window narrower than 1440, the tab row is still too crowded. If a meal shows as "food (kind not seen)", the count is right but the food's name was not caught.
+
+## Crew who are stuck say so, downed crew get helped up (1 Dec, night)
+
+- **Crew economy window:** a member who is stuck no longer says "working". You see **Needs you** with one line: "no
+  saw", "the fish crate is full", "their bench has no power", "nowhere to put what they made"... A code the mod
+  doesn't know shows "paused: <code>". Where there is a fix, a button sits under the job (Turn work days on, Find a bench,
+  Help up).
+- **Tools:** when someone is missing a tool and base storage has none, Best jobs' to-do list says "Craft or find a saw
+  for <name>". If a working one is in storage and Auto jobs are on, the hourly restock hands it over and nothing is asked of
+  you.
+- **Downed crew:** helped up by themselves once no zombies are within 12 tiles and no horde is on, then back to work.
+  Crew who fell far away are brought to you when you are back at a base, awake and on foot. The row says what it waits
+  for, and **Help up** does it now. The console prints one `[EmpireCrewHelpUp]` line each time.
+
+## The crew keep working while you're away (1 Dec, night)
+
+You said: "also teh crew away thing is kinda fucked beacuse they stop logging when im away... like do they still do the jbo? didnt we say we can fake it by sure we dont render it but it all calculates after them rendering in?"
+
+- **Yes, now they do.** While you're away the game doesn't run the base, so nobody there works. When a crew member's body loads in at the base again, the days they missed are worked out in one go, at the same rates as live work: the same points, skill, lines and keep targets, and inputs taken from base storage. A smith away three days comes back with the same nails as three days worked in front of you.
+- **They eat and drink from the base for those days,** at NPC Crew's own rate (about a meal every two to three days and a drink every day or two). With no food or no water in the base they work less, and not at all once starving or parched.
+- **Up to 7 days.** A longer trip pays the last week.
+- **What you see:** a note over your head, "While you were away: Sam made 120 nails", with "(short of sheet metal)" when something ran out, and "While you were away: 2 horde nights came to the base" when a horde night hit it. The crew window's Made today tip shows the same for a day. Console lines start with `[EmpireCrewCatchUp]`.
+- **Not caught up:** fishers (NPC Crew already does that itself), farmers, foresters and animal keepers (the game grows crops and moves animals on while you're away anyway), cooking and other recipes that use NPC Crew's own crates, and the hunter's fresh meat (it would arrive days old in a warm box).
+- A crew member who stays missing while you're in the base (the far side of a big base) is caught up once the body loads back in.
+
+Not seen in play yet: it was tested against stand-ins of NPC Crew and the base (food, water spots, a reload in the middle).
 
 ## New mods and house rules (1 Dec, evening)
 

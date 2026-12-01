@@ -68,17 +68,23 @@ run crewhandsoff $Q/79_CrewHandsOff.lua tests/chores/crewhandsoff_test.lua $S/Em
 run crewfastfwd $Q/68_CrewFastForward.lua tests/chores/crewfastfwd_test.lua
 run crewrestock $Q/69_CrewRestock.lua tests/chores/crewrestock_test.lua $Q/63_CrewAutoJobs.lua
 run crewtools  $Q/69_CrewRestock.lua tests/chores/crewtools_test.lua $Q/63_CrewAutoJobs.lua
+run woodyard   $Q/82_CrewWoodYard.lua tests/chores/woodyard_test.lua $Q/76_CrewEconomy.lua
 run crewwork   $Q/75_CrewWork.lua tests/chores/crewwork_test.lua $Q/62_CrewReloader.lua
 run crewpipes  $Q/75_CrewWork.lua tests/chores/crewpipes_test.lua $Q/62_CrewReloader.lua $Q/76_CrewEconomy.lua
 run crewecon   $Q/76_CrewEconomy.lua tests/chores/crewecon_test.lua $Q/78_CrewEconomyUI.lua $Q/84_CrewLedger.lua
+run crewcatchup $Q/81_CrewCatchUp.lua tests/chores/crewcatchup_test.lua $Q/75_CrewWork.lua $Q/62_CrewReloader.lua \
+    $Q/76_CrewEconomy.lua
 run crewui     $Q/78_CrewEconomyUI.lua tests/chores/crewui_test.lua $Q/76_CrewEconomy.lua $Q/63_CrewAutoJobs.lua \
                tests/chores/npccrew_standin.lua $Q/84_CrewLedger.lua
 run crewledger $Q/84_CrewLedger.lua tests/chores/crewledger_test.lua $Q/76_CrewEconomy.lua
 run crewplanner $Q/80_CrewPlanner.lua tests/chores/crewplanner_test.lua $Q/63_CrewAutoJobs.lua $Q/76_CrewEconomy.lua \
     $Q/78_CrewEconomyUI.lua
+run crewstuck $Q/76_CrewEconomy.lua tests/chores/crewstuck_test.lua $Q/83_CrewHelpUp.lua $Q/80_CrewPlanner.lua
+run crewsleep  $Q/81_CrewSleep.lua tests/chores/crewsleep_test.lua $Q/63_CrewAutoJobs.lua $Q/66_KingsBed.lua
 run kat1      $Q/70_Kat1Suspension.lua tests/chores/kat1_test.lua
 run solarconnect $Q/71_SolarMapBuildings.lua tests/chores/solarconnect_test.lua
 run crewaway   $Q/72_CrewAwayWatch.lua tests/chores/crewaway_test.lua
+run crewpresence $Q/82_CrewPresence.lua tests/chores/crewpresence_test.lua $Q/76_CrewEconomy.lua
 run solarbase  $Q/73_SolarBase.lua tests/chores/solarbase_test.lua
 run houserules $Q/77_HouseRules.lua tests/chores/houserules_test.lua
 run hordenight $Q/74_HordeNight.lua tests/chores/hordenight_test.lua
@@ -97,6 +103,11 @@ if [ -n "${VANILLA_ITEMS:-}" ]; then
   run stockpiles EmpireStockpiles/42/media/lua/server/Items/EmpireStockpiles.lua tests/chores/stockpiles_test.lua \
       "$VANILLA_ITEMS/ProceduralDistributions.lua" "$VANILLA_ITEMS/Distributions.lua"
 fi
+# King's 1-2 Dec logs: 339 stack traces from BanditBrain.Get(nil). A pcall catches the error, but the real game
+# still prints a 30-line stack trace for it, so a one-line pcall'd BanditBrain.Get(x) must check x first.
+bg=$(find Empire* -name '*.lua' -print0 | xargs -0 perl -ne 'if (/pcall\(function\(\).*?BanditBrain\.Get\(([\w.]+)\)/) { my $q = quotemeta($1); print "$ARGV:$.\n" unless /if $q then|$q and BanditBrain\.Get/ } close ARGV if eof')
+if [ -n "$bg" ]; then failed=1; echo "FAIL brainget: pcall'd BanditBrain.Get without a nil check at:"; printf '%s\n' "$bg"
+else echo "ok   brainget: every pcall'd BanditBrain.Get checks its argument"; fi
 # PC tool (PowerShell): adds new preset mods to an existing save. Skips itself when pwsh is missing.
 if out=$(bash tests/tools/add_to_save_test.sh 2>&1); then printf '%s\n' "$out" | tail -1
 else failed=1; printf '%s\n' "$out" | grep -E 'FAIL' | head -20; fi

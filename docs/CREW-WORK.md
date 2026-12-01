@@ -420,6 +420,63 @@ The old material lines stay in each trade's list for anyone who wants them, and 
 - The "Work days: ON/OFF" switch in the Crew economy window (default ON; `EmpireCrewWork.toggle`). OFF hides every work
   line: no free goods.
 
+## While you're away (81_CrewCatchUp, 1 Dec 2026)
+
+King: "also teh crew away thing is kinda fucked beacuse they stop logging when im away... like do they still do the
+jbo? didnt we say we can fake it by sure we dont render it but it all calculates after them rendering in?"
+
+A crew member's body exists only while the base is loaded. Without a body NPC Crew runs nothing for that member: no
+bench, no needs (its needs stop without a body, shared/BanditsNPCNeeds.lua), and 75 grants no work points. Now the
+missed days are settled in one go when the body is back at the base.
+
+- **Which days:** game days strictly between the last day the member was loaded (81 stamps every loaded member every
+  ten minutes) and today, that 75 never granted (75 keeps the granted days, `m.gd`). The day they left and the day they
+  are back are live days. Away means no body (Squad.Collect gives no zombie), also while King stands in the base and
+  the post is too far for NPC Crew to rebuild the body (25 tiles).
+- **At most 7 days** (`CAP_DAYS`): 75's ledger and the window's averages are 7-day ones, and one settle stays small.
+- **Each day as live:** 75's own daily grant (`dayPoints`: skill, wellbeing, bench; starving, parched or exhausted: no
+  points), spent the way a live pick spends: the standing order and the trade's chain lines, a line only under its keep
+  target, a batch costs goods x 10 / rate, a pipeline line's inputs off base storage (75's canMake, liveCheck,
+  pipeCharge: the same takes as live), the trade's fallback line when short, at most 72 batches a day (24 h at 20
+  minutes a batch). What is left joins the balance (at most the carry cap). Skill grows as live. Tested: the smith away
+  days 2-4 makes the same 120 nails and keeps the same 1.74 points as working those days live.
+- **Food and water:** hunger and thirst rise at NPC Crew's rate, read from its own tables (Needs.Rate: 1.2 and 2.0 a
+  game hour in 3.14.93.1, x NeedsRateMult: 28.8 and 48 a day at 1; NPC Crew's needs not readable: nothing charged). The
+  bill is worked out in one function, `needRates` in 81: a more realistic food bill changes there. At NPC Crew's eat point for a worker (NeedsCritical 70) one food comes out of base storage
+  (NPC Crew's FoodRules: what the member may eat, the one that spoils first; a piece is a full meal) or one drink from
+  a base water spot (NPC Crew's own list: a lake or a well costs nothing, a barrel or a piped sink gives 1.2 l x thirst
+  / 100). At mult 1 that is a meal about every 2.4 days and a drink about every 1.5 days. NPC Crew's "about once a day"
+  is a relaxing member's (eat point 40). No food or no water: the need keeps rising, and 75's rule takes the work
+  (hungry or thirsty: lower wellbeing; 90: no work that day). The brain's needs are not written back: the body comes
+  back with the needs it had when it left.
+- **Goods** go into the box the sorter picks (75's homeFor over base storage, never a fridge). No box with room: that
+  line stops for the day ("room in base storage").
+- **The books (76):** each batch, meal and drink is booked on the day it was for (noteJob, noteAte and noteDrank take
+  the day), so the 7-day averages count those days. A meal is booked as an away meal (`noteAte(brain, ft, true, day)`:
+  also in `r.ateAway`), so the window's "meals a day each, near you" leaves it out. Members who are not settled (below) have nothing on those days.
+  `noteGathered(brain, jobKey, fullType, n, day)` books goods gathered for free by base job (water as "water", in
+  drinks); nothing settled here calls it yet.
+- **Never twice:** the member is stamped to today before anything is paid. The days to settle and the progress (the day
+  reached, the points left, what was made) are saved with the member's record and moved on a batch at a time, so a save
+  and a reload in the middle carry on. Settled days join the granted days, so no grant pays them again. 75 never grants
+  a member with no body (the crew window's row only peeks). A body gone again mid-settle stops it; the rest waits.
+- **Spread over ticks:** it waits for a base read started after the return (sliced), then does about 4 ms of work a
+  tick (at most 40 steps). Its OnTick handler is on only while a settle runs; a tick over 20 ms says so.
+- **What King sees:** one console line per member (`[EmpireCrewCatchUp] Sam Smith: 96 h away, days 2-4 settled, made
+  120 nails, ate 0, drank 0; short of: nothing`), one note over his head, "While you were away: Sam made 120 nails
+  (short of ...)" (3 names at most, then "N more worked (crew window)"), "While you were away: 2 horde nights came to
+  the base" when 74 ran any, and the settle in the crew window's Made today tip for a day.
+- **Not settled, and why:** fishing (NPC Crew settles a fisher's missed casts itself, Fishing.lua CatchUp); cook and
+  other NPC Crew material lines (their inputs come from the crate through NPC Crew's own take, with food ages and
+  tools); the hunter's fresh meat (it would be minted days late into a box that is not cold: "not made" on the
+  console); the forester, farmer and animal keeper (vanilla trees, crops and animals: no rate to copy, and the game
+  moves crops and animals on with the clock while unloaded); junk breakdown, bird feeders and nitre beds (hourly chores
+  of a loaded base); 63's base jobs. Nothing spawns: no zombie, no NPC, no raid. Singleplayer: a multiplayer client
+  does nothing.
+- **Back at night:** a member asleep on 81_CrewSleep's night plan (NPCRoutine in bed until 6:00) is read by the job
+  they hold by day (`EmpireCrewSleep.dayProg`, as 63 and 80 read it), so the days missed are still settled.
+- Test: `tests/chores/crewcatchup_test.lua` (70 checks, 11 mutations).
+
 ## The Crew economy window (76_CrewEconomy)
 
 Empire menu > Crew economy. One wide window (1180 x 720), a header and two tabs.
@@ -535,8 +592,10 @@ deleted. It drives NPC Crew's own tools and doors; nothing of ours goes into NPC
   Animals tab; a water run's places are picked in NPC Crew's water window. Fish crate (its Fishing tab) and Boil spot
   (its boil window) are buttons on their kinds. Pens and water runs still list here and get their worker here; water
   runs delete here, pens have no Delete.
-- **Wood yard:** no worker; every forester stacks logs there and the logs stay on the ground (nothing brings them into
-  storage). With no yard, logs go to the drop crate and into Empire storage.
+- **Wood yard:** no worker; every forester ties logs in fours (2 ropes) and stacks them there, the logs of Clear trees
+  areas too (82_CrewWoodYard, below), and the logs stay on the ground (nothing brings them into storage). With no yard, a
+  planting forester's logs go to the drop crate and into Empire storage; logs cut in a Clear trees area stay where they
+  fell. The Clear trees and Wood yard kinds carry a note when logs wait, rope is short or the yard is full.
 - A base job refused for want of an area (a forester with no clearing, a fisher with no spot...) gets a button that opens
   this tab on that kind, with that member first. A forester with no area gets "Draw where to clear trees".
 - Sorting is no longer offered in the job box (79 files the crew's goods).
@@ -548,6 +607,109 @@ clicked through on the real 63, 76 and 78), crewjobs_test section 15.
 then one game tick); NPC Crew's "start now?" question closing after our draw; RequestOrder's own question when a member
 is busy; the beacon window opening on its Fishing and Animals tabs; who works a forest area as NPC Crew's UsedBy reports
 it; pen names.
+
+## Wood yard (82_CrewWoodYard, 1 Dec 2026)
+
+King: "i defined a log zone but the workers arent bringing the logs there and packing it nicely". NPC Crew's clear-fell
+never picks anything up (ForestJob.lua:4078, "they lie where they fall") and deletes the area when the last tree is
+down. Its forester gathers, ties and stacks in the wood yard only inside a planting area, and a planting area plants.
+
+**How.** NPC Crew's own forester does the carrying. While a forester of the base works, the forester's planting area is, for that
+pass, the rectangle of a clear area whose logs need carrying. 82 wraps six public NPC Crew calls, looked up at call time:
+`ZombiePrograms.NPCForest.Main` (whose pass it is), `Forestry.Zone` (the carry area), `Forestry.ClearZone` (none in that
+pass: felling waits), `Forestry.Spots` (no planting spot in the carry area), `Forestry.IsFullGrown` (no ripe tree in that
+pass) and `ForestZones.FinishClear` (the finished area's rectangle and name, kept in ModData "EmpireWoodYard" before NPC
+Crew deletes it). Everything else is NPC Crew's own job: bundles to the first yard tile with room, rope from the forester's bag or
+its crew bins and collection crate, twigs and other litter by its per-item pick-up rules, the rest handed in.
+
+**Nothing is planted.** F.Plant has one caller in the job (ForestJob.lua:5047), inside step 4's `if spot then` (:4856);
+`spot` comes only from freeSpot (:2208), whose only list is F.Spots(zone) (:2218). For the carry area that list is empty,
+so step 4 is skipped whole. A carry area with the exact rectangle of a planting area is never used (freeSpot's memo is
+keyed by the rectangle). Planted trees standing in a carry area are not felled (IsFullGrown says no in that pass).
+
+**When.**
+- A clear area still being felled: a carry spell starts at 16 loose logs (4 bundles) when there is rope for a bundle and
+  a free yard tile. It ends when under 4 logs are left, rope or yard room runs out, after 2 game hours, or after 30
+  game minutes with nothing moved; felling goes on. A bundle in the bag or lying in the area is always carried first.
+- A finished clear area (up to 16 per base): carried until no log, bundle or litter NPC Crew would pick up is left and
+  every tile is loaded, then forgotten. 30 minutes of nothing moving rests it 30 minutes; 6 such rests in a row with all
+  of it loaded: forgotten, the logs stay.
+- No wood yard: nothing is carried; a yard drawn later starts it. A clear area King deletes is forgotten (deleting means
+  stop).
+
+**Rope.** 2 ropes tie 4 logs (NPC Crew's ROPES_PER_BUNDLE and LOGS_PER_BUNDLE). Carrying starts only with rope for a
+bundle: without it NPC Crew would send every log but one heap of 4 to the collection crate (FJ.holdLogs, FJ.logKeep).
+69's hourly tools pass tops the forester's bag up from Empire storage to what the logs need (2 per 4 logs waiting, at most 16, NPC
+Crew's MAX_ROPE_TRIP), nearest box first, while the bag stays under 3/4 of the carry limit and while NPC Crew's own
+store can't tie a bundle. Under 4 logs left in a finished area need no rope: NPC Crew hands them in to the collection
+crate. No rope in Empire storage: one console line, a note under Wood yard in Work areas, a Needs you card in Hands off.
+The rope run rides on 63's hourly pass, so it needs the Empire menu's "Crew auto jobs" switch (on by default); with it
+off and logs waiting for rope, the note and the card say so.
+
+**Situations.** Yard full: the bundle in hand goes to the collection crate (NPC Crew's rule), no more carrying
+starts, a note and a Needs you card ask for a bigger or second yard. Yard too far: NPC Crew refuses it when drawn. Two
+foresters: both carry the base's areas; NPC Crew's claims split the tiles; rope notes are kept per forester. No axe:
+carrying needs none. Unloaded part: the area is kept until it has loaded and is empty. Save and reload mid-haul: the
+finished areas are in ModData; spells and notes are worked out afresh; a bundle in the bag is still carried to the yard.
+
+**Console.** `[EmpireWoodYard]`: on at load; an area remembered ("Lakeside is clear: 22 logs to carry to the wood
+yard."); a spell started or ended with the reason; per batch, at most every 30 game minutes per area: "Lakeside -> wood
+yard: 3 bundles (12 logs) stacked in the wood yard, 10 logs left there (Hal). Short: nothing."; an area done or given
+up; rope short. 69 adds "[EmpireWoodYard] Hal: 6 ropes from Crate at 6120,5230 for the wood yard (2 ropes tie 4 logs)".
+
+Single player only. Tests: woodyard_test (13 scenarios on an NPC Crew forester stand-in, 13 mutations), crewtools_test
+SC.rope (69's rope run, 5 mutations).
+
+**Not checked in the game yet (Wood yard).** All of it against NPC Crew 3.14.93.1 in a real save: Bandits looking
+`ZombiePrograms.NPCForest.Main` up on every call; NPC Crew's job in a carry area with wild trees still standing (the
+stand-in walks its control flow, not its walking, claims or timing); a forester on a shift plan with a forest block
+(Schedule.Apply reads the areas itself); walking times with bundles to a far yard; old clear areas made before this
+version (spells only, no memory until they finish under 82).
+
+## Sleep and beds (81_CrewSleep, 1 Dec 2026)
+
+King (1 Dec): "NPCs arent going to bed and sleeping at night... coudl we have each NPC literally claims a bed and bed
+influences their happiness?" Why they stayed up: NPC Crew sends a member to bed only while they stay or relax with
+fatigue 30+ (shared/BanditsNPCRoutine.lua:239-249, Routine.SleepCheck). Anyone on a job worked on until fatigue 90.
+
+- **Night = Sleep on NPC Crew's own shift plan.** From 22:00 (no new start from 5:00) a member at a crew base on a job
+  (bench, sorting, fields, animals, fishing, trees, water) or relaxing gets Morning and Evening = that job, Night = Sleep
+  (Schedule.SetType only where a block differs, then Schedule.SetEnabled(true); Schedule.lua:267, 184). NPC Crew's sleep
+  block walks them to their bed (Schedule.lua:1890-2005) and its shift wake gets them up at 6:00 (Programs.lua:5304).
+  At 6:00 81 switches the plan off instead of starting the morning block (a wrap of Schedule.Apply, Schedule.lua:2243):
+  SetEnabled(false) gives back the job they had, and a member who was on Auto gets Production.SetAuto back (the sleep
+  block clears it, Schedule.lua:557). A plan of ours still on by day (a reload) is switched off on the ten-minute look.
+- **Never touched:** a plan King switched on or whose blocks he changed (his from then on), followers, guards, crew
+  told to stay, the downed, anyone in a vehicle, crew not his to command (MayCommand), crew with no body loaded. A plan
+  switched off at night (Orders tab, or a new order) stays off that night.
+- **63 and 80 at night.** 63's busyWhy says "going to bed (up at 6:00)" from 22:00 to 5:00 before the plan is on (at
+  22:00 EveryHours runs before EveryTenMinutes), so a "done for today" bench worker is not moved to a base job;
+  tradePass leaves a sleeper as they are and keeps their move record; jobName reads a sleeper as their day job. 80's
+  keptWhy does not count our night plan as a shift plan King set.
+- **A bed each** (brain.spots.bed, set the way the Orders tab sets it, Interact.lua:6178-6182; given up through
+  Interact.ClearSpot, Interact.lua:6859). From Base.Spots (BanditsNPCBase.lua:1253) minus King's beds (66), minus a
+  scanned bed whose loaded square holds no bed now, minus one someone else is lying in; one member per bed; crew
+  quarters first. A bed King gave by hand in the home base is kept and shown "(given by hand)". Looked at every hour,
+  at game start, when the window opens (at most every 15 s) and when the quarters change. By day a member in a bed
+  outside the quarters moves into a free quarters bed. Followers and guards off a shift plan get none.
+- **Crew quarters:** a Work areas kind (63's area kinds) drawn with NPC Crew's zone tool on the kind "empire_quarters"
+  (Zones.Set and Zones.KindName wrapped for that kind only), kept in our ModData, not in NPC Crew's zones.
+- **Beds line** on the Hands off tab (76): "Beds: 4 of 6 crew have a bed. Build or bring 2 more beds." per base (the
+  base's name first when there are two), button Crew quarters. **Card line** (76 workerRows, 78 profile): "Sleeps in:
+  good bed, crew quarters", or "no bed of their own yet" in amber.
+- **Bed quality changes nothing.** NPC Crew has no mood; its needs have no effect inside NPC Crew
+  (BanditsNPCRoutine.lua:258-270) and it reads a bed's BedType only for the player (client/BanditsNPCSleep.lua:264-267).
+  In a bed fatigue falls 15 an hour, on the floor 10.5 (Programs.lua:5367, 5313); a shift night ends at 6:00 either
+  way. What counts is ours (75): fatigue is 0.3 of the needs score, and a bed of their own in the base (Base.HandState
+  "home") adds BED_BONUS 0.1 to wellbeing, which the claims switch on. "A good bed lowers fatigue faster, so more points"
+  is not true today; making quality count would be a new rule in 75.
+- Console: `[EmpireCrewSleep]`, one line per plan on or off, bed taken or given up, quarters drawn.
+
+Tests: crewsleep_test (81 + 63 + 66 on an NPC Crew stand-in), crewplanner_test scene 13, crewui_test (the card line).
+
+**Not checked in the game yet (sleep and beds).** That every job program calls Schedule.Apply often enough at night
+to start the sleep block; the 6:00 switch-off being clean for every job; a bed set this way used like one set in the
+Orders tab; the ten-minute and hourly events keeping up while King sleeps through the night; multiplayer (off).
 
 ## Changed from the design
 
@@ -669,6 +831,66 @@ At the bottom: Re-plan every morning ON/OFF, Apply, Cancel. 78's kit and colours
 - 63's OPEN.* third value: no OPEN returns one yet, so no Open button shows until a builder adds the tool.
 - Forest areas: NPC Crew keeps no tile range for them, so the to-do names none.
 
+## Crew presence (82_CrewPresence)
+
+King (1 Dec 2026): "i want to be as hands off as possible". Three gaps closed, single player only, all through NPC
+Crew's own doors. Console lines are tagged `[EmpireCrewPresence]`.
+
+- **Missing at a loaded post.** NPC Crew rebuilds a missing member only when you stand within 25 tiles of their post
+  (BanditsNPCPersistence.lua:9347 RESTORE_NEAR, a local in its sweep). While you are inside an Empire base, a member
+  whose post is in that base, loaded, and more than 25 tiles from you is rebuilt after 30 real seconds missing: the
+  sweep's own old-id parking, then P.BeginRestore (:5372), the same two steps as the roster card's "Bring here" for a
+  member with no body. BeginRestore keeps its checks (warmup, already here, a neutral copy, a safe tile, the copy
+  net). Followers, downed, riding, taken at save and pending members are NPC Crew's. Two a pass, a pass at most every
+  5 s on EveryOneMinute, five tries a member a session.
+- **Bring here keeps the job.** NPC Crew's Bring here sets a member in the world to follow you (:10282). The file wraps
+  P.Unstuck: a worker it turns into a follower goes back to the job once in a crew base (NPC Crew's AtBase) and 20 s
+  on: Production.SetAuto for a bench, Interact.ApplyOrder for the other jobs, SetOrder for Stay and Guard (the saved
+  spot), SendHome for relaxing. Any Interact.SetOrder by hand (Follow on the card, the crew wheel) cancels it. Saved in
+  ModData `EmpireCrewPresence`.
+- **New recruits get a job.** NPC Crew starts a recruit following (Interact.lua:1128) and the hourly pass only takes
+  relaxing crew (63 FREE_AUTO). A member recruited after this file came in (brain.tcRecruitHour) and still following
+  after half an in-game hour in a crew base is sent to relax there (Interact.SendHome, silent); the hourly pass then
+  gives them a job. Any order to them first (Follow by hand, a job, Stay) and they are left alone for good.
+- **The window row.** 76's workerRows calls `EmpireCrewPresence.row` (one line). A member following you or staying put
+  with no other next step shows "following you, so no job" or "staying put, so no job" and a **Give a job** button
+  (relax at the base, then 63's relaxing-crew pass at once). After Bring here the row says when they go back, with a
+  **Back to work** button.
+- **Not covered:** a post in a cell that isn't loaded (it comes back when you get close enough), other bases than the one
+  you stand in, members followed by hand on purpose. 80's plan still treats Stay as free (FREE_WORD).
+- `crewpresence_test.lua` (90 checks, 13 mutations). Not checked in the game: that a body rebuilt past 25 tiles never
+  meets a second copy from Bandits' population (NPC Crew's copy net is made for this, and Bring here already rebuilds
+  at any distance); that EmpireBases and NPC Crew's AtBase agree on where the base is; the 30 s and 20 s waits.
+
+## Stuck, downed and tool-less crew (76 statusOf, 83_CrewHelpUp, 80 to-dos; 1 Dec 2026)
+
+King: "i want to be as hands off as possible". Three gaps closed:
+
+- **No more false "working".** Every NPC Crew pause code has a plain status (`PAUSE_STATUS` in 76, exported as
+  `EmpireCrewEconomy.PAUSE_STATUS` for 75 to read). A code nobody here knows shows "paused: <code>" as Needs you, never
+  "working". Base jobs read NPC Crew's own status (`Fishing/Farm/Livestock.StatusOf`, the forester's `forestSaid`): a wait
+  that only the player can fix (crate full, no zone, no water, closed coop, no rope...) is Needs you with one line; work
+  steps (walking, casting, harvesting) stay "working". A finished batch with nowhere to go reads NPC Crew's
+  `_dropNoSpot` / `_dropUnreach` marks. The Find a bench button still shows for "their bench is gone".
+- **Tools.** A batch waiting for a tool, a standing order paused on "no materials" because an outstanding line has no
+  tool (NPC Crew folds "notool" into "nomats"), and a base job without its tool (rod, bucket, cutting tool, axe, spade,
+  rake) all say "needs you: no <tool>" (a broken one is no tool). When base storage has a working one and Auto jobs are
+  on, it says the hourly restock brings it (69 does). Otherwise Best jobs' to-do list gets "Craft or find <a tool> for
+  <name>", or "Give <name> <a tool> from base storage" when the hourly restock won't bring it (Auto off, or a line that
+  takes no materials, which 69 doesn't stock). No button: there is no honest one-click fix.
+- **Downed members get helped up.** Every 10 game minutes (single player) 83 helps each downed member up through NPC
+  Crew's own Help up (`Combat.HelpUp`), which puts them back on their job. It waits while a horde night is on and while
+  any live zombie or hostile bandit is within 12 tiles of them (NPC Crew's own threat test). A member NPC Crew moved
+  off while down, or one in an unloaded cell, is brought to you by NPC Crew (`recallExiled` / `Persistence.Unstuck`),
+  so that waits until you are at a base, awake, on foot, with no zombies near you. The HUD squad is left to NPC Crew's
+  Auto-unstuck when that is on. The row says what it waits for, and a **Help up** button (any range) skips the waits
+  but keeps NPC Crew's own checks. Each help-up prints one `[EmpireCrewHelpUp]` line in the console.
+
+Tested in `tests/chores/crewstuck_test.lua` (mock NPC Crew, 9 mutation probes). Not checked in the game yet: Help up
+called from EveryTenMinutes rather than NPC Crew's own button; the storage check for a tool uses the hourly base read
+(31), so a tool put in a box shows up within the hour; the cause of "sunk" (an order stopped because what they make
+doesn't stay in storage) is NPC Crew's, and which of our movers triggers it in this pack is not known.
+
 ## Not checked in the game yet
 
 - The client files loading before NPC Crew's recipe snapshot in 42.22 (the load line says if the lines went missing).
@@ -708,3 +930,8 @@ At the bottom: Re-plan every morning ON/OFF, Apply, Cancel. 78's kit and colours
 - The Economy tab's ledger (84) in a real save: NPC Crew calling each wrapped field through its table (read in its
   source), a real item's type checks (is it food, a tool, a bag, a seed), the milk barrel's amount read, and the
   console line saying 5 of 5 deliveries are booked.
+- The catch-up (81) in the real game: that a save keeps the member's record and the base boxes from the same moment
+  (a reload mid-settle); Squad.Collect's cost once a tick while a settle runs; NPC Crew's FoodRules, water spots
+  (Base.SpotsCached right after a load), Water.IsVessel / IsEndless / HasFluid, moveFluidToTemporaryContainer, useFluid
+  and IsoFlagType.waterPiped; Production.StockOf saying "not sure" while boxes load; the frame cost of the sorter's
+  homeFor and AddItem for a batch. Tainted water is drunk like clean water.

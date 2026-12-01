@@ -215,6 +215,7 @@ local I = {
 BanditsNPC = {
   TRANSIENT_PROGRAMS = {NPCRoutine = true, NPCDowned = true},
   Usable = usableIt,
+  IsRope = function(it) return it ~= nil and (it.ft == "Base.Rope" or it.ft == "Base.SheetRope") end,
   MayCommand = function(z) return z.brain.notMine ~= true end,
   AtBase = function(z) return z.site, (z.site ~= nil and z.atBase) end,
   ResolvedProgram = function(b) return b.program and b.program.name end,
@@ -242,11 +243,20 @@ BanditsNPC = {
 }
 BanditBrain = {Get = function(z) return z and z.brain end}
 
+-- 82_CrewWoodYard's side, a stand-in: how many ropes a forester should have, and what the rope run found
+local ropeWantN, ropeResults = 0, {}
 local function reset()
   crew, rows, world, halos, lines, sitesByKey, restoreOpen = {}, {}, {}, {}, {}, {}, {}
   theSite, moveMode, moves, mp = nil, nil, 0, false
   md.EmpireCrewJobs = {}
+  EmpireWoodYard, ropeWantN, ropeResults = nil, 0, {}
 end
+local function woodYard(n)
+  ropeWantN = n
+  EmpireWoodYard = {ropeWant = function(z, b) return ropeWantN end,
+    ropeResult = function(sk, b, k, why) ropeResults[#ropeResults + 1] = {sk = sk, name = b.fullname, k = k, why = why} end}
+end
+local function rope(o) o = o or {}; o.name = o.name or "Rope"; o.w = o.w or 1; return item("Base.Rope", o) end
 local function toolLines() return linesWith("[EmpireCrewTools]") end
 local function noShe() for i = 1, #lines do local l = " " .. lines[i]:lower() .. " "
   if l:find("[^%a]she[^%a]") or l:find("[^%a]her[^%a]") then return false end end return true end
@@ -559,7 +569,60 @@ function SC.outside()
   return chk("outside the base area: the axe still comes from the job's base", count(cz.inv, "Base.Axe") == 1 and #box.items == 0)
 end
 
-local ORDER = {"forester", "never", "broken", "has", "spade", "fisher", "farmer", "mp", "gate", "room", "two", "assign", "skip", "outside"}
+-- 15. rope for the wood yard (82_CrewWoodYard): as many as 82 asks for, nearest box first, under 3/4 of her carry limit;
+--     none when NPC Crew's own store can tie a bundle; none anywhere is told to 82 (it says so once in the crew window)
+function SC.rope()
+  reset()
+  site(100, 100, {bins = {{key = key(108, 100, 0, 1)}}, storage = {intake = key(90, 100, 0, 1)}})
+  local bin = cont("crate", 108, 100)
+  cont("crate", 90, 100)
+  local far = row(put(cont("crate", 109, 106), rope(), rope(), rope()), "general", "Wooden Crate")
+  local near = row(put(cont("crate", 103, 100), rope(), rope(), rope(), rope(), rope(), rope()), "general", "Crate")
+  local cb, cz = npc("Charles Davis", {prog = "NPCForest", plant = false, clear = true, maxCarry = 20})
+  put(cz.inv, axe())
+  woodYard(8)
+  fireHour()
+  local ok = true
+  ok = chk("rope: 8 ropes for 16 logs, the near box emptied first", count(cz.inv, "Base.Rope") == 8 and #near.items == 0
+    and #far.items == 1) and ok
+  ok = chk("rope: one console line with the tag, both boxes named",
+    lastLine("[EmpireWoodYard] Charles Davis: 8 ropes from Crate at 103,100 and Wooden Crate at 109,106 for the wood yard"
+      .. " (2 ropes tie 4 logs)") ~= nil and linesWith("[EmpireWoodYard]") == 1 and toolLines() == 0) and ok
+  ok = chk("rope: 82 is told 8 came, for her base", #ropeResults == 1 and ropeResults[1].k == 8 and ropeResults[1].sk == "100,100,0")
+    and ok
+  lines, ropeResults = {}, {}
+  fireHour()
+  ok = chk("rope: next hour she has them, nothing more moves", count(cz.inv, "Base.Rope") == 8 and #far.items == 1
+    and linesWith("[EmpireWoodYard]") == 0 and #ropeResults == 0) and ok
+  -- NPC Crew's own store (a crew bin) can tie a bundle: her own rope trip fetches it, nothing from Empire storage
+  cz.inv.items = {}
+  put(bin, rope(), rope())
+  fireHour()
+  ok = chk("rope: 2 in a crew bin, nothing from the Empire box", #cz.inv.items == 0 and #far.items == 1) and ok
+  -- none anywhere: 82 is told why
+  bin.items, far.items = {}, {}
+  fireHour()
+  ok = chk("rope: none in storage, 82 told 'no rope in Empire storage'", #ropeResults == 1 and ropeResults[1].k == 0
+    and ropeResults[1].why == "no rope in Empire storage" and #cz.inv.items == 0) and ok
+  -- her carry limit: 20, the axe 3: ropes stop at 15 (3/4)
+  ropeResults = {}
+  put(far, rope(), rope(), rope(), rope(), rope(), rope(), rope(), rope(), rope(), rope(), rope(), rope(), rope(), rope())
+  put(cz.inv, axe())
+  woodYard(16)
+  fireHour()
+  ok = chk("rope: never past 3/4 of her carry limit (axe 3 + 12 ropes = 15 of 20)", count(cz.inv, "Base.Rope") == 12
+    and #far.items == 2) and ok
+  -- 82 asks for none (no wood yard, or under 4 logs): nothing
+  cz.inv.items = {}
+  woodYard(0)
+  fireHour()
+  ok = chk("rope: none asked, none moved", #cz.inv.items == 0 and #far.items == 2) and ok
+  ok = chk("rope: no she/her in the console", noShe()) and ok
+  return ok
+end
+
+local ORDER = {"forester", "never", "broken", "has", "spade", "fisher", "farmer", "mp", "gate", "room", "two", "assign", "skip", "outside",
+  "rope"}
 for _, k in ipairs(ORDER) do SC[k]() end
 
 -- the restock still loads its own way: no NPC Crew -> tools() says so
@@ -617,6 +680,11 @@ local MUTANTS = {
   {"someone else's crew served", "63", "skip", {{"if mine and not inCar then toolsFor", "if not inCar then toolsFor"}}},
   {"crew in a car served", "63", "skip", {{"if mine and not inCar then toolsFor", "if mine then toolsFor"}}},
   {"the job's base not looked up", "63", "outside", {{"pcall(function() site = a.R.Sites()[sk] end)", ""}}},
+  {"rope past the 3/4 carry mark", "69", "rope", {{"return (cw + w) <= mw * ROPE_FULL_AT", "return true"}}},
+  {"rope not nearest first", "69", "rope", {{"return fp < fq or (fp == fq and p.i < q.i)", "return p.i < q.i"}}},
+  {"rope taken while NPC Crew's own store has it", "69", "rope", {{"store = storeN >= ROPES_PER_BUNDLE", "store = false"}}},
+  {"rope topped past what 82 asks", "69", "rope", {{"        if n >= want then break end\n", ""}}},
+  {"82 not told there is no rope", "69", "rope", {{"if isFn(WY, \"ropeResult\") then pcall(WY.ropeResult, sk, b, k, rwhy) end", ""}}},
 }
 for _, mu in ipairs(MUTANTS) do
   local src, applied = (mu[2] == "69") and SRC or SRC2, true

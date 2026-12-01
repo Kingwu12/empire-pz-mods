@@ -263,7 +263,25 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   only after a few game minutes and at least a second, or on a tab switch, and the selection kept; NPC Crew's squad read
   once a refresh or a click (fresh outside one); a failing 75 keep target still adds the line; no game named in 76 or
   78 (mutations: refused meal booked, unseen meal dropped, context left open, wrong average, brain instead of body, data
-  read every frame, a tab switch showing stale data).
+  read every frame, a tab switch showing stale data). Gathered goods (noteGathered) booked by base job and to the
+  worker; no brain, a bad count or no item books nothing and throws nothing; a batch, meal or drink for an earlier day
+  (81's settle) goes to that day, a day the books no longer keep or still to come books nothing.
+- `crewcatchup_test.lua` (81_CrewCatchUp + 75_CrewWork, 62_CrewReloader, 76_CrewEconomy; 1 Dec 2026): a crew member's
+  missed work days settled when the body is back at the base. The smith away days 2-4: 120 nails and 1.74 points carried,
+  the same as working those days live, and the same skill; one console line, King's note, the window's words, the
+  batches booked on their days. Pipelines: 5 sheet metal cut into 20 small sheets, then the fallback (15 scrap), "short
+  of sheet metal". Needs at NPC Crew's rate (28.8 hunger, 48 thirst a day at NeedsRateMult 1, eats at 70): one meal and
+  one drink over three days out of base storage and booked on day 4 (an away meal) and day 3 (the real 76 too); NPC
+  Crew's own Rate.hunger and GetCritical read (2.4 an hour or eating at 40: two meals), not readable: nothing charged; no food: starving days
+  earn nothing; no water spot: parched; a barrel drawn down 1.15 l then 0.85 l; NPC Crew's FoodRules (one not allowed,
+  the soonest to spoil first). At most DAY_BATCHES a day; away 13 days: only days 7-13; the keep target. Never twice: a
+  second stream-in, a reload after the settle, a reload and a lost body in the middle (the same totals), a day granted
+  meanwhile left out, the window's peek grants nothing, 75's hourly pass first on the return day, a save from before
+  the file; no body (away, or missing while King is in the base): nothing, and no brain asked for nil. A fisher and the
+  hunter's fresh meat not settled, said so; the sorter's box; horde nights; no she / her in what King reads; a step a
+  tick and a slow tick said (mutations: a granted day settled, no cap, batches not held to the points, not stamped
+  first, settled days not marked paid, no meal, the needs rate hard-coded, 75's same-day stamp, the body not checked
+  each tick, 75's peek granting). 67 checks.
 - `crewui_test.lua` (78_CrewEconomyUI + 76_CrewEconomy): the Crew economy window's layout. Every drawText / drawRect /
   drawRectBorder, button, box and the portrait recorded with its absolute rect, text measured as characters x a per-font
   width (Small 7, Medium 9, Large 12; heights 13 / 17 / 23). In 108 scenes (Small / Medium / Large x 800x600 / 1280x800 x
@@ -278,7 +296,8 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   line each (no line per kind of food), the chains starting in the top 60% with the first chain in view, every slow
   step red with a red border and its reason in red; net green / red; a kind tag on every stock row; "steady" and "-" for still and
   empty cells; with no crew one grey message, no profile and no "click a card". One 3D model for every member and window,
-  hidden on another tab and for an away member; no chain read per frame; the hover tip stays inside its panel. Fonts
+  hidden on another tab and for an away member; each card's "Sleeps in" line (81's bed, long and amber) in the busy
+  scenes; no chain read per frame; the hover tip stays inside its panel. Fonts
   10-15% wider (800x600, 1280x800) and a 2x font scale (1440x900, 1280x800, 800x600): the profile fits at every text
   size, a smaller one when needed and scrolling when not even Small fits, every box and button inside it and in view at
   some scroll position (the wheel and its bar scroll it, the wheel over a scrolling order list scrolls the list). The
@@ -326,7 +345,25 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   to-dos, to-dos unsorted, apply faked, no bench hand-over, morning moves all, away unmarked, pending never retried,
   kept planned, plan every frame, a heading alone at the bottom, no "more below" line, to-dos unwrapped). Scene T: a
   forest-area to-do carries 63's tool (OPEN's third value) and its Open button starts NPC Crew's forest cursor for that
-  site with the player (2 mutations: a bare-function-only Open, a to-do that drops its tool).
+  site with the player (2 mutations: a bare-function-only Open, a to-do that drops its tool). Scene 13 (1 Dec 2026): a
+  member asleep on 81's night plan (schedule on, in NPC Crew's routine) keeps their day job in the plan and is neither
+  "kept on a shift plan" nor "set by hand" (2 mutations: 80's keptWhy hook gone, jobName's sleeper line gone).
+- `crewsleep_test.lua` (81_CrewSleep + 63_CrewAutoJobs, 66_KingsBed; NPC Crew stand-in with 3.14.93's Schedule /
+  Squad / Base / Zones / Interact / Production signatures): sleep at night on NPC Crew's own shift plan and a crew bed
+  each. Night: from 22:00 a member on Auto gets the plan on (SetType to Sleep only where the hour is not Sleep, then
+  SetEnabled), goes to bed on their claimed bed, at 6:00 the shift wake fires and 81 switches the plan off, the order
+  and Auto come back, one console line each; no second switch-on that night; a member King switched off stays off. The
+  bench worker 63 marked "done for today" gets "going to bed" from busyWhy at 22:00 (63's hourly pass runs first) and
+  keeps the bench, and its move record survives the night. King's own plan (enabled by him, or his blocks) is never
+  touched; companions and guards off a plan are left out. Beds: one each, never two in one bed, never King's (66's
+  mark), crew quarters first, a hand-set bed kept and shown "(given by hand)", a bed someone is lying in not given out.
+  Changes: a bed picked up (the old scan skipped), King sleeping in a crew bed, a member dying or joining, a claim in
+  another base, an away member (no plan, not counted, bed kept). The Beds line per base ("Base 1: Beds: 1 of 3 crew
+  have a bed. Build or bring 2 more beds.") with its Crew quarters button; the card line ("average bed, crew
+  quarters"). The Work areas kind: draw (NPC Crew's zone tool, 81's kind and name), list, who sleeps there, delete.
+  Load checks: installs once (8 area kinds), no she/her, MP off. 8 mutations, each caught (63's bedtime line, 63's
+  sleeper line in tradePass, two in one bed, King's bed given, a picked-up bed given, the morning switch-off skipped,
+  King's plan taken over, Auto not restored).
 - `homebags_test.lua` (64_HomeBags + 13_AutoChores): what you take out of a kept bag goes back after two idle looks (not during
   a timed action, not from your hands, belt, worn or favourites), an ejected mag goes to the pouch holding that kind, a kept bag
   inside a plain backpack, a bag you moved it to on purpose makes it forget, full or refusing bags, the bag off you, the 2 s
@@ -346,7 +383,17 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   nothing when an axe is in a crew bin, the collection crate, the bag, the hand or the melee slot; the fisher's rod by
   NPC Crew's rod test (never the broken stub, rod condition 0) and not when the fish crate has one; the farmer only for
   "no bucket" / "no cutting tool" (no drinking water, no milk bucket); right after assignOne gives a job; MP, the bag
-  gate, a full bag, crew away / not yours / in a car do nothing; move refused or throwing loses nothing. 29 mutations.
+  gate, a full bag, crew away / not yours / in a car do nothing; move refused or throwing loses nothing. Since 1 Dec:
+  rope for the wood yard as many as 82 asks for (nearest box first, one `[EmpireWoodYard]` line naming the boxes, never past
+  3/4 of the carry limit, none while NPC Crew's own store can tie a bundle, 82 told when there is none). 34 mutations.
+- `woodyard_test.lua` (82_CrewWoodYard, 76_CrewEconomy as SRC2): an NPC Crew forester stand-in walks forestMainInner one
+  action per pass. King's case: a Clear trees area of 20 wild trees by the lake, a wood yard at the base: every wild tree
+  felled, a carry spell at 16 loose logs (no felling during it), the finished area remembered, 10 bundles in the yard, no
+  log in the collection crate, twigs and branches by NPC Crew's pick-up rules, nothing planted (sapling and spade in the
+  bag), a planted tree left standing. Also: no wood yard (logs stay, the note, a yard drawn later), no rope (nothing
+  carried, nothing to the collection crate, said once, the notes and the Hands off card), a full yard, two foresters, an
+  unloaded part, a reload mid-haul, an area King deletes, a forester with a planting area, no axe, rope running out
+  mid-spell, MP, scan cost. 13 mutations. Not checked: NPC Crew's real job against the wraps (walking, claims, timing).
 - `kat1_test.lua` (70_Kat1Suspension): KI5 General Fixes' MAN KAT1 anti-sinking patch runs at world load though its
   sandbox option is off in the save, whichever file hears the event first, patched once and never stacked, one console
   line with the suspension before and after; nothing without KI5 General Fixes or without the KAT1, a failing patch
@@ -358,6 +405,16 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   identity check, someone else's crew ignored); one `[EmpireCrewAway]` line per change (went away with post, distance, loaded,
   in base; came back with time away), one "still missing" line after 3 checks at a loaded post in base; quiet without NPC
   Crew, on a client, or with a throwing cache. Not checked: that entry.post is filled on the real save.
+- `crewpresence_test.lua` (82_CrewPresence, SRC2 = 76 for its hook line): with King in the base, a member missing 30 s at a
+  loaded post inside the base and over 25 tiles away is rebuilt through NPC Crew's BeginRestore (old id parked first, one
+  line with name, post, distance), two a pass, five tries then one give-up line; left alone near (NPC Crew's own sweep),
+  outside the base, unloaded, follower, loot run, downed, taken at save, dismissed, not mine, riding, pending, warmup,
+  King outside, multiplayer; the 30 s start again after King leaves. Bring here: a worker set to follow goes back to the
+  job through SetAuto / ApplyOrder / SetOrder (Stay, no cursor) / SendHome once in a crew base and 20 s on, a Follow by
+  hand or another order keeps them as ordered, a rebuild by Bring here notes nothing, the note survives a reload. New
+  recruits (after this file came in) sent to relax after half an hour in a crew base, once; Follow by hand, any order,
+  out of the base or asleep handled. The window row: words and Give a job / Back to work buttons, 76's own bench step,
+  downed, workers and out-of-range rows untouched; no she or her. 13 mutations. Not checked: the real engine's rebuild.
 - `solarbase_test.lua` (73_SolarBase): a running battery bank on a painted base tile puts a generator position on every
   painted base tile (both floors, far pieces, not farm or outside tiles, never a square holding a generator); one ON line,
   no duplicates on later passes; bank stopped -> exactly our positions removed (engine and fuel-generator positions kept),

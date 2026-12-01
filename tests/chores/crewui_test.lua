@@ -201,6 +201,9 @@ local function mkRows(count)
       wellbeing = (i == 4) and nil or ((i % 5) / 4),
       why = "starving, exhausted, no bed, bored stiff, filthy, hurt, scared of the dark and missing home",
       needs = {hunger = 80, thirst = 10, fatigue = 50, boredom = 99, hygiene = 30},
+      -- 81's "Sleeps in" line: the longest it gets, and the amber one
+      sleeps = (i % 3 == 0) and "no bed of their own yet" or "average bed, crew quarters (given by hand)", sleepsOk = (i % 3 ~= 0),
+      sleepsTip = "The crew bed this member sleeps in at night.",
       status = away and "out of range" or s[1], kind = away and "away" or s[2],
       today = (i % 2 == 0) and {} or LONGMADE, week = LONGMADE}
     if away then
@@ -1363,6 +1366,7 @@ frame(winP)
 expect("B a member out of range: initials and 'out of range', no portrait call", has("out of range") ~= nil and PORT == nil)
 expect("B out of range: where, the last status and the queued orders", has("Out of range, 95 tiles north-east of you") ~= nil
   and has("Last seen") ~= nil and has("Working: 5.56x45mm") ~= nil and has("Queued") ~= nil and has("Hunting, keep 300") ~= nil)
+expect("B the card says where they sleep (81)", has("Sleeps in") ~= nil and has("average bed, crew quarters (given by hand)") ~= nil)
 winP:showTab("stock")
 expect("B another tab hides the portrait", PORT == nil)
 winP:close()
