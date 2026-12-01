@@ -27,8 +27,8 @@
 -- CLEARING OUT (29 Nov 2026, evening): [Delete N] removes N of the picked row from the base for good, worst first
 -- (rotten food, then the most worn), and [Clear out all junk] removes every item the game files as Junk (empty cans,
 -- scraps, toys...). Both need a second press within 4 seconds; the first press says what will go. Favourites,
--- furniture and bags with something inside are never deleted. Pattern: Diablo IV's "mark as junk, then salvage all
--- junk" and Path of Exile's destroy-item confirmation (a destructive button always asks once, and says what it hits).
+-- furniture and bags with something inside are never deleted. Pattern: junk is marked first and then cleared in one
+-- go, and a destructive button always asks once and says what it hits.
 --
 -- MOVING AN ITEM: box:Remove(item) first, then inventory:addItem(item) or square:AddWorldInventoryItem(item, ...).
 -- That order matters: ItemContainer.Remove clears the item's container field (game jar), so removing after adding
