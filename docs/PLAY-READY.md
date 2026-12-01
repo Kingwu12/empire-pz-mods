@@ -262,6 +262,23 @@ Thirst is not changed: a crew member drinks when thirst reaches 70, about every 
 
 Console: one `[EmpireCrewHunger]` line a game, "realistic: 2 meals a day (2200 kcal), 5.83 a game hour, NeedsRateMult 1". Not seen in play yet: it was tested against stand-ins of NPC Crew. Watch the first real week: the stew keeping its rest (also after a reload), the food card's days, and a member who runs out of food.
 
+## Cans: the crew open them with a can opener (2 Dec)
+
+You said: "they should be able to open cans with tools". NPC Crew never let the crew eat a sealed can or jar on its own.
+
+What happens now, with nothing to click:
+- **A can opener or a sharp knife in a crew base box, or in their own bag,** and a hungry crew member opens and eats tinned food. The empty can is left behind. A dull or broken one opens nothing.
+- **Jars and pull-tab cans** (sardines and the like) open by hand, no tool needed.
+- **No can opener anywhere:** the cans are not counted as food. The Economy tab's food line says "3 cans: needs a can opener" and Hands off has the to-do "3 cans: needs a can opener." Put a can opener in a crew base box and both go away.
+- **Food you locked in NPC Crew's food list stays locked.**
+- **One number for food days.** The Food lasts tile, the Economy tab's food line, the Hands off food line and Best jobs all show the same days: food the crew can eat, by its calories, over what the crew eat in a day.
+- **The Work areas tab** no longer stops with an error when it says which way an area is from the base.
+- **The Economy tab's ledger** no longer prints an error for each food kind it checks.
+
+Console: one line per meal (`meal: Luca ate Tinned Beans + 2 more (1200 kcal) from the crate at 5,5,0`), one when a crew member finds no food they may eat (`no meal: ...` and why), and, once a member is well past hungry with no meal, `hungry: Luca hunger 84 (eats at 70), last meal 6 h ago: ...` saying what is in the way. At most one of each a crew member an hour. "Hungry" on the crew's day line starts below the point where they go to eat, so it does not mean starving. A crew member working at a bench eats between batches, not in the middle of one.
+
+Not seen in play yet: the can opener check against real items, the empty can left behind, and the console lines in your game.
+
 ## The crew go to bed at night, each in a bed of their own (1 Dec, night)
 
 You said: "NPCs arent going to bed and sleeping at night... coudl we have each NPC literally claims a bed and bed influences their happiness? so we need to build beds? and have rooms quaters?"

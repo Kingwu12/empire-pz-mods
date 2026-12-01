@@ -90,6 +90,27 @@ Details the coordinator's version did not fix:
   `FALLBACK` (a trade's fallback line, or a list: the first one this game has), `fallbackOf(st)`, and each maker's
   `shortAll` (`{ [stage key] = { why, line, hour } }`) next to `short` / `shortKey`.
 
+## Common sense first
+
+A crew member does what a person in that base would do, with the base's own things, and the windows never say there
+is something the crew can't use.
+
+- **Sealed cans open with a tool (King, 2 Dec 2026: "they should be able to open cans with tools").** NPC Crew 3.14.93.1
+  locks every sealed can and jar by default (FoodRules: `IsSealed` -> `DefaultOff`, `MayEat` answers "sealed"). 84
+  wraps `FoodRules.MayEat`: a "sealed" no turns into a yes when the can can be opened the vanilla 42.22 way. Jars
+  (OpenJarOfFood) and pull-tab cans (OpenCannedFood2) open by hand. Every other sealed can needs a can opener (tag
+  `base:canopener`, OpenCannedFood) or a sharp knife that isn't dull (tag `base:sharpknife`,
+  OpenCannedFoodWithKnifeOrSharpStoneFlake), not broken, in the member's bag or in a crew base box (75's base reads,
+  looked at most every 5 s). Opening leaves the empty can or jar (NPC Crew's own leftover). A kind King locked in NPC
+  Crew's food list stays locked. A sealed can is eaten whole, never cut in place. No setting.
+- **Count only what the crew can eat.** Food days and the Economy tab count a sealed can only while an opener is
+  reachable. With none, the tab's food line says "N cans: needs a can opener" and Hands off shows the to-do
+  "N cans: needs a can opener." (the cans are not counted as food).
+- **One food-days figure.** Every food-days number (the Economy tab's Food lasts tile and header, the Hands off food
+  line or card, Best jobs' "Food lasts N days") is 76's `foodDays()`: the calories the crew can reach and eat in base
+  storage divided by what the whole crew eat a day, one snapshot kept 5 s. `economy().food.daysLeft` is that figure,
+  and 80's planner reads it. Test: the one-figure section of `crewplanner_test.lua`.
+
 ## Crew pipelines in short
 
 The Empire menu has a "Crew pipelines: ON/OFF" switch in its Base section. It is saved, and ON by default.
@@ -811,15 +832,26 @@ Crew's functions (nothing of NPC Crew is edited). All the numbers are in 84 (`DA
 - **Multiplayer:** nothing is installed (the server eats).
 - **Console:** once a session, `[EmpireCrewHunger] realistic: 2 meals a day (2200 kcal), 5.83 a game hour,
   NeedsRateMult 1` (or "NeedsRateMult 0: NPC Crew's needs are off, the crew never get hungry"); a function it could not
-  find is named on the same line ("-- not found: ...").
+  find is named on the same line ("-- not found: ..."). Then at most one line a member and kind a game hour:
+  `meal: Luca ate Tinned Beans + 2 more (1200 kcal) from the crate at 5,5,0` (or "from own bag"); `no meal: Luca at
+  5,5,0: only food it may not eat there (...)` (or "no food there any more", "nothing left in the bag it may eat"); and
+  once a member is 10 past the eat point with no meal, `hungry: Luca hunger 84 (eats at 70), last meal 6 h ago: ...`
+  saying what the routine is doing: eating, on the way to food at x,y,z, busy with another need, "no eat routine:
+  mid-job (NPCWork); NPC Crew eats between batches", or no food spot it may use.
+- **Sealed food:** see Common sense first. Cans open with a can opener or a sharp knife in the bag or a crew base box;
+  jars and pull-tab cans by hand.
+- **"hungry" on the crew's day line is not starving:** 75's day line says hungry from 50, under NPC Crew's eat point
+  (70), so a member who eats normally reads hungry about 3 hours in 10. NPC Crew lets a bench worker eat only between
+  batches (Routine.MidJob while a batch runs); the "hungry:" console line says when that is the reason.
 - **The day of a member (lifecycle):** awake and working, hunger rises 5.83 an hour and the member eats at 70 (about
   every 12 hours); asleep in bed (81_CrewSleep) hunger keeps rising as NPC Crew's Update runs while the body is loaded;
   away or unloaded, Update skips the time (no body) and 81 charges the days by calories when the body is back, never
   twice (settled days join the granted days); after a reload the hooks are put on again at load (idempotent) and a
   part-eaten bag piece comes back from the saved "h"; out of food the member stays hungry, and at 90 earns no work
   points until food is in storage again. The food card counts NPC Crew's own crew list (Squad.Collect).
-- Test: `tests/chores/crewhunger_test.lua` (83 checks, with mutations), plus the H section of `crewcatchup_test.lua`,
-  the food line of `crewplanner_test.lua` and the food card of `crewui_test.lua`.
+- Test: `tests/chores/crewhunger_test.lua` (118 checks, with mutations; section 5: sealed food and the console), plus
+  the H section of `crewcatchup_test.lua`, the food line and one food-days figure of `crewplanner_test.lua` and the food
+  card and cans to-do of `crewui_test.lua`.
 
 ## Work areas (63_CrewAutoJobs + 78, 1 Dec 2026)
 

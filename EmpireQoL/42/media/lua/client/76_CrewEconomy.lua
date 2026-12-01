@@ -483,15 +483,21 @@ end
 
 -- does the crew eat this kind of food? (1 Dec 2026, King: "food in base lasts N days" counted only from food the crew
 -- actually eat.) NPC Crew's own rules (BanditsNPC.FoodRules, the one question all three of its eating places ask):
--- never bait or the inedible, never a kind the player marked (sealed cans are marked until unlocked), and a kind that is
--- dangerous raw only once cooked (one piece in the base is asked). Without those rules: any food.
+-- never bait or the inedible, never a kind the player marked, a sealed can or jar only while the crew can open it
+-- (84_CrewHunger.canOpen: by hand, or a can opener in the crew's storage; NPC Crew locks them by default), and a kind
+-- that is dangerous raw only once cooked (one piece in the base is asked). Without those rules: any food.
 local function crewEats(ft, rec)
     local FR = type(BanditsNPC) == "table" and BanditsNPC.FoodRules or nil
     if type(FR) ~= "table" then return true end
     local yes = true
     pcall(function()
         if isFn(FR, "FixedReason") and FR.FixedReason(ft) then yes = false; return end
-        if isFn(FR, "IsMarked") and FR.IsMarked(isFn(FR, "OwnerKey") and FR.OwnerKey() or nil, ft) then yes = false; return end
+        local key = isFn(FR, "OwnerKey") and FR.OwnerKey() or nil
+        if isFn(FR, "IsMarked") and FR.IsMarked(key, ft) then
+            local H = EmpireCrewHunger
+            local opens = isFn(FR, "MarkedByDefault") and FR.MarkedByDefault(key, ft) and isFn(H, "canOpen") and H.canOpen(ft)
+            if not opens then yes = false; return end
+        end
         if isFn(FR, "RawOnlyCooked") and FR.RawOnlyCooked(ft) then
             local c = type(rec) == "table" and type(rec.containers) == "table" and rec.containers[1] or nil
             local it = c and c:getFirstTypeRecurse(ft) or nil
@@ -619,16 +625,26 @@ end
 
 -- how long the base's food lasts the whole crew: { days, stockKcal, needKcal (the crew's calories a day), crew }, or nil
 -- without 84_CrewHunger. days is nil when storage isn't read or nobody eats (no crew, NPC Crew's needs off).
+-- (2 Dec 2026) ONE figure: every food-days number (the Economy tab's tile and header, the Hands off food line or card,
+-- Best jobs' "food lasts N days" through economy().food.daysLeft) is this snapshot, days = stockKcal / needKcal of the
+-- same call, kept STOCK_MS; fresh makes a new one. cansShut: sealed cans in storage nobody can open (not in stockKcal).
+local FDAYS = { at = nil, v = nil }
 function M.foodDays(fresh)
     local H = EmpireCrewHunger
     if not (isFn(H, "dayKcal") and isFn(H, "crewCount")) then return nil end
+    local now = nowMs()
+    if not fresh and FDAYS.v and FDAYS.at and now >= FDAYS.at and now - FDAYS.at < CFG.STOCK_MS then return FDAYS.v end
     local crew, day = nil, 0
     pcall(function() crew = H.crewCount() end)
     pcall(function() day = tonumber(H.dayKcal()) or 0 end)
     local stock = M.foodKcal(fresh)
     local need = (tonumber(crew) or 0) * day
-    return { days = (stock and need > 0) and (stock / need) or nil, stockKcal = stock, needKcal = need, crew = crew }
+    local v = { days = (stock and need > 0) and (stock / need) or nil, stockKcal = stock, needKcal = need, crew = crew,
+                cansShut = M.cansShut() }
+    FDAYS.at, FDAYS.v = now, v
+    return v
 end
+M._forgetFoodDays = function() FDAYS.at, FDAYS.v = nil, nil end
 
 -- ---------- 2. data: the economy ----------
 local function addAll(acc, t, mult)
@@ -731,7 +747,7 @@ function M.economy(days, fresh)
     local eatenT, eatenA = sumOf(T.ate), avg(sumOf(A.ate))
     local rate = (eatenA and eatenA > 0) and eatenA or (eatenT > 0 and eatenT or nil)
     res.food = { today = eatenT, avg = eatenA, stock = stock, daysLeft = (stock and rate) and (stock / rate) or nil,
-                 unseen = ((T.ate["?"] or 0) + (A.ate["?"] or 0)) > 0 }
+                 unseen = ((T.ate["?"] or 0) + (A.ate["?"] or 0)) > 0, cansShut = M.cansShut() }
     -- who was near you (the hourly samples, M.noteHour): near = share of crew-time near you over the window and today;
     -- each = meals a day of one member near you, measured over whole sampled days (catch-up meals left out); away = meals
     -- charged for time out of range; model = NPC Crew's own hunger
@@ -774,7 +790,10 @@ function M.economy(days, fresh)
         fd.kcalAway = awayK
         fd.daysLeft = nil
         local fdays = M.foodDays(fresh)
-        if fdays then fd.stockKcal, fd.needKcal, fd.crew, fd.daysLeft = fdays.stockKcal, fdays.needKcal, fdays.crew, fdays.days end
+        if fdays then
+            fd.stockKcal, fd.needKcal, fd.crew, fd.cansShut = fdays.stockKcal, fdays.needKcal, fdays.crew, fdays.cansShut
+            fd.daysLeft = fdays.days   -- the one food-days figure (foodDays), as the Hands off card shows it
+        end
     end
     res.water = { today = T.drank, avg = avg(A.drank) }
     -- the header's top goods a day (the average, or today's count before a whole day is on the books)
@@ -2778,6 +2797,7 @@ function M.handsOff(player)
                 v.sections = type(v.sections) == "table" and v.sections or {}
                 table.insert(v.sections, 1, { title = "Food", lines = { c.line } })
             end
+            if type(c.cans) == "table" then table.insert(v.needs, c.need and 2 or 1, c.cans) end   -- sealed cans, no opener
         end
     end
     return v
@@ -2791,6 +2811,15 @@ function M.handsOffToggle(player)
     return true, on and "Hands off is on." or "Hands off is off."
 end
 
+-- the sealed cans in storage nobody can open (no can opener or sharp knife in the crew's storage): pieces, or nil
+function M.cansShut()
+    local H = EmpireCrewHunger
+    if not isFn(H, "cansShut") then return nil end
+    local ok, c = pcall(H.cansShut)
+    return (ok and type(c) == "table" and (tonumber(c.n) or 0) > 0) and floor(c.n) or nil
+end
+function M.cansWords(n) n = floor(tonumber(n) or 0); return n .. ((n == 1) and " can" or " cans") .. ": needs a can opener" end
+
 -- ---------- the food line's reason (1 Dec 2026) ----------
 -- short, for the header and the Economy tab's food line, or nil: NPC Crew's needs are off, or the crew were mostly out
 -- of range (their hunger stood still) and no catch-up meals were booked for that time
@@ -2798,6 +2827,7 @@ function M.foodWhy(f)
     f = type(f) == "table" and f or {}
     local m = f.model
     if type(m) == "table" and (tonumber(m.perDay) or 0) <= 0 then return "NPC Crew's needs are off" end
+    if tonumber(f.cansShut) then return M.cansWords(f.cansShut) end   -- 2 Dec 2026: never count food they can't open
     if f.near and f.near < CFG.NEAR_LOW and (tonumber(f.away) or 0) == 0 then
         return "crew near you " .. floor(f.near * 100 + 0.5) .. "% of the time"
     end
@@ -2849,6 +2879,10 @@ function M.kcalWords(f, m, crew)
         if f.near then s[#s + 1] = "This week they were near you " .. floor(f.near * 100 + 0.5) .. "% of the time." end
     end
     if f.each then s[#s + 1] = "Measured near you: " .. fmt1(f.each) .. " meals a day each." end
+    if tonumber(f.cansShut) then
+        s[#s + 1] = M.cansWords(f.cansShut) .. ": they are not counted as food. The crew open cans with a can opener or a"
+            .. " sharp knife in a crew base box; jars and pull-tab cans open by hand."
+    end
     crew = tonumber(f.crew) or tonumber(crew)
     if crew and crew > 0 then
         local day = crew * (tonumber(m.kcalDay) or 0)
@@ -2879,6 +2913,10 @@ function M.foodCard(player)
         return { line = { label = "Food", value = "storage not read yet", tone = "dim" } }
     end
     local d = tonumber(fd.days) or 0
+    local cn = fd.cansShut   -- the same snapshot as the days
+    local cans = cn and { text = M.cansWords(cn) .. ".", key = "cans",
+        tip = "The crew open cans the game's way: a can opener or a sharp knife in a crew base box or in their bag. Until"
+            .. " there is one, these cans aren't counted as food. Jars and pull-tab cans open by hand." } or nil
     local eat = "the crew of " .. crew .. " eat " .. M.kcalText(fd.needKcal) .. " a day"
     local text
     if fd.stockKcal <= 0 then text = "No food for the crew in storage: " .. eat .. "."
@@ -2888,10 +2926,10 @@ function M.foodCard(player)
             .. " may eat in your Empire base's storage (no rotten or raw food), by its calories. Best jobs puts more of the"
             .. " crew on food jobs."
         return { need = { text = text, tip = tip, fix = M.plannerStep(), tone = (d < CFG.FOOD_RED_DAYS) and "bad" or nil,
-                          key = "food" } }
+                          key = "food" }, cans = cans }
     end
     return { line = { label = "Food", value = "for " .. daysWord(d) .. " (" .. M.kcalText(fd.stockKcal) .. " in storage, "
-        .. eat .. ")", tone = "text" } }
+        .. eat .. ")", tone = "text" }, cans = cans }
 end
 
 -- ---------- the header and row text (also what the tests read) ----------

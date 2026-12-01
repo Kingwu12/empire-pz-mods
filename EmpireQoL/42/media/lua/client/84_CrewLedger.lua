@@ -473,10 +473,9 @@ local function scriptFood(ft)
     pcall(function()
         local si = getScriptManager():FindItem(ft)
         if si then
-            local ts = nil
-            pcall(function() ts = si:getTypeString() end)
-            if ts == nil then pcall(function() ts = tostring(si:getType()) end) end
-            f = ts == "Food"
+            -- 42.22's script Item has no getTypeString or getType (both "tried to call nil", King's log 2 Dec 2026): its
+            -- type is isItemType(ItemType.FOOD), as EmpireSortAll asks ItemType.KEY_RING
+            f = ItemType ~= nil and ItemType.FOOD ~= nil and si:isItemType(ItemType.FOOD) == true
         end
     end)
     FOOD[ft] = f

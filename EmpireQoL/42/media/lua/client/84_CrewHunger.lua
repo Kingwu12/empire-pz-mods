@@ -32,10 +32,23 @@
 --      at all gave NPC Crew's old free 40 points a pass ("the old 40", Programs.lua:5106-5129): now it answers
 --      "refused" (NPC Crew's own no-credit end, :5086-5094) and the spot counts as an empty food spot (IsDeadFood) until
 --      food is in it again, so a hungry member doesn't walk to it every two minutes.
+--   4. SEALED FOOD (2 Dec 2026). King: "they should be able to open cans with tools". NPC Crew locks every sealed can and
+--      jar by default (FoodRules.IsMarked -> DefaultOff -> IsSealed; MayEat answers "sealed"), so a base full of tins fed
+--      nobody while the books counted them. FoodRules.MayEat is wrapped: a "sealed" no becomes a yes when the piece can
+--      be opened the vanilla 42.22 way (recipes_cannedFood.txt, recipes_jarring.txt): a jar (OpenJarOfFood) and a
+--      pull-tab can (OpenCannedFood2: corned beef, sardines) by hand; any other can (OpenCannedFood, the unlabeled and
+--      dented cans) with a can opener (tag base:canopener) or a sharp knife that isn't dull (tag base:sharpknife, the
+--      ...WithKnifeOrSharpStoneFlake recipes) in the member's bag or in the crew base's storage (75_CrewWork's read). A
+--      kind King locked himself in NPC Crew's food list ("marked") stays locked. NPC Crew itself leaves the empty can or
+--      the jar and its lid (Routine giveBackLeftover, FoodRules.SealedLeftover). A sealed piece is always eaten whole.
+--      76 counts sealed food only while it can be opened; with no opener its Economy line and Hands off say
+--      "N cans: needs a can opener" (M.cansShut).
 --   Single player only (as 76): in multiplayer the server eats (Storage.CrateUse) and nothing here is installed.
 -- The numbers are in this file only: 76 (the books, the Hands off food card), 80 (Best jobs) and 81 (days away) read
 -- them from here. Console, once a session: "[EmpireCrewHunger] realistic: 2 meals a day (2200 kcal), 5.83 a game hour,
--- NeedsRateMult 1".
+-- NeedsRateMult 1". And at most once a game hour per member and kind (M.say): "meal: <name> ate <food> (<kcal>) from
+-- <where>", "no meal: <name> at <x,y,z>: <why>", and "hungry: <name> hunger <n>, ...: <what the eat routine is doing>"
+-- for a member 10 points past the eat point.
 
 EmpireCrewHunger = EmpireCrewHunger or {}
 local M = EmpireCrewHunger
@@ -53,6 +66,8 @@ M.CFG = {
     EMPTY_MS = 5000,    -- an empty food spot is looked into again at most this often
     EMPTY_MAX = 64,     -- empty food spots remembered
     CRUMB = 0.01,       -- vanilla's crumb rule: a rest worth less hunger than this is eaten too
+    OPEN_MS = 5000,     -- the answer "is there a can opener in the crew's storage" is kept this long
+    HUNGRY_OVER = 10,   -- the "hungry:" console line: this many points past the eat point
 }
 local CFG = M.CFG
 
@@ -135,6 +150,202 @@ local function hungerOf(b)
 end
 -- a member this file feeds: King's recruited crew, NPC Crew's needs on
 local function mine(b) return type(b) == "table" and b.recruited and M.needsMult() > 0 or false end
+local function nameOf(it) local s = nil; pcall(function() s = it:getName() end); return s or "?" end
+local function ftOf(it) local s = nil; pcall(function() s = it:getFullType() end); return s end
+local function who(b) return tostring(type(b) == "table" and (b.fullname or b.npcUid) or "?") end
+local function xyz(x, y, z) return tostring(x) .. "," .. tostring(y) .. "," .. tostring(z or 0) end
+local function sqWhere(sq) local s = "?"; pcall(function() s = xyz(sq:getX(), sq:getY(), sq:getZ()) end); return s end
+
+-- ---------- the console: what each member ate, or why not ----------
+-- one line per member and kind ("meal", "nomeal", "hungry") a game hour at most; the hour of each member's last meal
+local SAID, LAST = {}, {}
+local function worldHours() local h = nil; pcall(function() h = tonumber(getGameTime():getWorldAgeHours()) end); return h end
+local function uidOf(b) return tostring(type(b) == "table" and (b.npcUid or b.fullname) or "?") end
+function M.say(b, kind, text)
+    local k = uidOf(b) .. "|" .. tostring(kind)
+    local h = worldHours()
+    h = h and math.floor(h) or nil
+    if h ~= nil and SAID[k] == h then return false end
+    SAID[k] = h
+    print(TAG .. text)
+    return true
+end
+M._lines = function() return SAID, LAST end
+
+-- ---------- 4. sealed food: opened the vanilla way ----------
+-- what opening a sealed kind takes: "hands" (a jar, a pull-tab can), "tool" (any other can), or nil (not sealed)
+local NEEDS = {}
+function M.openNeeds(ft)
+    if type(ft) ~= "string" then return nil end
+    local c = NEEDS[ft]
+    if c ~= nil then return c or nil end
+    local FR = (NPC() or {}).FoodRules
+    local sealed = false
+    if isFn(FR, "IsSealed") then pcall(function() sealed = FR.IsSealed(ft) == true end) end
+    if not sealed then NEEDS[ft] = false; return nil end
+    local extra = type(FR.SEALED_EXTRA) == "table" and FR.SEALED_EXTRA[ft] or nil
+    local need = "tool"
+    if extra == "Base.EmptyJar" then need = "hands"
+    elseif not extra then
+        local rec = nil
+        pcall(function() local si = getScriptManager():FindItem(ft); rec = si and si:getOpeningRecipe() end)
+        if rec == "OpenCannedFood2" or rec == "OpenJarOfFood" then need = "hands" end
+    end
+    NEEDS[ft] = need
+    return need
+end
+
+local function tagged(it, name)
+    local yes = false
+    pcall(function() local t = ItemTag and ItemTag[name]; if t ~= nil then yes = it:hasTag(t) == true end end)
+    return yes
+end
+-- does this piece open a can? a can opener, or a sharp knife that isn't dull; never a broken one
+function M.isOpener(it)
+    if not it then return false end
+    local broken = false
+    pcall(function() broken = it:isBroken() == true end)
+    if broken then return false end
+    if tagged(it, "CAN_OPENER") then return true end
+    if tagged(it, "SHARP_KNIFE") then
+        local dull = false
+        pcall(function() dull = it:isDull() == true end)
+        return not dull
+    end
+    local ft = ftOf(it)   -- without the tags (14_AutoNeeds does the same): the opener's type name
+    return type(ft) == "string" and (ft:find("TinOpener", 1, true) ~= nil or ft:find("CanOpener", 1, true) ~= nil)
+end
+
+-- a can opener in the member's bag, or nil
+function M.bagOpener(zombie)
+    local found = nil
+    pcall(function()
+        local inv = zombie:getInventory()
+        for _, name in ipairs({ "CAN_OPENER", "SHARP_KNIFE" }) do
+            local t = ItemTag and ItemTag[name]
+            local it = (t ~= nil) and inv:getFirstTagRecurse(t) or nil
+            if it and M.isOpener(it) then found = it; return end
+        end
+        local items = inv:getItems()
+        for i = 0, items:size() - 1 do
+            local it = items:get(i)
+            if M.isOpener(it) then found = it; return end
+        end
+    end)
+    return found
+end
+
+-- a can opener in the crew bases' storage (75_CrewWork's reads, else the Empire base index): its full type, or nil.
+-- Kept OPEN_MS.
+local OPT = {}   -- full type -> "opener" | "knife" | false (what the type is, from a piece of it)
+local function kindOf(ft, it)
+    local k = OPT[ft]
+    if k ~= nil then return k end
+    if not it then return nil end
+    k = false
+    if tagged(it, "SHARP_KNIFE") and not tagged(it, "CAN_OPENER") then k = "knife"
+    elseif M.isOpener(it) then k = "opener" end
+    OPT[ft] = k
+    return k
+end
+local OPEN = { at = nil, ft = nil }
+function M.baseOpener()
+    local now = nowMs()
+    if OPEN.at and now >= OPEN.at and now - OPEN.at < CFG.OPEN_MS then return OPEN.ft end
+    local found = nil
+    local W = EmpireCrewWork
+    local reads = nil
+    if isFn(W, "storeList") then pcall(function() reads = W.storeList() end) end
+    if type(reads) == "table" and #reads > 0 then
+        for _, bc in ipairs(reads) do
+            for ft, e in pairs(type(bc) == "table" and type(bc.byType) == "table" and bc.byType or {}) do
+                local refs = type(e) == "table" and type(e.refs) == "table" and e.refs or {}
+                local r1 = type(refs[1]) == "table" and refs[1].it or nil
+                local k = kindOf(ft, r1)
+                if k == "opener" and r1 and M.isOpener(r1) then found = ft
+                elseif k == "knife" then   -- a dull knife opens nothing: a sharp piece of the kind
+                    for _, r in ipairs(refs) do
+                        if type(r) == "table" and r.it and M.isOpener(r.it) then found = ft; break end
+                    end
+                end
+                if found then break end
+            end
+            if found then break end
+        end
+    else
+        local C = EmpireBaseCache
+        local idx = nil
+        if isFn(C, "peek") then pcall(function() idx = C.peek() end) end
+        for ft, rec in pairs(type(idx) == "table" and type(idx.byType) == "table" and idx.byType or {}) do
+            local c = type(rec) == "table" and type(rec.containers) == "table" and rec.containers[1] or nil
+            local it = nil
+            if c then pcall(function() it = c:getFirstTypeRecurse(ft) end) end
+            if kindOf(ft, it) and it and M.isOpener(it) then found = ft; break end
+        end
+    end
+    OPEN.at, OPEN.ft = now, found
+    return found
+end
+M._forgetOpener = function() OPEN.at, OPEN.ft = nil, nil; OPT = {}; NEEDS = {} end
+
+-- may the crew open this sealed kind now? (zombie: the member asking, whose bag counts too)
+local curZ = nil   -- the member an NPC Crew eat call is for, while it runs
+function M.canOpen(ft, zombie)
+    local need = M.openNeeds(ft)
+    if need == nil then return false end
+    if need == "hands" then return true end
+    zombie = zombie or curZ
+    if zombie and M.bagOpener(zombie) then return true end
+    return M.baseOpener() ~= nil
+end
+function M.wrapMayEat(orig)
+    return function(item, brain, noWait, ...)
+        local ok, why, r3 = orig(item, brain, noWait, ...)
+        if ok or why ~= "sealed" then return ok, why, r3 end
+        if M.canOpen(ftOf(item)) then return true, "ok" end
+        return ok, why, r3
+    end
+end
+local function withZombie(zombie, fn, ...)
+    local prev = curZ
+    curZ = zombie
+    local ok, r1, r2, r3 = pcall(fn, ...)
+    curZ = prev
+    if not ok then error(r1, 0) end
+    return r1, r2, r3
+end
+function M.wrapFoodInInv(orig)
+    return function(zombie, ...) return withZombie(zombie, orig, zombie, ...) end
+end
+
+-- the sealed food in the crew bases' storage nobody can open (no can opener or sharp knife there): { n = pieces,
+-- kinds = number of kinds }, or nil (none, an opener is there, or nothing read). A kind King locked himself isn't counted.
+function M.cansShut()
+    if M.baseOpener() then return nil end
+    local W = EmpireCrewWork
+    local FR = (NPC() or {}).FoodRules
+    if not (isFn(W, "storeList") and isFn(FR, "IsMarked")) then return nil end
+    local key = nil
+    if isFn(FR, "OwnerKey") then pcall(function() key = FR.OwnerKey() end) end
+    local n, kinds, seen = 0, 0, {}
+    local reads = {}
+    pcall(function() reads = W.storeList() or {} end)
+    for _, bc in ipairs(reads) do
+        for ft, e in pairs(type(bc) == "table" and type(bc.byType) == "table" and bc.byType or {}) do
+            if type(e) == "table" and e.food and M.openNeeds(ft) == "tool" then
+                local byDefault = false
+                pcall(function()
+                    byDefault = FR.IsMarked(key, ft) == true and (not isFn(FR, "MarkedByDefault") or FR.MarkedByDefault(key, ft) == true)
+                end)
+                if byDefault then
+                    n = n + (tonumber(e.items) or tonumber(e.n) or 0)
+                    if not seen[ft] then seen[ft] = true; kinds = kinds + 1 end
+                end
+            end
+        end
+    end
+    return (n > 0) and { n = n, kinds = kinds } or nil
+end
 
 -- ---------- 1. the rise ----------
 local function affinity(b)
@@ -154,8 +365,40 @@ function M.wrapUpdate(orig)
         local ok, r1, r2 = pcall(orig, zombie, ...)
         R.hunger = was
         if not ok then error(r1, 0) end
+        pcall(M.hungryLine, b)
         return r1, r2
     end
+end
+
+-- "hungry:" a member HUNGRY_OVER points past the eat point, once a game hour: what NPC Crew's eat routine is doing
+-- (King, 2 Dec 2026: some of the crew fed, some hungry; this says which and why, from the game itself)
+function M.hungryLine(b)
+    local h = hungerOf(b)
+    local at = eatPoint()
+    if h < at + CFG.HUNGRY_OVER then return false end
+    local k = uidOf(b) .. "|hungry"
+    local hr = worldHours()
+    if hr and SAID[k] == math.floor(hr) then return false end
+    local R = (NPC() or {}).Routine
+    local rt = type(b.routineTask) == "table" and b.routineTask or nil
+    local prog = type(b.program) == "table" and tostring(b.program.name) or "?"
+    local doing
+    if rt and rt.need == "hunger" then
+        local sp = type(rt.spot) == "table" and xyz(rt.spot.x, rt.spot.y, rt.spot.z) or "?"
+        doing = ((b.routinePhase == "at") and "eating at " or "on the way to food at ") .. sp
+            .. ((rt.spotKey == "self") and " (own bag)" or "")
+    elseif rt then
+        doing = "busy with its " .. tostring(rt.need) .. " routine first"
+    else
+        local mid = false
+        if isFn(R, "MidJob") then pcall(function() mid = R.MidJob(b) == true end) end
+        doing = mid and ("no eat routine: mid-job (" .. prog .. "); NPC Crew eats between batches")
+            or ("no eat routine (" .. prog .. "): no food spot it may use, or it can't reach one")
+    end
+    local last = LAST[uidOf(b)]
+    local ago = (last and hr) and (math.floor(hr - last + 0.5) .. " h ago") or "none this session"
+    return M.say(b, "hungry", "hungry: " .. who(b) .. " hunger " .. math.floor(h + 0.5) .. " (eats at " .. math.floor(at + 0.5)
+        .. "), last meal " .. ago .. ": " .. doing)
 end
 
 -- ---------- 2. a meal ----------
@@ -171,13 +414,15 @@ function M.wrapRemoved(orig)
                 k.n = k.n + 1
                 local kc = M.kcalOf(item)
                 if kc then k.kcal = k.kcal + kc else k.none = true end
+                k.names[#k.names + 1] = nameOf(item)
+                if not k.from then pcall(function() k.from = tostring(c:getType()) end) end
             end
         end
         return orig(c, item, ...)
     end
 end
 local function callEat(orig, ...)
-    local k = { n = 0, kcal = 0, none = false }
+    local k = { n = 0, kcal = 0, none = false, names = {} }
     local prev = cap
     cap = k
     local ok, r1, r2, r3 = pcall(orig, ...)
@@ -191,6 +436,7 @@ end
 function M.eatPart(it, need, kcal)
     need, kcal = tonumber(need), tonumber(kcal)
     if not (it and need and kcal and need > 0 and kcal > need) then return nil end
+    if M.openNeeds(ftOf(it)) then return nil end   -- a sealed can or jar: NPC Crew opens it and eats it whole (the empty can stays)
     local p = need / kcal
     local h = nil
     pcall(function() if instanceof(it, "Food") then h = tonumber(it:getHungChange()) end end)
@@ -223,8 +469,6 @@ function M.wrapReduce(orig)
     end
 end
 
-local function nameOf(it) local s = nil; pcall(function() s = it:getName() end); return s or "?" end
-local function ftOf(it) local s = nil; pcall(function() s = it:getFullType() end); return s end
 local function book(b, it, kcal)   -- a part eaten: its calories into 76's books (no piece used up)
     local Ec = EmpireCrewEconomy
     if isFn(Ec, "noteAte") then pcall(Ec.noteAte, b, ftOf(it) or "?", nil, nil, kcal, true) end
@@ -247,33 +491,57 @@ local function partInBag(zombie, b, it, need, kcal)
     return ate
 end
 
+-- the "meal:" line (kcal nil: a food with no calories, NPC Crew's full meal)
+local function mealLine(b, names, kcal, from)
+    local hr = worldHours()
+    if hr then LAST[uidOf(b)] = hr end
+    local what = tostring(names[1] or "food")
+    if #names > 1 then what = what .. " + " .. (#names - 1) .. " more" end
+    M.say(b, "meal", "meal: " .. who(b) .. " ate " .. what .. " ("
+        .. (kcal and (math.floor(kcal + 0.5) .. " kcal") or "a full meal") .. ") from " .. tostring(from))
+end
+local function addNames(to, k, what)
+    if #k.names > 0 then for _, nm in ipairs(k.names) do to[#to + 1] = nm end
+    elseif what then to[#to + 1] = tostring(what) end
+end
+
+function M.eatBag(orig, zombie, b, ...)
+    local R = NPC().Routine
+    local need = hungerOf(b) * M.KCAL_PT
+    credit[creditKey(b)] = nil
+    if need <= 0 or not isFn(R, "FoodInInventory") then return orig(zombie, ...) end
+    local first, ate, full, n, names = nil, 0, false, 0, {}
+    while n < CFG.ITEMS_MAX and ate < need - 0.5 do
+        local it = nil
+        pcall(function() it = R.FoodInInventory(zombie) end)
+        if not it then break end
+        local kc = M.kcalOf(it)
+        local part = kc and partInBag(zombie, b, it, need - ate, kc) or nil
+        if part then
+            first, ate, n = first or nameOf(it), ate + part, n + 1
+            names[#names + 1] = nameOf(it)
+            break
+        end
+        local k, what = callEat(orig, zombie, ...)
+        if what == nil then break end
+        first, n = first or what, n + 1
+        addNames(names, k, what)
+        if k.none or (k.n == 0 and not kc) then full = true; break end
+        ate = ate + ((k.n > 0) and k.kcal or kc)
+    end
+    if first then
+        setCredit(b, full and 100 or M.points(ate))
+        mealLine(b, names, (not full) and ate or nil, "own bag")
+    else
+        M.say(b, "nomeal", "no meal: " .. who(b) .. " (own bag): nothing left in the bag it may eat")
+    end
+    return first
+end
 function M.wrapEatBag(orig)
     return function(zombie, ...)
         local b = brainOf(zombie)
         if not mine(b) then return orig(zombie, ...) end
-        local R = NPC().Routine
-        local need = hungerOf(b) * M.KCAL_PT
-        credit[creditKey(b)] = nil
-        if need <= 0 or not isFn(R, "FoodInInventory") then return orig(zombie, ...) end
-        local first, ate, full, n = nil, 0, false, 0
-        while n < CFG.ITEMS_MAX and ate < need - 0.5 do
-            local it = nil
-            pcall(function() it = R.FoodInInventory(zombie) end)
-            if not it then break end
-            local kc = M.kcalOf(it)
-            local part = kc and partInBag(zombie, b, it, need - ate, kc) or nil
-            if part then
-                first, ate, n = first or nameOf(it), ate + part, n + 1
-                break
-            end
-            local k, what = callEat(orig, zombie, ...)
-            if what == nil then break end
-            first, n = first or what, n + 1
-            if k.none or (k.n == 0 and not kc) then full = true; break end
-            ate = ate + ((k.n > 0) and k.kcal or kc)
-        end
-        if first then setCredit(b, full and 100 or M.points(ate)) end
-        return first
+        return withZombie(zombie, M.eatBag, orig, zombie, b, ...)
     end
 end
 
@@ -371,39 +639,64 @@ function M.wrapDeadFood(orig)
     end
 end
 
+-- why nothing was eaten at a food spot, in words (NPC Crew's Base.FoodAt: allowed food, blocked food, any food), or nil
+local function whyNone(square)
+    local Bs = (NPC() or {}).Base
+    if not isFn(Bs, "FoodAt") then return nil end
+    local ok, fOk, fBlk, fAny = pcall(Bs.FoodAt, square)
+    if not ok or fOk then return nil end
+    if fBlk then return "only food it may not eat there (locked in NPC Crew's food list, raw, spoiled, or a can with no can opener)" end
+    if fAny then return "only food it may not take there" end
+    return "no food there any more (the spot is skipped until food is back)"
+end
+local function contName(it) local s = nil; pcall(function() s = tostring(it:getContainer():getType()) end); return s end
+
+function M.eatCrate(orig, square, zombie, b, ...)
+    local need = hungerOf(b) * M.KCAL_PT
+    credit[creditKey(b)] = nil
+    if need <= 0 then return orig(square, zombie, ...) end
+    local ate, full, n, any, names, from = 0, false, 0, false, {}, nil
+    while n < CFG.ITEMS_MAX and ate < need - 0.5 do
+        local it = M.crateNext(square, b)
+        local kc = it and M.kcalOf(it) or nil
+        local part = kc and M.eatPart(it, need - ate, kc) or nil
+        if part then
+            book(b, it, part)
+            ate, n, any = ate + part, n + 1, true
+            names[#names + 1] = nameOf(it) .. " (part)"
+            from = from or contName(it)
+            break
+        end
+        local k, r1, r2, r3 = callEat(orig, square, zombie, ...)
+        if r1 ~= true then
+            if any then break end
+            -- nothing eaten at all: a crate with no food in it gets no free points (NPC Crew's old 40)
+            if r1 == false and r2 == nil and noFoodAt(square) then
+                markEmpty(square)
+                M.say(b, "nomeal", "no meal: " .. who(b) .. " at " .. sqWhere(square) .. ": " .. tostring(whyNone(square)))
+                return false, "refused"
+            end
+            if r1 == false and r2 == nil then
+                local why = whyNone(square)
+                if why then M.say(b, "nomeal", "no meal: " .. who(b) .. " at " .. sqWhere(square) .. ": " .. why) end
+            end
+            return r1, r2, r3
+        end
+        any, n = true, n + 1
+        addNames(names, k, nil)
+        from = from or k.from
+        if k.none or (k.n == 0 and not kc) then full = true; break end
+        ate = ate + ((k.n > 0) and k.kcal or kc)
+    end
+    setCredit(b, full and 100 or M.points(ate))
+    mealLine(b, names, (not full) and ate or nil, "the " .. tostring(from or "box") .. " at " .. sqWhere(square))
+    return true
+end
 function M.wrapEatCrate(orig)
     return function(square, zombie, ...)
         local b = brainOf(zombie)
         if not (square and mine(b)) then return orig(square, zombie, ...) end
-        local need = hungerOf(b) * M.KCAL_PT
-        credit[creditKey(b)] = nil
-        if need <= 0 then return orig(square, zombie, ...) end
-        local ate, full, n, any = 0, false, 0, false
-        while n < CFG.ITEMS_MAX and ate < need - 0.5 do
-            local it = M.crateNext(square, b)
-            local kc = it and M.kcalOf(it) or nil
-            local part = kc and M.eatPart(it, need - ate, kc) or nil
-            if part then
-                book(b, it, part)
-                ate, n, any = ate + part, n + 1, true
-                break
-            end
-            local k, r1, r2, r3 = callEat(orig, square, zombie, ...)
-            if r1 ~= true then
-                if any then break end
-                -- nothing eaten at all: a crate with no food in it gets no free points (NPC Crew's old 40)
-                if r1 == false and r2 == nil and noFoodAt(square) then
-                    markEmpty(square)
-                    return false, "refused"
-                end
-                return r1, r2, r3
-            end
-            any, n = true, n + 1
-            if k.none or (k.n == 0 and not kc) then full = true; break end
-            ate = ate + ((k.n > 0) and k.kcal or kc)
-        end
-        setCredit(b, full and 100 or M.points(ate))
-        return true
+        return withZombie(zombie, M.eatCrate, orig, square, zombie, b, ...)
     end
 end
 
@@ -429,7 +722,9 @@ function M.installHooks()
     wrap(B.Routine, "Routine", "EatFromInventory", M.wrapEatBag)
     wrap(B.Routine, "Routine", "EatFromContainer", M.wrapEatCrate)
     wrap(B.Routine, "Routine", "IsDeadFood", M.wrapDeadFood)
+    wrap(B.Routine, "Routine", "FoodInInventory", M.wrapFoodInInv)
     wrap(B.Storage, "Storage", "TellServerRemoved", M.wrapRemoved)
+    wrap(B.FoodRules, "FoodRules", "MayEat", M.wrapMayEat)
     return hooked, missing
 end
 

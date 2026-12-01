@@ -32,11 +32,12 @@ local NAMES = {["Base.Bass"] = "Bass", ["Base.Log"] = "Log", ["Base.Plank"] = "P
   ["Base.Nails"] = "Nails", ["Base.Egg"] = "Egg", ["Base.EggDuck"] = "Duck Egg", ["Base.LogStacks4"] = "Log Stack (4)",
   ["Base.Carrots"] = "Carrots", ["Base.ScrapMetal"] = "Scrap Metal"}
 local FOODS = {["Base.Bass"] = true, ["Base.Lollipop"] = true, ["Base.Egg"] = true, ["Base.EggDuck"] = true, ["Base.Carrots"] = true}
+ItemType = {FOOD = {"ItemType.FOOD"}, NORMAL = {"ItemType.NORMAL"}}
 function getScriptManager()
   return {FindItem = function(_, ft)
     if not NAMES[ft] and not ft:find("^Base%.Good") then return nil end
     return {getDisplayName = function() return NAMES[ft] or ft:gsub("^Base%.", "") end,
-            getTypeString = function() return FOODS[ft] and "Food" or "Normal" end}
+            isItemType = function(_, t) return t ~= nil and t == ItemType.FOOD and FOODS[ft] == true end}   -- 42.22: no getTypeString
   end}
 end
 function getText(s) return s end
@@ -508,6 +509,19 @@ mp = true
 expect("J multiplayer: no snapshot", L.snapshot(11) == false)
 mp = false
 
+do
+  -- King's log 2 Dec 2026: 84:477 "tried to call nil" on si:getTypeString(), which 42.22's script Item lacks
+  reset()
+  week(3, 10)
+  DAY = 10
+  L.gathered(ben, "farm", "Base.Carrots", 3)
+  local mc = L.model(data())
+  local row = mc.byKey["Base.Carrots"]
+  expect("F a harvest never eaten is still food, read from the game's item type (isItemType(ItemType.FOOD))",
+    mc.isFood["Base.Carrots"] == true and row and row.group == "food", row and row.group)
+  expect("F a non-food harvest is not food", mc.isFood["Base.Log"] ~= true)
+end
+
 -- ===================== K. mutation probes: each must be caught =====================
 local function probe(src)
   local ok2, res = pcall(function()
@@ -540,12 +554,21 @@ local function probe(src)
     local fr = L.model(data({econ = {food = realFood()}})).byKey.food
     EmpireCrewHunger = keepH
     if not (fr and near(fr.meals.avg, 16) and fr.state == "short" and near(fr.days, 1.4)) then return false end
+    -- (g) a food never eaten (a harvest) is food by the game's own item type (42.22: isItemType, no getTypeString)
+    L.gathered(ben, "farm", "Base.Carrots", 3)
+    local mc = L.model(data())
+    if not (mc.isFood["Base.Carrots"] == true and mc.byKey["Base.Carrots"] and mc.byKey["Base.Carrots"].group == "food") then
+      return false
+    end
     return true
   end)
   return ok2 and res == true
 end
 expect("K the probe passes on the real source", probe(SRC) == true)
 local MUTANTS = {
+  {"(g) a food kind read with 42.22's missing getTypeString (King's log 2 Dec 2026: 'tried to call nil')",
+   "f = ItemType ~= nil and ItemType.FOOD ~= nil and si:isItemType(ItemType.FOOD) == true",
+   "local ts = nil; pcall(function() ts = si:getTypeString() end); f = ts == \"Food\""},
   {"(a) a bar scaled to the largest good", "    row.scale = math.max(row.inD, row.outD)\n",
    "    row.scale = math.max(row.inD, row.outD)\n    L._big = math.max(L._big or 0, row.scale)\n    row.scale = L._big\n"},
   {"(b) a surplus shown red", 'L.TONE = { up = "ok",', 'L.TONE = { up = "bad",'},

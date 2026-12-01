@@ -71,6 +71,8 @@ PICKS = {
     "production_1920x1080_Medium_hard": "35-economy-long-names-1920x1080-medium.png",
     "production_800x600_Medium_hard_message": "36-economy-answer-800x600-medium.png",
     "production_1280x800_Medium_demo_kcal": "e11-economy-realistic-hunger-1280x800-medium.png",
+    "production_1280x800_Medium_demo_cans": "e12-economy-cans-need-an-opener-1280x800-medium.png",
+    "hands_1280x800_Medium_demo_cans": "37b-hands-off-cans-need-an-opener.png",
     "hands_1280x800_Medium_demo": "37-hands-off-1280x800-medium.png",
     "hands_800x600_Large_hard": "38-hands-off-long-names-800x600-large.png",
     "hands_800x600_Large_hard_end": "39-hands-off-long-names-scrolled-to-the-end.png",

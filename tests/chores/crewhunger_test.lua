@@ -36,7 +36,11 @@ local NAMES = {["Base.CannedBeans"] = "Beans", ["Base.Stew"] = "Stew", ["Base.Cr
   ["Base.Soup"] = "Soup", ["Base.Venison"] = "Venison"}
 function getScriptManager() return {FindItem = function(_, ft)
   if not NAMES[ft] then return nil end
-  return {getDisplayName = function() return NAMES[ft] end} end} end
+  return {getDisplayName = function() return NAMES[ft] end, getOpeningRecipe = function() return OPENREC[ft] end} end} end
+-- sealed food (2 Dec 2026): NPC Crew's FoodRules lock a sealed can or jar by default ("sealed"); MARKS = King's own list
+-- (true locked, false allowed); OPENREC = the script's OpeningRecipe; jars are FoodRules.SEALED_EXTRA -> Base.EmptyJar
+SEALED_T, MARKS, OPENREC = {}, {}, {}
+NAMES["Base.TinnedBeans"], NAMES["Base.CannedSardines"], NAMES["Base.CannedCarrots"] = "Tinned Beans", "Sardines", "Jar of Carrots"
 
 -- ---- Java-ish lists ----
 ArrayList = {new = function()
@@ -76,6 +80,7 @@ function CO:Remove(it) for i, x in ipairs(self.items) do if x == it then table.r
 function CO:getItems() return jlist(self.items) end
 function CO:getAllEvalRecurse(fn, list) for _, x in ipairs(self.items) do if fn(x) then list:add(x) end end return list end
 function CO:getFirstTypeRecurse(ft) for _, x in ipairs(self.items) do if x.ft == ft then return x end end return nil end
+function CO:getFirstTagRecurse(t) for _, x in ipairs(self.items) do if x.tags and x.tags[t] then return x end end return nil end
 local function box(items) local c = setmetatable({items = {}}, CO); for _, it in ipairs(items or {}) do c:AddItem(it) end; return c end
 local SQUARES = {}
 local function square(x, y, c)
@@ -119,7 +124,7 @@ local function foodAt(sq)   -- Base.FoodAt: food she may eat, food she may not (
   for _, o in ipairs(sq.objs) do
     for _, it in ipairs(o.cont and o.cont.items or {}) do
       local y, why = BanditsNPC.FoodRules.MayEat(it)
-      if y then ok = true elseif why == "marked" or why == "spoiled" then blk = true end
+      if y then ok = true elseif why == "marked" or why == "spoiled" or why == "sealed" then blk = true end
     end
   end
   return ok, blk, false
@@ -147,7 +152,18 @@ local function newNPC()
   end
   B.Affinity = {NeedsFactor = function(b) return b.aff or 1 end}
   B.FoodRules = {
-    MayEat = function(it) if it.rotten then return false, "spoiled" end; if it.blocked then return false, "marked" end; return true, "ok" end,
+    MayEat = function(it)
+      if it.rotten then return false, "spoiled" end
+      if it.blocked then return false, "marked" end
+      if MARKS[it.ft] == true then return false, "marked" end
+      if SEALED_T[it.ft] and MARKS[it.ft] == nil then return false, "sealed" end
+      return true, "ok"
+    end,
+    IsSealed = function(ft) return SEALED_T[ft] == true end,
+    SEALED_EXTRA = {["Base.CannedCarrots"] = "Base.EmptyJar"},
+    OwnerKey = function() return "_sp" end,
+    IsMarked = function(_, ft) if MARKS[ft] ~= nil then return MARKS[ft] end; return SEALED_T[ft] == true end,
+    MarkedByDefault = function(_, ft) return MARKS[ft] == nil and SEALED_T[ft] == true end,
     EatRank = function(it) return it.rank or 1 end,
     LeftDays = function(it) return it.left or 99 end,
     EatsBefore = function(x, y) if x.left ~= y.left then return x.left < y.left end; return x.val < y.val end,
@@ -562,6 +578,137 @@ do
   expect("4 the card comes through handsOff only (the view itself is unchanged)", #v.needs == 0)
 end
 
+-- =========================== 5. sealed food, what is counted, the console (2 Dec 2026) ===========================
+-- King's base: the Economy tab showed weeks of food while members stayed hungry. NPC Crew locks every sealed can and jar
+-- by default; King: "they should be able to open cans with tools". The tools are vanilla 42.22's: a can opener (tag
+-- base:canopener) or a sharp knife that isn't dull (base:sharpknife); jars and pull-tab cans open by hand.
+ItemTag = {CAN_OPENER = "tag:canopener", SHARP_KNIFE = "tag:sharpknife"}
+local TI = {}; TI.__index = TI
+function TI:getFullType() return self.ft end
+function TI:getName() return self.ft end
+function TI:hasTag(t) return self.tags[t] == true end
+function TI:isBroken() return self.broken == true end
+function TI:isDull() return self.dull == true end
+local function tool(ft, tag, o)
+  local it = setmetatable({class = "InventoryItem", ft = ft, tags = {[tag] = true}}, TI)
+  for k, v in pairs(o or {}) do it[k] = v end
+  return it
+end
+local GAMEHOURS = 1000
+getGameTime = function() return {getWorldAgeHours = function() return GAMEHOURS end} end
+-- 75_CrewWork's read of the crew base, as it sums food (e.food, e.kcal by 76's kcalIfEaten) and keeps piece references
+local function readsOf(boxes)
+  local bc = {kcal = true, byType = {}}
+  for _, c in ipairs(boxes) do
+    for _, it in ipairs(c.items) do
+      local e = bc.byType[it.ft]
+      if not e then e = {n = 0, items = 0, refs = {}}; bc.byType[it.ft] = e end
+      e.n, e.items = e.n + 1, e.items + 1
+      e.refs[#e.refs + 1] = {it = it, s = {c = c}}
+      if it.class == "Food" then e.food, e.kcal = true, (e.kcal or 0) + E.kcalIfEaten(it) end
+    end
+  end
+  return {bc}
+end
+-- o.opener: "base" | "bag" | "dull" | "broken" | "knife" | nil; o.src/o.src76 mutated files. A member at hunger 75 and a
+-- crate holding only sealed food: 3 tins of beans (OpenCannedFood, 400 kcal each), by default also a jar and a sardine tin
+local function cans(o)
+  o = o or {}
+  boot({src = o.src, src76 = o.src76})
+  SEALED_T = {["Base.TinnedBeans"] = true, ["Base.CannedSardines"] = true, ["Base.CannedCarrots"] = true}
+  MARKS, OPENREC = o.marks or {}, {["Base.TinnedBeans"] = "OpenCannedFood", ["Base.CannedSardines"] = "OpenCannedFood2"}
+  H._forgetOpener()
+  local b, z = npc("Luca"); b.needs.hunger = o.hunger or 75
+  npc("Savannah")
+  local items = o.items or {food("Base.TinnedBeans", 400, -0.2), food("Base.TinnedBeans", 400, -0.2), food("Base.TinnedBeans", 400, -0.2)}
+  local crate = box(items)
+  local shelf = box()
+  BASE[1], BASE[2] = crate, shelf
+  local kind = o.opener
+  if kind == "base" then shelf:AddItem(tool("Base.TinOpener", "tag:canopener"))
+  elseif kind == "dull" then shelf:AddItem(tool("Base.KitchenKnife", "tag:sharpknife", {dull = true}))
+  elseif kind == "broken" then shelf:AddItem(tool("Base.TinOpener", "tag:canopener", {broken = true}))
+  elseif kind == "knife" then shelf:AddItem(tool("Base.HuntingKnife", "tag:sharpknife"))
+  elseif kind == "bag" then z.inv:AddItem(tool("Base.TinOpener", "tag:canopener")) end
+  EmpireCrewWork.storeList = function() return readsOf({crate, shelf}) end
+  local sq, spot = square(5, 5, crate)
+  local p, why = routine(z, sq, spot)
+  E._forgetFoodDays()
+  return {b = b, z = z, crate = crate, why = why, passes = p, fd = E.foodDays(true)}
+end
+local w0 = cans()
+expect("5 no opener: a hungry member eats none of the 3 sealed tins (NPC Crew's default lock stands)",
+  w0.b.needs.hunger == 75 and countIn(w0.crate, "Base.TinnedBeans") == 3 and w0.why == "blocked", w0.why)
+expect("5 no opener: the refusal says why, once: \"no meal: Luca at 5,5,0: only food it may not eat there (... a can with no can opener)\"",
+  (lastLine("no meal: Luca at 5,5,0") or ""):find("a can with no can opener", 1, true) ~= nil, lastLine("no meal"))
+expect("5 no opener: food days count none of the tins (0 kcal), and the tab says \"3 cans: needs a can opener\"",
+  w0.fd and w0.fd.stockKcal == 0 and w0.fd.cansShut == 3 and E.foodWhy({cansShut = w0.fd.cansShut}) == "3 cans: needs a can opener",
+  w0.fd and tostring(w0.fd.stockKcal) .. "/" .. tostring(w0.fd.cansShut))
+do
+  local v = E.handsOff(PLAYER)
+  local hit = nil
+  for _, nd in ipairs(v.needs or {}) do if nd.key == "cans" then hit = nd end end
+  expect("5 no opener: Hands off has the to-do \"3 cans: needs a can opener.\"", hit and hit.text == "3 cans: needs a can opener.", hit and hit.text)
+  expect("5 no opener: 76's crewEats leaves the tins out of the piece count", E.foodStock(true) == 0, E.foodStock(true))
+end
+local w1 = cans({opener = "base"})
+expect("5 a can opener in base storage: the member eats the tins, 3 x 400 kcal, hunger 75 -> about 0",
+  countIn(w1.crate, "Base.TinnedBeans") == 0 and w1.b.needs.hunger <= 5, w1.b.needs.hunger)
+expect("5 the meal line: name, what, kcal, where from", lastLine("meal: Luca") == "[EmpireCrewHunger] meal: Luca ate Tinned Beans + 2 more (1200 kcal) from the box at 5,5,0"
+  or (lastLine("meal: Luca") or ""):find("meal: Luca ate Tinned Beans + 2 more (1200 kcal) from the ", 1, true) ~= nil, lastLine("meal: Luca"))
+local w1b = cans({opener = "base", hunger = 0, items = {food("Base.TinnedBeans", 400, -0.2)}})
+expect("5 with the opener the tin counts as food (400 kcal) and no can line", w1b.fd.stockKcal == 400 and w1b.fd.cansShut == nil
+  and E.crewEats("Base.TinnedBeans", {}) == true, tostring(w1b.fd.stockKcal))
+local w2 = cans({opener = "bag"})
+expect("5 an opener in the member's own bag opens the crate's tins too", countIn(w2.crate, "Base.TinnedBeans") == 0)
+local w3 = cans({opener = "dull"})
+expect("5 a dull knife opens nothing", countIn(w3.crate, "Base.TinnedBeans") == 3 and w3.fd.cansShut == 3)
+local w4 = cans({opener = "broken"})
+expect("5 a broken can opener opens nothing", countIn(w4.crate, "Base.TinnedBeans") == 3)
+local w5 = cans({opener = "knife"})
+expect("5 a sharp knife opens tins (vanilla's OpenCannedFoodWithKnifeOrSharpStoneFlake)", countIn(w5.crate, "Base.TinnedBeans") == 0)
+local w6 = cans({items = {food("Base.CannedCarrots", 300, -0.15), food("Base.CannedSardines", 300, -0.15)}})
+expect("5 no tool needed: a jar and a pull-tab tin are eaten by hand", countIn(w6.crate, "Base.CannedCarrots") == 0
+  and countIn(w6.crate, "Base.CannedSardines") == 0 and w6.fd.stockKcal == 0 and w6.fd.cansShut == nil)
+local w7 = cans({opener = "base", marks = {["Base.TinnedBeans"] = true}})
+expect("5 a kind King locked in NPC Crew's food list stays locked, opener or not", countIn(w7.crate, "Base.TinnedBeans") == 3
+  and w7.b.needs.hunger == 75)
+local w8 = cans({opener = "base", items = {food("Base.TinnedBeans", 1500, -0.8)}})
+expect("5 a sealed tin bigger than the meal is eaten whole (opened, not cut in place)", countIn(w8.crate, "Base.TinnedBeans") == 0
+  and #MULTS == 0, #MULTS)
+do
+  -- the console: at most one line a member and kind a game hour; the hungry line says what the routine is doing
+  cans({opener = "base"})
+  local before = countLines("meal: Luca")
+  local b, z = CREW[1].b, CREW[1].z
+  b.needs.hunger = 75
+  local c2 = box({food("Base.Stew", 1200, -0.6)})
+  local sq2, spot2 = square(6, 5, c2)
+  routine(z, sq2, spot2)
+  expect("5 a second meal in the same game hour: no second meal line", countLines("meal: Luca") == before, countLines("meal: Luca"))
+  GAMEHOURS = GAMEHOURS + 1
+  b.needs.hunger = 75; c2:AddItem(food("Base.Stew", 1200, -0.6))
+  routine(z, sq2, spot2)
+  expect("5 the next game hour: the meal line again", countLines("meal: Luca") == before + 1)
+  BanditsNPC.Routine.MidJob = function(br) return br.prodBusy == true end
+  b.needs.hunger, b.prodBusy, b.program = 84, true, {name = "NPCWork"}
+  BanditsNPC.Needs.Update(z, 0)
+  expect("5 hungry 10 past the eat point, no routine, mid-batch: \"hungry: Luca hunger 84 (eats at 70), last meal 0 h ago: no eat routine: mid-job (NPCWork)...\"",
+    (lastLine("hungry: Luca") or ""):find("hungry: Luca hunger 84 (eats at 70), last meal 0 h ago: no eat routine: mid-job (NPCWork)", 1, true) ~= nil,
+    lastLine("hungry: Luca"))
+  BanditsNPC.Needs.Update(z, 0)
+  expect("5 the hungry line once a game hour", countLines("hungry: Luca") == 1)
+  GAMEHOURS = GAMEHOURS + 1
+  b.routineTask, b.routinePhase = {need = "hunger", spotKey = "food", spot = {x = 6, y = 5, z = 0}}, "go"
+  BanditsNPC.Needs.Update(z, 0)
+  expect("5 an hour on, the routine walking: \"... on the way to food at 6,5,0\"",
+    (lastLine("hungry: Luca") or ""):find(": on the way to food at 6,5,0", 1, true) ~= nil and countLines("hungry: Luca") == 2, lastLine("hungry: Luca"))
+  b.needs.hunger = 72; GAMEHOURS = GAMEHOURS + 1
+  BanditsNPC.Needs.Update(z, 0)
+  expect("5 under 80: no hungry line (a member about to eat is normal)", countLines("hungry: Luca") == 2)
+end
+SEALED_T, MARKS, OPENREC = {}, {}, {}
+
 -- =========================== L. mutations (the checks catch a broken file) ===========================
 local function mutate(from, to, src)
   src = src or SRC
@@ -593,7 +740,7 @@ do
   expect("L mutation: the eaten piece's calories not read -> the part check fails", not (s.cont ~= nil and near(s.kcal, 1460)))
 end
 do
-  local s = bagWith(mutate("            local part = kc and partInBag(zombie, b, it, need - ate, kc) or nil", "            local part = nil"))
+  local s = bagWith(mutate("        local part = kc and partInBag(zombie, b, it, need - ate, kc) or nil", "        local part = nil"))
   expect("L mutation: no part eaten from the bag -> the stew-stays check fails", not (s.cont ~= nil and near(s.kcal, 1460)))
 end
 do
@@ -696,6 +843,55 @@ do
     cardWith(mutate("if d < CFG.FOOD_CARD_DAYS then", "if true then", SRC76), 26400) ~= nil)
   local c = cardWith(mutate('tone = (d < CFG.FOOD_RED_DAYS) and "bad" or nil', "tone = nil", SRC76), 6120)
   expect("L mutation: never red -> the 1.4-days check fails", not (c and c.tone == "bad"))
+end
+
+-- 5's checks catch a broken 84 / 76 (sealed food, the counts, the console)
+do
+  local function left(o) local w = cans(o); return countIn(w.crate, "Base.TinnedBeans"), w end
+  expect("L the sealed-food probes pass unmutated", left({opener = "base"}) == 0 and left({opener = "dull"}) == 3)
+  expect("L mutation: the sealed no never turned yes -> the opener check fails",
+    left({opener = "base", src = mutate('if M.canOpen(ftOf(item)) then return true, "ok" end', "")}) ~= 0)
+  local jar = cans({items = {food("Base.CannedCarrots", 300, -0.15)}, src = mutate('if need == "hands" then return true end', "")})
+  expect("L mutation: a jar needs a tool too -> the by-hand check fails", countIn(jar.crate, "Base.CannedCarrots") ~= 0)
+  expect("L mutation: a dull knife counts -> the dull check fails", left({opener = "dull", src = mutate("return not dull", "return true")}) ~= 3)
+  expect("L mutation: a broken opener counts -> the broken check fails",
+    left({opener = "broken", src = mutate("if broken then return false end", "")}) ~= 3)
+  expect("L mutation: the member's bag not asked -> the bag check fails",
+    left({opener = "bag", src = mutate("if zombie and M.bagOpener(zombie) then return true end", "")}) ~= 0)
+  cans({opener = "base", items = {food("Base.TinnedBeans", 1500, -0.8)}, src = mutate("if M.openNeeds(ftOf(it)) then return nil end", "")})
+  expect("L mutation: a sealed tin cut in place -> the whole-tin check fails", #MULTS ~= 0)
+  local _, w = left({opener = "base", hunger = 0, items = {food("Base.TinnedBeans", 400, -0.2)},
+    src = mutate("if M.baseOpener() then return nil end", "")})
+  expect("L mutation: tins counted shut with an opener there -> the no-can-line check fails", w.fd.cansShut ~= nil)
+  cans({src76 = mutate("if not opens then yes = false; return end", "if false then yes = false; return end", SRC76)})
+  expect("L mutation: 76 counts the sealed kinds with no opener -> the piece-count check fails", E.foodStock(true) ~= 0)
+  local w2 = cans({src76 = mutate("if tonumber(f.cansShut) then return M.cansWords(f.cansShut) end", "", SRC76)})
+  expect("L mutation: the tab's food line without the can words -> the \"3 cans\" check fails",
+    E.foodWhy({cansShut = w2.fd.cansShut}) ~= "3 cans: needs a can opener")
+  local function twoMeals(src)
+    cans({opener = "base", src = src})
+    local b, z = CREW[1].b, CREW[1].z
+    b.needs.hunger = 75
+    local sq2, spot2 = square(6, 5, box({food("Base.Stew", 1200, -0.6)}))
+    routine(z, sq2, spot2)
+    return countLines("meal: Luca")
+  end
+  expect("L the one-line-an-hour probe passes unmutated", twoMeals() == 1)
+  expect("L mutation: no hourly limit -> the one-meal-line check fails",
+    twoMeals(mutate("if h ~= nil and SAID[k] == h then return false end", "")) ~= 1)
+  local function midLine(src)
+    cans({opener = "base", src = src})
+    local b, z = CREW[1].b, CREW[1].z
+    BanditsNPC.Routine.MidJob = function() return true end
+    b.needs.hunger, b.program = 84, {name = "NPCWork"}
+    GAMEHOURS = GAMEHOURS + 1
+    BanditsNPC.Needs.Update(z, 0)
+    return (lastLine("hungry: Luca") or ""):find("mid-job", 1, true) ~= nil
+  end
+  expect("L the hungry-line probe passes unmutated", midLine())
+  expect("L mutation: the hungry line doesn't ask NPC Crew's MidJob -> the mid-batch check fails",
+    not midLine(mutate("doing = mid and (", "doing = false and (")))
+  SEALED_T, MARKS, OPENREC = {}, {}, {}
 end
 
 realprint(n .. " checks, " .. fails .. " failed")
