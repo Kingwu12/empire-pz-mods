@@ -4030,6 +4030,51 @@ end
 -- retag one box. what = a TAG_GROUPS entry (toggled like the right-click "All weapons"), one category name
 -- (toggled on its own), "primary" or "clear".
 -- Returns the box's new tag set (or nil when untagged) and its PRIMARY state.
+-- ---- the same boxes, found another way (2 Dec 2026) ----
+-- King's log, 2 Dec 2026: the crew read base storage three times a game hour, each time in one frame; Storage.list
+-- was two of them (54_CrewQoL's labels, 69_CrewRestock's restock), each a fresh sweep of the whole base. Those now
+-- take their boxes from the crew pipelines' read of the crew base (75_CrewWork, a slice per tick) and ask the sorter
+-- only what it knows of a box. Nothing here reads a square.
+-- sweepBox(player): the box Storage.list sweeps, { x1, x2, y1, y2, z1, z2 }, by the same rules (overviewStores and
+-- collectStorages: the base King stands in, else the painted base, else a radius around him; the same clamp, quiet).
+function Storage.sweepBox(player)
+    player = player or getSpecificPlayer(0)
+    if not player then return nil end
+    local sq = nil
+    pcall(function() sq = player:getCurrentSquare() end)
+    if not sq then return nil end
+    local r = {}
+    pcall(function()
+        if EmpireBases and EmpireBases.scanBounds then r = { EmpireBases.scanBounds(player, RADIUS) } end
+    end)
+    local b, cx, cy = nil, sq:getX(), sq:getY()
+    if r[7] == nil then
+        local o = baseBounds()
+        if o then
+            b = o
+            cx, cy = math.floor((o[1] + o[2]) / 2), math.floor((o[3] + o[4]) / 2)
+        end
+    end
+    if not b and r[1] ~= nil then b = { r[1], r[2], r[3], r[4], r[5], r[6] } end
+    if not b then b = { cx - RADIUS, cx + RADIUS, cy - RADIUS, cy + RADIUS, sq:getZ(), sq:getZ() } end
+    if (b[2] - b[1]) > SS_MAX_SPAN then b[1], b[2] = cx - SS_HALF_SPAN, cx + SS_HALF_SPAN end
+    if (b[4] - b[3]) > SS_MAX_SPAN then b[3], b[4] = cy - SS_HALF_SPAN, cy + SS_HALF_SPAN end
+    return b
+end
+-- rowOf(c, x, y, z): Storage.list's row for a box someone else found ({ c, x, y, z, kind, tags, canTag }), or nil for
+-- a working container the sorter never lists (EmpireSortConfig.isExcludedContainer)
+function Storage.rowOf(c, x, y, z)
+    if not c then return nil end
+    local skip = false
+    pcall(function() skip = EmpireSortConfig and EmpireSortConfig.isExcludedContainer and EmpireSortConfig.isExcludedContainer(c) == true end)
+    if skip then return nil end
+    syncMoved(c)    -- a box that was picked up and put down elsewhere brings its tag along (as the sweep does)
+    local tag, wide = expandTag(readTagSet(c))
+    local st = { c = c, ctype = containerType(c), tag = tag, tagWide = wide }
+    local kind, tagText = kindOf(st)
+    return { st = st, c = c, x = x, y = y, z = z, kind = kind, tagText = tagText, tags = tag, canTag = true }
+end
+
 function Storage.retag(c, what)
     if not c then return nil, false end
     if what == "primary" then

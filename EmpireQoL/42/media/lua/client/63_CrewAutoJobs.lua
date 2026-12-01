@@ -1806,10 +1806,9 @@ local function toolsFor(a, pass, z, b, prog)
     if not ok then print(LOG .. tostring(b.fullname or "?") .. ": tools error " .. tostring(err)) end
 end
 
--- every loaded crew member of yours on a forester, fisher or farmer job, not in a car
-local function toolPass(a, pass)
-    for i = 1, #pass.entries do
-        local e = pass.entries[i]
+-- every loaded crew member of yours on a forester, fisher or farmer job, not in a car (toolOne: one member a step)
+local function toolOne(a, pass, e)
+    do
         local z = (e.zombie and not e.away) and e.zombie or nil
         local b = z and liveBrain(e) or nil
         local prog = b and jobName(a, b) or nil
@@ -1841,11 +1840,13 @@ end
 --   moved by us earlier, still on that job, and her trade has work again -> back to her bench;
 --   at her bench with nothing to make -> returned in idle[siteKey] for a base job (runSite, no trade step).
 -- The player changing the job of someone we moved ends our claim on her for good.
-local function tradePass(a, pass, out)
-    local moved = movedStore() or {}
-    local idle, idleOrder, known, forget = {}, {}, {}, {}
-    for i = 1, #pass.entries do
-        local e = pass.entries[i]
+-- (a member a step, 2 Dec 2026: the hourly pass runs a slice of steps a tick, a click all at once; the same steps)
+local function tradeStart()
+    return { moved = movedStore() or {}, idle = {}, idleOrder = {}, known = {}, forget = {} }
+end
+local function tradeOne(a, pass, out, t, e)
+    local moved, idle, idleOrder, known, forget = t.moved, t.idle, t.idleOrder, t.known, t.forget
+    do
         local b = liveBrain(e)
         local uid = b and uidOf(b) or nil
         if uid then known[uid] = true end
@@ -1884,9 +1885,12 @@ local function tradePass(a, pass, out)
             end
         end
     end
-    for uid in pairs(moved) do if not known[uid] then forget[#forget + 1] = uid end end
+end
+local function tradeEnd(t)
+    local moved, forget = t.moved, t.forget
+    for uid in pairs(moved) do if not t.known[uid] then forget[#forget + 1] = uid end end
     for i = 1, #forget do moved[forget[i]] = nil end
-    return idle, idleOrder
+    return t.idle, t.idleOrder
 end
 
 local function runSite(a, ctx, list, out)
@@ -2080,9 +2084,110 @@ function M.assignOne(player, z, key)
     return false, name .. ": " .. tostring(r and r.why or "no reason given"), r and r.act or nil
 end
 
--- ---------- the pass ----------
--- auto = the hourly pass (relaxing crew only, quiet unless someone got a job). Returns the result, or nil.
-function M.run(player, auto)
+-- ---------- the pass, a step at a time (2 Dec 2026) ----------
+-- King's log, 2 Dec 2026: this file's hourly pass took 424 ms in one frame (69's restock reading base storage inside
+-- it, then the jobs), and most game hours cost 450-580 ms of hourly passes. A pass is now a list of steps: a member of
+-- the trade step (her crate restocked, back to her bench or idle), the gathering of the free crew, a base of the job
+-- step, a member of the tools step, the report. A click runs them all at once (M.run); the hourly pass first waits for
+-- this hour's read of each crew base (75_CrewWork, a slice per tick; 69's restock and 54's labels use the same read),
+-- then runs about CFG.SLICE_MS of steps a tick. The same steps in the same order: the same result.
+CFG.SLICE_MS = 4       -- steps of the hourly pass a tick, by the clock (at least one step a tick)
+CFG.SLEEP_EVERY = 3    -- while King sleeps or the game runs fast: the hourly pass every this many game hours
+CFG.STALE_HOURS = 3    -- a pass still unfinished after this many game hours is dropped (that hour starts a new one)
+
+local function worldHour()
+    local w = 0
+    pcall(function() w = getGameTime():getWorldAgeHours() end)
+    return math.floor((tonumber(w) or 0) + 0.0001)
+end
+
+function M.newJob(a, player, auto, entries)
+    local out = { given = {}, idle = {}, skipped = {}, refused = {}, restocked = {}, stay = {} }
+    return { a = a, player = player, auto = auto, entries = entries, out = out, phase = "trade", i = 1,
+             pass = { entries = entries, player = player, out = out, used = {} }, t = tradeStart() }
+end
+
+-- one step of a pass; true once the report is out. An error in the trade or tools step ends that step for the pass
+-- (said on the console), as when each was one pcall
+function M.jobStep(job)
+    local a, pass, out = job.a, job.pass, job.out
+    if job.phase == "trade" then
+        local e = job.entries[job.i]
+        if e ~= nil then
+            job.i = job.i + 1
+            local ok, err = pcall(tradeOne, a, pass, out, job.t, e)
+            if ok then return false end
+            print(LOG .. "trade workers error: " .. tostring(err))
+            job.tradeFailed = true
+        end
+        job.benchIdle, job.benchOrder = {}, {}
+        if not job.tradeFailed then job.benchIdle, job.benchOrder = tradeEnd(job.t) end
+        job.phase = "gather"
+        return false
+    end
+    if job.phase == "gather" then
+        local sites, order = gather(a, job.entries, job.auto and FREE_AUTO or FREE_CLICK, out)
+        local benchIdle, benchOrder = job.benchIdle, job.benchOrder
+        for i = 1, #benchOrder do
+            local sk = benchOrder[i]
+            if not sites[sk] then sites[sk] = { site = benchIdle[sk].site, list = {} }; order[#order + 1] = sk end
+            local l = sites[sk].list
+            for j = 1, #benchIdle[sk].list do l[#l + 1] = benchIdle[sk].list[j] end
+        end
+        if #order > 0 then
+            pass.taken = takenTiles(job.entries)
+            job.h = holders(a, job.entries)
+        end
+        job.sites, job.order, job.phase, job.i = sites, order, "sites", 1
+        return false
+    end
+    if job.phase == "sites" then
+        local sk = job.order[job.i]
+        if sk ~= nil then
+            job.i = job.i + 1
+            local ctx = { pass = pass, player = job.player, site = job.sites[sk].site, sk = sk, h = job.h,
+                          open = {}, blocked = {}, refusals = {} }
+            runSite(a, ctx, job.sites[sk].list, out)
+            return false
+        end
+        job.phase, job.i = "tools", 1
+        return false
+    end
+    if job.phase == "tools" then
+        -- base-job crew with no tool for the job get one from base storage (also those given a job just now)
+        local e = job.entries[job.i]
+        if e ~= nil then
+            job.i = job.i + 1
+            local ok, err = pcall(toolOne, a, pass, e)
+            if not ok then print(LOG .. "tools error: " .. tostring(err)); job.i = #job.entries + 1 end
+            return false
+        end
+        job.phase = "report"
+        return false
+    end
+    if job.phase == "report" then
+        report(job.player, out, job.auto)
+        job.phase = "done"
+    end
+    return true
+end
+
+-- the hourly pass under way (M._job) and its tick handler, on only while one runs
+local tickOn, onJobTick = false, nil
+local function jobOff()
+    if not tickOn then return end
+    tickOn = false
+    pcall(function() Events.OnTick.Remove(onJobTick) end)
+end
+local function jobDrop()
+    M._job = nil
+    jobOff()
+end
+
+-- auto = the hourly pass (relaxing crew only, quiet unless someone got a job). Returns the result, or nil. job: the
+-- hourly pass finishing (its report goes out through here, so whatever wraps this function sees every pass's result).
+-- A click or 82's Give a job while the hourly pass is under way: the pass now does the whole of it, that one stops.
+function M.run(player, auto, job)
     if mpClient() then
         if not auto then
             say(player, "Crew jobs work in single player only", false)
@@ -2090,51 +2195,115 @@ function M.run(player, auto)
         end
         return nil
     end
+    if type(job) == "table" and job.out then
+        while not M.jobStep(job) do end
+        return job.out
+    end
     local a, why = jobApi()
     if not a then
         if not auto then say(player, "Crew jobs: " .. why, false) end
         note(why, auto)
         return nil
     end
+    if M._job then jobDrop() end
     local entries = {}
     pcall(function() entries = a.Q.Collect(nil) or {} end)
-    local out = { given = {}, idle = {}, skipped = {}, refused = {}, restocked = {}, stay = {} }
-    local pass = { entries = entries, player = player, out = out, used = {} }
-    local okT, benchIdle, benchOrder = pcall(tradePass, a, pass, out)
-    if not okT then
-        print(LOG .. "trade workers error: " .. tostring(benchIdle))
-        benchIdle, benchOrder = {}, {}
+    job = M.newJob(a, player, auto, entries)
+    while not M.jobStep(job) do end
+    return job.out
+end
+
+-- the steps up to the report by the clock, then the report through M.run. True once done.
+local function jobSlice(job)
+    local t0 = nowMs()
+    while job.phase ~= "report" and job.phase ~= "done" do
+        M.jobStep(job)
+        if job.phase ~= "report" and nowMs() - t0 >= CFG.SLICE_MS then return false end
     end
-    local sites, order = gather(a, entries, auto and FREE_AUTO or FREE_CLICK, out)
-    for i = 1, #benchOrder do
-        local sk = benchOrder[i]
-        if not sites[sk] then sites[sk] = { site = benchIdle[sk].site, list = {} }; order[#order + 1] = sk end
-        local l = sites[sk].list
-        for j = 1, #benchIdle[sk].list do l[#l + 1] = benchIdle[sk].list[j] end
+    M.run(job.player, true, job)   -- M.run as it is now: 80_CrewPlanner's wrapper, when it wrapped it
+    return true
+end
+local function jobGo(job)
+    if M._job ~= job then return end
+    local ok, done = pcall(jobSlice, job)
+    if not ok then print(LOG .. "hourly pass error: " .. tostring(done)) end
+    if not ok or done then jobDrop() end
+    return ok and done
+end
+onJobTick = function()
+    local job = M._job
+    if not job then jobOff(); return end
+    if job.ready then jobGo(job) end
+end
+-- the bases read: the first slice now (the whole pass when it fits) when the reads were in already, else from the
+-- next tick (the tick that finished the last read has spent its share), the rest a slice per tick
+local function jobRun(job, now)
+    job.ready = true
+    if now and (jobGo(job) or M._job ~= job) then return end
+    if M._job ~= job then return end
+    if not (type(Events) == "table" and type(Events.OnTick) == "table" and isFn(Events.OnTick, "Add")) then
+        while M._job == job and not jobGo(job) do end   -- no tick to go on from: the rest now
+        return
     end
-    if #order > 0 then
-        pass.taken = takenTiles(entries)
-        local h = holders(a, entries)
-        for i = 1, #order do
-            local sk = order[i]
-            local ctx = { pass = pass, player = player, site = sites[sk].site, sk = sk, h = h,
-                          open = {}, blocked = {}, refusals = {} }
-            runSite(a, ctx, sites[sk].list, out)
-        end
+    if not tickOn then
+        tickOn = true
+        pcall(function() Events.OnTick.Add(onJobTick) end)
     end
-    -- base-job crew with no tool for the job get one from base storage (also those given a job just now)
-    local okTl, errTl = pcall(toolPass, a, pass)
-    if not okTl then print(LOG .. "tools error: " .. tostring(errTl)) end
-    report(player, out, auto)
-    return out
+end
+
+-- while King sleeps or the game runs fast (75_CrewWork's sleepy: King asleep, or the true speed multiplier above 1,
+-- as NPC Crew's FastForward) the pass runs every CFG.SLEEP_EVERY game hours: a relaxing member waits up to that long
+-- for a job, a trade worker's crate gets its next batches then. Nothing is kept from a skipped hour: each pass looks
+-- at the crew as they are.
+local lastRun = nil
+local function restHour(now)
+    if lastRun == nil or now < lastRun or now - lastRun >= CFG.SLEEP_EVERY then return false end
+    local W = EmpireCrewWork
+    local sleepy = false
+    if isFn(W, "sleepy") then pcall(function() sleepy = W.sleepy(nil) == true end) end
+    return sleepy
 end
 
 function M.hourly()
     if not M.isAuto() or mpClient() then return end
+    local now = worldHour()
+    local old = M._job
+    if old then
+        if now - (tonumber(old.hour) or now) < CFG.STALE_HOURS and now >= (tonumber(old.hour) or now) then
+            return   -- the pass of an hour ago is still under way: it is this hour's pass too
+        end
+        jobDrop()
+    end
+    if restHour(now) then return end
     local player = nil
     pcall(function() player = getSpecificPlayer(0) end)
-    if player then M.run(player, true) end
+    if not player then return end
+    local a, why = jobApi()
+    if not a then note(why, true); return end
+    local entries = {}
+    pcall(function() entries = a.Q.Collect(nil) or {} end)
+    lastRun = now
+    local job = M.newJob(a, player, true, entries)
+    job.hour = now
+    M._job = job
+    -- this hour's read of the crew bases first (75_CrewWork: a slice per tick; at once when already in)
+    local W = EmpireCrewWork
+    if not isFn(W, "afterReads") then jobRun(job, true); return end
+    local sites = {}
+    for i = 1, #entries do
+        local e = entries[i]
+        if e.zombie and not e.away then
+            local site = nil
+            pcall(function() site = baseOf(a, e.zombie) end)
+            if type(site) == "table" then sites[#sites + 1] = site end
+        end
+    end
+    local inHour = true
+    local ok, err = pcall(W.afterReads, sites, player, function() jobRun(job, inHour) end)
+    inHour = false
+    if not ok then print(LOG .. "base read error: " .. tostring(err)); jobRun(job, true) end
 end
+M._lastRun = function(h) if h ~= nil then lastRun = (h ~= false) and h or nil end; return lastRun end
 
 if type(Events) == "table" and type(Events.EveryHours) == "table" and type(Events.EveryHours.Add) == "function" then
     Events.EveryHours.Add(function()

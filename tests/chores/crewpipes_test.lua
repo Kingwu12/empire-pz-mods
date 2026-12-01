@@ -399,7 +399,19 @@ local function byName(list, nm) for _, r in ipairs(list or {}) do if r.name == n
 
 -- NPCWork's loop: pick, start, take, finish -- until PickNext says why not. TakeInputs false without a wait: the auto
 -- job is dropped and she picks again (NPC Crew's NPCWork)
+-- the base's read in first (a slice per tick since 2 Dec 2026: a worker picking before it is in gets no chain lines and
+-- picks again a moment later)
+local function settle(z)
+  M.baseFor(z)
+  for _ = 1, 100000 do
+    local any = false
+    for _ in pairs(M._reads) do any = true end
+    if not any then break end
+    fire("OnTick")
+  end
+end
 local function workRun(z, max)
+  settle(z)
   local b = z.brain
   local made = {}
   for _ = 1, (max or 40) do
@@ -418,7 +430,7 @@ local function workRun(z, max)
   return made, "max"
 end
 -- the base read anew (what the next game hour would read), for a test that changed storage by hand within the hour
-local function freshBase(z) for k in pairs(M._bc) do M._bc[k] = nil end; return M.baseFor(z) end
+local function freshBase(z) for k in pairs(M._bc) do M._bc[k] = nil end; settle(z); return M.baseFor(z) end
 -- the base read a slice per tick: ticks until no read is in progress (how many it took)
 local function reading() for _ in pairs(M._reads) do return true end return false end
 local function drain(max)
@@ -553,7 +565,7 @@ local function scCut(src)
   local b, z = npc("Sam Smith", {st = "smithing", plan = {{name = "Cut Small Sheets", target = 20}}})
   at(3, 9)
   local made1 = workRun(z, 2)
-  local r = P().PickNext(z, b)
+  settle(z); local r = P().PickNext(z, b)
   local res = {made1 = joined(made1), fb = r and r.name, booked = booked, b = b}
   if r then P().AutoStart(z, b, r); P().TakeInputs(z, b) end
   res.status = P().StatusText(b)
@@ -587,7 +599,7 @@ local function scTrickle(src)
   put(BOX, AMP .. "Nitre", 4)
   local b, z = npc("Cora Chem", {st = "chemistry", plan = {{name = "Scavenge Gunpowder", target = 5}}})
   at(3, 9)
-  local r = P().PickNext(z, b)
+  settle(z); local r = P().PickNext(z, b)
   return r and r.name
 end
 do  -- the chemist short of nitre: the gunpowder trickle instead, then the can once the nitre is in
@@ -595,7 +607,7 @@ do  -- the chemist short of nitre: the gunpowder trickle instead, then the can o
   put(BOX, AMP .. "Nitre", 4); put(BOX, AMP .. "CharcoalPowder", 8); put(BOX, AMP .. "Sulfur", 5)
   local b, z = npc("Cora Chem", {st = "chemistry", plan = {{name = "Scavenge Gunpowder", target = 5}}})
   at(3, 9)
-  local r = P().PickNext(z, b)
+  settle(z); local r = P().PickNext(z, b)
   expect("D chemist short of nitre picks the trickle, Scrounge Gunpowder", r and r.name == "Scrounge Gunpowder", r and r.name)
   if r then P().AutoStart(z, b, r); P().TakeInputs(z, b) end
   local st = P().StatusText(b)
@@ -670,6 +682,7 @@ expect("E the window's starting a batch by hand: as many as storage has parts fo
   put(BOX, AMP .. "GunPowderGrains", 10, {uses = 100}); put(BOX, AMP .. "BulletRifleS", 100); put(BOX, AMP .. "CasingBottleneckS", 25)
   local b, z = npc("Rex Reload", {st = "reloading", plan = {{name = "5.56x45mm (Marz)", target = 1000}}})
   at(3, 9)
+  settle(z)
   local ok = P().Start(z, "reloading", byName(Prod.Recipes.reloading, "5.56x45mm (Marz)"), 5)
   local q = b.prodJob and b.prodJob.qty
   b.prodJob = nil
@@ -687,6 +700,7 @@ do
   at(4, 9)
   local m = M.member(b, z)
   M._rand = seq({0.5, 0.1, 0.5, 0.1, 0.1, 0.5, 0.1, 0.25, 0.0, 0.7})
+  settle(z)
   local got = M.carRun(z, m, 20, 4)
   expect("F car run: 20 points bring 3 parts (1-2 per 10 points), weighted: 2 tyres and a heavy-duty battery",
     got == 3 and cnt("Base.NormalTire1") == 2 and cnt("Base.CarBattery2") == 1, got)
@@ -704,7 +718,7 @@ do
   expect("F through her work: 4 batches of scrap (40) and 3 parts on top", #made == 4 and cnt("Base.ScrapMetal") == 40
     and cnt("Base.NormalSuspension1") == 3, joined(made))
   m.bal = 5
-  local r = P().PickNext(z, b)
+  settle(z); local r = P().PickNext(z, b)
   if r then P().AutoStart(z, b, r); P().TakeInputs(z, b) end
   local st = P().StatusText(b)
   expect("F the status while out", st == "Out on a car salvage run (back with tyres, a car battery, suspension, scrap metal)", st)
@@ -1120,6 +1134,7 @@ expect("S vanilla's furnaces and kilns are known by their tiles; the primitive f
 local function scStnHour(src)
   local s = scStation({FURN}, src)
   for _, st in ipairs(STNS) do for i = #st.sq.objs, 1, -1 do if st.sq.objs[i] == st.obj then table.remove(st.sq.objs, i) end end end
+  drain()
   local scans = M._scans
   local same = M.canMake(M.baseFor(s.z), "Cast Rifle Heads (S)", 100)
   local again = M.canMake(M.baseFor(s.z), "Cast Rifle Heads (S)", 100)
@@ -1430,7 +1445,7 @@ local function scTwoChem(src)
   local b1, z1 = npc("Cora Chem", {st = "chemistry", plan = {{name = "Scavenge Gunpowder", target = 5}}})
   local b2, z2 = npc("Cleo Chem", {st = "chemistry", plan = {{name = "Scavenge Gunpowder", target = 5}}})
   at(3, 9)
-  local r1, r2 = P().PickNext(z1, b1), P().PickNext(z2, b2)
+  settle(z1); settle(z2); local r1, r2 = P().PickNext(z1, b1), P().PickNext(z2, b2)
   local res = {pick1 = r1 and r1.name, pick2 = r2 and r2.name}
   if not (r1 and r2) then return res end
   P().AutoStart(z1, b1, r1); P().AutoStart(z2, b2, r2)
@@ -1458,7 +1473,7 @@ do  -- King takes nitre out within the hour, after she picked: the auto job is d
   put(BOX, AMP .. "Nitre", 40); put(BOX, AMP .. "CharcoalPowder", 8); put(BOX, AMP .. "Sulfur", 5)
   local b, z = npc("Cora Chem", {st = "chemistry", plan = {{name = "Scavenge Gunpowder", target = 5}}})
   at(3, 9)
-  local r = P().PickNext(z, b)
+  settle(z); local r = P().PickNext(z, b)
   P().AutoStart(z, b, r)
   removeN(BOX, AMP .. "Nitre", 10)
   local took = P().TakeInputs(z, b)
@@ -1481,7 +1496,7 @@ do  -- a job picked while pipelines were off (made from nothing), then pipelines
   local b, z = npc("Cora Chem", {st = "chemistry", plan = {{name = "Scavenge Gunpowder", target = 5}}})
   at(3, 9)
   M.setPipelines(false)
-  local r = P().PickNext(z, b)
+  settle(z); local r = P().PickNext(z, b)
   if r then P().AutoStart(z, b, r) end
   M.setPipelines(true)
   local took = P().TakeInputs(z, b)
@@ -1499,7 +1514,7 @@ local function scChain(src)
   npc("Rex Reload", {st = "reloading", plan = {{name = "5.56x45mm (Marz)", target = 1000}}})
   at(3, 9)
   local auto = {}
-  for _, e in ipairs(M.autoLines(M.baseFor(z), "chemistry", b.prodPlan)) do auto[#auto + 1] = e.name end
+  for _, e in ipairs(M.autoLines((settle(z) or M.baseFor(z)), "chemistry", b.prodPlan)) do auto[#auto + 1] = e.name end
   local made = workRun(z)
   return {auto = joined(auto), made = made, cans = cnt("Base.GunPowder")}
 end
@@ -1517,7 +1532,7 @@ do
   put(BOX, AMP .. "Nitre", 38); put(BOX, AMP .. "CharcoalPowder", 8); put(BOX, AMP .. "Sulfur", 5)
   local b, z = npc("Cora Chem", {st = "chemistry", plan = {{name = "Make Nitre", target = 60}}})
   at(3, 9)
-  local auto = M.autoLines(M.baseFor(z), "chemistry", b.prodPlan)
+  local auto = M.autoLines((settle(z) or M.baseFor(z)), "chemistry", b.prodPlan)
   local any = false
   for _, e in ipairs(auto) do if e.name == "Scavenge Gunpowder" then any = true end end
   expect("T no reloader in the crew: no powder chain lines offered", not any)
@@ -1531,7 +1546,7 @@ do
   BOX.cap = 0.05
   local b, z = npc("Max Mech", {st = "mechanical", plan = {{name = "Salvage Scrap Metal", target = 100}}})
   at(3, 9)
-  local bc = M.baseFor(z)
+  local bc = (settle(z) or M.baseFor(z))
   local got = M.fileNew(bc, "Base.ScrapMetal", 2)
   expect("T new things skip a fridge listed first and a full box: 2 scrap into the shelves, counted at once", got == 2
     and #FRIDGE.items == 0 and cntIn(BOX, "Base.ScrapMetal") == 0 and cntIn(BOX2, "Base.ScrapMetal") == 2
@@ -1549,13 +1564,13 @@ do
   local FR2 = storeBox("freezer", 6071, 5221)
   local _, z2 = npc("Max Mech", {st = "mechanical", plan = {{name = "Salvage Scrap Metal", target = 100}}})
   at(3, 9)
-  got = M.fileNew(M.baseFor(z2), "Base.ScrapMetal", 1)
+  got = M.fileNew((settle(z2) or M.baseFor(z2)), "Base.ScrapMetal", 1)
   expect("T with the sorter: its home for the item (asked without the freezer)", got == 1 and asked == 2 and cntIn(BOX2, "Base.ScrapMetal") == 1
     and #FR2.items == 0, tostring(asked))
   boot(nil, {homeFor = function() return nil end})
   local _, z3 = npc("Max Mech", {st = "mechanical", plan = {{name = "Salvage Scrap Metal", target = 100}}})
   at(3, 9)
-  got = M.fileNew(M.baseFor(z3), "Base.ScrapMetal", 1)
+  got = M.fileNew((settle(z3) or M.baseFor(z3)), "Base.ScrapMetal", 1)
   expect("T the sorter finds no room: nothing added", got == 0 and cnt("Base.ScrapMetal") == 0)
 end
 
@@ -1569,7 +1584,8 @@ do
   at(3, 9)
   local s0 = M._scans or 0
   MS_STEP = 25
-  M.baseFor(z); M.baseFor(z)   -- the base's first read: in one go
+  local none = M.baseFor(z); M.baseFor(z)   -- the base's first read: a slice per tick too (2 Dec 2026), nil until in
+  drain()
   local first = lastLine("[EmpireCrewWork] base read took ")
   MS_STEP = 0
   local made = workRun(z, 3)
@@ -1583,9 +1599,15 @@ do
   expect("T one read of the base a game hour: picks, batch starts, hand starts and filing within it read it once",
     s1 == s0 + 1 and M._scans == s0 + 2 and #made == 3, tostring(s0) .. " " .. tostring(s1) .. " " .. tostring(M._scans))
   local sliced = lastLine("[EmpireCrewWork] base read took ")
-  expect("T a slow read is said on the console: in one go by its time, a slice per tick by its worst tick",
-    first ~= nil and first:find(" ms in one go (", 1, true) ~= nil and sliced ~= nil and sliced ~= first
-    and sliced:find(" ticks, worst tick ", 1, true) ~= nil, tostring(first) .. " | " .. tostring(sliced))
+  expect("T the base's first read runs a slice per tick too: nothing is served until it is in (King's log, 2 Dec 2026)",
+    none == nil and first ~= nil and first:find(" ticks, worst tick ", 1, true) ~= nil, tostring(first))
+  MS_STEP = 25
+  M.scanBase(M.baseFor(z).site, nil)
+  local oneGo = lastLine("[EmpireCrewWork] base read took ")
+  MS_STEP = 0
+  expect("T a slow read is said on the console: in one go (M.scanBase) by its time, a slice per tick by its worst tick",
+    oneGo ~= nil and oneGo:find(" ms in one go (", 1, true) ~= nil and sliced ~= nil and sliced ~= first
+    and sliced:find(" ticks, worst tick ", 1, true) ~= nil, tostring(oneGo) .. " | " .. tostring(sliced))
   MS_STEP = 1
   local said = #lines
   at(3, 11); M.baseFor(z); local spread = drain()
@@ -1622,7 +1644,7 @@ local function bigStore(src)
   for _, c in ipairs(boxes) do for j = 1, 30 do put(c, RFT[j % #RFT + 1]) end end
   local b, z = npc("Sam Smith", {st = "smithing", plan = {{name = "Cut Small Sheets", target = 100000}}})
   at(3, 9)
-  local bc = M.baseFor(z)   -- the base's first read: in one go
+  local bc = settle(z) or M.baseFor(z)   -- the base's first read (a slice per tick)
   return {b = b, z = z, bc = bc, key = bc.key, site = bc.site, boxes = boxes}
 end
 -- the boxes in the walk's order (x, then y, as the read before slicing walked them)
@@ -1760,17 +1782,46 @@ expect("R the read lists every box and item in the walk's order (x, then y): in 
   sm.one == sm.want and sm.sliced == sm.want and sm.ticks > 1, firstDiff(sm.want, sm.sliced) .. " / " .. firstDiff(sm.want, sm.one))
 expect("R a slice per tick: the same index as in one go (junk, insects, stations, items read)", sm.slFull == sm.oneFull,
   firstDiff(sm.oneFull, sm.slFull))
-do
+do  -- references kept for the first REFS_EACH of a type (3 here), the rest counted without one: the same either way
   local w = bigStore()
-  M._pipe.PC.MAX_ITEMS = 500
+  M._pipe.PC.REFS_EACH = 3
   at(3, 10); local one = full(M.scanBase(w.site, nil))
   at(3, 11); M.baseFor(w.z); drain()
   local sl = M._bc[w.key]
-  local k = 0
-  for _, l in ipairs(lines) do if l:find("the crew pipelines read the first 500 each hour", 1, true) then k = k + 1 end end
-  expect("R the item cap (6000; 500 here): a sliced read reads the same first 500 as one in one go, said once",
-    sl.reads == 500 and full(sl) == one and k == 1, firstDiff(one, full(sl)) .. " said " .. k)
+  M._pipe.PC.REFS_EACH = 500
+  local e = sl.byType["Base.Nails"]
+  expect("R every item counted, references for the first REFS_EACH of a type: a sliced read the same as one in one go",
+    sl.reads == 1260 and full(sl) == one and #e.refs == 3 and e.items == 210 and e.cutI == 207 and e.n == 210
+    and sl.refs == 21, firstDiff(one, full(sl)) .. " reads " .. sl.reads .. " refs " .. sl.refs)
 end
+-- past the old 6000 cap (King's base, 2 Dec 2026: 6000-23000 items): every box, every item counted
+local function scPast(src)
+  boot(src)
+  local boxes = {BOX, BOX2}
+  for i = 1, 68 do boxes[#boxes + 1] = storeBox("crate", 6070 + (i - 1) % 20, 5236 + math.floor((i - 1) / 20)) end
+  for _, c in ipairs(boxes) do put(c, "Base.Nails", 100) end
+  put(boxes[#boxes], "Base.ScrapMetal", 3); put(boxes[#boxes], "Base.SheetMetal", 2)   -- in the box read last
+  local _, z = npc("Sam Smith", {st = "smithing", plan = {{name = "Cut Small Sheets", target = 100}}})
+  at(3, 9)
+  local bc = settle(z) or M.baseFor(z)
+  local e = bc.byType["Base.Nails"]
+  local r = {info = tostring(bc.reads) .. " " .. #bc.list .. " " .. tostring(e.n)}
+  r.all = bc.reads == 7005 and #bc.list == 70 and e.n == 7000 and e.items == 7000 and M.haveOf(bc, "scrap") == 3
+    and M.haveOf(bc, "sheetmetal") == 2
+  r.refs = #e.refs == 500 and e.cutN == 6500 and bc.refs == 505 and lastLine("base storage holds more than") == nil
+  local made = workRun(z, 1)
+  r.made, r.madeInfo = #made == 1 and cnt("Base.SheetMetal") == 1, joined(made)
+  local c1, gone = e.refs[1].s.c, {e.refs[1].it, e.refs[2].it, e.refs[3].it}
+  for _, it in ipairs(gone) do c1:Remove(it) end   -- King takes 3 nails from the box read first (referenced ones)
+  M.taken(bc, "Base.Nails")
+  r.relive = e.n == 6997 and e.items == 6997 and #e.refs == 497
+  return r
+end
+local ps = scPast()
+expect("R past 6000 items: all 7005 counted (7000 nails in 70 boxes), the last box's scrap and sheet metal too", ps.all, ps.info)
+expect("R past 6000 items: references for the first 500 nails, the rest counted without one; the console quiet", ps.refs)
+expect("R past 6000 items: the smith cuts the sheet metal from the box read last", ps.made, ps.madeInfo)
+expect("R past 6000 items: a type checked again keeps what it counted without references (3 taken: 6997)", ps.relive)
 
 -- nothing lost: what the crew files or takes while the read runs is in the new read once
 local function scLost(src)
@@ -1815,9 +1866,9 @@ do  -- a read that stops on an error: the last complete read stays for the hour
   local idle = onTicks()
   at(3, 10)
   fire("EveryHours")
-  M._pipe.PC.MAX_ITEMS = {}   -- a broken value: the next slice throws
+  M._pipe.PC.REFS_EACH = {}   -- a broken value: the next slice throws
   drain()
-  M._pipe.PC.MAX_ITEMS = 6000
+  M._pipe.PC.REFS_EACH = 500
   local s1 = M._scans
   M.baseFor(w.z)
   expect("R a read that stops on an error: the last complete read stays for the rest of the hour, said once, the handler off",
@@ -1842,7 +1893,7 @@ local function scBad(src, bad, badPer)
   put(BOX, "Base.ScrapMetal", 5); put(BOX, "Base.SheetMetal", 2)
   local _, z = npc("Max Mech", {st = "mechanical", plan = {{name = "Salvage Scrap Metal", target = 100}}})
   at(3, 9)
-  local bc = M.baseFor(z)
+  local bc = (settle(z) or M.baseFor(z))
   if bad ~= nil then bc.byType["Base.ScrapMetal"].n = bad end
   if badPer ~= nil then M.GOODS.scrap[1].per = badPer end
   local r = {}
@@ -1866,7 +1917,7 @@ expect("B NaN for a count: the same", bn.ok and bn.have == 5, tostring(bn.have))
 local bp = scBad(nil, nil, "x")
 expect("B a good's per that is not a number: counted as 1, said once", bp.ok and bp.have == 5
   and lastLine("the good scrap has a per that is not a number (string x): counted as 1") ~= nil, tostring(bp.have))
-return {oneRead = scOneRead, slices = scSlices, mid = scMid, same = scSame, lost = scLost, bad = scBad}
+return {oneRead = scOneRead, slices = scSlices, mid = scMid, same = scSame, lost = scLost, bad = scBad, past = scPast}
 end)()
 
 -- stations on a big base with several floors: only squares with something on them spend the budget
@@ -1879,7 +1930,7 @@ local function scBigBase(src)
   local _, z = npc("Sam Smith", {st = "smithing", plan = {{name = "Cast Rifle Heads (S)", target = 500}}})
   put(BOX, "Base.ScrapMetal", 20); put(BOX, "Base.CharcoalCrafted", 40)
   at(4, 9)
-  local ok, why = M.canMake(M.baseFor(z), "Cast Rifle Heads (S)", 100)
+  local ok, why = M.canMake((settle(z) or M.baseFor(z)), "Cast Rifle Heads (S)", 100)
   return ok == true, why
 end
 local bigOk, bigWhy = scBigBase()
@@ -1933,7 +1984,7 @@ do
   local _, z = npc("Rex Reload", {st = "reloading", plan = {{name = "5.56x45mm (Marz)", target = 1000}}})
   at(3, 9)
   local any = false
-  for _, e in ipairs(M.autoLines(M.baseFor(z), "reloading", z.brain.prodPlan)) do if e.name:find("Primer", 1, true) then any = true end end
+  for _, e in ipairs(M.autoLines((settle(z) or M.baseFor(z)), "reloading", z.brain.prodPlan)) do if e.name:find("Primer", 1, true) then any = true end end
   expect("T Primers off: no primer or primer cup lines offered", not any)
 end
 
@@ -1954,7 +2005,7 @@ expect("L mutation: the chemist's fallback is painkillers again -> the trickle c
   scTrickle(mutate('chemistry = { "Scrounge Gunpowder", "Scavenge Painkillers" }', 'chemistry = "Scavenge Painkillers"')) ~= "Scrounge Gunpowder")
 expect("L mutation: stations ignored -> the furnace check fails",
   not stnOk(scStation({}, mutate('elseif need and need ~= "electro" and M.STATION[need] and ((bc.st or {})[need] or 0) < 1 then', "elseif false then"))))
-expect("L mutation: the base area read every time -> the hourly check fails", not scStnHour(mutate("if bc.hour ~= hourNow() then whenRead(site, player0()) end", "whenRead(site, player0())")))
+expect("L mutation: the base area read every time -> the hourly check fails", not scStnHour(mutate("if not bc or bc.hour ~= hourNow() then whenRead(site, player0()) end", "whenRead(site, player0())")))
 expect("L mutation: each pick forgets the shorts before it -> the smith's station-shorts check fails", (function()
   local r = scStation({}, mutate('local all, gone, any = type(m.shortAll) == "table" and m.shortAll or {}, {}, false', "local all, gone, any = {}, {}, false"))
   return not smithShortsOk(r, workRun(r.z)) end)())
@@ -2010,7 +2061,14 @@ expect("L mutation: empty squares spend the station budget -> the big-base check
   not scBigBase(mutate("                    if no > 0 then\n                        r.left = r.left - 1", "                    r.left = r.left - 1\n                    if no > 0 then")))
 
 expect("L mutation: the hourly pass reads the base again (in one go) -> the one-read check fails",
-  not R.oneRead(mutate("        if bc and bc.hour == hourNow() and not READS[k] then", "        bc = M.scanBase(g.site, player or player0()); if bc then")).ok)
+  not R.oneRead(mutate("\n        local bc = BC[k]\n        if bc and bc.hour == hourNow() and not READS[k] then",
+    "\n        local bc = BC[k]\n        bc = M.scanBase(g.site, player or player0()); if bc then")).ok)
+expect("L mutation: the 6000-item cap back -> the past-6000 count check fails",
+  not R.past(mutate("    local function readItem(src, it)\n", "    local function readItem(src, it)\n        if bc.reads >= 6000 then return end\n")).all)
+expect("L mutation: references for every item (no REFS_EACH) -> the references check fails",
+  not R.past(mutate("if #e.refs < PC.REFS_EACH and bc.refs < PC.MAX_REFS then", "if true then")).refs)
+expect("L mutation: a type checked again forgets what it counted without references -> the 6997 check fails",
+  not R.past(mutate("e.n, e.items = sum + (num(e.cutN) or 0), #refs + (num(e.cutI) or 0)", "e.n, e.items = sum, #refs")).relive)
 expect("L mutation: no work cap -> the frozen-clock check fails", (function()
   local r = R.slices(mutate("    if r.work >= PC.SLICE_WORK then\n        r.out = true\n    elseif", "    if false then\n        r.out = true\n    elseif"), 0)
   return not (r.ticks >= 8 and r.most <= 200) end)())

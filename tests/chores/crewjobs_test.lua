@@ -641,5 +641,160 @@ local e1, e2 = actF.run(P, fayZ, nil)
 expect("forester refusal: without the window, said plainly", e1 == false and e2 == "The Crew economy window isn't loaded.", e2)
 EmpireCrewEconomy = savedEcon
 
+-- 16. (2 Dec 2026) King's log: the hourly pass took 424 ms in one frame. Now a step at a time: about SLICE_MS of steps a
+--     tick, the same result as all at once, its report through EmpireCrewJobs.run (80_CrewPlanner wraps it); while
+--     King sleeps or runs the game fast, the pass every SLEEP_EVERY game hours, nothing lost
+local tickFns, WH, SLEEPY = {}, 100, false
+Events.OnTick = {Add = function(fn) tickFns[#tickFns + 1] = fn end,
+  Remove = function(fn) for i = #tickFns, 1, -1 do if tickFns[i] == fn then table.remove(tickFns, i) end end end}
+function getGameTime() return {getWorldAgeHours = function() return WH + 0.0 end} end
+local function load63(src)
+  EmpireCrewJobs, hourFns = nil, {}
+  assert(load(src, "63_CrewAutoJobs"))()
+  return EmpireCrewJobs
+end
+local function sig(bs)
+  local t = {}
+  for _, b in ipairs(bs) do t[#t + 1] = b.fullname .. "=" .. tostring(prog(b)) end
+  return table.concat(t, " ") .. " | " .. tostring(lastHalo().msg) .. " | " .. table.concat(calls, ";")
+end
+-- five relaxing members at two bases; stepMs: the clock moves that much each time it is read (nil: a stopped clock)
+local function hourScene(stepMs)
+  local J = EmpireCrewJobs
+  J._lastRun(false)
+  reset()
+  local S1 = site(100, 100, FULL)
+  local S2 = site(200, 200, only({"storage", "bins", "fields", "crops", "fishZone"}))
+  local bs = {}
+  bs[1] = npc("Ada", {site = S1, prog = "NPCRelax", skills = {farming = 5}})
+  bs[2] = npc("Bo", {site = S1, prog = "NPCRelax", skills = {fishing = 6}})
+  bs[3] = npc("Cy", {site = S1, prog = "NPCRelax"})
+  bs[4] = npc("Di", {site = S2, prog = "NPCRelax", skills = {farming = 2}})
+  bs[5] = npc("Ed", {site = S2, prog = "NPCRelax", skills = {fishing = 1}})
+  local clock, seen = 0, {}
+  getTimestampMs = stepMs and function() clock = clock + stepMs; return clock end or nil
+  local orig = J.run
+  J.run = function(...) local out = orig(...); seen[#seen + 1] = out; return out end   -- as 80_CrewPlanner wraps it
+  tickFns, WH = {}, WH + 1
+  fireHour()
+  local r = {inHour = #tickFns == 0 and prog(bs[5]) ~= "NPCRelax", ticks = 0, midway = false}
+  while #tickFns > 0 and r.ticks < 200 do
+    r.ticks = r.ticks + 1
+    if r.ticks == 1 then for _, b in ipairs(bs) do if prog(b) == "NPCRelax" then r.midway = true end end end
+    local fns = {}
+    for i = 1, #tickFns do fns[i] = tickFns[i] end
+    for _, fn in ipairs(fns) do fn() end
+  end
+  J.run = orig
+  getTimestampMs = nil
+  r.sig, r.given = sig(bs), 0
+  r.wrapped = #seen == 1 and type(seen[1]) == "table" and type(seen[1].given) == "table"
+  if r.wrapped then r.given = #seen[1].given end
+  r.left = J._job == nil and #tickFns == 0
+  return r
+end
+-- asleep: a pass at 500, rests at 501 and 502, runs at 503; awake again: every hour
+local function sleepScene()
+  local J = EmpireCrewJobs
+  J._lastRun(false)
+  reset()
+  getTimestampMs = nil
+  EmpireCrewWork = {sleepy = function() return SLEEPY end}
+  local S1 = site(100, 100, only({"storage", "bins", "fields", "crops", "fishZone"}))
+  local r = {}
+  SLEEPY, WH = true, 500
+  local a = npc("Ann", {site = S1, prog = "NPCRelax", skills = {farming = 5}})
+  fireHour()
+  r.first = prog(a) ~= "NPCRelax"
+  local b = npc("Ben", {site = S1, prog = "NPCRelax", skills = {fishing = 5}})
+  WH = 501; fireHour()
+  local rest1 = prog(b) == "NPCRelax"
+  WH = 502; fireHour()
+  r.rested = rest1 and prog(b) == "NPCRelax"
+  WH = 503; fireHour()
+  r.caught = prog(b) ~= "NPCRelax"
+  SLEEPY = false
+  local c = npc("Cal", {site = S1, prog = "NPCRelax", skills = {fishing = 2}})
+  WH = 504; fireHour()
+  local d = npc("Dot", {site = S1, prog = "NPCRelax", skills = {farming = 1}})
+  WH = 505; fireHour()
+  r.awake = prog(c) ~= "NPCRelax" and prog(d) ~= "NPCRelax"
+  r.info = sig({a, b, c, d})
+  EmpireCrewWork = nil
+  return r
+end
+
+local one = hourScene(nil)
+local sl = hourScene(3)
+expect("a step at a time: with a stopped clock the whole pass runs in the hour's handler", one.inHour and one.ticks == 0
+  and one.given >= 4, one.sig)
+expect("a step at a time: with a moving clock it goes on over ticks, crew still relaxing after the hour's handler",
+  not sl.inHour and sl.midway and sl.ticks >= 3, sl.ticks)
+expect("a step at a time: the same jobs, halo and NPC Crew calls as all at once", sl.sig == one.sig, sl.sig .. " VS " .. one.sig)
+expect("a step at a time: the report goes out through EmpireCrewJobs.run once (80 sees who got a job), nothing left on",
+  one.wrapped and sl.wrapped and sl.given == one.given and sl.left and one.left)
+local sp = sleepScene()
+expect("asleep: the first hour's pass runs", sp.first, sp.info)
+expect("asleep: the next two game hours rest", sp.rested, sp.info)
+expect("asleep: the third hour's pass gives the job that waited (nothing lost)", sp.caught, sp.info)
+expect("awake: every hour", sp.awake, sp.info)
+-- the hourly pass waits for 75_CrewWork's read of each crew base (the read 69's restock takes from), then goes on
+local function readScene()
+  local J = EmpireCrewJobs
+  J._lastRun(false)
+  reset()
+  getTimestampMs, tickFns, WH = nil, {}, WH + 1
+  local asked, cbs = {}, {}
+  EmpireCrewWork = {afterReads = function(sites, pl, cb)
+    for _, s in ipairs(sites) do asked[#asked + 1] = tk(s.x, s.y, s.z) end
+    cbs[#cbs + 1] = cb end}
+  local S1 = site(100, 100, only({"storage", "bins", "fields", "crops", "fishZone"}))
+  local a = npc("Ann", {site = S1, prog = "NPCRelax", skills = {farming = 5}})
+  fireHour()
+  local r = {before = prog(a) == "NPCRelax" and #cbs == 1 and asked[1] == "100,100,0"}
+  if cbs[1] then cbs[1]({}) end
+  r.waitTick = prog(a) == "NPCRelax" and #tickFns == 1
+  for _ = 1, 5 do local fns = {}; for i = 1, #tickFns do fns[i] = tickFns[i] end; for _, fn in ipairs(fns) do fn() end end
+  r.after = prog(a) ~= "NPCRelax" and #tickFns == 0 and J._job == nil
+  EmpireCrewWork = nil
+  return r
+end
+local rd = readScene()
+expect("base read first: nothing given until 75's read of the member's base is in", rd.before)
+expect("base read first: the read's tick has spent its share, the pass starts on the next tick", rd.waitTick)
+expect("base read first: then the pass runs and gives the job", rd.after)
+
+-- mutants: each must make a check above fail
+local function mutate(old, new)
+  local a, b = SRC:find(old, 1, true)
+  if not a or SRC:find(old, b + 1, true) then return nil end
+  return SRC:sub(1, a - 1) .. new .. SRC:sub(b + 1)
+end
+local function withSrc(src, fn) load63(src); local ok, r = pcall(fn); load63(SRC); return ok and r or {} end
+local MU = {
+  {"no budget: the whole pass in the hour's handler", "        if job.phase ~= \"report\" and nowMs() - t0 >= CFG.SLICE_MS then return false end\n", "",
+    function(r) return not r.inHour and r.ticks >= 3 end, 3},
+  {"no next tick: the pass stops after its first slice", "        pcall(function() Events.OnTick.Add(onJobTick) end)", "",
+    function(r) return r.sig == one.sig end, 3},
+  {"the report not through EmpireCrewJobs.run", "    M.run(job.player, true, job)", "    M.jobStep(job)",
+    function(r) return r.wrapped end, 3},
+  {"never rests while asleep", "    return sleepy\nend", "    return false\nend", function(r) return r.rested end},
+  {"rests every hour while asleep (loses the job)",
+    "    if lastRun == nil or now < lastRun or now - lastRun >= CFG.SLEEP_EVERY then return false end\n", "",
+    function(r) return r.first and r.caught end},
+  {"the pass does not wait for the base read", "    if not isFn(W, \"afterReads\") then jobRun(job, true); return end",
+    "    if true then jobRun(job, true); return end", function(r) return r.before end, nil, readScene},
+}
+for _, mu in ipairs(MU) do
+  local src = mutate(mu[2], mu[3])
+  expect("mutation '" .. mu[1] .. "' applies", src ~= nil)
+  if src then
+    local r = withSrc(src, function() if mu[6] then return mu[6]() end if mu[5] then return hourScene(mu[5]) end
+      return sleepScene() end)
+    expect("mutation '" .. mu[1] .. "' caught", not mu[4](r))
+  end
+end
+M = EmpireCrewJobs
+
 realprint(string.format("%d checks, %d failed", n, fails))
 if fails > 0 then os.exit(1) end

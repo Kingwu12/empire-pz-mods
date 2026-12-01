@@ -57,7 +57,7 @@ local M = EmpireCrewRestock
 local CFG = {
     BATCHES   = 3,     -- batches of each short line she gets materials for (never more than the line still needs)
     MAX_MOVES = 40,    -- items moved for one worker in one pass
-    MAX_ITEMS = 6000,  -- items read from one base's storage in one pass (the index stops there)
+    TOOL_TRY  = 4,     -- tools from 75's shared read: items of one type tried before the type counts as not that tool
 }
 M.cfg = CFG
 
@@ -180,10 +180,95 @@ function M.newPass(player, entries)
     return rp
 end
 
+-- ---------- the base's storage: 75_CrewWork's read, shared (2 Dec 2026) ----------
+-- King's log, 2 Dec 2026: this file read the base's storage itself inside 63's hourly pass (the sorter's list, a fresh
+-- sweep of the whole base, then up to 6000 items, all in one frame), a second read of the hour after 75's own. Now it
+-- uses 75's read of the crew base (one a game hour, a slice per tick, every item counted; 63's hourly pass waits for
+-- it): the boxes this file read before (the Empire boxes inside the crew base's zone, the crew's bins), minus the ones
+-- it never takes from, and the items 75 keeps a reference for. No read of the base since loading (a click in the first
+-- seconds; the hourly pass always waits for one) or no 75: this file's own read, as before, once.
+local function sharedStore(rp, site)
+    local W = EmpireCrewWork
+    if not isFn(W, "storeOf") then return nil end
+    local bc = W.storeOf(site)
+    if type(bc) ~= "table" or type(bc.list) ~= "table" or type(bc.byType) ~= "table" then return nil end
+    local bs = { list = {}, byType = {}, all = {}, tools = {}, reads = 0, shared = true, took = {} }
+    bs.bc, bs.reads = bc, tonumber(bc.reads) or 0
+    local a = rp.sa or rp.a
+    local zone = bc.zone
+    if not zone then pcall(function() zone = a.Base.Zone(site) end) end
+    if not zone then return bs end
+    local data = {}
+    if isFn(a.St, "Data") then pcall(function() data = a.St.Data(site) or {} end) end
+    local intakes = type(data.intakes) == "table" and data.intakes or {}
+    local orders = type(data.orders) == "table" and data.orders or {}
+    -- the Empire boxes: those inside the box the sorter's list sweeps (the crew's bins are read wherever they are)
+    local box = nil
+    local ES = EmpireSortAll
+    if type(ES) == "table" and isFn(ES.storage, "sweepBox") then pcall(function() box = ES.storage.sweepBox(rp.player) end) end
+    local bins = {}
+    if isFn(a.St, "BinsFor") then
+        pcall(function()
+            for _, x in ipairs(a.St.BinsFor(site) or {}) do
+                local k = type(x) == "table" and x.key or x
+                if type(k) == "string" then bins[k] = true end
+            end
+        end)
+    end
+    local mine = {}   -- 75's source -> this pass's
+    for _, s in ipairs(bc.list) do
+        local key, x, y, z = s.key, tonumber(s.x), tonumber(s.y), tonumber(s.z) or 0
+        if type(key) == "string" and x and y and not rp.crates[key] and data.intake ~= key and intakes[key] == nil
+            and orders[key] == nil and data.dungCrate ~= key and not s.dungOnly then
+            local inside = false
+            pcall(function() inside = a.Z.Contains(zone, x + 0.5, y + 0.5, z) == true end)
+            local listed = bins[key] or not box
+                or (x >= box[1] and x <= box[2] and y >= box[3] and y <= box[4] and z >= box[5] and z <= box[6])
+            if inside and listed then
+                local src = { c = s.c, key = key, x = x, y = y, z = z }
+                bs.list[#bs.list + 1] = src
+                mine[s] = src
+            end
+        end
+    end
+    -- a type's items when first asked (only the types her plan is short of are ever built)
+    setmetatable(bs.byType, { __index = function(t, ft)
+        local e, l = bc.byType[ft], false
+        if type(e) == "table" and type(e.refs) == "table" then
+            for _, r in ipairs(e.refs) do
+                local src = type(r) == "table" and mine[r.s] or nil
+                if src and r.it ~= nil then
+                    if not l then l = {} end
+                    l[#l + 1] = { s = src, it = r.it, ft = ft }
+                end
+            end
+        end
+        rawset(t, ft, l)
+        return l or nil
+    end })
+    return bs
+end
+
+-- what this pass moved out of 75's read: those types are checked against the boxes again (once a type)
+local function tookFrom(bs, ft) if bs.shared and type(ft) == "string" then bs.took[ft] = true end end
+local function settleShared(rp)
+    local W = EmpireCrewWork
+    if not isFn(W, "taken") then return end
+    for _, bs in pairs(rp.bases) do
+        if bs.shared and bs.bc then
+            for ft in pairs(bs.took) do pcall(W.taken, bs.bc, ft) end
+            bs.took = {}
+        end
+    end
+end
+M.settle = settleShared
+
 -- the base's storage, read once per pass: sources (container, key, position) and an index of their items by type
 local function baseStore(rp, site, sk)
     local bs = rp.bases[sk]
     if bs then return bs end
+    bs = sharedStore(rp, site)
+    if bs then rp.bases[sk] = bs; return bs end
     local a = rp.sa or rp.a
     bs = { list = {}, byType = {}, all = {}, tools = {}, reads = 0 }
     rp.bases[sk] = bs
@@ -216,7 +301,6 @@ local function baseStore(rp, site, sk)
         bs.list[#bs.list + 1] = src
         local items = itemsOf(c)
         for i = 1, #items do
-            if bs.reads >= CFG.MAX_ITEMS then return end
             bs.reads = bs.reads + 1
             local it = items[i]
             local ft = fullType(it)
@@ -257,9 +341,6 @@ local function baseStore(rp, site, sk)
                 add(c)
             end
         end
-    end
-    if bs.reads >= CFG.MAX_ITEMS then
-        print(LOG .. "base storage holds more than " .. CFG.MAX_ITEMS .. " items, the rest not looked at this hour")
     end
     return bs
 end
@@ -441,6 +522,7 @@ function M.fill(rp, z, b, site, sk)
                     cnd.used = true
                     if okM and ok2 then
                         moved, done, w.n = moved + 1, done + 1, w.n - 1
+                        tookFrom(bs, cnd.ft)
                         local nm = shortName(fullType(it))
                         if not got[nm] then got[nm] = 0; rank[nm] = wi * 1000 + #gotOrder; gotOrder[#gotOrder + 1] = nm end
                         got[nm] = got[nm] + 1
@@ -460,6 +542,7 @@ function M.fill(rp, z, b, site, sk)
             if not w.tool and w.n > 0 then take(wi, math.min(math.max(1, w.per or 1), w.n)) end
         end
     end
+    settleShared(rp)
     table.sort(gotOrder, function(x, y) return rank[x] < rank[y] end)
     if moveErr then print(LOG .. tostring(b.fullname or "?") .. ": move error " .. moveErr) end
     if moved == 0 then return 0, nil, full and "the crate is full" or "nothing needed in base storage" end
@@ -769,18 +852,42 @@ local function ropeRoom(a, z, inv, it)
     return (cw + w) <= mw * ROPE_FULL_AT
 end
 
+-- the items of base storage that fit a tool kind ({ e, i }, in read order), once per pass. 75's shared read: the
+-- types in name order, each tried on its first TOOL_TRY items (a type none of those fit is not that tool), so a base of
+-- 20000 items costs a few thousand looks, not 20000 per kind
+local function fitting(a, bs, kind)
+    local list = bs.tools[kind]
+    if list then return list end
+    list = {}
+    local fits = KINDS[kind].fits
+    if bs.shared then
+        local types = {}
+        for ft in pairs(bs.bc and bs.bc.byType or {}) do types[#types + 1] = ft end
+        table.sort(types)
+        local i = 0
+        for _, ft in ipairs(types) do
+            local l = bs.byType[ft] or {}
+            local any = false
+            for j = 1, #l do
+                if not any and j > CFG.TOOL_TRY then break end
+                i = i + 1
+                if fits(a, l[j].it) then list[#list + 1] = { e = l[j], i = i }; any = true end
+            end
+        end
+    else
+        for i = 1, #bs.all do
+            local e = bs.all[i]
+            if fits(a, e.it) then list[#list + 1] = { e = e, i = i } end
+        end
+    end
+    bs.tools[kind] = list
+    return list
+end
+
 -- up to `want` ropes from base storage into her bag, nearest box first (the tools' read and NEVER list); a rope already
 -- taken this pass (by another forester of the base) is not taken again. -> moved, places, why none
 local function ropesInto(a, z, inv, bs, want)
-    local list = bs.tools.rope
-    if not list then
-        list = {}
-        for i = 1, #bs.all do
-            local e = bs.all[i]
-            if KINDS.rope.fits(a, e.it) then list[#list + 1] = { e = e, i = i } end
-        end
-        bs.tools.rope = list
-    end
+    local list = fitting(a, bs, "rope")
     local zx, zy, zz = 0, 0, 0
     pcall(function() zx, zy, zz = z:getX(), z:getY(), z:getZ() or 0 end)
     local order = {}
@@ -799,6 +906,7 @@ local function ropesInto(a, z, inv, bs, want)
             e.used = true
             if okM and ok2 then
                 n = n + 1
+                tookFrom(bs, e.ft)
                 local p = placeOf(e.s)
                 if not seen[p] then seen[p] = true; places[#places + 1] = p end
             elseif not okM then
@@ -846,15 +954,7 @@ function M.tools(rp, z, b, prog, site, sk)
     for wi = 1, #want do
         local kind = want[wi]
         -- this base's candidates for the kind, read once per pass, nearest to her first (then in read order)
-        local list = bs.tools[kind]
-        if not list then
-            list = {}
-            for i = 1, #bs.all do
-                local e = bs.all[i]
-                if KINDS[kind].fits(a, e.it) then list[#list + 1] = { e = e, i = i } end
-            end
-            bs.tools[kind] = list
-        end
+        local list = fitting(a, bs, kind)
         local order = {}
         for i = 1, #list do order[i] = list[i] end
         local function d(c) local s = c.e.s; return math.abs(s.x - zx) + math.abs(s.y - zy) + math.abs((s.z or 0) - zz) * 20 end
@@ -871,6 +971,7 @@ function M.tools(rp, z, b, prog, site, sk)
                     e.used = true
                     if okM and ok2 then
                         moved = moved + 1
+                        tookFrom(bs, e.ft)
                         got[#got + 1] = label(e.it)
                         print(TLOG .. name .. ": " .. label(e.it) .. " from " .. placeOf(e.s))
                         break
@@ -894,6 +995,7 @@ function M.tools(rp, z, b, prog, site, sk)
         local WY = EmpireWoodYard
         if isFn(WY, "ropeResult") then pcall(WY.ropeResult, sk, b, k, rwhy) end
     end
+    settleShared(rp)
     if moved == 0 then return 0, nil, why end
     return moved, table.concat(got, ", ")
 end
