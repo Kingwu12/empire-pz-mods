@@ -16,7 +16,8 @@
 --               Add this area, Horde night tonight
 --     Crew      Give the crew jobs, Gear up, Label boxes, Crew area = Empire base, Crew economy; You: Find an item,
 --               Loot corpses, Top off mags
---     Vehicle   Unload, Haul the building, Move the load, FIX, Quick repair, Quick replace, Unstick, Check, Delete
+--     Vehicle   Unload, Haul the building, Move the load, FIX, Quick repair, Quick replace, Unstick, Place trailer,
+--               Check, Delete
 --     Travel    Travel window, Save a waypoint, Home / Back; Cheats: Item list, Spawn vehicle, Spawn furniture,
 --               Clear this room
 --   Short labels; what a button does is in its hover tip. Buttons that delete or clear things are tinted red.
@@ -278,6 +279,13 @@ local COLUMNS = {
           ok = function() return has("EmpireQoL_QuickReplace") end, run = onVeh("EmpireQoL_QuickReplace") },
         { label = "Unstick it", tip = "Lifts the vehicle and sets it upright.",
           ok = function() return has("EmpireQoL_Unstick") end, run = function(p) EmpireQoL_Unstick(p) end },
+        { label = "Place trailer", tip = function()
+              local why = nil
+              pcall(function() why = EmpireTrailerPlace.menuWhy(player0()) end)
+              return (why and (why .. ". ") or "") .. "Unhitched trailer within 8 tiles: its outline follows the mouse, green is free. R turns it, left-click places it, right-click or Esc cancels."
+          end,
+          ok = function() return EmpireTrailerPlace ~= nil and EmpireTrailerPlace.menuWhy ~= nil and EmpireTrailerPlace.menuWhy(player0()) == nil end,
+          run = function(p) EmpireTrailerPlace.startNearest(p) end },
         { label = "Check it (weight, power)", tip = "Load weight, engine power and what slows it down.",
           ok = function() return EmpireVehicleCheck ~= nil and EmpireVehicleCheck.checkNearest ~= nil end,
           run = function(p) EmpireVehicleCheck.checkNearest(p) end },

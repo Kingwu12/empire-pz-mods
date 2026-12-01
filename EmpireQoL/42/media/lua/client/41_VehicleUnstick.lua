@@ -168,12 +168,13 @@ local function newTransform()
     return t, pooled
 end
 
--- physics off, level the body, lift, physics on. `floor` = the floor you stand on.
-local function settle(v, floor)
+-- physics off, level the body, lift, physics on. `floor` = the floor you stand on. `yaw` (degrees, optional) = the
+-- heading to level it at; without it the vehicle keeps its own (33_TrailerPlace passes the heading it just set).
+local function settle(v, floor, yaw)
     local r = { name = vehName(v) }
     pcall(function() v:setPhysicsActive(false) end)
     -- level the body: zero roll and pitch, keep the heading (units match vanilla's ISVehicleAngles)
-    pcall(function() v:setAngles(0, v:getAngleY(), 0); r.levelled = true end)
+    pcall(function() v:setAngles(0, yaw or v:getAngleY(), 0); r.levelled = true end)
     local h = nil
     pcall(function() h = v:getDebugZ() end)
     r.before = h
@@ -199,6 +200,7 @@ local function settle(v, floor)
     pcall(function() v:setPhysicsActive(true) end)
     return r
 end
+M.settle, M.bodyBox = settle, bodyBox   -- shared with 33_TrailerPlace
 
 local function fmt(x) return x and string.format("%.2f", x) or "?" end
 

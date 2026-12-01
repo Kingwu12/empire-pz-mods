@@ -35,6 +35,7 @@ run empiremenu $Q/21_EmpireMenu.lua tests/chores/empiremenu_test.lua
 run cheats    $Q/50_Cheats.lua tests/chores/cheats_test.lua
 run vehiclecheck $Q/42_VehicleCheck.lua tests/chores/vehiclecheck_test.lua
 run unstick    $Q/41_VehicleUnstick.lua tests/chores/unstick_test.lua
+run trailerplace $Q/33_TrailerPlace.lua tests/chores/trailerplace_test.lua $Q/18_Waypoints.lua $Q/41_VehicleUnstick.lua
 run roofplumbing $Q/40_RoofPlumbing.lua tests/chores/roofplumbing_test.lua
 run enginestart EmpireLoot/42/media/lua/client/EmpireLoot.lua tests/chores/enginestart_test.lua
 run mechrepair  $Q/47_QuickRepair.lua tests/chores/mechanics_repair_test.lua

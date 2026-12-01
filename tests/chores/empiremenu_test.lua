@@ -54,7 +54,7 @@ expect("Numpad 0 opens the menu", win and win:isVisible() and uiManager[win])
 expect("menu is centred and sized by its content", win.x > 300 and win.height > 300 and win.height < 900)
 local allOff = true
 for _, b in ipairs(win.buttons) do if b.enable then allOff = false end end
-expect("with no feature installed every button is greyed out", allOff and #win.buttons == 40)
+expect("with no feature installed every button is greyed out", allOff and #win.buttons == 41)
 expect("horde nights button reads plainly with 74_HordeNight missing", btn(win, "Horde nights").title == "Horde nights")
 fire("OnKeyPressed", 82)
 expect("Numpad 0 again closes it", not win:isVisible() and not uiManager[win] and UI.instance == nil)
@@ -259,6 +259,22 @@ do
     and not r:find("Menu", 1, true) and not r:find("Walk", 1, true), r)
   expect("prune: a context without removeOptionByName does not throw", select(1, pcall(EmpireMenu.pruneContext, {options = {{name = "Empire: Cheats"}}})) == true)
   expect("menu: the vehicle actions sit in their own section", btn(win, "Unload it into the base") and btn(win, "FIX it") and btn(win, "Delete it"))
+end
+
+-- Place trailer (33_TrailerPlace, 1 Dec 2026): greyed with the reason, or starts on the nearest trailer
+do
+  local why, started = "Unhitch it first", nil
+  EmpireTrailerPlace = {menuWhy = function(p) return why end, startNearest = function(p) started = p end}
+  M.open(P); win = UI.instance
+  local b = btn(win, "Place trailer")
+  expect("place trailer: greyed with the reason in its tip", b.enable == false and b.tooltip:find("Unhitch it first", 1, true) ~= nil, b.tooltip)
+  close()
+  why = nil
+  M.open(P); win = UI.instance; b = btn(win, "Place trailer")
+  expect("place trailer: lit when a trailer can be placed, and its tip says how", b.enable ~= false and b.tooltip:find("R turns it", 1, true) ~= nil)
+  click(b)
+  expect("place trailer: the button starts placing on the nearest trailer", started == P and UI.instance == nil)
+  EmpireTrailerPlace = nil
 end
 
 print(n .. " checks, " .. fails .. " failed"); if fails > 0 then error("failures") end
