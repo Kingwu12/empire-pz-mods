@@ -1257,3 +1257,11 @@ doesn't stay in storage) is NPC Crew's, and which of our movers triggers it in t
   and `sweepBox` giving the same boxes and labels as its list (checked on a mock base); OnTick handlers coming off from
   inside themselves and whether OnTick runs while the game is paused (the work then waits); `getTrueMultiplier` while
   NPC Crew fast-forwards; the sorter filing the crew's crates while King sleeps.
+
+## Common sense first (King, 2 Dec 2026)
+
+King, 2 Dec 2026, verbatim: "come on like why don't you designt his properly its so fucking frustrating i can't fucking play the game i basically am just debuggig but these are just comon sense". He said the same on 1 Dec: "can you not reason and spot all the needed thigsn?".
+- What the windows say must match what the crew do. No "food for 50 days" while members starve, no "wood yard full" with room left, no 0 for a day the crew worked.
+- Jobs stay put. A member keeps their job; nobody is shuffled into fishing because a bench ran out of work points or because fishing is the filler. A job gets more people only when the base is short of what it makes.
+- The crew open sealed cans and jars with a tool, as a player would (King: "they should be able to open cans with tools").
+- Before King plays a change, it is played in the real game on a copy of his save (standing yes) and every crew window is looked at next to what the crew are doing. King plays; he does not debug.
