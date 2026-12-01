@@ -5,54 +5,74 @@
 --   to do things like define areas or build things it will show and let me know... so everything is clear"
 -- King, standing: "i want to be as hands off as possible", "automate as much as possible", "dont make up shit".
 --
+-- King (2 Dec 2026): "i can't just one click assign all to best positions right? most needed things... like right now we
+--   have two on foresting... no need like idk everything sitll bit confusing werid"; "make things simple and clear".
+--
 -- WHAT IT DOES (EmpireCrewPlanner, single player):
---   plan(player) reads the crew (NPC Crew's list) and, per crew base, fills a ladder of jobs from the bottom up:
+--   plan(player) reads the crew (NPC Crew's list) and, per crew base, fills a ladder of jobs from the most needed down:
 --   1. SURVIVAL: a water carrier when the base has a water list (that is how the base says it needs one); then food:
 --      a farmer (a field exists, or can be drawn), an animal keeper (only with an animal zone), the hunter's work line
 --      (75 on), a fisher, one cook. How many on food: one per FOOD_PER crew, more when 76's books say food runs out
 --      soon (meals eaten a day against food in storage), fewer when it lasts FOOD_PLENTY days.
---   2. UPKEEP: one sorter while the crew storage system is on.
+--   2. UPKEEP: no sorter any more (Empire Sort keeps the storage); the tool to-dos sit here.
 --   3. RAW MATERIALS: a forester, then the scavenging trades (75's work lines, from nothing) that have a free bench.
 --   4. PROCESSING: the ammo chain's makers from 75 (the medic for nitre and gunpowder, the smith for heads and casings
 --      at the furnace and forge, the reloader), and one more worker for the trade at the chain's current bottleneck
 --      (75's chainStatus) unless that bottleneck is a missing station or missing loot (a worker would not help).
---   Then any crew still free get a spare job that is ready (second farmer, second fisher, ...).
---   FIT: each slot, in ladder order, takes the free member who fits it best: NPC Crew's own skill for base jobs
---   (Skills.LevelRO) and +PROF_BONUS when the profession matches (a Farmer on the fields); for trades 75's trade level
---   (its record, else SKILL_FIT when the old job fits, else SKILL_START) and +PROF_BONUS for the same profession.
---   Someone already on a job keeps it (claims that slot first), except a food worker not levelled in that food job
---   and SWAP_GAIN levels better at another ready one (a poor fisher who farms well farms). A member levelled in the job (KEEP_LEVEL) only moves
---   when food is short (under FOOD_LOW days) or the gain is clear (SWAP_GAIN levels). A lower rung pulls a worker from
---   a higher one (food before ammo); two members trade places when both gain SWAP_GAIN levels together.
---   NEVER MOVED: anyone set by hand (below), anyone following the player, on guard, on a shift plan or not ours to
---   command. Away (not loaded), outside the base area or unwell crew are planned, and applied when back or well.
---   SET BY HAND: 63 keeps no record of who chose a job, so we keep one (ModData EmpireCrewPlanner.hand[uid]). Marked:
---   a job King gives in the Crew economy window (EmpireCrewEconomy.assign, wrapped), and a job change we see between
---   two looks (hourly, each plan) that neither 63's pass (EmpireCrewJobs.run, wrapped) nor this planner made: NPC
---   Crew's own windows. Cleared when the member goes back to relaxing. A click on a row in the preview sets or clears
---   it. Jobs held before the first look count as automatic.
+--   ONE CLICK SORTS EVERYONE ("Assign all"): every member is planned again from the most needed job down. A member keeps
+--   their job only when it is still the best place for them: staying is worth STAY levels (SWAP_GAIN - 1 when levelled
+--   there), and a member levelled in the job they do now (KEEP_LEVEL) holds it unless food is short (under FOOD_LOW days)
+--   or the gain is clear (SWAP_GAIN levels). A lower rung pulls a worker from a higher one (food before ammo); two
+--   members trade places when both gain SWAP_GAIN levels together.
+--   NO DOUBLING WITHOUT A NEED: one worker per rung (the trade the ammo chain waits on gets its one extra on the
+--   ladder). Crew left over (spare crew) go, in this order: (a) food when it runs short (as many as the food jobs hold
+--   under FOOD_LOW days, 2 under FOOD_WARN); (b) the forest when 75's chain status says logs are short (a maker short
+--   of logs, or logs the build chain's bottleneck); then a needed job that can't start yet (they keep what they do
+--   until it can, and King gets a to-do); then food by the days (1 under FOOD_PLENTY or while the days are not known
+--   yet, none from FOOD_PLENTY); (c) the raw-material trades with a free bench; (d) any job that is ready, one nobody
+--   has before a second one on a job. A second one's row says why ("second one: logs run short"). A member left over
+--   keeps the job they do now.
+--   FIT: each slot takes the member who fits it best: NPC Crew's own skill for base jobs (Skills.LevelRO) and
+--   +PROF_BONUS when the profession matches (a Farmer on the fields); for trades 75's trade level (its record, else
+--   SKILL_FIT when the old job fits, else SKILL_START) and +PROF_BONUS for the same profession.
+--   NEVER MOVED: anyone following the player, on guard, told to stay (NPC Crew's Stay), on a shift plan or not ours to
+--   command, and anyone King keeps (below). Away (not loaded), outside the base area, unwell or asleep crew are planned,
+--   and applied when back, well or up (81_CrewSleep's night plan: 22:00 to 6:00).
+--   KEEP (a pin): a click on a name in the preview keeps that member where they are (ModData EmpireCrewPlanner.pin[uid]),
+--   until the next click or until they go back to relaxing. Only a pin stops Assign all.
+--   SET BY HAND: 63 keeps no record of who chose a job, so we keep one (ModData EmpireCrewPlanner.hand[uid]): a job King
+--   gives in the Crew economy window (EmpireCrewEconomy.assign, wrapped), and a job change we see between two looks
+--   (hourly, each plan) that neither 63's pass (EmpireCrewJobs.run, wrapped) nor this planner made: NPC Crew's own
+--   windows. It only keeps the morning re-plan off them; Assign all moves them (the preview shows it first). Cleared
+--   when the member goes back to relaxing or the planner moves them. Jobs held before the first look count as automatic.
 --   READINESS: every planned job is checked: 63's OPEN.* for base jobs (a field, a forest zone, a crate, a fishing
 --   zone, a water list, an animal zone), a free bench for trades (63's pickBench), 75's missing stations for the ammo
 --   chain (furnace, forge, kiln, ...). A job that can't start is still planned, and King gets one "For you to do" line
 --   (what, where, who starts then), with a button when 63's OPEN.* hands back a third value (the NPC Crew tool).
 --   apply(player, plan) goes through 63's own doors only (EmpireCrewJobs.assignOne: SwitchTrade + bench + crate +
 --   standing order + Auto, or the base job's order). Trade leavers go first, so their bench is free. Rows that wait
---   (for King, for the member to come back or get well, or busy right now) are kept as pending and tried each game
---   hour until PENDING_DAYS days. One summary halo; one console line per member.
+--   (for King, for the member to come back, get well or wake up, or busy right now) are kept as pending and tried each
+--   game hour until PENDING_DAYS days. One summary halo; one console line per member.
 --   RE-PLAN EVERY MORNING (on by default): at the first game hour from MORNING_HOUR it plans again and moves at most
---   ONE member, only for a clear gain (an idle member, food short, or SWAP_GAIN levels), never anyone set by hand.
+--   ONE member, the most needed rung first, only for a clear gain (an idle member, food short, SWAP_GAIN levels, or
+--   leaving a job that has more workers now than the plan wants), never anyone kept or given a job by hand.
 --   One halo, one console line.
---   THE PREVIEW (open(player)): one row per member (name, now -> planned, one short reason; changed rows lit), the to-do
---   lines in chain order, Re-plan every morning ON/OFF, Apply, Cancel. 78's drawing kit, colours and text size.
+--   THE PREVIEW (open(player)): a top line of counts by area ("Food 5 | Water 1 | Logs 1 | Benches 6 | Waiting 1"), one
+--   line under it (how many move, how long food lasts); then one lit line per change ("Ana  Forester -> Fisher (food
+--   lasts 3 days)"), the to-dos one line each with their button, and everyone else quiet under "No change". Buttons:
+--   Re-plan every morning ON/OFF, Assign all, Cancel. 78's drawing kit, colours and text size. The Empire menu's Best
+--   jobs and the Crew economy window's Best jobs button both open this same window.
 -- DESIGN: work priorities (every worker takes the most needed job they are best at, each job staffed before any is
 --   doubled) and a bottom-up production chain: survival, upkeep, raw materials, processing. The preview is a
---   work-assignment screen: one line per worker, current and planned job side by side, the change lit, one confirm bar.
+--   work-assignment screen: counts per job on top, then only what changes, one line per worker, one confirm bar.
 -- PERFORMANCE: nothing per frame or per tick. A plan reads the crew list once, 63's OPEN.* once per job per base (a
 --   few table reads), the base's benches once per BENCH_MS (63's scan, MAX_SCAN tiles at most), 75's chain status and
 --   76's books once. It runs on the button, once a game hour (the look and the pending tries; the morning plan once a
 --   day), and while the preview is open at most once every REPLAN_MS.
--- UNVERIFIED in game: that NPC Crew's own windows leave a job change we can see between looks (a program change); that
---   EveryHours fires on the client in single player (63 relies on it too); the bench hand-over in one apply (a member
+-- UNVERIFIED in game: that 75's chain status reports logs short when the wood runs low (the wood yard's stacks on the
+--   ground are not counted by anything the planner can read); that NPC Crew's own windows leave a job change we can see
+--   between looks (a program change); that EveryHours fires on the client in single player (63 relies on it too); that
+--   81's bedtime() answers before NPC Crew walks a sleeper to bed; the bench hand-over in one apply (a member
 --   leaving a trade keeps the bench in NPC Crew's brain.workstation until ReleaseBench gives it to the one taking that
 --   trade up; a taker who waits, away or unwell, then finds "every bench here is taken" and the next plan says so);
 --   OPEN.*'s third value (another builder adds it); the whole thing against NPC Crew 3.14.93.1 in a real save.
@@ -91,6 +111,9 @@ local CFG = {
     FOOD_LOW     = 3,      -- ... more under this many days of food (and food jobs may take a levelled worker) ...
     FOOD_WARN    = 7,      -- ... one more under this many ...
     FOOD_PLENTY  = 14,     -- ... one fewer from this many
+    -- spare crew on food (after every rung has someone): up to each food job's cap under FOOD_LOW days, this many
+    -- under FOOD_WARN, under FOOD_PLENTY and while food days are not known yet; none from FOOD_PLENTY
+    SPARE_FOOD_WARN = 2, SPARE_FOOD_OK = 1, SPARE_FOOD_UNKNOWN = 1,
     MORNING_HOUR = 6,      -- the morning re-plan: the first game hour from this one
     PENDING_DAYS = 3,      -- a planned job that waits is tried each game hour for this many days
     BENCH_MS     = 30000,  -- a base's benches are read again after this long (real ms)
@@ -98,6 +121,7 @@ local CFG = {
     TODO_MAX     = 10,     -- "For you to do" lines at most
     WANT_MAX     = 2,      -- things to bring (75's wanted list) among them at most
     MIN_W = 600, MIN_H = 440, MAX_W = 1000, MAX_H = 760, SHARE_W = 0.5, SHARE_H = 0.66,
+    FONT_W = 44, FONT_H = 30,   -- the window opens at least this many text lines wide and tall (big text, 2x font)
 }
 M.cfg = CFG
 local PW = {}   -- the preview window (classes built on first open, the open one)
@@ -141,8 +165,12 @@ local SPARE = { "farm", "fish", "livestock", "hunting", "forest", "mechanical", 
 -- NPC Crew programs
 local PROG_JOB = { NPCWork = "trade", NPCBoil = "trade", NPCHaul = "haul", NPCFarm = "farm", NPCLivestock = "livestock",
     NPCFish = "fish", NPCForest = "forest", NPCWater = "water" }
-local FREE_WORD = { NPCRelax = "Relaxing", NPCStay = "Staying put" }
-local KEPT_WORD = { NPCCompanion = "Following you", NPCGuard = "On guard" }
+local FREE_WORD = { NPCRelax = "Relaxing" }
+-- (2 Dec 2026) told to stay is an order like follow and guard: never planned (63's hourly pass leaves them too)
+local KEPT_WORD = { NPCCompanion = "Following you", NPCGuard = "On guard", NPCStay = "Staying put" }
+-- the preview's top line: a kept member's order in one word
+local KEPT_SHORT = { ["Following you"] = "Following", ["On guard"] = "Guard", ["Staying put"] = "Staying",
+    ["on a shift plan"] = "Shift plan", ["not yours to command"] = "Not yours" }
 
 -- ---------- small helpers ----------
 local function isFn(t, k) return type(t) == "table" and type(t[k]) == "function" end
@@ -230,14 +258,16 @@ local function today()
 end
 
 -- ---------- saved state (the save's ModData) ----------
--- hand[uid] = { job, day }: set by hand, never moved. ours[uid] = job key (or "*": the next job seen) that 63 or this
--- planner gave. seen[uid] = job key at the last look ("" free, "~" kept). where[uid] = the base key last seen at.
--- pending[uid] = { job, sk, day, why }. morning = false when the morning re-plan is off; lastMorning = its last day.
+-- pin[uid] = { job, day }: kept where they are by King (a row click), never moved. hand[uid] = { job, day }: a job given
+-- by hand (the morning re-plan leaves them; Assign all moves them). ours[uid] = job key (or "*": the next job seen)
+-- that 63 or this planner gave. seen[uid] = job key at the last look ("" free, "~" kept). where[uid] = the base key last
+-- seen at. pending[uid] = { job, sk, day, why }. morning = false when the morning re-plan is off; lastMorning = its
+-- last day.
 local function store()
     local d = nil
     pcall(function() d = ModData.getOrCreate(STORE) end)
     if type(d) ~= "table" then return nil end
-    for _, k in ipairs({ "hand", "ours", "seen", "where", "pending" }) do
+    for _, k in ipairs({ "pin", "hand", "ours", "seen", "where", "pending" }) do
         if type(d[k]) ~= "table" then d[k] = {} end
     end
     return d
@@ -256,15 +286,16 @@ function M.setMorning(on)
     return on and true or false
 end
 
--- set or clear "set by hand" for one member (the preview's row click)
-function M.setHand(uid, on, job)
+-- keep one member where they are, or let Assign all move them again (the preview's row click). Only a member on a job
+-- can be kept; the pin goes when they go back to relaxing.
+function M.setPin(uid, on, job)
     local d = store()
     if not (d and uid) then return false end
     if on then
-        d.hand[uid] = { job = job or d.seen[uid], day = today() }
+        d.pin[uid] = { job = job or d.seen[uid], day = today() }
         d.pending[uid] = nil
     else
-        d.hand[uid] = nil
+        d.pin[uid] = nil
     end
     return true
 end
@@ -340,10 +371,19 @@ local function keptWhy(a, z)
     return why
 end
 
--- busy right now (a job change waits): eating or resting (TRANSIENT_PROGRAMS :3730), knocked down, mid-job
--- (Routine.MidJob :278), in a vehicle, in a hand-over (Interact.HandoverBusy :4465)
+-- asleep on 81_CrewSleep's night plan, or due for it (from 22:00): why, else nil. A job change then waits for 6:00,
+-- as 63's hourly pass does (81's bedtime)
+local function asleepNow(z, brain)
+    if not (z and isFn(EmpireCrewSleep, "bedtime")) then return nil end
+    local ok, why = pcall(EmpireCrewSleep.bedtime, z, brain)
+    return (ok and type(why) == "string") and why or nil
+end
+
+-- busy right now (a job change waits): asleep (above), eating or resting (TRANSIENT_PROGRAMS :3730), knocked down,
+-- mid-job (Routine.MidJob :278), in a vehicle, in a hand-over (Interact.HandoverBusy :4465)
 local function busyNow(a, z, brain)
-    local why = nil
+    local why = asleepNow(z, brain)
+    if why then return why end
     local ok = pcall(function()
         local raw = type(brain.program) == "table" and brain.program.name or nil
         local T = a.B.TRANSIENT_PROGRAMS
@@ -390,15 +430,17 @@ local function moved63()
 end
 
 -- ---------- the crew, as the planner sees them ----------
--- set by hand: the planner never moves them (a member following the player or relaxing has nothing to lock)
-local function lockOf(d, uid, m) return d.hand[uid] ~= nil and not m.kept and not m.free end
+-- kept by King (a pin): never moved. Given a job by hand: the morning re-plan leaves them. A member following the
+-- player or relaxing has nothing to keep.
+local function pinOf(d, uid, m) return d.pin[uid] ~= nil and not m.kept and not m.free end
+local function handOf(d, uid, m) return d.hand[uid] ~= nil and not m.kept and not m.free end
 
--- m = { uid, name, b, z, away, st (profession), prog, cur (job key or nil), free, kept (why), locked (hand),
---       site, sk, atBase, busy, unwell, fit = {} }
+-- m = { uid, name, b, z, away, st (profession), prog, cur (job key or nil), free, kept (why), pinned, hand,
+--       site, sk, atBase, busy, asleep, unwell, fit = {} }
 local function gather(a)
     local entries = {}
     pcall(function() entries = a.Q.Collect(nil) or {} end)   -- Squad.Collect, BanditsNPCSquad.lua:56
-    local d = store() or { hand = {}, ours = {}, seen = {}, where = {}, pending = {} }
+    local d = store() or { pin = {}, hand = {}, ours = {}, seen = {}, where = {}, pending = {} }
     local moved = moved63()
     local W = EmpireCrewWork
     local list, bases, order = {}, {}, {}
@@ -435,6 +477,7 @@ local function gather(a)
                     m.site, m.sk, m.atBase = site, sk, true
                     if not bases[sk] then bases[sk] = { site = site, sk = sk }; order[#order + 1] = sk end
                 end
+                m.asleep = asleepNow(z, b)
                 m.busy = busyNow(a, z, b)
                 if b.downed then m.unwell = "knocked down" end
                 -- too unwell for any work (75: starving, parched, exhausted)
@@ -443,7 +486,7 @@ local function gather(a)
                     if ok and type(off) == "string" then m.unwell = off end
                 end
             end
-            m.locked = lockOf(d, uid, m)
+            m.pinned, m.hand = pinOf(d, uid, m), handOf(d, uid, m)
             list[#list + 1] = m
         end
     end
@@ -475,8 +518,9 @@ local function seenKey(m)
     return m.cur
 end
 
--- a look: a job that changed since the last look, to a job neither 63 nor we gave, was set by hand (NPC Crew's own
--- windows); a member back to relaxing is free again
+-- a look: a job that changed since the last look, to a job neither 63 nor we gave, was given by hand (NPC Crew's own
+-- windows): a planned move that waits for them is dropped, and the morning re-plan leaves them. A member back to
+-- relaxing is free again (and no longer kept).
 local function look(list)
     local d = store()
     if not d then return end
@@ -486,19 +530,23 @@ local function look(list)
         local was = d.seen[m.uid]
         local ours = d.ours[m.uid]
         if m.free then
-            d.hand[m.uid], d.ours[m.uid] = nil, nil
+            d.hand[m.uid], d.ours[m.uid], d.pin[m.uid] = nil, nil, nil
         elseif now ~= "~" then
             if ours == "*" then
                 d.ours[m.uid] = now
-            elseif was ~= nil and was ~= now and ours ~= now and not d.hand[m.uid] then
-                d.hand[m.uid] = { job = now, day = day }
+            elseif was ~= nil and was ~= now and ours ~= now then
                 d.pending[m.uid] = nil
-                print(LOG .. m.name .. " was given " .. (ROLE[now] or now) .. " by hand: the planner leaves them there")
+                if not d.hand[m.uid] then
+                    print(LOG .. m.name .. " was given " .. (ROLE[now] or now) .. " by hand: the morning re-plan leaves them there")
+                end
+                d.hand[m.uid] = { job = now, day = day }
             end
+            -- a kept member given another job by hand is kept on that one
+            if type(d.pin[m.uid]) == "table" and d.pin[m.uid].job ~= now then d.pin[m.uid].job = now end
         end
         d.seen[m.uid] = now
         if m.atBase and m.sk then d.where[m.uid] = m.sk end
-        if m.locked ~= nil then m.locked = lockOf(d, m.uid, m) end
+        m.pinned, m.hand = pinOf(d, m.uid, m), handOf(d, m.uid, m)
     end
 end
 M.look = look
@@ -728,7 +776,8 @@ local function foodSlots(P, B)
     local why = P.food.why
     local F = foodCount(B.n, days)
     local used, n = {}, 0
-    -- who is on a food job now keeps it (up to F): hand-set first, then the best at it
+    -- the food jobs held now come first (up to F; kept ones first, then the best at it): a slot of that job, which the
+    -- fill gives to whoever fits it best (the one on it now has the edge of staying). A kept member holds theirs.
     local inc = {}
     for _, m in ipairs(B.members) do
         if m.cur and FOOD_CAP[m.cur] and not m.kept then inc[#inc + 1] = m end
@@ -736,17 +785,17 @@ local function foodSlots(P, B)
     for i = 2, #inc do
         local v, j = inc[i], i - 1
         local function before(x, y)
-            if (x.locked and true or false) ~= (y.locked and true or false) then return x.locked end
+            if (x.pinned and true or false) ~= (y.pinned and true or false) then return x.pinned end
             return fitOf(P, x, x.cur) > fitOf(P, y, y.cur)
         end
         while j >= 1 and before(v, inc[j]) do inc[j + 1] = inc[j]; j = j - 1 end
         inc[j + 1] = v
     end
     for _, m in ipairs(inc) do
-        if n < F or m.locked then
+        if n < F or m.pinned then
             -- not levelled in this food job and clearly better at another one that is ready here: that one instead
             local better = nil
-            if not m.locked then
+            if not m.pinned then
                 local _, lv = fitOf(P, m, m.cur)
                 local bestF = nil
                 if lv < CFG.KEEP_LEVEL then
@@ -766,7 +815,7 @@ local function foodSlots(P, B)
                 local s = addSlot(B, { key = m.cur, tier = T_FOOD, why = why, ready = true, food = true, urgent = urgent,
                                        trade = not BASE_JOB[m.cur] })
                 if s.trade and (B.own[m.cur] or 0) > 0 then B.own[m.cur] = B.own[m.cur] - 1 end
-                s.claim = m
+                if m.pinned then s.claim = m end
                 used[m.cur] = (used[m.cur] or 0) + 1
             end
             n = n + 1
@@ -837,6 +886,20 @@ local function chainNeeds(P)
     return extra
 end
 
+-- logs run short (75's chain status): a maker short of logs (the logs stage's short, from 75's shorts by input group:
+-- planks, charcoal) or logs the build chain's bottleneck (under 3 days at the last week's use). Only then does the
+-- forest get a second worker.
+local function logsShort(chains)
+    for _, c in ipairs(type(chains) == "table" and chains or {}) do
+        if c.bottleneck == "logs" then return true end
+        for _, st in ipairs(c.stages or {}) do
+            if st.key == "logs" and st.short then return true end
+        end
+    end
+    return false
+end
+M.logsShort = logsShort
+
 local function ladder(P, B)
     -- water: only with a water list (that is how the base says it needs a carrier)
     baseSlot(P, B, "water", T_WATER, WHY.water, { readyOnly = true })
@@ -866,13 +929,22 @@ local function ladder(P, B)
 end
 
 -- ---------- filling the ladder ----------
--- may m take slot s? Hand-set and kept members never; someone on a job keeps it unless their level there is under
--- KEEP_LEVEL, the slot is urgent (food short), or the gain is clear
+-- staying on the job they do now is worth a level (SWAP_GAIN - 1 when levelled there): nobody moves for nothing
+local function stayOf(P, m, key)
+    if not (m.cur and m.cur == key) then return 0 end
+    local _, lv = fitOf(P, m, key)
+    return (lv >= CFG.KEEP_LEVEL) and (CFG.SWAP_GAIN - 1) or 1
+end
+
+local function scoreOf(P, m, key) return fitOf(P, m, key) + stayOf(P, m, key) end
+
+-- may m take slot s? Kept and pinned members never; a member holding the job they are levelled in (a claim, step 2)
+-- only for an urgent slot (food short) or a clear gain (SWAP_GAIN levels)
 local function canMove(P, m, s)
-    if m.locked or m.kept then return false end
-    if m.cur == nil or m.cur == s.key then return true end
+    if m.kept or m.pinned then return false end
+    if not m.claimed or m.cur == s.key then return true end
+    if s.urgent then return true end
     local _, lv = fitOf(P, m, m.cur)
-    if lv < CFG.KEEP_LEVEL or s.urgent then return true end
     return fitOf(P, m, s.key) - lv >= CFG.SWAP_GAIN
 end
 
@@ -882,54 +954,77 @@ local function place(m, s)
     s.member, m.slot = m, s
 end
 
+-- spare crew on food, by the food days (see CFG)
+local function spareFood(days)
+    if days == nil then return CFG.SPARE_FOOD_UNKNOWN end
+    if days < CFG.FOOD_LOW then return 99 end
+    if days < CFG.FOOD_WARN then return CFG.SPARE_FOOD_WARN end
+    if days < CFG.FOOD_PLENTY then return CFG.SPARE_FOOD_OK end
+    return 0
+end
+M.spareFood = spareFood
+
+local function isFood(key) return FOOD_CAP[key] ~= nil end
+
 local function fill(P, B)
-    -- 1. claims: the job they do now (hand-set first, then the best at it)
+    -- 1. kept members (pinned) hold their job's slot (with none they stay where they are all the same)
     for _, s in ipairs(B.slots) do
         if s.claim then place(s.claim, s) end
     end
+    for _, m in ipairs(B.members) do
+        if m.pinned and not m.slot then
+            for _, s in ipairs(B.slots) do
+                if not s.member and s.key == m.cur then place(m, s); break end
+            end
+        end
+    end
+    -- 2. a member levelled in the job they do now (KEEP_LEVEL) holds its slot, the best at it first; a second one on
+    --    that job is spare crew like anyone else
     for _, s in ipairs(B.slots) do
         if not s.member then
             local best = nil
             for _, m in ipairs(B.members) do
-                if not m.slot and not m.kept and m.cur == s.key then
-                    if not best or (m.locked and not best.locked)
-                            or ((m.locked and true or false) == (best.locked and true or false) and fitOf(P, m, s.key) > fitOf(P, best, s.key)) then
-                        best = m
-                    end
+                if not m.slot and not m.kept and not m.pinned and m.cur == s.key then
+                    local f, lv = fitOf(P, m, s.key)
+                    if lv >= CFG.KEEP_LEVEL and (not best or f > fitOf(P, best, s.key)) then best = m end
                 end
             end
-            if best then place(best, s) end
+            if best then place(best, s); best.claimed = true end
         end
     end
-    -- 2. ready slots in ladder order: the best fit among the free, the spare and (pulled down a rung) the placed
+    -- 3. ready slots, most needed first: the best score among everyone not placed yet and (pulled down a rung) the
+    --    claims of step 2. Someone on another job gives way to an idle member of the same fit.
     for _, s in ipairs(B.slots) do
         if s.ready and not s.member then
             local best, bestSc = nil, nil
             for _, m in ipairs(B.members) do
                 local later = m.slot and m.slot.i > s.i
                 if (not m.slot or later) and canMove(P, m, s) then
-                    local cost = (m.cur == nil) and 0 or (m.slot and CFG.SWAP_GAIN or 1)
-                    local sc = fitOf(P, m, s.key) - cost
+                    local sc = scoreOf(P, m, s.key) - (m.slot and CFG.SWAP_GAIN or 0)
+                        - ((m.cur and m.cur ~= s.key) and 0.01 or 0)
                     if bestSc == nil or sc > bestSc then best, bestSc = m, sc end
                 end
             end
-            if best then place(best, s) end
+            if best then place(best, s); best.claimed = nil end
         end
     end
-    -- 3. slots that can't start yet: the free and the spare (they keep what they do until it can)
-    for _, s in ipairs(B.slots) do
-        if not s.ready and not s.member then
-            local best, bestSc = nil, nil
-            for _, m in ipairs(B.members) do
-                if not m.slot and canMove(P, m, s) then
-                    local sc = fitOf(P, m, s.key) - ((m.cur == nil) and 0 or 1)
-                    if bestSc == nil or sc > bestSc then best, bestSc = m, sc end
+    -- 4. slots that can't start yet: whoever is still unplaced once spare crew went where food or logs run short (6a-b
+    --    below), before any other second one. They keep what they do until it can.
+    local function waitSlots(count)
+        for _, s in ipairs(B.slots) do
+            if not s.ready and not s.member then
+                local best, bestSc = nil, nil
+                for _, m in ipairs(B.members) do
+                    if not m.slot and canMove(P, m, s) then
+                        local sc = fitOf(P, m, s.key) - ((m.cur == nil) and 0 or 1)
+                        if bestSc == nil or sc > bestSc then best, bestSc = m, sc end
+                    end
                 end
+                if best then place(best, s); count[s.key] = (count[s.key] or 0) + 1 end
             end
-            if best then place(best, s) end
         end
     end
-    -- 4. two members trade places when both together gain SWAP_GAIN levels
+    -- 5. two members trade places when both together gain SWAP_GAIN levels
     local guard = 0
     local swapped = true
     while swapped and guard < 20 do
@@ -937,11 +1032,11 @@ local function fill(P, B)
         for i = 1, #B.slots do
             local sa = B.slots[i]
             local A = sa.member
-            if A and sa.ready and not A.locked then
+            if A and sa.ready and not A.pinned then
                 for j = i + 1, #B.slots do
                     local sb = B.slots[j]
                     local Bm = sb.member
-                    if Bm and sb.ready and not Bm.locked and sa.key ~= sb.key then
+                    if Bm and sb.ready and not Bm.pinned and sa.key ~= sb.key then
                         local gain = fitOf(P, A, sb.key) + fitOf(P, Bm, sa.key) - fitOf(P, A, sa.key) - fitOf(P, Bm, sb.key)
                         if gain >= CFG.SWAP_GAIN then
                             sa.member, sb.member, A.slot, Bm.slot = Bm, A, sb, sa
@@ -953,34 +1048,58 @@ local function fill(P, B)
             end
         end
     end
-    -- 5. still free: a spare job that is ready, best fit first (base jobs up to MAX_PER_JOB, trades with a free bench)
+    -- 6. spare crew (every rung has someone, or nobody fits the rest): no second one on a job without a need.
+    --    a. food when it runs short (under FOOD_WARN days); b. logs when they run short; then the slots that can't
+    --    start yet (4); then food sized by the days; c. the raw-material trades with a free bench; d. any job that is
+    --    ready, one nobody has before a second one. (The trade the ammo chain waits on gets its extra on the ladder.)
+    --    Each round takes the best (member, job) pair; a member left over keeps the job they do now.
     local count = {}
+    local spare = {}
     for _, m in ipairs(B.members) do
-        local k = (m.slot and m.slot.key) or (not m.slot and m.cur) or nil
+        local k = (m.slot and m.slot.key) or ((m.kept or m.pinned) and m.cur) or nil
         if k then count[k] = (count[k] or 0) + 1 end
+        if not m.slot and not m.kept and not m.pinned then spare[#spare + 1] = m end
     end
+    if #spare == 0 then return end
     local W = P.W
-    for _, m in ipairs(B.members) do
-        if not m.slot and m.free and not m.kept then
-            local best, bestF = nil, nil
-            for _, key in ipairs(SPARE) do
-                local room = false
-                if BASE_JOB[key] then
-                    room = (count[key] or 0) < CFG.MAX_PER_JOB and openOf(P, B, key).ok
-                elseif W then
-                    room = takeBench(P, B, key, true)
-                end
-                if room then
-                    local f = fitOf(P, m, key)
-                    if bestF == nil or f > bestF then best, bestF = key, f end
+    local function room(key)
+        if BASE_JOB[key] then return (count[key] or 0) < CFG.MAX_PER_JOB and openOf(P, B, key).ok end
+        if not W then return false end
+        return (takeBench(P, B, key, true))
+    end
+    local function round(keys, limit, whyOf, onlyNew)
+        local placed = 0
+        while placed < limit do
+            local bm, bk, bs = nil, nil, nil
+            for _, k in ipairs(keys) do
+                if (not onlyNew or (count[k] or 0) == 0) and (not isFood(k) or (count[k] or 0) < FOOD_CAP[k]) and room(k) then
+                    for _, m in ipairs(spare) do
+                        if not m.slot then
+                            local sc = scoreOf(P, m, k)
+                            if bs == nil or sc > bs then bm, bk, bs = m, k, sc end
+                        end
+                    end
                 end
             end
-            if best then
-                local s = slotFor(P, B, best, T_SPARE, "spare hands", { readyOnly = true })
-                if s then place(m, s); count[best] = (count[best] or 0) + 1 end
-            end
+            if not bm then return end
+            local s = slotFor(P, B, bk, T_SPARE, whyOf(bk), { readyOnly = true })
+            if not s then return end
+            place(bm, s)
+            count[bk] = (count[bk] or 0) + 1
+            placed = placed + 1
         end
     end
+    local foodWhy = function() return P.food.why end
+    local foodShort = P.food.days ~= nil and P.food.days < CFG.FOOD_WARN
+    local function food() round(FOOD_JOBS, spareFood(P.food.days), foodWhy) end
+    if foodShort then food() end
+    if P.logsShort then round({ "forest" }, 99, function() return "logs run short" end) end
+    waitSlots(count)
+    if not foodShort then food() end
+    if W then round(RAW_TRADES, 99, function(k) return WHY[k] or "raw materials" end) end
+    local anyWhy = function(k) return (isFood(k) and P.food.why) or WHY[k] or "every needed job has someone" end
+    round(SPARE, 99, anyWhy, true)
+    round(SPARE, 99, function() return "nothing else is ready" end)
 end
 
 -- ---------- rows and to-dos ----------
@@ -1053,38 +1172,44 @@ local function nowWord(m)
     return "Busy"
 end
 
+-- one row of the plan. state: "ok" (moves now, or stays), "kept" (an order: never planned), "pinned" (King keeps them
+-- here), "free" (nothing for them), "waits" (for King), "away", "unwell", "asleep" (applied when back, well or up).
+-- why: what the job is for (the slot's reason; a second one on a job says so in the plan). skill: their level there.
 local function rowOf(P, B, m)
     local s = m.slot
     local job = (s and s.key) or m.cur
     local r = { uid = m.uid, name = m.name, sk = B and B.sk, now = m.cur, nowWord = nowWord(m), job = job,
                 jobWord = job and (ROLE[job] or cap1(job)) or nowWord(m), changed = job ~= nil and job ~= m.cur,
-                ready = true, state = "ok", swap = m.swap, tier = s and s.tier or nil }
+                ready = true, state = "ok", swap = m.swap, tier = s and s.tier or nil, hand = m.hand or nil, why = "" }
     if m.kept then
         r.job, r.jobWord, r.changed, r.state = m.cur, nowWord(m), false, "kept"
-        r.note = (m.prog and KEPT_WORD[m.prog]) and "not planned" or (m.kept .. ", not planned")
-        r.why = m.cur and skillText(P, m, m.cur) or ""
+        r.keptWord = (m.prog and KEPT_WORD[m.prog]) or m.kept
+        if not (m.prog and KEPT_WORD[m.prog]) then r.note = m.kept end
+        if m.cur then r.skill = skillText(P, m, m.cur) end
         return r
     end
-    if m.locked then
-        r.job, r.jobWord, r.changed, r.state = m.cur, nowWord(m), false, "hand"
-        r.note = "set by hand"
-        r.why = m.cur and skillText(P, m, m.cur) or ""
+    if m.pinned then
+        r.job, r.jobWord, r.changed, r.state, r.pinned = m.cur, nowWord(m), false, "pinned", true
+        r.note = "kept here"
+        if m.cur then r.skill = skillText(P, m, m.cur) end
         return r
     end
     if not job then
         r.jobWord, r.state = nowWord(m), "free"
-        r.why = B and "nothing ready for them here" or "not at a crew base"
+        r.note = B and "nothing ready for them here" or "not at a crew base"
         return r
     end
-    local sk = skillText(P, m, job)
+    r.skill = skillText(P, m, job)
+    r.why = (s and s.why) or "nothing better for them here"
     if r.changed then
-        r.why = sk .. "; " .. (s and s.why or "")
         r.ready = s == nil or s.ready
         r.need, r.act = s and s.need, s and s.act
-        if not r.ready then r.state, r.note = "waits", "waits for " .. shortNeed(r.need)
-        elseif m.away or not m.atBase then r.state, r.note = "away", "applies when back"
-        elseif m.unwell then r.state, r.note = "unwell", "applies when well" end
-        -- a clear gain (the morning re-plan moves only these): an idle member, food short, or SWAP_GAIN levels
+        if not r.ready then r.state, r.note = "waits", "waits for you: " .. shortNeed(r.need)
+        elseif m.away or not m.atBase then r.state, r.note = "away", "starts when back"
+        elseif m.unwell then r.state, r.note = "unwell", "starts when well"
+        elseif m.asleep then r.state, r.note = "asleep", "asleep until 6:00" end
+        -- a clear gain (the morning re-plan moves only these): an idle member, food short, or SWAP_GAIN levels (and,
+        -- set in the plan, leaving a job that has more workers now than it needs)
         local gain = 99
         if m.cur then
             local _, lv = fitOf(P, m, m.cur)
@@ -1092,13 +1217,72 @@ local function rowOf(P, B, m)
             if s and s.urgent then gain = math.max(gain, CFG.SWAP_GAIN) end
         end
         r.gain, r.clear = gain, gain >= CFG.SWAP_GAIN
-    else
-        local _, lv = fitOf(P, m, job)
-        r.why = sk .. "; " .. ((lv >= CFG.KEEP_LEVEL) and "levelled here, stays" or (s and s.why or "stays"))
-        if not s then r.why = sk .. "; " .. ((lv >= CFG.KEEP_LEVEL) and "levelled here, stays" or "stays") end
     end
     return r
 end
+
+-- a second (third) one on a job in a base: the row says so ("second one: logs run short"). Kept ones on the job count
+-- first, then those who stay, then those who move, each in slot order (the ladder's rung before a spare one).
+local ORDINAL = { "first", "second", "third", "fourth" }
+local function markSeconds(rows)
+    local n = {}
+    local function mark(r)
+        if not r.job or r.state == "free" then return end
+        n[r.job] = (n[r.job] or 0) + 1
+        r.nth = n[r.job]
+        if r.nth > 1 and r.state ~= "kept" and r.state ~= "pinned" then
+            r.why = (ORDINAL[r.nth] or "another") .. " one: " .. tostring(r.why or "")
+        end
+    end
+    local function key(r)
+        if r.state == "kept" or r.state == "pinned" then return 0 end
+        return (r.changed and 10000 or 0) + (r.si or 9999)
+    end
+    local list = {}
+    for i, r in ipairs(rows) do list[i] = r end
+    for i = 2, #list do
+        local v, j = list[i], i - 1
+        while j >= 1 and key(list[j]) > key(v) do list[j + 1] = list[j]; j = j - 1 end
+        list[j + 1] = v
+    end
+    for _, r in ipairs(list) do mark(r) end
+end
+
+-- leaving a job that has more workers now than the plan wants is a clear move (the morning re-plan may make it)
+local function markSurplus(rows)
+    local now, want = {}, {}
+    for _, r in ipairs(rows) do
+        if r.now then now[r.now] = (now[r.now] or 0) + 1 end
+        if r.job then want[r.job] = (want[r.job] or 0) + 1 end
+    end
+    for _, r in ipairs(rows) do
+        if r.changed and r.now and (want[r.now] or 0) < (now[r.now] or 0) then r.clear = true end
+    end
+end
+
+-- the preview's top line: crew by area (the planned job), then waiting for King, idle and kept by an order
+local AREA_OF = { water = "Water", forest = "Logs" }
+for _, k in ipairs(FOOD_JOBS) do AREA_OF[k] = "Food" end
+local AREA_ORDER = { "Water", "Food", "Logs", "Benches", "Waiting", "Idle", "Following", "Guard", "Staying", "Shift plan",
+    "Not yours", "Other orders" }
+local AREA_KIND = { Food = "area", Water = "area", Logs = "area", Benches = "area", Waiting = "warn", Idle = "warn" }
+local function stripOf(rows)
+    local c = {}
+    for _, r in ipairs(rows) do
+        local k
+        if r.state == "kept" then k = KEPT_SHORT[r.keptWord or ""] or "Other orders"
+        elseif r.state == "waits" then k = "Waiting"
+        elseif not r.job then k = "Idle"
+        else k = AREA_OF[r.job] or "Benches" end
+        c[k] = (c[k] or 0) + 1
+    end
+    local out = {}
+    for _, k in ipairs(AREA_ORDER) do
+        if (c[k] or 0) > 0 then out[#out + 1] = { word = k, n = c[k], kind = AREA_KIND[k] or "kept" } end
+    end
+    return out
+end
+M.stripOf = stripOf
 
 -- ---------- the plan ----------
 local function foodInfo()
@@ -1110,6 +1294,20 @@ local function foodInfo()
     if type(food) ~= "table" then f.text = "Food: not counted yet"; return f end
     f.days, f.stock = tonumber(food.daysLeft), tonumber(food.stock)
     f.meals = tonumber(food.avg) or tonumber(food.today)
+    -- 2 Dec 2026, 84_CrewHunger: days by calories (the food in storage over what the whole crew eat a day), meals by calories
+    f.kcal, f.needKcal = tonumber(food.stockKcal), tonumber(food.needKcal)
+    local E2 = EmpireCrewEconomy
+    if f.kcal and isFn(E2, "kcalText") then
+        if f.days then
+            f.why = "food lasts " .. daysWord(f.days)
+            local meals = isFn(E2, "fmt1") and E2.fmt1(f.meals or 0) or tostring(floor((f.meals or 0) + 0.5))
+            f.text = "Food lasts " .. daysWord(f.days) .. " (" .. meals .. " meals a day, " .. E2.kcalText(f.kcal) .. " in storage)"
+            f.short = "Food lasts " .. daysWord(f.days)
+        else
+            f.text = "Food in storage: " .. E2.kcalText(f.kcal) .. " (nobody eats it: no crew, or NPC Crew's needs are off)"
+        end
+        return f
+    end
     if f.days then
         f.why = "food lasts " .. daysWord(f.days)
         f.text = "Food lasts " .. daysWord(f.days) .. " (" .. tostring(floor((f.meals or 0) + 0.5)) .. " eaten a day, "
@@ -1199,7 +1397,8 @@ local function toolTodos(todo)
     end
 end
 
--- the whole plan. Returns { ok, why, bases = { { sk, label, n, rows } }, rows, todo, short, changes, waiting, food }
+-- the whole plan. Returns { ok, why, bases = { { sk, label, n, rows } }, rows, todo, short, changes, waiting, food,
+-- strip (the top line's counts), logsShort }
 function M.plan(player)
     install()
     local plan = { ok = false, bases = {}, rows = {}, todo = {}, short = {}, changes = 0, waiting = 0, made = nowMs() }
@@ -1213,6 +1412,8 @@ function M.plan(player)
     plan.food = P.food
     chainInfo(P, player)
     P.extra = chainNeeds(P)
+    P.logsShort = logsShort(P.chains)
+    plan.logsShort = P.logsShort
     local multi = #order > 1
     local byBase = {}
     for _, sk in ipairs(order) do byBase[sk] = {} end
@@ -1236,13 +1437,16 @@ function M.plan(player)
         local entry = { sk = sk, label = "Crew base at " .. floor(site.x) .. "," .. floor(site.y), n = B.n, rows = {} }
         for _, m in ipairs(B.members) do
             local r = rowOf(P, B, m)
+            r.si = m.slot and m.slot.i or nil
             entry.rows[#entry.rows + 1] = r
             plan.rows[#plan.rows + 1] = r
         end
+        markSeconds(entry.rows)
+        markSurplus(entry.rows)
         -- to-dos: each slot that can't start, with who starts then (one line per need)
         local byNeed, needOrder = {}, {}
         for _, s in ipairs(B.slots) do
-            if not s.ready and s.member and s.need and not s.member.locked then
+            if not s.ready and s.member and s.need and not s.member.pinned then
                 local k = tostring(s.need)
                 if not byNeed[k] then byNeed[k] = { s = s, who = {} }; needOrder[#needOrder + 1] = k end
                 local w = byNeed[k].who
@@ -1269,8 +1473,8 @@ function M.plan(player)
         for _, m in ipairs(loose) do
             local r = rowOf(P, nil, m)
             r.changed, r.job, r.jobWord = false, m.cur, nowWord(m)
-            if r.state ~= "kept" and r.state ~= "hand" then r.state, r.note, r.why = "free", "not at a crew base", "" end
-            if m.cur then r.why = skillText(P, m, m.cur) end
+            if r.state ~= "kept" and r.state ~= "pinned" then r.state, r.note, r.why = "free", "not at a crew base", "" end
+            if m.cur then r.skill = skillText(P, m, m.cur) end
             entry.rows[#entry.rows + 1] = r
             plan.rows[#plan.rows + 1] = r
         end
@@ -1292,6 +1496,7 @@ function M.plan(player)
         end
     end
     plan.crew = #list
+    plan.strip = stripOf(plan.rows)
     plan.ok = true
     M.last = plan
     return plan
@@ -1328,17 +1533,17 @@ end
 -- one row: move now through 63's assignOne, or keep it as pending. Returns ok (moved), text
 local function applyRow(a, d, player, r)
     if r.state == "waits" then pend(d, r, "waits for you"); return nil, "waits for you: " .. shortNeed(r.need) end
-    if r.state == "away" then pend(d, r, "applies when back"); return nil, "applies when back" end
-    if r.state == "unwell" then pend(d, r, "applies when well"); return nil, "applies when well" end
+    if r.state == "away" then pend(d, r, "starts when back"); return nil, "starts when back" end
+    if r.state == "unwell" then pend(d, r, "starts when well"); return nil, "starts when well" end
     local z, b = findLive(a, r.uid)
     if not b then return false, "not in the crew any more" end
-    if not z then pend(d, r, "applies when back"); return nil, "applies when back" end
-    local busy = busyNow(a, z, b)
-    if busy then pend(d, r, "busy"); return nil, "busy (" .. busy .. "), starts later" end
+    if not z then pend(d, r, "starts when back"); return nil, "starts when back" end
+    local busy = busyNow(a, z, b)   -- asleep (81's night plan) too: tried again each game hour, so after 6:00
+    if busy then pend(d, r, "busy"); return nil, "starts later: " .. busy end
     local ok, done, msg = pcall(a.J.assignOne, player, z, r.job)
     if not ok then return false, "error: " .. tostring(done) end
     if done == true then
-        d.ours[r.uid], d.pending[r.uid] = r.job, nil
+        d.ours[r.uid], d.pending[r.uid], d.hand[r.uid] = r.job, nil, nil
         return true, (r.nowWord or "?") .. " -> " .. (r.jobWord or r.job)
     end
     local why = tostring(msg or "no reason given"):gsub("^" .. r.name:gsub("%p", "%%%0") .. ":%s*", "")
@@ -1354,7 +1559,7 @@ local function applyRows(player, rows, tag)
     -- trade leavers first: their bench is free for the next one
     local first, rest = {}, {}
     for _, r in ipairs(rows) do
-        if r.changed and r.state ~= "hand" and r.state ~= "kept" and r.state ~= "free" then
+        if r.changed and r.state ~= "pinned" and r.state ~= "kept" and r.state ~= "free" then
             if r.now and not BASE_JOB[r.now] then first[#first + 1] = r else rest[#rest + 1] = r end
         end
     end
@@ -1449,7 +1654,7 @@ local function retryPending(player)
         for _, uid in ipairs(keys) do
             local p = d.pending[uid]
             local m = byUid[uid]
-            if type(p) ~= "table" or not m or d.hand[uid] or m.kept
+            if type(p) ~= "table" or not m or d.pin[uid] or m.kept
                     or (day and tonumber(p.day) and day - p.day > CFG.PENDING_DAYS) or m.cur == p.job then
                 d.pending[uid] = nil
             elseif m.z and m.atBase and m.sk == p.sk and not m.unwell and not m.busy then
@@ -1472,7 +1677,7 @@ local function retryPending(player)
                 if ready then
                     local ok, yes = pcall(a.J.assignOne, player, m.z, p.job)
                     if ok and yes == true then
-                        d.pending[uid], d.ours[uid] = nil, p.job
+                        d.pending[uid], d.ours[uid], d.hand[uid] = nil, p.job, nil
                         done[#done + 1] = { name = m.name, jobWord = ROLE[p.job] or p.job }
                         print(LOG .. m.name .. ": " .. nowWord(m) .. " -> " .. (ROLE[p.job] or p.job) .. " (planned, now it can start)")
                     end
@@ -1485,12 +1690,14 @@ end
 M.retryPending = retryPending
 
 -- ---------- the morning re-plan: at most one move a day ----------
+-- the most needed rung first, a clear move only (r.clear), never anyone kept or given a job by hand, never half a swap.
+-- Someone still asleep at the first morning hour is moved when up (pending, the next game hour).
 function M.morning(player)
     local plan = M.plan(player)
     if not plan.ok then return nil end
     local best = nil
     for _, r in ipairs(plan.rows) do
-        if r.changed and r.ready and r.state == "ok" and r.clear and not r.swap then
+        if r.changed and r.ready and (r.state == "ok" or r.state == "asleep") and r.clear and not r.swap and not r.hand then
             if not best or (r.tier or 9) < (best.tier or 9) or ((r.tier or 9) == (best.tier or 9) and (r.gain or 0) > (best.gain or 0)) then
                 best = r
             end
@@ -1528,7 +1735,8 @@ end
 
 function M.status()
     local d = store() or {}
-    return { ready = api() ~= nil, morning = M.morningOn(), pending = countOf(d.pending), hand = countOf(d.hand),
+    return { ready = api() ~= nil, morning = M.morningOn(), pending = countOf(d.pending), pins = countOf(d.pin),
+             hand = countOf(d.hand),
              lastMorning = d.lastMorning, open = PW.instance ~= nil }
 end
 
@@ -1547,6 +1755,8 @@ local function textKey()
     return type(cfg) == "table" and cfg.TEXT or "Small"
 end
 
+-- The window, from the job screens of the best colony and management games: counts per area on top, one line per
+-- change (who, now -> planned, why), the rest quiet below, what King must do as one line each with its button.
 local function buildUI()
     if PW.Window then return true end
     local E = EmpireCrewEconomy
@@ -1561,48 +1771,120 @@ local function buildUI()
         if T.w(f, s) <= w then return s end
         local cut = s
         while true do
-            local shorter = cut:match("^(.*%S)[%s,;]+%S+$")
+            local shorter = cut:match("^(.*%S)[%s,;:]+%S+$")
             if not shorter then break end
             cut = shorter
             if T.w(f, cut .. "...") <= w then return cut .. "..." end
         end
         return T.fit(f, s, w)
     end
+    local function plural(n, one, many) return n .. " " .. (n == 1 and one or many) end
+    -- a move row's reason and its colour: waiting for King, starting later, or what the job is for
+    local function reasonOf(r)
+        if r.state == "waits" then return tostring(r.note or ""), C.warn end
+        if r.state == "away" or r.state == "unwell" or r.state == "asleep" then return tostring(r.note or ""), C.info end
+        return tostring(r.why or ""), C.dim
+    end
+    -- an unchanged row's quiet note: kept here, an order's note, why a second one is there, else the skill
+    local function noteOf(r)
+        if r.state == "pinned" then return "kept here", C.info end
+        if r.state == "kept" or r.state == "free" then return tostring(r.note or ""), C.faint end
+        if (r.nth or 1) > 1 then return tostring(r.why or ""), C.dim end
+        return tostring(r.skill or ""), C.faint
+    end
+    local function canPin(r) return r.now ~= nil and r.state ~= "kept" and r.state ~= "free" end
     local ok, err = pcall(function()
-        -- the summary: crew and changes, food
+        -- the head: crew by area (one chip each), then one line: who moves, the to-dos, food
         local Hd = UI.Panel:derive("EmpireCrewPlannerHead")
+        local CHIP_COL = { area = C.white, warn = C.warn, kept = C.dim }
+        -- the chips in a width: one row reads fastest, so the heading font on one row, else the body font on one row,
+        -- else the heading font on two rows, else the body font on as many as it takes
+        function Hd:chips(w)
+            local m = self.win.m
+            local strip = (self.win.plan or {}).strip or {}
+            local SEP = 2 * m.gap + 1
+            local function lay(f)
+                local x, row, out = 0, 1, {}
+                for _, c in ipairs(strip) do
+                    local s = c.word .. " " .. c.n
+                    local cw = math.min(T.w(f, s), w)
+                    if x > 0 and x + SEP + cw > w then x, row = 0, row + 1 end
+                    local sep = x > 0
+                    if sep then x = x + SEP end
+                    out[#out + 1] = { s = s, x = x, row = row, w = cw, kind = c.kind, sep = sep }
+                    x = x + cw
+                end
+                return out, (#out > 0) and row or 0
+            end
+            local f = m.H
+            local chips, rows = lay(f)
+            if rows > 1 and m.F ~= m.H then
+                local c2, r2 = lay(m.F)
+                if r2 <= 1 or rows > 2 then f, chips, rows = m.F, c2, r2 end
+            end
+            return chips, rows, f, T.h(f) + 2
+        end
+        -- the height the head needs in a width
+        function Hd:need(w)
+            local m = self.win.m
+            local _, rows, _, rh = self:chips(w)
+            return math.max(1, rows) * rh + m.fh + 2
+        end
         function Hd:build()
             self:begin()
             local win, m = self.win, self.win.m
             local plan = win.plan or {}
-            local l1, l1s
+            local W = self.width
             local nt = #(plan.todo or {})
-            if not plan.ok then l1 = tostring(plan.why or "No plan yet")
-            else
-                local ch = plan.changes == 0 and "everyone is on their best job"
-                    or (plan.changes .. (plan.changes == 1 and " change" or " changes"))
-                l1 = (plan.crew or 0) .. " crew: " .. ch
-                l1s = ch
-                if (plan.waiting or 0) > 0 then
-                    l1 = l1 .. ", " .. plan.waiting .. " wait for you"
-                    l1s = l1s .. ", " .. plan.waiting .. " wait"
-                end
-                if nt > 0 then
-                    local td = nt .. (nt == 1 and " to-do" or " to-dos")
-                    l1 = l1 .. " (" .. td .. " below)"
-                    l1s = l1s .. ", " .. td
-                end
+            if not plan.ok then
+                self:text(fitWords(m.H, tostring(plan.why or "No plan yet"), W), 0, 0, C.bad, m.H)
+                return
             end
-            if l1s and T.w(m.H, l1) > self.width then l1 = l1s end
-            self:text(T.fit(m.H, l1, self.width), 0, 0, plan.ok and C.white or C.bad, m.H)
+            local chips, rows, f, rh = self:chips(W)
+            for _, c in ipairs(chips) do
+                local cy = (c.row - 1) * rh
+                if c.sep then self:fill(c.x - m.gap - 1, cy + 2, 1, rh - 4, C.faint, 0.8) end
+                self:text(T.fit(f, c.s, c.w), c.x, cy, CHIP_COL[c.kind] or C.dim, f)
+            end
+            if #chips == 0 then self:text(T.fit(m.H, "No crew yet", W), 0, 0, C.dim, m.H) end
+            local y = math.max(1, rows) * rh
+            -- who moves, the to-dos, food: the longest that fits, food in amber when it runs short
+            local ch, wt = plan.changes or 0, plan.waiting or 0
+            local a
+            if ch == 0 then a = "Everyone is on their best job."
+            else
+                a = ch .. " of " .. (plan.crew or 0) .. " crew " .. (ch == 1 and "moves" or "move")
+                if wt > 0 then a = a .. ", " .. wt .. (wt == 1 and " waits" or " wait") .. " for you" end
+                a = a .. "."
+            end
+            local td = (nt > 0) and (plural(nt, "to-do", "to-dos") .. " below.") or nil
             local food = plan.food or {}
-            local l2 = food.text or ""
-            if food.short and T.w(m.F, l2) > self.width then l2 = food.short end
-            self:text(T.fit(m.F, l2, self.width), 0, m.hh + 2, C.dim, m.F)
-            self:hit(0, 0, self.width, self.height, "head", nil,
-                "Bottom-up: water and food first, then sorting, raw materials, then the ammo chain. Each job takes the"
-                .. " crew member who fits it best; anyone levelled in a job keeps it unless the gain is clear."
-                .. (nt > 0 and " Click: show the to-dos." or ""))
+            local fl = food.text and (food.text .. ".") or nil
+            local fs = (food.short or food.text) and ((food.short or food.text) .. ".") or nil
+            local fcol = (food.days and food.days < CFG.FOOD_LOW) and C.warn or C.dim
+            local function parts(x, y, z)   -- the pieces given (td and the food words may be missing)
+                local t = { x }
+                if y then t[#t + 1] = y end
+                if z then t[#t + 1] = z end
+                return t
+            end
+            local tries = { parts(a, td, fl), parts(a, td, fs), parts(a, fs), parts(a, td), { a } }
+            local pick = nil
+            for _, t in ipairs(tries) do
+                local s = table.concat(t, " ")
+                if T.w(m.F, s) <= W then pick = t; break end
+            end
+            if not pick then pick = { fitWords(m.F, a, W) } end
+            local x = 0
+            for i, s in ipairs(pick) do
+                local isFood = (s == fl or s == fs) and i > 1
+                self:text(s, x, y, isFood and fcol or C.dim, m.F)
+                x = x + T.w(m.F, s .. " ")
+            end
+            self:hit(0, 0, W, self.height, "head", nil,
+                "Crew by the job they will have. Each job takes the crew member who fits it best, from the most needed up:"
+                .. " water and food, upkeep, raw materials, then the benches. A job gets a second worker only when it runs"
+                .. " short (food, logs) or every needed job already has someone." .. (nt > 0 and " Click: show the to-dos." or ""))
         end
         function Hd:onHit(h)
             local body = self.win.body
@@ -1613,52 +1895,85 @@ local function buildUI()
         end
         PW.Head = Hd
 
-        -- the list: bases, member rows, the to-dos, who is missing
+        -- the list: the moves (lit, one line each), the to-dos, who is missing, then everyone who stays (quiet)
         local Bd = UI.Panel:derive("EmpireCrewPlannerBody")
+        local function isHead(it) return it.kind == "head" or it.kind == "base" or it.kind == "sub" end
         function Bd:items(w)
             local win, m = self.win, self.win.m
             local plan = win.plan or {}
             local items = {}
-            local rowH = 2 * m.fh + 2 * m.bp + 2
-            local nameCol = 0
-            for _, b in ipairs(plan.bases or {}) do
-                for _, r in ipairs(b.rows) do nameCol = math.max(nameCol, T.w(m.F, r.name)) end
-            end
-            nameCol = math.min(nameCol, floor((w - 2 * m.pad) * 0.4))
-            self.nameCol = nameCol
             if not plan.ok or #(plan.bases or {}) == 0 then
                 local msg = plan.ok and "No crew in a crew base." or tostring(plan.why or "")
                 local lines = T.wrap(m.F, msg, w, 3)
                 items[#items + 1] = { kind = "msg", lines = lines, h = #lines * m.fh }
                 return items
             end
+            -- the columns: name, then (moves) now -> planned, (the rest) the job; the reason gets what is left
+            local inner = w - 2 * (m.bp + 2)
+            local nameW, nowW, jobW, sameW = 0, 0, 0, 0
+            for _, r in ipairs(plan.rows) do
+                nameW = math.max(nameW, T.w(m.F, r.name))
+                if r.changed then
+                    nowW, jobW = math.max(nowW, T.w(m.F, r.nowWord)), math.max(jobW, T.w(m.F, r.jobWord))
+                else
+                    sameW = math.max(sameW, T.w(m.F, (r.state == "kept" and r.keptWord) or r.jobWord or ""))
+                end
+            end
+            self.nameCol = math.min(nameW, floor(inner * 0.3))
+            self.nowCol = math.min(nowW, floor(inner * 0.2))
+            self.jobCol = math.min(jobW, floor(inner * 0.2))
+            self.sameCol = math.min(sameW, floor(inner * 0.3))
+            local multi = #plan.bases > 1
+            local rowH, sameH = m.fh + 2 * m.bp + 2, m.fh + 2
             for _, b in ipairs(plan.bases) do
-                items[#items + 1] = { kind = "base", text = b.label .. ": " .. b.n .. " crew", h = m.hh + 2 }
-                for _, r in ipairs(b.rows) do items[#items + 1] = { kind = "row", r = r, h = rowH } end
+                local first = true
+                for _, r in ipairs(b.rows) do
+                    if r.changed then
+                        if multi and first then items[#items + 1] = { kind = "base", text = b.label, h = m.hh + 2 }; first = false end
+                        items[#items + 1] = { kind = "row", r = r, h = rowH }
+                    end
+                end
             end
             if #(plan.todo or {}) > 0 then
                 items[#items + 1] = { kind = "head", text = "For you to do", h = m.hh + 2, todos = true }
+                local obw = T.w(m.F, "Open") + 2 * m.pad
                 for i, t in ipairs(plan.todo) do
-                    local bw = t.act and (T.w(m.F, "Open") + 2 * m.pad) or 0
+                    local bw = t.act and obw or 0
                     local tx = m.bp + floor(m.fh * 0.6) + m.gap
                     local tw = w - tx - (bw > 0 and (bw + m.gap) or 0) - m.bp
-                    local lines = T.wrap(m.F, i .. ". " .. t.text, tw, 6)
-                    items[#items + 1] = { kind = "todo", t = t, idx = i, lines = lines, bw = bw, tx = tx,
-                                          h = math.max(#lines * m.fh, bw > 0 and m.btnH or 0) + 2 * m.bp }
+                    local full = i .. ". " .. t.text
+                    items[#items + 1] = { kind = "todo", t = t, idx = i, s = fitWords(m.F, full, tw), full = full, bw = bw, tx = tx,
+                                          h = math.max(m.fh, bw > 0 and m.btnH or 0) + 2 * m.bp }
                 end
             end
             if #(plan.short or {}) > 0 then
-                local lines = T.wrap(m.F, "Not enough crew for: " .. table.concat(plan.short, ", "), w, 2)
-                items[#items + 1] = { kind = "short", lines = lines, h = #lines * m.fh }
+                local full = "Not enough crew for: " .. table.concat(plan.short, ", ")
+                items[#items + 1] = { kind = "short", s = fitWords(m.F, full, w), full = full, h = m.fh + 2 }
+            end
+            local same = 0
+            for _, r in ipairs(plan.rows) do if not r.changed then same = same + 1 end end
+            if same > 0 then
+                items[#items + 1] = { kind = "head", text = "No change (" .. same .. ")", h = m.hh + 2 }
+                for _, b in ipairs(plan.bases) do
+                    local first = true
+                    for _, r in ipairs(b.rows) do
+                        if not r.changed then
+                            if multi and first then items[#items + 1] = { kind = "sub", text = b.label, h = sameH, g = 0 }; first = false end
+                            items[#items + 1] = { kind = "same", r = r, h = sameH, g = 0 }
+                        end
+                    end
+                end
             end
             return items
         end
+        -- the space after an item (the quiet rows sit close)
+        local function gapOf(it, G) return it.g or G end
         -- the smallest first item from which the rest fits
         local function lastFirst(items, H, G)
             local y, f = 0, #items + 1
             for i = #items, 1, -1 do
                 if y + items[i].h > H then break end
-                y, f = y + items[i].h + G, i
+                y, f = y + items[i].h + gapOf(items[i], G), i
             end
             return math.max(1, math.min(f, #items))
         end
@@ -1685,8 +2000,8 @@ local function buildUI()
                 for i = self.first, total do
                     local it, nx = items[i], items[i + 1]
                     if y + it.h > Hh then break end
-                    if (it.kind == "head" or it.kind == "base") and nx and y + it.h + G + nx.h > Hh then break end
-                    y, last = y + it.h + G, i
+                    if isHead(it) and nx and y + it.h + gapOf(it, G) + nx.h > Hh then break end
+                    y, last = y + it.h + gapOf(it, G), i
                 end
                 return last
             end
@@ -1696,7 +2011,7 @@ local function buildUI()
                 H = H - m.fh - G
                 local nt = 0
                 for _, it in ipairs(items) do if it.kind == "todo" then nt = nt + 1 end end
-                local s = fitWords(m.F, "More below: " .. nt .. (nt == 1 and " thing" or " things") .. " for you to do (click to show)", cw)
+                local s = fitWords(m.F, "More below: " .. nt .. (nt == 1 and " to-do" or " to-dos") .. " (click to show)", cw)
                 self:text(s, 0, self.height - m.fh, C.warn, m.F)
                 self:hit(0, self.height - m.fh, math.min(cw, T.w(m.F, s)), m.fh, "todos", nil, "Shows the to-dos.")
             end
@@ -1706,9 +2021,9 @@ local function buildUI()
                 if y + it.h > H then break end
                 -- a heading with none of its lines under it waits for the next scroll
                 local nx = items[i + 1]
-                if (it.kind == "head" or it.kind == "base") and nx and y + it.h + G + nx.h > H then break end
+                if isHead(it) and nx and y + it.h + gapOf(it, G) + nx.h > H then break end
                 self:item(it, y, cw)
-                y, shown = y + it.h + G, shown + 1
+                y, shown = y + it.h + gapOf(it, G), shown + 1
             end
             self.fit = shown
             if total > shown then D.scrollbar(self, W - m.sb, 0, m.sb, H, self.first, shown, total, "scroll") end
@@ -1716,72 +2031,76 @@ local function buildUI()
         function Bd:item(it, y, w)
             local m = self.win.m
             local G, bp = m.gap, m.bp
-            if it.kind == "msg" or it.kind == "short" then
-                for i, l in ipairs(it.lines) do self:text(l, 0, y + (i - 1) * m.fh, it.kind == "msg" and C.dim or C.info, m.F) end
+            local px = bp + 2
+            if it.kind == "msg" then
+                for i, l in ipairs(it.lines) do self:text(l, 0, y + (i - 1) * m.fh, C.dim, m.F) end
+            elseif it.kind == "short" then
+                self:text(it.s, 0, y + 1, C.info, m.F)
+                self:hit(0, y, w, it.h, "short", nil, it.full .. ". The plan names these jobs when more crew join.")
             elseif it.kind == "base" or it.kind == "head" then
-                self:text(T.fit(m.H, it.text, w), 0, y, it.kind == "head" and C.warn or C.text, m.H)
+                self:text(T.fit(m.H, it.text, w), 0, y, it.todos and C.warn or C.text, m.H)
                 self:fill(0, y + m.hh, w, 1, C.line, 0.8)
+            elseif it.kind == "sub" then
+                self:text(T.fit(m.F, it.text, w - px), px, y + 1, C.faint, m.F)
             elseif it.kind == "row" then
+                -- a move: lit, one line. Name, now -> planned, why
                 local r = it.r
-                self:fill(0, y, w, it.h, r.changed and C.cardSel or C.card, 0.95)
-                self:line(0, y, w, it.h, r.changed and C.selLine or C.line, r.changed and 0.9 or 0.5)
-                local px = bp + 2
+                self:fill(0, y, w, it.h, C.cardSel, 0.95)
+                self:line(0, y, w, it.h, C.selLine, 0.9)
                 local ty = y + bp + 1
-                local nameW = math.min(T.w(m.F, r.name), self.nameCol or 0)
-                self:text(T.fit(m.F, r.name, nameW), px, ty, C.white, m.F)
-                local jx = px + (self.nameCol or 0) + 2 * G
-                local avail = w - jx - px
-                if r.changed and avail > 0 then
-                    local aw = m.fh
-                    local half = floor((avail - aw - 2 * G) / 2)
-                    local pw = T.w(m.F, r.jobWord)
-                    local nw = math.min(T.w(m.F, r.nowWord), math.max(half, avail - aw - 2 * G - pw))
-                    local ns = T.fit(m.F, r.nowWord, nw)
-                    self:text(ns, jx, ty, C.dim, m.F)
-                    local ax = jx + T.w(m.F, ns) + G
-                    D.arrow(self, ax, ty, aw, m.fh, C.ok)
-                    local plx = ax + aw + G
-                    self:text(T.fit(m.F, r.jobWord, w - px - plx), plx, ty, C.ok, m.F)
-                elseif avail > 0 then
-                    self:text(T.fit(m.F, r.jobWord, avail), jx, ty, C.text, m.F)
-                end
-                local ly = ty + m.fh
-                local lx = px
-                local inner = w - 2 * px
-                if r.note then
-                    local col = (r.state == "waits" and C.warn) or ((r.state == "away" or r.state == "unwell") and C.info) or C.faint
-                    local ns = T.fit(m.F, r.note .. ".", inner)
-                    self:text(ns, lx, ly, col, m.F)
-                    lx = lx + T.w(m.F, ns) + G
-                end
-                if r.why and r.why ~= "" and w - px - lx > 0 then
-                    self:text(fitWords(m.F, r.why, w - px - lx), lx, ly, C.dim, m.F)
-                end
-                local tip = r.name .. ": " .. tostring(r.nowWord) .. (r.changed and (" -> " .. tostring(r.jobWord)) or ", stays")
-                    .. ". " .. tostring(r.why or "") .. (r.note and (". " .. cap1(r.note)) or "") .. ". "
-                    .. (((r.state == "kept") or not r.now) and ""
-                        or ((r.state == "hand") and "Click: let the planner move them again." or "Click: keep them where they are (set by hand)."))
+                local x = px
+                self:text(T.fit(m.F, r.name, self.nameCol), x, ty, C.white, m.F)
+                x = x + self.nameCol + 2 * G
+                self:text(T.fit(m.F, r.nowWord, self.nowCol), x, ty, C.dim, m.F)
+                x = x + self.nowCol + G
+                D.arrow(self, x, ty, m.fh, m.fh, C.ok)
+                x = x + m.fh + G
+                self:text(T.fit(m.F, r.jobWord, self.jobCol), x, ty, C.ok, m.F)
+                x = x + self.jobCol + 2 * G
+                local why, col = reasonOf(r)
+                if why ~= "" and w - px - x > 0 then self:text(fitWords(m.F, why, w - px - x), x, ty, col, m.F) end
+                local tip = r.name .. ": " .. tostring(r.nowWord) .. " -> " .. tostring(r.jobWord) .. ". " .. cap1(tostring(r.why or ""))
+                    .. "." .. (r.skill and (" " .. r.skill .. ".") or "") .. (r.note and (" " .. cap1(r.note) .. ".") or "")
+                    .. (r.hand and " Given their job by hand: the morning re-plan leaves them, Assign all moves them." or "")
+                    .. (canPin(r) and " Click: keep them where they are." or "")
                 self:hit(0, y, w, it.h, "row", r, tip)
+            elseif it.kind == "same" then
+                -- no change: quiet. Name, job (or the order they are on), a short note
+                local r = it.r
+                local x = px
+                self:text(T.fit(m.F, r.name, self.nameCol), x, y + 1, r.pinned and C.white or C.text, m.F)
+                x = x + self.nameCol + 2 * G
+                local word = (r.state == "kept" and r.keptWord) or r.jobWord or ""
+                self:text(T.fit(m.F, word, self.sameCol), x, y + 1, C.dim, m.F)
+                x = x + self.sameCol + 2 * G
+                local note, col = noteOf(r)
+                if note ~= "" and w - px - x > 0 then self:text(fitWords(m.F, note, w - px - x), x, y + 1, col, m.F) end
+                local tip = r.name .. ": " .. tostring(word) .. ", stays."
+                    .. ((r.why and r.why ~= "") and (" " .. cap1(r.why) .. ".") or "") .. (r.skill and (" " .. r.skill .. ".") or "")
+                    .. (r.note and (" " .. cap1(r.note) .. ".") or "")
+                    .. (r.pinned and " Click: let the planner move them again." or (canPin(r) and " Click: keep them here." or ""))
+                self:hit(0, y, w, it.h, "same", r, tip)
             elseif it.kind == "todo" then
                 local mk = floor(m.fh * 0.6)
                 self:fill(bp, y + bp + floor((m.fh - mk) / 2), mk, mk, C.warn, 0.9)
-                for i, l in ipairs(it.lines) do self:text(l, it.tx, y + bp + (i - 1) * m.fh, C.text, m.F) end
+                self:text(it.s, it.tx, y + bp, C.text, m.F)
+                local bx = w - it.bw - bp
+                self:hit(0, y, (it.bw > 0) and (bx - G) or w, it.h, "todoText", nil, it.full)
                 if it.bw > 0 then
-                    local bx = w - it.bw - bp
                     local by = y + bp
                     self:fill(bx, by, it.bw, m.btnH, C.tab, 0.95)
                     self:line(bx, by, it.bw, m.btnH, C.line, 0.9)
                     self:text("Open", bx + floor((it.bw - T.w(m.F, "Open")) / 2), by + floor((m.btnH - m.fh) / 2), C.white, m.F)
-                    self:hit(bx, by, it.bw, m.btnH, "act", it.t, "Opens NPC Crew's tool for this.")
+                    self:hit(bx, by, it.bw, m.btnH, "act", it.t, "Opens the tool for this.")
                 end
             end
         end
         function Bd:onHit(h, x, y)
             local win = self.win
-            if h.kind == "row" then
+            if h.kind == "row" or h.kind == "same" then
                 local r = h.data
-                if r.state == "kept" or not r.now then return end
-                M.setHand(r.uid, r.state ~= "hand", r.now)
+                if not canPin(r) then return end
+                M.setPin(r.uid, not r.pinned, r.now)
                 win:refresh(true)
             elseif h.kind == "act" then
                 local act = h.data and h.data.act
@@ -1813,9 +2132,7 @@ local function buildUI()
             self:begin()
             local win, m = self.win, self.win.m
             local msg, col = win.msg, win.msgOk and C.ok or C.bad
-            if not msg then
-                msg, col = "Apply moves the changed rows now. Waiting rows start on their own.", C.faint
-            end
+            if not msg then msg, col = "Click a name to keep them where they are.", C.faint end
             local lines = T.wrap(m.F, msg, self.width, math.max(1, floor(self.height / m.fh)))
             for i, l in ipairs(lines) do self:text(l, 0, (i - 1) * m.fh, col, m.F) end
         end
@@ -1852,8 +2169,11 @@ local function buildUI()
             self.foot = add(PW.Foot:new(0, 0, 10, 10, self))
             self.morningBtn = btn("Re-plan every morning: ON", Win.onMorning,
                 "Each morning at 6:00 the plan is made again and at most one crew member moves, only for a clear gain."
-                .. " Nobody set by hand is moved.")
-            self.applyBtn = btn("Apply", Win.onApply, "Move the changed rows now.")
+                .. " Nobody you keep (a click on their name) or gave a job by hand is moved.")
+            self.applyBtn = btn("Assign all", Win.onApply,
+                "Moves everyone on a lit row now, the most needed job first. Anyone away, unwell, asleep or busy starts"
+                .. " later by themselves.")
+            self.applyBtn.backgroundColor = { r = C.on[1], g = C.on[2], b = C.on[3], a = 0.85 }
             self.cancelBtn = btn("Cancel", Win.onCancel, "Close without changing anything.")
             self:layout()
             self:refresh(true)
@@ -1870,31 +2190,50 @@ local function buildUI()
             local th = self:titleBarHeight()
             local rh = 0
             pcall(function() if self.resizable then rh = self:resizeWidgetHeight() end end)
-            -- the buttons: long words in the body font, else short words, else one size down
+            -- the buttons in one row: long words in the body font, else short words, else one size down; else (big
+            -- text in a narrow window) the switch on a row of its own above Assign all and Cancel
             local small = T.font(UI.DOWN[m.key])
-            local f, long, mw, aw, cw
-            for _, tr in ipairs({ { m.F, true }, { m.F, false }, { small, true }, { small, false } }) do
-                f, long = tr[1], tr[2]
-                mw = math.max(T.w(f, self:morningTitle(long)), T.w(f, long and "Re-plan every morning: OFF" or "Each morning: OFF")) + 2 * P
-                aw = T.w(f, "Apply") + 4 * P
-                cw = T.w(f, "Cancel") + 2 * P
-                if mw + aw + cw + 3 * G <= W - 2 * P then break end
+            local tries = { { m.F, true }, { m.F, false }, { small, true }, { small, false } }
+            local function widths(f, long)
+                return math.max(T.w(f, self:morningTitle(long)), T.w(f, long and "Re-plan every morning: OFF" or "Each morning: OFF")) + 2 * P,
+                    T.w(f, "Assign all") + 4 * P, T.w(f, "Cancel") + 2 * P
             end
-            self.btnFont, self.btnLong = f, long
+            local inner = W - 2 * P
+            local f, long, mw, aw, cw, stack
+            for _, tr in ipairs(tries) do
+                local a1, a2, a3 = widths(tr[1], tr[2])
+                if a1 + a2 + a3 + 3 * G <= inner then f, long, mw, aw, cw, stack = tr[1], tr[2], a1, a2, a3, false; break end
+            end
+            if not f then
+                for _, tr in ipairs(tries) do
+                    local a1, a2, a3 = widths(tr[1], tr[2])
+                    if a1 <= inner and a2 + a3 + G <= inner then f, long, mw, aw, cw, stack = tr[1], tr[2], a1, a2, a3, true; break end
+                end
+            end
+            if not f then
+                f, long, stack = small, false, true
+                mw, aw, cw = widths(f, long)
+            end
+            self.btnFont, self.btnLong, self.btnStack = f, long, stack
             local bh = T.h(f) + 2 * m.bp + 2
             local by = H - rh - P - bh
             for _, b in ipairs({ self.morningBtn, self.applyBtn, self.cancelBtn }) do b.font = f end
             self.morningBtn:setTitle(self:morningTitle(long))
-            local c = M.morningOn() and C.on or C.off
+            local c = M.morningOn() and C.tab or C.off
             self.morningBtn.backgroundColor = { r = c[1], g = c[2], b = c[3], a = 0.9 }
-            UI.set(self.morningBtn, P, by, mw, bh)
             UI.set(self.cancelBtn, W - P - cw, by, cw, bh)
             UI.set(self.applyBtn, W - P - cw - G - aw, by, aw, bh)
+            if stack then
+                by = by - G - bh
+                UI.set(self.morningBtn, W - P - mw, by, mw, bh)
+            else
+                UI.set(self.morningBtn, P, by, mw, bh)
+            end
             local fh = 2 * m.fh
             local fy = by - 2 * G - fh
             UI.set(self.foot, P, fy, W - 2 * P, fh)
             local hy = th + G
-            local hh = m.hh + 2 + m.fh
+            local hh = self.head:need(W - 2 * P)
             UI.set(self.head, P, hy, W - 2 * P, hh)
             local yb = hy + hh + G
             UI.set(self.body, P, yb, W - 2 * P, math.max(m.fh, fy - G - yb))
@@ -1912,6 +2251,8 @@ local function buildUI()
                 print(LOG .. "plan error: " .. tostring(plan))
                 self.plan = { ok = false, why = "the plan failed (see the console)", bases = {}, rows = {}, todo = {}, short = {} }
             end
+            -- the head's chips may need another row now
+            self:layout()
             self:rebuild()
         end
         function Win:prerender()
@@ -1980,10 +2321,16 @@ function M.open(player)
     end)
     local last = PW.last
     local function clamp(v, lo, hi) if v < lo then return lo end if v > hi then return hi end return v end
-    local w = last and last.w or floor(sw * CFG.SHARE_W)
-    local h = last and last.h or floor(sh * CFG.SHARE_H)
-    w = math.min(clamp(w, CFG.MIN_W, CFG.MAX_W), math.max(CFG.MIN_W, sw))
-    h = math.min(clamp(h, CFG.MIN_H, CFG.MAX_H), math.max(CFG.MIN_H, sh))
+    -- big text (Large, or the game's font size at 2x) gets a bigger window, up to most of the screen
+    local fh = 13
+    pcall(function() fh = EmpireCrewEconomy.UI.metrics(textKey()).fh end)
+    local wantW, wantH = floor(fh * CFG.FONT_W), floor(fh * CFG.FONT_H)
+    local maxW = math.max(CFG.MAX_W, math.min(wantW, floor(sw * 0.9)))
+    local maxH = math.max(CFG.MAX_H, math.min(wantH, floor(sh * 0.9)))
+    local w = last and last.w or math.max(floor(sw * CFG.SHARE_W), wantW)
+    local h = last and last.h or math.max(floor(sh * CFG.SHARE_H), wantH)
+    w = math.min(clamp(w, CFG.MIN_W, maxW), math.max(CFG.MIN_W, sw))
+    h = math.min(clamp(h, CFG.MIN_H, maxH), math.max(CFG.MIN_H, sh))
     local ok, err = pcall(function()
         local win = PW.Window:new(0, 0, w, h, pn)
         win:initialise()
@@ -2012,4 +2359,4 @@ if type(Events) == "table" and type(Events.EveryHours) == "table" and type(Event
 end
 
 print("[EmpireQoL] Best jobs loaded: EmpireCrewPlanner.open(player) plans every crew member's job bottom-up"
-    .. " (water, food, sorting, raw materials, ammo chain); re-plans each morning")
+    .. " (water, food, upkeep, raw materials, the benches); Assign all moves everyone, the morning re-plan one a day")

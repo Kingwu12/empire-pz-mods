@@ -281,7 +281,7 @@ local function startPlan(a, d, z, b, uid, J, prog, night)
     end
     a.S.SetEnabled(z, true)
     local b2 = b
-    pcall(function() b2 = BanditBrain.Get(z) or b end)
+    if z then pcall(function() b2 = BanditBrain.Get(z) or b end) end
     local sig = table.concat(want, "|")
     if not (a.S.IsOn(z) and sigOf(b2) == sig) then
         print(TAG .. nameOf(b) .. ": NPC Crew didn't take the night plan, so they stay as they are tonight")
@@ -518,7 +518,7 @@ end
 local function giveBed(a, z, b, bed)
     if not mayCommand(a, z) then return false end
     local live = b
-    pcall(function() live = BanditBrain.Get(z) or b end)
+    if z then pcall(function() live = BanditBrain.Get(z) or b end) end
     if type(live.spots) ~= "table" then live.spots = {} end
     live.spots.bed = { x = bed.x, y = bed.y, z = bed.z }
     syncSpots(z, live)
@@ -529,7 +529,7 @@ local function dropBed(a, z, b)
     if not mayCommand(a, z) then return false end
     if isFn(a.I, "ClearSpot") then pcall(a.I.ClearSpot, z, "bed") end
     local live = b
-    pcall(function() live = BanditBrain.Get(z) or b end)
+    if z then pcall(function() live = BanditBrain.Get(z) or b end) end
     if handBed(live) then
         live.spots.bed = nil
         syncSpots(z, live)

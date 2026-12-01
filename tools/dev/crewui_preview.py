@@ -94,14 +94,19 @@ PICKS = {
 # crops of her profile panel
 # Best jobs (--planner): scene name -> file name
 PLANNER_PICKS = {
-    "planner_1920x1080_Small_busy": "p1-busy-1920x1080-small.png",
-    "planner_1920x1080_Small_busy_end": "p2-busy-1920x1080-small-scrolled.png",
-    "planner_1280x800_Medium_todo": "p3-todo-1280x800-medium.png",
-    "planner_1280x800_Medium_busy_end": "p4-busy-1280x800-medium-scrolled.png",
+    "planner_1280x800_Medium_busy": "p1-busy-1280x800-medium.png",
+    "planner_1280x800_Medium_busy_end": "p2-busy-1280x800-medium-no-change.png",
+    "planner_1920x1080_Small_busy": "p3-busy-1920x1080-small.png",
+    "planner_1280x800_Medium_todo": "p4-todo-1280x800-medium.png",
     "planner_1920x1080_Large_busy": "p5-busy-1920x1080-large.png",
-    "planner_600x440_Small_todo": "p6-todo-600x440-small.png",
+    "planner_600x440_Medium_busy": "p6-busy-600x440-medium-more-below.png",
     "planner_600x440_Large_busy_end": "p7-busy-600x440-large-scrolled.png",
     "planner_1280x800_Small_few": "p8-two-members-1280x800-small.png",
+    "planner_1920x1080_Mediumx2_busy": "p9-busy-1920x1080-medium-2x-font.png",
+    "planner_1920x1080_Largex2_busy": "p10-busy-1920x1080-large-2x-font.png",
+    "planner_1280x800_Largex2_busy": "p11-busy-1280x800-large-2x-font.png",
+    "planner_1280x800_Smallx2_todo": "p12-todo-1280x800-small-2x-font.png",
+    "planner_1920x1080_Largex2_busy_end": "p13-busy-1920x1080-large-2x-font-scrolled.png",
 }
 
 DETAILS = [
@@ -142,14 +147,17 @@ _fonts = {}
 
 
 def font(key):
+    # "Large*2": the game's font size option at 2x (the test measures every glyph twice as wide and tall)
     if key not in _fonts:
+        base, _, scale = key.partition("*")
+        cw = CW.get(base, 7) * (int(scale) if scale else 1)
         size = 8
-        while ImageFont.truetype(MONO, size + 1).getlength("M") <= CW.get(key, 7) + 0.01:
+        while ImageFont.truetype(MONO, size + 1).getlength("M") <= cw + 0.01:
             size += 1
         # fractional size that gives the exact advance
         f = ImageFont.truetype(MONO, size)
         adv = f.getlength("M")
-        _fonts[key] = ImageFont.truetype(MONO, size * CW.get(key, 7) / adv) if adv else f
+        _fonts[key] = ImageFont.truetype(MONO, size * cw / adv) if adv else f
     return _fonts[key]
 
 

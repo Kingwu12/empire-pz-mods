@@ -1624,6 +1624,29 @@ local function sectionK(expect)
   w:showTab("crew")
   expect("K a tab switch clears the answer", w.handsMsg == nil)
   w:close()
+  -- 2 Dec 2026 (84_CrewHunger): 76's food card comes first; below 2 days of food it is red, and so is the tab's badge
+  do
+    local keepCard = E.foodCard
+    local function foodScene(tone, text)
+      E.foodCard = function() return {need = {text = text, tip = "t", fix = E.plannerStep(), tone = tone, key = "food"}} end
+      local wf = openScene("Medium", 1920, 1080, "demo", "hands")
+      frame(wf)
+      return wf
+    end
+    local wf = foodScene("bad", "Food for 1.4 days: 6,120 kcal in storage, the crew of 2 eat 4,400 kcal a day.")
+    local fv = wf.handsView
+    local bdg = wf.tabStrip:badge("hands")
+    expect("K food for 1.4 days: a red card on top, Best jobs at its right", textsHere(fv, "Food for 1.4 days") ~= nil
+      and hasFill(C.redRow, fv) and (E.plannerStep() == nil or textsHere(fv, "Best jobs", C.white) ~= nil))
+    expect("K ... and the tab's badge is red (four cards)", bdg and bdg.n == "4" and sameCol(bdg.col, C.redBtn), bdg and bdg.n)
+    wf:close()
+    wf = foodScene(nil, "Food for 3.4 days: 15,000 kcal in storage, the crew of 2 eat 4,400 kcal a day.")
+    bdg = wf.tabStrip:badge("hands")
+    expect("K food for 3.4 days: an amber card, no red, the badge amber", textsHere(wf.handsView, "Food for 3.4 days") ~= nil
+      and not hasFill(C.redRow, wf.handsView) and bdg and sameCol(bdg.col, C.amberFill))
+    wf:close()
+    E.foodCard = keepCard
+  end
   -- everything at once: three bases, the list scrolls to its last filed line, nothing overlaps at any position
   local wh = openScene("Large", 800, 600, "hard", "hands")
   frame(wh)
@@ -2091,7 +2114,9 @@ local MUTANTS_K = {
   {"the tab never follows the switch", "self.handsMsg = (not ok) and { ok = false, text = tostring(msg or \"\") } or nil\n        self:refresh(false)",
    "self.handsMsg = (not ok) and { ok = false, text = tostring(msg or \"\") } or nil"},
   {"a need's button does nothing", "win:onHandsFix(h.data)", "local _ = 0"},
-  {"the badge counts nothing", "local n = #(((d.hands or {}).needs) or {})", "local n = 0"},
+  {"the badge counts nothing", "local n, red = #list, false", "local n, red = 0, false"},
+  {"the food card never red (84)", "local bad = nd.tone == \"bad\"", "local bad = false"},
+  {"the badge never red (84)", "if type(nd) == \"table\" and nd.tone == \"bad\" then red = true end", "if false then red = true end"},
   {"the amber cards stay when switched off (76)", "        if v.on then\n            if not b.collection then", "        if true then\n            if not b.collection then", 2},
   {"the shared pen gets no button (76)", "                        if ok and type(a) == \"table\" then fix = a end", "", 2},
   {"no manure-crate card (76)", "if own > 0 and not b.dung then", "if false then", 2},

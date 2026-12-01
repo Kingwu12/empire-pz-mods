@@ -227,8 +227,10 @@ end
 -- THE BILL FOR A DAY AWAY, in one place: a game day's rise of hunger and thirst and the point she eats or drinks at,
 -- all read from NPC Crew's own tables (Needs.Rate, Needs.GetCritical() / Needs.Critical, NeedsRateMult as NPC Crew reads
 -- it). 3.14.93.1: 1.2 and 2.0 an hour, eat at 70 (a worker's; 40 while relaxing): about 0.41 meals and 0.69 drinks a day
--- at NeedsRateMult 1. 76's hungerModel shows the same numbers in the window. A more realistic food bill (King may ask)
--- changes here. nil when NPC Crew's needs cannot be read: nothing is charged.
+-- at NeedsRateMult 1. 76's hungerModel shows the same numbers in the window. 2 Dec 2026 (King: "Realistic, 2 a day"):
+-- with 84_CrewHunger a day's hunger is its DAY_PTS (140: two meals of 1,100 kcal), whatever NeedsRateMult is (0 still
+-- means needs off), and a meal is paid in calories (mealOf below). nil when NPC Crew's needs cannot be read: nothing is
+-- charged.
 local function needRates()
     local N = type(BanditsNPC) == "table" and BanditsNPC.Needs or nil
     if type(N) ~= "table" or type(N.Rate) ~= "table" then return nil end
@@ -238,7 +240,10 @@ local function needRates()
     at = at or tonumber(N.Critical)
     if not (h and t and at and at > 0) then return nil end
     local mult = needsMult()
-    return { hunger = h * mult * 24, thirst = t * mult * 24, at = at }
+    local hDay = h * mult * 24
+    local H = EmpireCrewHunger
+    if isFn(H, "dayRise") then pcall(function() hDay = tonumber(H.dayRise()) or hDay end) end
+    return { hunger = hDay, thirst = t * mult * 24, at = at }
 end
 M.needRates = needRates
 
@@ -271,9 +276,8 @@ local function foodTypes(job, bc)
 end
 -- one meal of hers out of base storage: the food NPC Crew would have her eat first (FoodRules.EatsBefore: soonest to
 -- spoil, then its rank, then the smallest); its full type, or nil (nothing she may eat)
-local function eatOne(job, bc)
+local function pickType(job, bc, ok)
     local FR = BanditsNPC.FoodRules
-    local ok = mayEat(job.b)
     local best, bestD = nil, nil
     for _, ft in ipairs(foodTypes(job, bc)) do
         local e = bc.byType[ft]
@@ -291,8 +295,50 @@ local function eatOne(job, bc)
             if first then best, bestD = ft, d end
         end
     end
+    return best
+end
+local function eatOne(job, bc)
+    local ok = mayEat(job.b)
+    local best = pickType(job, bc, ok)
     if not best then return nil end
     return CU().takeItem(bc, best, ok) ~= nil and best or nil
+end
+
+-- 84_CrewHunger: one meal of hers out of base storage, by calories (her hunger x KCAL_PT): piece after piece in NPC Crew's
+-- order (pickType), the last only in part when it holds more than she still needs (84's eatPart, the vanilla way: the
+-- rest stays in the box). Each piece booked in 76 as an away meal with its calories (a part: calories only). Returns the
+-- hunger points it is worth (100 for a food with no calories, NPC Crew's own meal) and the pieces touched (0: nothing
+-- she may eat).
+local function mealOf(job, bc, h)
+    local H, cu, b, p = EmpireCrewHunger, CU(), job.b, job.p
+    local Ec = EmpireCrewEconomy
+    local ok = mayEat(b)
+    local need = h * H.KCAL_PT
+    local ate, n, max = 0, 0, (type(H.CFG) == "table" and tonumber(H.CFG.ITEMS_MAX)) or 40
+    while n < max and ate < need - 0.5 do
+        local ft = pickType(job, bc, ok)
+        if not ft then break end
+        local it = isFn(cu, "peekItem") and cu.peekItem(bc, ft, ok) or nil
+        local kc = it and H.kcalOf(it) or nil
+        local part = kc and H.eatPart(it, need - ate, kc) or nil
+        if part then
+            ate, n = ate + part, n + 1
+            if isFn(Ec, "noteAte") then pcall(Ec.noteAte, b, ft, true, p.d, part, true) end
+            break
+        end
+        local got = cu.takeItem(bc, ft, ok)
+        if got == nil then break end
+        n = n + 1
+        local k = H.kcalOf(got)
+        if isFn(Ec, "noteAte") then pcall(Ec.noteAte, b, ft, true, p.d, k) end
+        if not k then return 100, n end
+        ate = ate + k
+    end
+    return H.points(ate), n
+end
+local function realistic()
+    local H = EmpireCrewHunger
+    return isFn(H, "points") and isFn(H, "eatPart") and isFn(H, "kcalOf") and tonumber(H.KCAL_PT) ~= nil
 end
 
 -- the base's water spots (NPC Crew's own list for the base), the water object on each, once a settle
@@ -637,6 +683,27 @@ local function finishJob(job)
     dropJob(job)
 end
 
+-- 84_CrewHunger: her hunger over a day away: it rises by the day's hunger, and every time it reaches the eat point she eats
+-- a meal (two a day at 140 a day and 70); storage short of food: she stays hungry the rest of the day. Her hunger at the
+-- day's end.
+local function hungerDay(job, bc, r)
+    local p = job.p
+    local R = math.max(0, tonumber(r.hunger) or 0)
+    local h = clamp(tonumber(p.nd.hunger) or 0, 0, 100)
+    for _ = 1, 12 do
+        if h >= r.at then
+            local pts, n = mealOf(job, bc, h)
+            if (n or 0) > 0 then p.ate = (p.ate or 0) + 1 end
+            h = math.max(0, h - (tonumber(pts) or 0))
+            if h >= r.at then shortNote(p, "food", "food"); break end
+        end
+        if R <= 0 then break end
+        local rise = math.min(R, r.at - h)
+        h, R = h + rise, R - rise
+    end
+    return clamp(h + R, 0, 100)
+end
+
 -- her hunger and thirst over a day she was away (NPC Crew's rise), her meal and drink when one reaches the eat point,
 -- booked in 76 on that day (a meal as an away meal); her needs for the day's grant (the rest as she left them). NPC
 -- Crew's needs not readable: nothing charged, her needs stay as she left them (said once)
@@ -657,7 +724,9 @@ local function feedDay(job, bc)
     local h = clamp((tonumber(p.nd.hunger) or 0) + r.hunger, 0, 100)
     local t = clamp((tonumber(p.nd.thirst) or 0) + r.thirst, 0, 100)
     local Ec = EmpireCrewEconomy
-    if h >= r.at then
+    if realistic() then
+        h = hungerDay(job, bc, r)
+    elseif h >= r.at then
         local ft = eatOne(job, bc)
         if ft then
             h = math.max(0, h - 100)
@@ -731,7 +800,7 @@ end
 local function stillHere(job, here)
     if not here[job.z] then return false end
     local b = nil
-    pcall(function() b = BanditBrain.Get(job.z) end)
+    if job.z then pcall(function() b = BanditBrain.Get(job.z) end) end
     return b == job.b
 end
 

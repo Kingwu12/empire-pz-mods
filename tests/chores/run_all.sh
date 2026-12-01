@@ -73,8 +73,9 @@ run crewwork   $Q/75_CrewWork.lua tests/chores/crewwork_test.lua $Q/62_CrewReloa
 run crewpipes  $Q/75_CrewWork.lua tests/chores/crewpipes_test.lua $Q/62_CrewReloader.lua $Q/76_CrewEconomy.lua
 run crewecon   $Q/76_CrewEconomy.lua tests/chores/crewecon_test.lua $Q/78_CrewEconomyUI.lua
 run crewcatchup $Q/81_CrewCatchUp.lua tests/chores/crewcatchup_test.lua $Q/75_CrewWork.lua $Q/62_CrewReloader.lua \
-    $Q/76_CrewEconomy.lua
+    $Q/76_CrewEconomy.lua $Q/84_CrewHunger.lua
 run crewawaywork $Q/84_CrewAwayWork.lua tests/chores/crewawaywork_test.lua $Q/76_CrewEconomy.lua
+run crewhunger $Q/84_CrewHunger.lua tests/chores/crewhunger_test.lua $Q/76_CrewEconomy.lua
 run crewui     $Q/78_CrewEconomyUI.lua tests/chores/crewui_test.lua $Q/76_CrewEconomy.lua $Q/63_CrewAutoJobs.lua \
                tests/chores/npccrew_standin.lua
 run crewplanner $Q/80_CrewPlanner.lua tests/chores/crewplanner_test.lua $Q/63_CrewAutoJobs.lua $Q/76_CrewEconomy.lua \
@@ -103,6 +104,11 @@ if [ -n "${VANILLA_ITEMS:-}" ]; then
   run stockpiles EmpireStockpiles/42/media/lua/server/Items/EmpireStockpiles.lua tests/chores/stockpiles_test.lua \
       "$VANILLA_ITEMS/ProceduralDistributions.lua" "$VANILLA_ITEMS/Distributions.lua"
 fi
+# King's 1-2 Dec logs: 339 stack traces from BanditBrain.Get(nil). A pcall catches the error, but the real game
+# still prints a 30-line stack trace for it, so a one-line pcall'd BanditBrain.Get(x) must check x first.
+bg=$(find Empire* -name '*.lua' -print0 | xargs -0 perl -ne 'if (/pcall\(function\(\).*?BanditBrain\.Get\(([\w.]+)\)/) { my $q = quotemeta($1); print "$ARGV:$.\n" unless /if $q then|$q and BanditBrain\.Get/ } close ARGV if eof')
+if [ -n "$bg" ]; then failed=1; echo "FAIL brainget: pcall'd BanditBrain.Get without a nil check at:"; printf '%s\n' "$bg"
+else echo "ok   brainget: every pcall'd BanditBrain.Get checks its argument"; fi
 # PC tool (PowerShell): adds new preset mods to an existing save. Skips itself when pwsh is missing.
 if out=$(bash tests/tools/add_to_save_test.sh 2>&1); then printf '%s\n' "$out" | tail -1
 else failed=1; printf '%s\n' "$out" | grep -E 'FAIL' | head -20; fi

@@ -171,7 +171,7 @@ end
 -- the brain of a loaded entry (its body's), else the roster's; never BanditBrain.Get(nil)
 local function liveBrain(e)
     local b = nil
-    if e.zombie and isFn(BanditBrain, "Get") then pcall(function() b = BanditBrain.Get(e.zombie) end) end
+    if isFn(BanditBrain, "Get") then pcall(function() if e.zombie then b = BanditBrain.Get(e.zombie) end end) end
     if type(b) ~= "table" then b = e.brain end
     return type(b) == "table" and b or nil
 end
@@ -559,7 +559,7 @@ local function fellOne(job, t, axe)
     if walk + blows * CFG.CHOP / CFG.FRAMES > workLeftSec(p) + EPS then axeBack(axe, st); return "notime" end
     local before = itemsOn(sq)
     if left <= 0 then
-        pcall(function() Fs.lastChopMs = getTimestampMs() end)   -- as ChopBlow: FindStump looks again for a fresh stump
+        if Fs then pcall(function() Fs.lastChopMs = getTimestampMs() end) end   -- as ChopBlow: FindStump looks again for a fresh stump
         pcall(function() tree:toppleTree() end)
         if treeOf(sq) == tree then                 -- did not fall (it would on a server): left to her live job
             axeBack(axe, st)
@@ -817,7 +817,7 @@ end
 local function stillHere(job, here)
     if not (job.z and here[job.z] and isFn(BanditBrain, "Get")) then return false end
     local b = nil
-    pcall(function() b = BanditBrain.Get(job.z) end)
+    pcall(function() if job.z then b = BanditBrain.Get(job.z) end end)
     return b == job.b
 end
 

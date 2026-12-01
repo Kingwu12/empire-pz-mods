@@ -440,20 +440,26 @@ missed days are settled in one go when the body is back at the base.
   pipeCharge: the same takes as live), the trade's fallback line when short, at most 72 batches a day (24 h at 20
   minutes a batch). What is left joins the balance (at most the carry cap). Skill grows as live. Tested: the smith away
   days 2-4 makes the same 120 nails and keeps the same 1.74 points as working those days live.
-- **Food and water:** hunger and thirst rise at NPC Crew's rate, read from its own tables (Needs.Rate: 1.2 and 2.0 a
-  game hour in 3.14.93.1, x NeedsRateMult: 28.8 and 48 a day at 1; NPC Crew's needs not readable: nothing charged). The
-  bill is worked out in one function, `needRates` in 81: a more realistic food bill changes there. At NPC Crew's eat point for a worker (NeedsCritical 70) one food comes out of base storage
-  (NPC Crew's FoodRules: what the member may eat, the one that spoils first; a piece is a full meal) or one drink from
-  a base water spot (NPC Crew's own list: a lake or a well costs nothing, a barrel or a piped sink gives 1.2 l x thirst
-  / 100). At mult 1 that is a meal about every 2.4 days and a drink about every 1.5 days. NPC Crew's "about once a day"
-  is a relaxing member's (eat point 40). No food or no water: the need keeps rising, and 75's rule takes the work
-  (hungry or thirsty: lower wellbeing; 90: no work that day). The brain's needs are not written back: the body comes
-  back with the needs it had when it left.
+- **Food and water:** the rates come from one function, `needRates` in 81. Hunger rises 140 a day, 84_CrewHunger's
+  (`EmpireCrewHunger.dayRise()`, below; at NeedsRateMult 0 nothing). Without 84: NPC Crew's own 1.2 a game hour x
+  NeedsRateMult (28.8 a day at 1) and the old bill (one piece a meal, below). Thirst rises at NPC Crew's rate, read from
+  its own tables (Needs.Rate.thirst 2.0 a game hour in 3.14.93.1, x NeedsRateMult: 48 a day at 1; NPC Crew's needs not
+  readable: nothing charged). Every time hunger reaches NPC Crew's eat point for a worker (NeedsCritical 70) the member
+  eats one meal out of base storage: piece after piece in NPC Crew's order (FoodRules: what the member may eat, the one
+  that spoils first) until the calories cover the hunger (70 points is 1,100 kcal), at most 40 pieces; the last piece
+  only in part when it holds more than is still needed (84's `eatPart`: the rest stays in the box, a pot of stew feeds
+  several meals); a piece with no calories is a full meal. That is 2 meals a day. A drink is one from a base water spot
+  (NPC Crew's own list: a lake or a well costs nothing, a barrel or a piped sink gives 1.2 l x thirst / 100), about
+  every 1.5 days at mult 1. No food or no water: the need keeps rising, and 75's rule takes the work (hungry or thirsty:
+  lower wellbeing; 90: no work that day). The brain's needs are not written back: the body comes back with the needs
+  it had when it left.
 - **Goods** go into the box the sorter picks (75's homeFor over base storage, never a fridge). No box with room: that
   line stops for the day ("room in base storage").
 - **The books (76):** each batch, meal and drink is booked on the day it was for (noteJob, noteAte and noteDrank take
-  the day), so the 7-day averages count those days. A meal is booked as an away meal (`noteAte(brain, ft, true, day)`:
-  also in `r.ateAway`), so the window's "meals a day each, near you" leaves it out. Members who are not settled (below) have nothing on those days.
+  the day), so the 7-day averages count those days. Each piece of an away meal is booked as an away meal with its
+  calories (`noteAte(brain, ft, true, day, kcal)`: also in `r.ateAway` and `r.kcalAway`; a piece eaten in part books
+  only its calories, `noItem`), so the window's "near you" figure leaves it out. Members who are not settled (below)
+  have nothing on those days.
   `noteGathered(brain, jobKey, fullType, n, day)` books goods gathered for free by base job (water as "water", in
   drinks); 84 books a forester's away logs with it (below).
 - **Never twice:** the member is stamped to today before anything is paid. The days to settle and the progress (the day
@@ -475,7 +481,7 @@ missed days are settled in one go when the body is back at the base.
   does nothing.
 - **Back at night:** a member asleep on 81_CrewSleep's night plan (NPCRoutine in bed until 6:00) is read by the job
   they hold by day (`EmpireCrewSleep.dayProg`, as 63 and 80 read it), so the days missed are still settled.
-- Test: `tests/chores/crewcatchup_test.lua` (70 checks, 11 mutations).
+- Test: `tests/chores/crewcatchup_test.lua` (79 checks, 14 mutations).
 
 ### The forester while you're away (84_CrewAwayWork, 2 Dec 2026)
 
@@ -590,9 +596,10 @@ are felled, silently, and the logs go where the live job puts them.
 
 Empire menu > Crew economy. One wide window (1180 x 720), a header and two tabs.
 
-- **Header:** crew count, how many are working, idle, unwell and away; meals eaten today and per day (7-day average);
-  food items in base storage and how many days that lasts at that rate (red under 3 days); the top three goods per day;
-  drinks of water. A "Work days: ON/OFF" switch at the right.
+- **Header:** crew count, how many are working, idle, unwell and away; meals eaten a day (7-day average, by calories
+  with 84: "Food: 3 meals a day (7-day), food for about 1.4 days (6,120 kcal in storage)"), and how many days the food
+  the crew may eat in base storage lasts the whole crew at 2 meals a day each (red under 3 days); the top three goods
+  per day; drinks of water. A "Work days: ON/OFF" switch at the right.
 - **Workers tab:** one row per crew member: name, job (trade and bench tier, or base job), status (working on what, or
   idle / unwell / away and why: "points spent", "shelves full", "no materials", "short of materials", "starving", "no
   bench"...), trade skill and days to the next level, work points today and left, wellbeing with its reasons, and what
@@ -607,17 +614,74 @@ Empire menu > Crew economy. One wide window (1180 x 720), a header and two tabs.
   per item), each for today and as a day on the 7-day average. Green is a gain, red a loss. A pipeline batch is booked
   with the items it took from storage.
 - **Hands off tab:** the switch (the same one as "Crew hands off" in the Empire menu) and one sentence on what it does.
-  Amber cards are what only you can do, each with the button that helps: no collection or manure crate, goods with no
-  storage that has room, a pen two crew bases share (Open the Animals tab), a pen with no keeper (Best jobs). Then the
+  Amber cards are what only you can do, each with the button that helps: food for under 5 days ("Food for 3.4 days:
+  ..."; red under 2 days, and the tab's badge turns red: Best jobs), no collection or manure crate, goods with no
+  storage that has room, a pen two crew bases share (Open the Animals tab), a pen with no keeper (Best jobs). With 5
+  days or more, the food is one line at the top ("Food: for 9 days (... in storage, the crew of 4 eat 8,800 kcal a
+  day)"). Then the
   crates (which box, set for you or by you), the pens (keeper, raking, troughs) and what was filed lately. Filing runs
   only while you are in your Empire base.
 
 How the books are kept: meals are **counted, not estimated**. NPC Crew's eat calls (Routine.EatFromInventory /
 EatFromContainer) take the food out of a container and call Storage.TellServerRemoved for it; the window books the item
-seen inside the meal. A meal whose item was not seen is booked as "food (kind not seen)". Drinks are counted from
+seen inside the meal, with its calories (`r.kcal`; a piece eaten in part books only the calories it gave). A meal whose
+item was not seen is booked as "food (kind not seen)". With 84 the food line counts meals by calories (1,100 kcal a
+meal); a day booked before 84 (pieces, no calories) is left out of the calorie average. Drinks are counted from
 Routine.DrinkFromInventory and DrinkAt. Goods and materials are booked when each batch starts (75's TakeInputs hook).
 The books keep today and the 7 days before (ModData "EmpireCrewEconomy"). The average is over the whole days on the
 books, so the first day shows today's numbers only.
+
+## Realistic hunger: 2 meals a day (84_CrewHunger, 2 Dec 2026)
+
+King (asked how much the crew should eat): "Realistic, 2 a day". NPC Crew 3.14.93.1 raises hunger 1.2 a game hour
+(x NeedsRateMult, x an affinity factor from 1.0 down to 0.6) and takes 100 off for any piece of food, a crisp the same
+as a pot of stew: a member ate one item every 2.4 days. 84 changes that for King's recruited crew only, by wrapping NPC
+Crew's functions (nothing of NPC Crew is edited). All the numbers are in 84 (`DAY_KCAL`); 76, 80 and 81 read them.
+
+- **One number:** `DAY_KCAL = 2200` a game day, in 2 meals of 1,100 kcal. Hunger rises 140 points a day (5.83 a game
+  hour): twice from NPC Crew's eat point (70) to 0. A hunger point is 15.7 kcal.
+- **The rise:** Needs.Update is wrapped; while it runs, `Rate.hunger` is set so the rise is 5.83 an hour whatever
+  NeedsRateMult and the affinity factor are (both divided out), then put back. NeedsRateMult 0 stays NPC Crew's "needs
+  off": nobody gets hungry, the food card says so, and no food is counted as eaten.
+- **A meal:** Routine.EatFromInventory (the bag) and EatFromContainer (a food crate) are wrapped; one call is one meal.
+  The member eats piece after piece in NPC Crew's own order through NPC Crew's own call until the calories cover the
+  hunger (hunger x 15.7 kcal), at most 40 pieces. Needs.Reduce is wrapped: NPC Crew's -100 right after the meal (within
+  1 s) becomes the meal's calories in points (kcal x 140 / 2200). A relaxing member (eat point 40) eats smaller meals
+  more often: the same 2,200 kcal a day.
+- **Part of a piece:** a food holding more than the member still needs is eaten in part, the vanilla way:
+  `Food:multiplyFoodValues(1 - part)`, the call vanilla's ISAddBaitAction makes, which scales hunger, calories and the
+  nutrients. The rest stays where it was (a 5,000 kcal stew feeds four and a half meals). Vanilla's crumb rule: a rest
+  worth less than 0.01 hunger is eaten too. A part from the bag is written to the member's saved bag the way NPC Crew
+  writes a bait portion (Persistence.ConsumedUse field "h"). When the piece does not shrink, it is eaten whole.
+- **Food with no calories:** NPC Crew's own full meal (-100), and the meal ends with it.
+- **Nothing left:** the hunger stays up, and NPC Crew ends the routine itself. A crate with no food at all used to give
+  40 points a pass for nothing; it now answers "refused" (NPC Crew's own no-credit end) and the spot counts as an empty
+  food spot (Routine.IsDeadFood) until food is in it again (looked into at most every 5 s, 64 spots remembered).
+- **Hunger 100:** NPC Crew does nothing at 100 ("needs in this mod have NO mechanical consequence", Routine.lua). The
+  profile says Hungry from 45 and Starving from 75; 75_CrewWork lowers wellbeing and gives no work points from 90.
+- **Thirst is not changed:** NPC Crew's 2.0 a game hour (48 a day at mult 1); a worker drinks at 70, about 0.69 drinks
+  a day (1.2 a day while relaxing at 40); each drink takes 100 off. A bag sip is 0.5 l, a tap or barrel 1.2 l x
+  thirst / 100 (0.84 l at 70): about 0.6 l a day. A realistic 2 l a day would be about 167 a day (6.9 an hour) with the
+  tap rule, about 2.4 drinks a day, with sips sized by thirst. Not built: King's call.
+- **Books (76):** each piece is booked with its calories (`noteAte(..., kcal)`), a part with its calories only. The
+  food line reads "Food: N meals a day", with the calories in the hover. `M.economy().food` carries `kcalToday`,
+  `kcalAvg`, `stockKcal`, `needKcal` and `crew`; `M.foodKcal()` is the calories of the food the crew may eat in base
+  storage (cached as the stock is), `M.foodDays()` the days it lasts the whole crew.
+- **Hands off food card (76):** "Food for N days: ... in storage, the crew of N eat ... a day." Under 5 days it is a
+  card with a Best jobs button; under 2 days the card and the tab's badge are red.
+- **Away (81):** the same meals, by calories, from base storage (see While you're away).
+- **Multiplayer:** nothing is installed (the server eats).
+- **Console:** once a session, `[EmpireCrewHunger] realistic: 2 meals a day (2200 kcal), 5.83 a game hour,
+  NeedsRateMult 1` (or "NeedsRateMult 0: NPC Crew's needs are off, the crew never get hungry"); a function it could not
+  find is named on the same line ("-- not found: ...").
+- **The day of a member (lifecycle):** awake and working, hunger rises 5.83 an hour and the member eats at 70 (about
+  every 12 hours); asleep in bed (81_CrewSleep) hunger keeps rising as NPC Crew's Update runs while the body is loaded;
+  away or unloaded, Update skips the time (no body) and 81 charges the days by calories when the body is back, never
+  twice (settled days join the granted days); after a reload the hooks are put on again at load (idempotent) and a
+  part-eaten bag piece comes back from the saved "h"; out of food the member stays hungry, and at 90 earns no work
+  points until food is in storage again. The food card counts NPC Crew's own crew list (Squad.Collect).
+- Test: `tests/chores/crewhunger_test.lua` (83 checks, with mutations), plus the H section of `crewcatchup_test.lua`,
+  the food line of `crewplanner_test.lua` and the food card of `crewui_test.lua`.
 
 ## Work areas (63_CrewAutoJobs + 78, 1 Dec 2026)
 
@@ -813,37 +877,62 @@ Orders tab; the ten-minute and hourly events keeping up while King sleeps throug
 
 King (1 Dec 2026): "auto sort each NPC with job that best efficient the supply chain... from giving NPC bottom work
 first like the farmer... and if the job requires me to do things like define areas or build things it will show and let
-me know". `EmpireCrewPlanner.open(player)` shows the plan; `plan(player)`, `apply(player, plan)` and `status()` do the
-same without the window. Single player only.
+me know". King (2 Dec 2026): "i can't just one click assign all to best positions right? most needed things... like
+right now we have two on foresting... no need". `EmpireCrewPlanner.open(player)` shows the plan; `plan(player)`,
+`apply(player, plan)` and `status()` do the same without the window. Single player only. The Empire menu's Best jobs
+and the Crew economy window's Best jobs button open the same window.
+
+**One click sorts everyone.** Assign all plans every member again from the most needed job down. A member keeps their
+job only when it is still the best place for them.
 
 **The order, per crew base (bottom up).**
 
-1. **Survival.** A water carrier, only when the base has a water list. Then food: farmer, animal keeper (only with an
-   animal zone), the hunter's work line, fisher, one cook. One food worker per 5 crew. One more under 7 days of food, a
-   third of the crew under 3 days, one fewer from 14 days (76's books: meals eaten a day against food in storage).
-2. **Upkeep.** No sorter (King, 1 Dec 2026): Empire Sort keeps the base storage and hands off files the crew's
+1. **Water.** A water carrier, only when the base has a water list.
+2. **Food.** Farmer, animal keeper (only with an animal zone), the hunter's work line, fisher, one cook. One food worker
+   per 5 crew. One more under 7 days of food, a third of the crew under 3 days, one fewer from 14 days (76's `foodDays`:
+   the calories of the food the crew may eat in base storage against the whole crew at 2,200 kcal a day each; without
+   84, meals eaten a day against food items in storage). The line reads "Food lasts 6 days (8 meals a day, 52,800 kcal
+   in storage)".
+3. **Upkeep.** No sorter (King, 1 Dec 2026): Empire Sort keeps the base storage and hands off files the crew's
    crates into it, so nobody is put on NPC Crew's Sorter job (Best jobs or the hourly pass). A member sorting today gets a real job.
-3. **Raw materials.** A forester, then the scavenging trades (75's work lines) that have a free bench. A trade the ammo
+4. **Raw materials.** A forester, then the scavenging trades (75's work lines) that have a free bench. A trade the ammo
    chain waits on goes first.
-4. **Processing.** The ammo chain's makers: medic (nitre, gunpowder), smith (heads, casings), reloader. One more worker
+5. **Processing.** The ammo chain's makers: medic (nitre, gunpowder), smith (heads, casings), reloader. One more worker
    for the trade that makes the good the chain is waiting on (75's bottleneck, a good under 3 days), but not while that
    trade is already short of inputs. A missing station or loot is a to-do, not a worker. With pipelines off: the
    reloader only.
-5. **Spare hands.** Anyone still free gets a ready job they are best at (two per base job at most).
+
+**No second one on a job without a need.** One worker per job. Crew left over go, in this order:
+
+1. food when it runs short: up to what the food jobs hold under 3 days of food, 2 under 7 days;
+2. the forest when 75 says logs are short (a maker short of logs, or logs the build chain's bottleneck);
+3. a needed job that can't start yet: they keep what they do until it can, and King gets a to-do;
+4. food by the days: 1 under 14 days or while the days are not known yet, none from 14 days;
+5. the raw-material trades with a free bench;
+6. any ready job, one nobody has before a second one on a job (two per base job at most).
+
+A second one's row says why: "second one: food lasts 4 days", "second one: logs run short", "second one: nothing else
+is ready". A member left over keeps the job they do now.
 
 **Who gets which job.**
 
 - **Fit.** NPC Crew's own skill for base jobs (farming, fishing, strength for the forester...), 75's trade level for
   trades, +2 when the NPC Crew profession matches (a Farmer on the fields).
-- **Staying put.** Whoever does a job now keeps it. A member at level 4 or more in their job moves only for 3 levels of
-  gain, or when food runs under 3 days. A lower rung pulls a worker from a higher one (food before ammo). Two members
-  swap when together they gain 3 levels.
-- **Never moved.** Anyone set by hand, following the player, on guard, on a shift plan, or not the player's to command.
-- **Set by hand** is the planner's own record (63 can't tell). It covers a job given in the Crew economy window, and a
-  job change seen between two looks (each game hour, each plan) that neither 63 nor the planner made, which means NPC
-  Crew's own windows. It clears when the member goes back to relaxing. A click on a row sets or clears it.
-- **Away, outside the base area, or unwell** (starving, parched, exhausted, knocked down): planned, marked "applies when
-  back" / "applies when well". Tried again every game hour for 3 days.
+- **Staying put.** Staying is worth a level. A member at level 4 or more in their job moves only for 3 levels of gain,
+  or when food runs under 3 days. A lower rung pulls a worker from a higher one (food before ammo). Two members swap
+  when together they gain 3 levels.
+- **Never moved.** Anyone following the player, on guard, told to stay (NPC Crew's Stay), on a shift plan, or not the
+  player's to command. They show under "No change" with what they do ("Following you", "On guard", "Staying put").
+- **Kept here.** A click on a name keeps that member where they are, until the next click or until they go back to
+  relaxing (ModData `EmpireCrewPlanner.pin`). Only this stops Assign all.
+- **Given by hand** is the planner's own record (63 can't tell): a job given in the Crew economy window, and a job
+  change seen between two looks (each game hour, each plan) that neither 63 nor the planner made, which means NPC
+  Crew's own windows. It keeps the morning re-plan off them and no more: Assign all moves them (the row shows it
+  first). It clears when the member goes back to relaxing or the planner moves them.
+- **Away, unwell or asleep** (outside the base area or not loaded; starving, parched, exhausted, knocked down; in bed
+  on 81's night plan, 22:00 to 6:00): planned, and the row says "starts when back", "starts when well" or "asleep
+  until 6:00". Busy right now (eating, resting or hurt, in the middle of something, in a vehicle, a bench hand-over):
+  planned, starts after. All of them are tried again every game hour for 3 days.
 
 **For you to do.** A planned job that can't start yet gets one line saying what to do, where, and who starts then:
 
@@ -853,31 +942,46 @@ same without the window. Single player only.
 - the stations 75 says the ammo chain lacks (furnace, forge, kiln, power for the Electrolysis Setup);
 - up to two things from 75's wanted list to bring back.
 
-The lines come in chain order, at most 10. A line gets an Open button when 63's check hands back the NPC Crew tool.
+The lines come in chain order, at most 10, one line each. A line gets an Open button when 63's check hands back the NPC
+Crew tool.
 
-**Apply.**
+**Assign all.**
 
 - Every move goes through 63's assignOne: the profession change, the bench, the crate, the standing order and Auto, or
   the base job's own order.
 - Members leaving a trade go first. Their bench is handed to whoever takes that trade up (NPC Crew's ReleaseBench).
 - One halo, and one console line per member.
 
-**Re-plan every morning** (on by default). At the first game hour from 6:00, at most one member moves, only for a clear
-gain: an idle member, food short, or 3 levels. Never a member set by hand. One halo, one console line.
+**Re-plan every morning** (on by default). At the first game hour from 6:00, at most one member moves, the most needed
+rung first, only for a clear gain: an idle member, food short, 3 levels, or leaving a job that has more workers than
+the plan wants. Never a member kept here or given a job by hand. One halo, one console line.
 
-**The window.** One row per member: name, now -> planned, a short reason (the skill and why the job is needed). Changed
-rows are lit, and a row whose job waits says what for. Below the rows: "For you to do" and "Not enough crew for: ...".
-When the to-dos are further down, the head says how many and the bottom line says "More below"; a click on either
-shows them.
-At the bottom: Re-plan every morning ON/OFF, Apply, Cancel. 78's kit and colours, the Crew economy window's text size,
-600 x 440 at the least. It plans again at most every 3 s while open, never per frame.
+**The window.** Built to read in seconds:
+
+- the top line counts the crew by area, one chip each: "Water 1 | Food 3 | Logs 1 | Benches 4 | Waiting 2 |
+  Following 1". One row in the heading font, else one row in the body font, else two rows, else as many as it takes;
+- one line under it: "6 of 12 crew move, 3 wait for you. 6 to-dos below. Food lasts 2 days." (shorter when narrow);
+- one lit line per member who moves: name, now -> planned, a short reason (a wait in amber, a later start in blue);
+- "For you to do": one line each, with its Open button;
+- "No change (N)": everyone else, quiet, one line each with their skill or the order they are on;
+- at the bottom: Re-plan every morning ON/OFF, **Assign all** (the coloured button), Cancel.
+
+When the to-dos are further down, the head says how many and the bottom line says "More below: 6 to-dos (click to
+show)"; a click on either shows them. 78's kit and colours, the Crew economy window's text size. It opens sized from
+the text height (44 text heights wide, 30 tall, so the game's 2x font gets a bigger window), within 90% of the screen,
+and 600 x 440 at the least. It plans again at most every 3 s while open, never per frame.
 
 **Not checked in the game yet (Best jobs).**
 
-- That NPC Crew's own job windows change the program the planner looks at (how a hand-set job is seen).
+- That NPC Crew's own job windows change the program the planner looks at (how a job given by hand is seen).
 - That EveryHours fires on the client in single player (63's hourly pass relies on it too).
 - The bench hand-over (ReleaseBench) inside one apply, and a waiting taker later finding the bench taken.
-- 63's OPEN.* third value: no OPEN returns one yet, so no Open button shows until a builder adds the tool.
+- A sleeper's move landing after 6:00: the tests stub 81's bedtime; the real hand-off from 81's night plan back to the
+  job, then the pending move, is not seen.
+- The window in the game's own fonts: the tests measure a fixed width per character (Small 7, Medium 9, Large 12 px,
+  twice that at 2x), so real proportional text is narrower or wider in places.
+- Old saves: a job remembered as set by hand no longer locks anyone, and a click made before this version (stored as
+  set by hand) is not a "kept here": click the name again.
 - Forest areas: NPC Crew keeps no tile range for them, so the to-do names none.
 
 ## Crew presence (82_CrewPresence)
@@ -906,7 +1010,8 @@ Crew's own doors. Console lines are tagged `[EmpireCrewPresence]`.
   (relax at the base, then 63's relaxing-crew pass at once). After Bring here the row says when they go back, with a
   **Back to work** button.
 - **Not covered:** a post in a cell that isn't loaded (it comes back when you get close enough), other bases than the one
-  you stand in, members followed by hand on purpose. 80's plan still treats Stay as free (FREE_WORD).
+  you stand in, members followed by hand on purpose. 80's plan never moves a member told to stay (shown "Staying put"
+  under No change).
 - `crewpresence_test.lua` (90 checks, 13 mutations). Not checked in the game: that a body rebuilt past 25 tiles never
   meets a second copy from Bandits' population (NPC Crew's copy net is made for this, and Bring here already rebuilds
   at any distance); that EmpireBases and NPC Crew's AtBase agree on where the base is; the 30 s and 20 s waits.
@@ -948,7 +1053,9 @@ doesn't stay in storage) is NPC Crew's, and which of our movers triggers it in t
 - A batch frozen with gunpowder before this update waits for its old materials.
 - Goods landing in the collection crate and being filed by the sorter.
 - The window's look and column widths at 1920 x 1080; Assign in the live mod (tested against a mock of NPC Crew).
-- Food in storage counts every food item, also raw or rotten food the crew won't eat.
+- Food items in storage (the "items" count) still count every food item, also raw or rotten food the crew won't eat;
+  the calories (76 `foodKcal`) count only what NPC Crew's FoodRules.MayEat lets the crew eat (no recipe check: food
+  the crew would only cook is counted as it is).
 - Pipelines (each call is in pcall and falls back or skips): setting uses on a part-used can or stack
   (setCurrentUses, else setUsedDelta) and getCurrentUses; a magazine's recipe list and the player's known recipes; a
   written notebook (isCustomName, getCustomPages); a car part's condition; item tags and metal value; clothing fabric
@@ -981,3 +1088,9 @@ doesn't stay in storage) is NPC Crew's, and which of our movers triggers it in t
   (Base.SpotsCached right after a load), Water.IsVessel / IsEndless / HasFluid, moveFluidToTemporaryContainer, useFluid
   and IsoFlagType.waterPiped; Production.StockOf saying "not sure" while boxes load; the frame cost of the sorter's
   homeFor and AddItem for a batch. Tainted water is drunk like clean water.
+- 84_CrewHunger in the real game: that `Food:multiplyFoodValues` scales calories as well as hunger on a B42.22 food
+  (read in NPC Crew's notes on the jar, not seen), and that a part-eaten bag piece comes back from ConsumedUse "h" after
+  a reload with its calories; NPC Crew taking the "refused" end for an empty crate as its source says; the hooks
+  firing in the live mod (NPC Crew called through its tables); NeedsRateMult read once a second (a sandbox change
+  shows within a second); a member out of food staying hungry and kept from work at 90 as 75 says; the cost of
+  `foodKcal` over a large base (it walks the base index's food once per stock read).

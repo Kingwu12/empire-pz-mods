@@ -8,12 +8,17 @@
 -- SwitchTrade), Skills.LevelRO (read only, :800). The real 63 (assignOne, OPEN, pickBench), 76 (books stubbed: food
 -- days) and 78 (the window kit) are loaded; 75 (EmpireCrewWork) is a stand-in: isOn, pipelinesOn, trade levels,
 -- wellbeing, chainStatus, wanted, CHAINS, STATION, WANT.
+-- King, 2 Dec 2026: "i can't just one click assign all to best positions right? most needed things... like right now we
+-- have two on foresting... no need". So: Assign all sorts everyone from the most needed job down, a job given by hand
+-- no longer locks (only a pin, a click on the name, does), and a second worker on a job needs a reason.
 -- Checks: bottom-up order (food before ammo when food is short; the ammo chain's bottleneck gets the next worker),
--- skill fit (and the profession), a levelled member kept, a hand-set member never moved (the Crew economy window and
--- NPC Crew's own windows), the to-do lines (farm field, forest area, furnace, ...), apply through assignOne (one halo,
--- trade leavers first, the bench handed over), the morning re-plan (one move a day at most), away and unwell members
--- marked and applied later, the preview laid out without overlaps at several sizes and text sizes, no she/her in what
--- a player reads, and a mutation of each key rule caught.
+-- skill fit (and the profession), a levelled member kept, a job given by hand still sorted by Assign all (the Crew
+-- economy window and NPC Crew's own windows) while a pin keeps them, no second one on a job without a need (King's two
+-- foresters; food short, logs short), the to-do lines (farm field, forest area, furnace, ...), apply through assignOne
+-- (one halo, trade leavers first, the bench handed over), the morning re-plan (one move a day at most, never a pinned
+-- or hand-given member), away, unwell and asleep members marked and applied later, following, guard and Stay never
+-- moved, the preview laid out without overlaps at several sizes and text sizes (2x font too), no she/her in what a
+-- player reads, and a mutation of each key rule caught.
 -- Run: NODE_PATH=$HOME/node_modules node tests/chores/runner.js EmpireQoL/42/media/lua/client/80_CrewPlanner.lua \
 --        tests/chores/crewplanner_test.lua EmpireQoL/42/media/lua/client/63_CrewAutoJobs.lua \
 --        EmpireQoL/42/media/lua/client/76_CrewEconomy.lua EmpireQoL/42/media/lua/client/78_CrewEconomyUI.lua [PLANNER_DUMP]
@@ -72,8 +77,11 @@ function instanceof(o, cls) return type(o) == "table" and o.cls == cls end
 UIFont = {Small = "Small", Medium = "Medium", Large = "Large"}
 local CW = {Small = 7, Medium = 9, Large = 12}
 local FH = {Small = 13, Medium = 17, Large = 23}
+local SCALE = 1   -- 2: the game's font size option at 2x (every glyph twice as wide and tall)
+local function cwOf(f) return (CW[f] or 7) * SCALE end
+local function fhOf(f) return (FH[f] or 13) * SCALE end
 function getTextManager()
-  return {MeasureStringX = function(_, f, s) return #tostring(s) * (CW[f] or 7) end, getFontHeight = function(_, f) return FH[f] or 13 end}
+  return {MeasureStringX = function(_, f, s) return #tostring(s) * cwOf(f) end, getFontHeight = function(_, f) return fhOf(f) end}
 end
 
 -- ---- mock widgets: every draw call recorded with its absolute rect (as crewui_test) ----
@@ -106,8 +114,8 @@ function Base:getMouseX() return MX end
 function Base:getMouseY() return MY end
 function Base:drawText(s, x, y, r, g, b, a, font)
   s = tostring(s)
-  drawn[#drawn + 1] = {k = "text", s = s, x = self:absX() + x, y = self:absY() + y, w = #s * (CW[font] or 7), h = FH[font] or 13,
-                       el = self, font = font, col = {r, g, b, a}}
+  drawn[#drawn + 1] = {k = "text", s = s, x = self:absX() + x, y = self:absY() + y, w = #s * cwOf(font), h = fhOf(font),
+                       el = self, font = font, scale = SCALE, col = {r, g, b, a}}
 end
 function Base:drawRect(x, y, w, h, a, r, g, b)
   drawn[#drawn + 1] = {k = "rect", x = self:absX() + x, y = self:absY() + y, w = w, h = h, el = self, col = {r, g, b, a}}
@@ -143,9 +151,9 @@ local function renderTree(el)
     drawn[#drawn + 1] = {k = "widget", wt = el.widget, x = el:absX(), y = el:absY(), w = el.width, h = el.height, el = el, title = el.title}
     if el.widget == "button" then
       local f = el.font or "Small"
-      local tw = #tostring(el.title) * (CW[f] or 7)
+      local tw = #tostring(el.title) * cwOf(f)
       drawn[#drawn + 1] = {k = "text", s = tostring(el.title), x = el:absX() + (el.width - tw) / 2,
-                           y = el:absY() + (el.height - (FH[f] or 13)) / 2, w = tw, h = FH[f] or 13, el = el, font = f, own = true}
+                           y = el:absY() + (el.height - fhOf(f)) / 2, w = tw, h = fhOf(f), el = el, font = f, scale = SCALE, own = true}
     end
   end
   for _, c in ipairs(el.children) do renderTree(c) end
@@ -422,10 +430,15 @@ function SC.food()
   ok = chk("1 food short: the ammo job waits for crew", shortOf(p):find("Reloader", 1, true) ~= nil, shortOf(p)) and ok
   ok = chk("1 the head says how long food lasts", tostring(p.food.text):find("Food lasts 1 day (6 eaten a day, 9 in storage)", 1, true) ~= nil,
     p.food.text) and ok
+  -- 2 Dec 2026, 84_CrewHunger: the days and meals by calories, the calories in storage named
+  FOOD = {daysLeft = 1.5, stock = 9, avg = 4.5, stockKcal = 13200, needKcal = 8800}
+  p = PL.plan(PLAYER)
+  ok = chk("1 by calories: the head says the meals a day and the kcal in storage", p.food.days == 1.5 and p.food.kcal == 13200
+    and tostring(p.food.text):find("Food lasts 1 day (4.5 meals a day, 13,200 kcal in storage)", 1, true) ~= nil, p.food.text) and ok
   FOOD = {daysLeft = 30, stock = 180, avg = 6}
   p = PL.plan(PLAYER)
   ok = chk("1 food plenty: the levelled reloader stays", job(p, "Ana") == "reloading" and row(p, "Ana").changed == false
-    and tostring(row(p, "Ana").why):find("Reloading 5", 1, true) == 1, rowsText(p) .. " / " .. tostring(row(p, "Ana").why)) and ok
+    and tostring(row(p, "Ana").skill):find("Reloading 5", 1, true) == 1, rowsText(p) .. " / " .. tostring(row(p, "Ana").skill)) and ok
   ok = chk("1 food plenty: the free member takes the next rung (forester)", job(p, "Ben") == "forest", rowsText(p)) and ok
   ok = chk("1 planning reads skills only (Skills.LevelRO, never Level)", not ana.wrote) and ok
   return ok
@@ -471,7 +484,8 @@ function SC.fit()
   npc("Dan", {site = S, skills = {farming = 7, fishing = 1}})
   local p = PL.plan(PLAYER)
   ok = chk("3 each food job goes to the one who fits it best", job(p, "Dan") == "farm" and job(p, "Eve") == "fish", rowsText(p)) and ok
-  ok = chk("3 the reason is the skill and the food days", row(p, "Dan").why == "Farming 7; food lasts 5 days", row(p, "Dan").why) and ok
+  ok = chk("3 the reason is the food days, the skill beside it", row(p, "Dan").why == "food lasts 5 days"
+    and row(p, "Dan").skill == "Farming 7", tostring(row(p, "Dan").why) .. " / " .. tostring(row(p, "Dan").skill)) and ok
   reset()
   S = site(100, 100, with(FIELDS))
   WS.on = false
@@ -479,7 +493,7 @@ function SC.fit()
   npc("Fay", {site = S, trade = "Farmer", skills = {farming = 3}})
   p = PL.plan(PLAYER)
   ok = chk("3 a Farmer by trade comes first for the fields (3 + 2 over 4)", row(p, "Fay").tier == 2 and job(p, "Fay") == "farm"
-    and tostring(row(p, "Fay").why):find("Farming 3, Farmer by trade", 1, true) == 1, rowsText(p) .. " / " .. tostring(row(p, "Fay").why)) and ok
+    and tostring(row(p, "Fay").skill):find("Farming 3, Farmer by trade", 1, true) == 1, rowsText(p) .. " / " .. tostring(row(p, "Fay").skill)) and ok
   ok = chk("3 the other free member is named for the next rung (forest area not drawn yet: waits)", job(p, "Gus") == "forest"
     and row(p, "Gus").state == "waits" and todo(p, "Mark trees to clear for the base: Gus (Forester) starts") ~= nil,
     rowsText(p) .. " / " .. todos(p)) and ok
@@ -502,8 +516,8 @@ function SC.keep()
   local jack = npc("Jack", {site = S, prog = "NPCForest", skills = {strength = 5, farming = 2}})
   local p = PL.plan(PLAYER)
   ok = chk("4 levelled forester stays (Strength 5, farming 2)", job(p, "Jack") == "forest" and row(p, "Jack").changed == false
-    and row(p, "Jack").why == "Strength 5; levelled here, stays" and shortOf(p):find("Farmer", 1, true) ~= nil,
-    rowsText(p) .. " / " .. tostring(row(p, "Jack").why) .. " / " .. shortOf(p)) and ok
+    and row(p, "Jack").skill == "Strength 5" and shortOf(p):find("Farmer", 1, true) ~= nil,
+    rowsText(p) .. " / " .. tostring(row(p, "Jack").skill) .. " / " .. shortOf(p)) and ok
   jack.skills.strength = 2
   EmpireCrewPlanner.forget()
   p = PL.plan(PLAYER)
@@ -514,7 +528,8 @@ function SC.keep()
   return ok
 end
 
--- 5. set by hand: never moved
+-- 5. a job given by hand no longer locks (King, 2 Dec 2026: one click sorts everyone): Assign all moves them to their
+--    best job. Only a pin (a click on their name in the preview) keeps a member where they are.
 function SC.hand()
   local ok = true
   reset()
@@ -522,35 +537,114 @@ function SC.hand()
   WS.on = false
   FOOD = {daysLeft = 5, stock = 50, avg = 10}
   local kim, kimZ = npc("Kim", {site = S, skills = {farming = 1, fishing = 8}})
-  npc("Lou", {site = S, skills = {farming = 6, fishing = 1}})
+  local lou = npc("Lou", {site = S, skills = {farming = 6, fishing = 1}})
   local p = PL.plan(PLAYER)
-  ok = chk("5 without a hand-set job: Kim fishes", job(p, "Kim") == "fish" and job(p, "Lou") == "farm", rowsText(p)) and ok
+  ok = chk("5 the plan: Kim fishes, Lou farms", job(p, "Kim") == "fish" and job(p, "Lou") == "farm", rowsText(p)) and ok
   local okA = E.assign(PLAYER, "Kim", "farm")
-  ok = chk("5 King gives Kim farming in the Crew economy window: recorded as set by hand", okA == true and prog(kim) == "NPCFarm"
+  ok = chk("5 King gives Kim farming in the Crew economy window: seen as given by hand", okA == true and prog(kim) == "NPCFarm"
     and PL.status().hand == 1) and ok
   p = PL.plan(PLAYER)
-  ok = chk("5 the plan leaves Kim farming and says why", job(p, "Kim") == "farm" and row(p, "Kim").changed == false
-    and row(p, "Kim").note == "set by hand" and job(p, "Lou") == "fish", rowsText(p)) and ok
+  ok = chk("5 ... which no longer locks: the plan still moves Kim to the best job, marked as given by hand", job(p, "Kim") == "fish"
+    and row(p, "Kim").changed == true and row(p, "Kim").state == "ok" and row(p, "Kim").hand == true, rowsText(p)) and ok
+  assigned = {}
+  PL.apply(PLAYER, p)
+  ok = chk("5 Assign all moves them too (one click sorts everyone)", prog(kim) == "NPCFish" and prog(lou) == "NPCFarm"
+    and PL.status().hand == 0, table.concat(assigned, ",")) and ok
+  -- a pin: a click on the name keeps them where they are, through every Assign all
+  E.assign(PLAYER, "Kim", "farm")
+  PL.plan(PLAYER)
+  PL.setPin("Kim", true, "farm")
+  p = PL.plan(PLAYER)
+  ok = chk("5 a pin keeps Kim farming: never planned elsewhere", job(p, "Kim") == "farm" and row(p, "Kim").changed == false
+    and row(p, "Kim").state == "pinned" and PL.status().pins == 1, rowsText(p)) and ok
   assigned = {}
   PL.apply(PLAYER, p)
   local touched = false
   for _, a in ipairs(assigned) do if a:find("^Kim>") then touched = true end end
-  ok = chk("5 apply never touches the hand-set member", not touched and prog(kim) == "NPCFarm" and prog(entryOf("Lou").brain) == "NPCFish",
-    table.concat(assigned, ",")) and ok
+  ok = chk("5 Assign all never touches a pinned member", not touched and prog(kim) == "NPCFarm", table.concat(assigned, ",")) and ok
+  PL.setPin("Kim", false)
+  p = PL.plan(PLAYER)
+  ok = chk("5 unpinned: planned again", row(p, "Kim").state ~= "pinned" and PL.status().pins == 0, rowsText(p)) and ok
   -- NPC Crew's own window: a job change neither 63 nor the planner made
   local mo, moZ = npc("Mo", {site = S, prog = "NPCFarm", skills = {fishing = 9}})
   PL.plan(PLAYER)
   setProg(moZ, "NPCFish"); mo.fishSite = tk(100, 100, 0)
   p = PL.plan(PLAYER)
-  ok = chk("5 a job given in NPC Crew's own window counts as set by hand", row(p, "Mo").state == "hand"
-    and logHas("Mo was given Fisher by hand") ~= nil, rowsText(p)) and ok
+  ok = chk("5 a job given in NPC Crew's own window is seen as given by hand (and still planned)", row(p, "Mo").hand == true
+    and row(p, "Mo").state ~= "pinned" and logHas("Mo was given Fisher by hand") ~= nil, rowsText(p)) and ok
   setProg(moZ, "NPCRelax")
   p = PL.plan(PLAYER)
-  ok = chk("5 back to relaxing: free for the planner again", row(p, "Mo").state ~= "hand" and md.EmpireCrewPlanner.hand.Mo == nil,
+  ok = chk("5 back to relaxing: no longer given by hand", not row(p, "Mo").hand and md.EmpireCrewPlanner.hand.Mo == nil,
     rowsText(p)) and ok
-  PL.setHand("Kim", false)
+  -- a pin goes when they go back to relaxing
+  PL.setPin("Lou", true, "farm")
+  setProg(entryOf("Lou").zombie, "NPCRelax")
   p = PL.plan(PLAYER)
-  ok = chk("5 a row click lets the planner move them again", row(p, "Kim").state ~= "hand", rowsText(p)) and ok
+  ok = chk("5 a pinned member back to relaxing is free again (the pin goes)", row(p, "Lou").state ~= "pinned"
+    and md.EmpireCrewPlanner.pin.Lou == nil, rowsText(p)) and ok
+  return ok
+end
+
+-- 14. no second one on a job without a need (King, 2 Dec 2026: "right now we have two on foresting... no need")
+function SC.double()
+  local ok = true
+  reset()
+  local S = site(100, 100, with(FIELDS, FISH, FOREST))
+  WS.on = false
+  FOOD = {daysLeft = 4, stock = 40, avg = 10}
+  npc("Cy", {site = S, prog = "NPCFarm", skills = {farming = 6}})
+  npc("Dee", {site = S, prog = "NPCFish", skills = {fishing = 6}})
+  local ana = npc("Ana", {site = S, prog = "NPCForest", skills = {strength = 3}})
+  npc("Bo", {site = S, prog = "NPCForest", skills = {strength = 5}})
+  local p = PL.plan(PLAYER)
+  ok = chk("14 two foresters, food for 4 days: the second forester goes to food, the row says why", countJob(p, "forest") == 1
+    and job(p, "Bo") == "forest" and row(p, "Ana").changed == true and (job(p, "Ana") == "farm" or job(p, "Ana") == "fish")
+    and row(p, "Ana").why == "second one: food lasts 4 days", rowsText(p) .. " / " .. tostring(row(p, "Ana").why)) and ok
+  assigned = {}
+  PL.apply(PLAYER, p)
+  ok = chk("14 one click (Assign all) moves the second forester", #assigned == 1 and assigned[1]:find("^Ana>") ~= nil
+    and prog(ana) ~= "NPCForest", table.concat(assigned, ",")) and ok
+  -- food plenty and logs short (75: the build chain waits on logs): the second forester stays, and says why
+  reset()
+  S = site(100, 100, with(FIELDS, FISH, FOREST))
+  bench(104, 100, "chemistry"); bench(106, 100, "smithing"); bench(108, 100, "reloading")
+  WS.pipes = true
+  FOOD = {daysLeft = 30, stock = 300, avg = 10}
+  npc("Cy", {site = S, prog = "NPCFarm", skills = {farming = 6}})
+  npc("Ana", {site = S, prog = "NPCForest", skills = {strength = 3}})
+  npc("Bo", {site = S, prog = "NPCForest", skills = {strength = 5}})
+  for _, nm in ipairs({"Gil", "Hap", "Ivy"}) do npc(nm, {site = S}) end
+  local function build(short)
+    return {{key = "build", label = "Building", bottleneck = short and "logs" or nil,
+      stages = {{key = "logs", label = "Logs", kind = "good"}, {key = "planks", label = "Planks", kind = "work"}}}}
+  end
+  WS.chains = build(true)
+  p = PL.plan(PLAYER)
+  ok = chk("14 logs run short: a second forester, and the row says why", p.logsShort == true and countJob(p, "forest") == 2
+    and row(p, "Ana").changed == false and row(p, "Ana").why == "second one: logs run short",
+    rowsText(p) .. " / " .. tostring(row(p, "Ana").why)) and ok
+  WS.chains = build(false)
+  p = PL.plan(PLAYER)
+  ok = chk("14 logs fine, food plenty: the second forester takes a job nobody has (fishing), not a second forester",
+    p.logsShort == false and countJob(p, "forest") == 1 and job(p, "Ana") == "fish", rowsText(p)) and ok
+  ok = chk("14 the plan's top line counts crew by area", (function()
+    local t = {}
+    for _, c in ipairs(p.strip or {}) do t[c.word] = c.n end
+    return t.Food == 2 and t.Logs == 1 and t.Benches == 3
+  end)(), (function() local t = {}; for _, c in ipairs(p.strip or {}) do t[#t + 1] = c.word .. " " .. c.n end; return table.concat(t, ", ") end)()) and ok
+  -- every needed job has someone and nothing else is ready: the second one stays, and says so
+  reset()
+  S = site(100, 100, with(FIELDS, FOREST))
+  bench(104, 100, "reloading")
+  FOOD = {daysLeft = 30, stock = 300, avg = 10}
+  npc("Rex", {site = S, prog = "NPCWork", trade = "Reloader", ws = {x = 104, y = 100, z = 0}})
+  npc("Cy", {site = S, prog = "NPCFarm", skills = {farming = 6}})
+  npc("Ana", {site = S, prog = "NPCForest", skills = {strength = 3}})
+  npc("Bo", {site = S, prog = "NPCForest", skills = {strength = 5}})
+  p = PL.plan(PLAYER)
+  ok = chk("14 nothing better left: the second forester stays and the row says so", job(p, "Ana") == "forest"
+    and row(p, "Ana").changed == false and row(p, "Ana").why == "second one: nothing else is ready",
+    rowsText(p) .. " / " .. tostring(row(p, "Ana").why)) and ok
   return ok
 end
 
@@ -616,7 +710,7 @@ function SC.todo()
   local fr = nil
   for _, r in ipairs(p.rows) do if r.job == "farm" then fr = r end end
   ok = chk("6 the members waiting are marked, not moved", fr ~= nil and fr.state == "waits"
-    and tostring(fr.note):find("waits for draw a farm field", 1, true) == 1, rowsText(p) .. " " .. tostring(fr and fr.note)) and ok
+    and tostring(fr.note):find("waits for you: draw a farm field", 1, true) == 1, rowsText(p) .. " " .. tostring(fr and fr.note)) and ok
   -- two bases: the second base's food to-do comes before the first base's processing one
   reset()
   local A = site(100, 100, with(FIELDS, FOREST))
@@ -671,13 +765,13 @@ function SC.apply()
   return ok
 end
 
--- 8. the morning re-plan: one move a day at most, never a hand-set member
+-- 8. the morning re-plan: one move a day at most, never a pinned member, never one given a job by hand
 function SC.morning()
   local ok = true
   reset()
   local S = site(100, 100, with(FIELDS, FISH, FOREST))
   WS.on = false
-  npc("Ty", {site = S, skills = {farming = 5}})
+  local ty = npc("Ty", {site = S, skills = {farming = 5}})
   npc("Uma", {site = S, skills = {fishing = 5}})
   local vic = npc("Vic", {site = S, skills = {strength = 5}})
   GAMEH = 24 * 41 + 3
@@ -692,15 +786,32 @@ function SC.morning()
   GAMEH = 24 * 41 + 8
   PL.hourly()
   ok = chk("8 the same day: no second move", #assigned == 1, table.concat(assigned, ",")) and ok
-  PL.setHand("Uma", true, nil)
+  -- King gives Ty fishing by hand; Uma is away. The next morning: not Ty back to the farm (given by hand), Vic instead
+  E.assign(PLAYER, "Ty", "fish")
+  assigned = {}
+  PL.hourly()
+  entryOf("Uma").away = true
   GAMEH = 24 * 42 + 6
   PL.hourly()
-  ok = chk("8 the next morning: one more, and never a member set by hand", #assigned == 2 and assigned[2] ~= nil
-    and assigned[2]:find("^Uma>") == nil, table.concat(assigned, ",")) and ok
-  PL.setMorning(false)
+  ok = chk("8 the next morning: one more, never a member given a job by hand", #assigned == 1 and assigned[1] == "Vic>forest"
+    and prog(ty) == "NPCFish", table.concat(assigned, ",")) and ok
+  -- a pin keeps Ty fishing even with the hand record gone
+  md.EmpireCrewPlanner.hand.Ty = nil
+  PL.setPin("Ty", true, "fish")
   GAMEH = 24 * 43 + 6
   PL.hourly()
-  ok = chk("8 switched off: no morning move", #assigned == 2 and PL.status().morning == false, table.concat(assigned, ",")) and ok
+  ok = chk("8 a pinned member: never moved by the morning", #assigned == 1 and prog(ty) == "NPCFish", table.concat(assigned, ",")) and ok
+  PL.setPin("Ty", false)
+  GAMEH = 24 * 44 + 6
+  PL.hourly()
+  ok = chk("8 unpinned: the next morning moves Ty to the farm", #assigned == 2 and assigned[2] == "Ty>farm", table.concat(assigned, ",")) and ok
+  PL.setMorning(false)
+  E.assign(PLAYER, "Ty", "fish")
+  assigned = {}
+  md.EmpireCrewPlanner.hand.Ty = nil
+  GAMEH = 24 * 45 + 6
+  PL.hourly()
+  ok = chk("8 switched off: no morning move", #assigned == 0 and PL.status().morning == false, table.concat(assigned, ",")) and ok
   PL.setMorning(true)
   return ok
 end
@@ -715,9 +826,9 @@ function SC.away()
   local xia = npc("Xia", {site = S, skills = {strength = 4}})
   WS.off.Xia = "starving"
   local p = PL.plan(PLAYER)
-  ok = chk("9 out of the base area: planned and marked 'applies when back'", job(p, "Wes") == "farm" and row(p, "Wes").state == "away"
-    and row(p, "Wes").note == "applies when back", rowsText(p)) and ok
-  ok = chk("9 unwell: planned and marked 'applies when well'", job(p, "Xia") == "forest" and row(p, "Xia").note == "applies when well",
+  ok = chk("9 out of the base area: planned and marked 'starts when back'", job(p, "Wes") == "farm" and row(p, "Wes").state == "away"
+    and row(p, "Wes").note == "starts when back", rowsText(p)) and ok
+  ok = chk("9 unwell: planned and marked 'starts when well'", job(p, "Xia") == "forest" and row(p, "Xia").note == "starts when well",
     rowsText(p)) and ok
   assigned = {}
   local res = PL.apply(PLAYER, p)
@@ -735,7 +846,7 @@ function SC.away()
   return ok
 end
 
--- 10. never planned: following the player, on guard, on a shift plan
+-- 10. never planned: following the player, on guard, told to stay, on a shift plan
 function SC.kept()
   local ok = true
   reset()
@@ -743,10 +854,18 @@ function SC.kept()
   WS.on = false
   npc("Yan", {site = S, prog = "NPCCompanion", skills = {farming = 9}})
   npc("Zed", {site = S, prog = "NPCFarm", sched = true})
+  local sal = npc("Sal", {site = S, prog = "NPCStay", skills = {farming = 9}})
+  local gus = npc("Gus", {site = S, prog = "NPCGuard", skills = {farming = 8}})
   local p = PL.plan(PLAYER)
   ok = chk("10 following the player and on a shift plan: shown, never planned", row(p, "Yan").changed == false
     and row(p, "Yan").state == "kept" and row(p, "Yan").nowWord == "Following you" and row(p, "Zed").state == "kept"
     and tostring(row(p, "Zed").note):find("on a shift plan", 1, true) ~= nil, rowsText(p)) and ok
+  ok = chk("10 told to stay and on guard: shown, never planned", row(p, "Sal").state == "kept" and row(p, "Sal").changed == false
+    and row(p, "Sal").keptWord == "Staying put" and row(p, "Gus").state == "kept" and row(p, "Gus").keptWord == "On guard", rowsText(p)) and ok
+  assigned = {}
+  PL.apply(PLAYER, p)
+  ok = chk("10 Assign all never touches them", #assigned == 0 and prog(sal) == "NPCStay" and prog(gus) == "NPCGuard",
+    table.concat(assigned, ",")) and ok
   return ok
 end
 
@@ -764,9 +883,30 @@ function SC.asleep()
     onPlan = function(b) return (b.schedule and b.schedule.enabled and b.night) ~= nil end}
   local okP, p = pcall(PL.plan, PLAYER)
   EmpireCrewSleep = nil
-  ok = chk("13 asleep on the night plan: still the fisher, not kept on a shift plan, not set by hand", okP and row(p, "Rae").state ~= "kept"
-    and row(p, "Rae").state ~= "hand" and md.EmpireCrewPlanner.hand.Rae == nil and job(p, "Rae") == "fish",
+  ok = chk("13 asleep on the night plan: still the fisher, not kept on a shift plan, not given by hand", okP and row(p, "Rae").state ~= "kept"
+    and not row(p, "Rae").hand and md.EmpireCrewPlanner.hand.Rae == nil and job(p, "Rae") == "fish",
     okP and rowsText(p) or tostring(p)) and ok
+  -- asleep in bed at night (81's bedtime): planned, shown asleep, applied after 6:00 (never woken for it)
+  reset()
+  S = site(100, 100, with(FIELDS))
+  WS.on = false
+  local sam = npc("Sam", {site = S, skills = {farming = 6}})
+  GAMEH = 24 * 41 + 23
+  EmpireCrewSleep = {bedtime = function(z, b) return (b.fullname == "Sam" and b.inBed) and "asleep for the night (up at 6:00)" or nil end}
+  sam.inBed = true
+  local okA, pa = pcall(PL.plan, PLAYER)
+  ok = chk("13 asleep in bed: planned, the row says asleep until 6:00", okA and job(pa, "Sam") == "farm" and row(pa, "Sam").state == "asleep"
+    and row(pa, "Sam").note == "asleep until 6:00", okA and rowsText(pa) or tostring(pa)) and ok
+  assigned = {}
+  local okR, res = pcall(PL.apply, PLAYER, pa)
+  ok = chk("13 Assign all leaves a sleeper for later (pending), no door call", okR and #assigned == 0 and #res.waiting == 1
+    and PL.status().pending == 1, table.concat(assigned, ",")) and ok
+  GAMEH = 24 * 42 + 6
+  sam.inBed = false
+  pcall(PL.hourly)
+  EmpireCrewSleep = nil
+  ok = chk("13 up at 6:00: the next game hour applies it", prog(sam) == "NPCFarm" and PL.status().pending == 0,
+    table.concat(assigned, ",")) and ok
   return ok
 end
 
@@ -791,7 +931,7 @@ local function problems(win)
       elseif d.k == "widget" then
         widgets[#widgets + 1] = d
         if d.el.parent and not inside(d, rectOf(d.el.parent)) then bad("widget outside its panel: " .. where(d)) end
-        if d.wt == "button" and #tostring(d.title) * (CW[d.el.font or "Small"] or 7) > d.w then bad("button title cut: " .. tostring(d.title)) end
+        if d.wt == "button" and #tostring(d.title) * cwOf(d.el.font or "Small") > d.w then bad("button title cut: " .. tostring(d.title)) end
       elseif not inside(d, rectOf(d.el)) then bad(d.k .. " outside its panel: " .. where(d)) end
     end
   end
@@ -815,13 +955,14 @@ end
 local function frame(win) drawn = {}; renderTree(win); return drawn end
 local function drew(s) for _, d in ipairs(drawn) do if d.k == "text" and d.s:find(s, 1, true) then return d end end return nil end
 
--- a busy base: long names, every kind of row, to-dos with a tool button
+-- a busy base: long names, every kind of row (moves, waiting, away, following, told to stay, on guard, kept here by a
+-- click, two foresters), to-dos with a tool button
 local LONG = {"Bartholomew Featherstone", "Anastasia Kowalczykowska", "Maximiliana Vandersloots", "Christopher Wolfeschlegl",
   "Mia", "Zoe Okonkwo-Fairweather", "Guinevere Montgomery-Ash", "Ruby", "Theodora Blackwood-Smyth", "Ignatius Fitzwilliam-Day",
   "Priya Ramanathan", "Ezekiel Wainwright-Holt"}
 local function busyScene()
   reset()
-  local S = site(100, 100, with(FIELDS))
+  local S = site(100, 100, with(FIELDS, FOREST))
   bench(104, 100, "chemistry"); bench(106, 100, "reloading")
   haulOn = true
   WS.pipes = true
@@ -831,23 +972,27 @@ local function busyScene()
   FOOD = {daysLeft = 2.4, stock = 29, avg = 12}
   for i, nm in ipairs(LONG) do
     local o = {site = S, skills = {farming = i % 7, strength = (i * 3) % 8, hauling = i % 5}}
+    if i == 1 or i == 2 then o.prog = "NPCForest" end
     if i == 3 then o.prog = "NPCCompanion" end
     if i == 4 then o.atBase = false end
     if i == 6 then o.prog, o.trade, o.ws = "NPCWork", "Reloader", {x = 106, y = 100, z = 0} end
+    if i == 10 then o.prog = "NPCStay" end
+    if i == 11 then o.prog = "NPCGuard" end
     npc(nm, o)
   end
   WS.members[LONG[6]] = {sk = {reloading = {lv = 6}}}
   md.EmpireCrewPlanner = nil
-  PL.setHand(LONG[8], true)   -- nothing to lock while relaxing: still planned
+  PL.setPin(LONG[6], true, "reloading")   -- kept here (a click on the name)
 end
 local planCalls = 0
 local SCENES = {}
-local function openPreview(font, w, h, setup)
+local function openPreview(font, w, h, setup, scale)
   local ui = PL._ui
   if ui.instance then ui.instance:close() end
   ui.last, ui.textRead = nil, true
   E.UICFG.TEXT = font
   SCREEN.w, SCREEN.h = w, h
+  SCALE = scale or 1
   if setup then setup() end
   if not PL.open(PLAYER) then return nil end
   return ui.instance
@@ -865,51 +1010,85 @@ local function dumpScene(name, win)
     local c = d.col or {1, 1, 1, 1}
     local x, y = f(d.x - ox), f(d.y - oy)
     if d.k == "text" then
-      realprint(string.format("@@T %d %d %s %.3f %.3f %.3f %.3f %s", x, y, d.font or "Small",
+      realprint(string.format("@@T %d %d %s %.3f %.3f %.3f %.3f %s", x, y, (d.font or "Small") .. ((d.scale or 1) == 2 and "*2" or ""),
         c[1] or 1, c[2] or 1, c[3] or 1, c[4] or 1, d.s))
     elseif d.k == "widget" then
       realprint(string.format("@@W %s %d %d %d %d %s", d.wt, x, y, f(d.w), f(d.h), ""))
+      local bc = d.el and d.el.backgroundColor   -- a button's own colour (ISButton draws it under the title)
+      if d.wt == "button" and type(bc) == "table" and bc.r then
+        realprint(string.format("@@R rect %d %d %d %d %.3f %.3f %.3f %.3f", x + 1, y + 1, f(d.w) - 2, f(d.h) - 2, bc.r, bc.g or 0, bc.b or 0, bc.a or 1))
+      end
     else
       realprint(string.format("@@R %s %d %d %d %d %.3f %.3f %.3f %.3f", d.k, x, y, f(d.w), f(d.h), c[1] or 0, c[2] or 0, c[3] or 0, c[4] or 1))
     end
   end
 end
+-- what a scene must hold: nothing overlaps or leaves its panel, no heading alone at the bottom, every move one line
+local function sceneChecks(win, name)
+  local ok = true
+  local p = problems(win)
+  ok = chk("U " .. name .. ": nothing overlaps, clips or leaves its panel", #p == 0, table.concat(p, " | ")) and ok
+  local body = win.body
+  local alone = {}
+  for _, hs in ipairs({"For you to do", "No change ("}) do
+    local hd = drew(hs)
+    if hd then
+      local under = false
+      for _, d in ipairs(drawn) do if d.k == "text" and d.el == body and d.y >= hd.y + hd.h then under = true end end
+      if not under then alone[#alone + 1] = hs end
+    end
+  end
+  ok = chk("U " .. name .. ": a heading is never alone at the bottom", #alone == 0, table.concat(alone, ", ")) and ok
+  local m = win.m
+  local multi = {}
+  for _, h in ipairs(body.hits) do
+    if h.kind == "row" then
+      local y0 = body:absY() + h.y
+      local ys = {}
+      for _, d in ipairs(drawn) do
+        if d.k == "text" and d.el == body and d.y >= y0 and d.y < y0 + h.h then ys[d.y] = true end
+      end
+      local nY = 0
+      for _ in pairs(ys) do nY = nY + 1 end
+      if nY ~= 1 or h.h ~= m.fh + 2 * m.bp + 2 then multi[#multi + 1] = h.data.name end
+    end
+  end
+  ok = chk("U " .. name .. ": each move is one line", #multi == 0, table.concat(multi, ", ")) and ok
+  return ok
+end
 
 function SC.ui()
   local ok = true
   local real = farmWithTool()
+  -- the game's text sizes, and its font size option at 2x (SCALE 2)
   local sizes = {{"Small", 1920, 1080}, {"Medium", 1920, 1080}, {"Large", 1920, 1080}, {"Small", 1280, 800}, {"Medium", 1280, 800},
-    {"Large", 1280, 800}, {"Small", 600, 440}, {"Medium", 600, 440}, {"Large", 600, 440}}
+    {"Large", 1280, 800}, {"Small", 600, 440}, {"Medium", 600, 440}, {"Large", 600, 440},
+    {"Small", 1920, 1080, 2}, {"Medium", 1920, 1080, 2}, {"Large", 1920, 1080, 2}, {"Small", 1280, 800, 2}, {"Large", 1280, 800, 2}}
   for _, sc in ipairs(sizes) do
     for _, kind in ipairs({"busy", "todo", "few"}) do
       local setup = (kind == "busy") and busyScene or ((kind == "todo") and todoScene or function()
         reset(); local S = site(100, 100, with(FIELDS, FISH)); WS.on = false
         npc("Dan", {site = S, skills = {farming = 7}}); npc("Eve", {site = S, skills = {fishing = 6}}) end)
-      local win = openPreview(sc[1], sc[2], sc[3], setup)
-      local name = string.format("planner_%dx%d_%s_%s", sc[2], sc[3], sc[1], kind)
-      if not win then ok = chk("U " .. name .. " opens", false) and ok
+      local win = openPreview(sc[1], sc[2], sc[3], setup, sc[4])
+      local name = string.format("planner_%dx%d_%s%s_%s", sc[2], sc[3], sc[1], (sc[4] == 2) and "x2" or "", kind)
+      if not win then ok = chk("U " .. name .. " opens", false, logHas("could not") or logHas("error")) and ok
       else
         frame(win)
-        local p = problems(win)
-        ok = chk("U " .. name .. ": nothing overlaps, clips or leaves its panel", #p == 0, table.concat(p, " | ")) and ok
-        local hd = drew("For you to do")
-        local under = false
-        for _, d in ipairs(drawn) do if hd and d.k == "text" and d.y > hd.y and d.s:find("^%d+%. ") then under = true end end
-        ok = chk("U " .. name .. ": 'For you to do' never alone at the bottom", hd == nil or under) and ok
+        ok = sceneChecks(win, name) and ok
         SCENES[name] = win
         dumpScene(name, win)
         if kind == "busy" then
-          -- scrolled to the end: the to-dos and the short line
+          -- scrolled to the end: the to-dos, the short line, everyone who stays
           win.body.first = win.body.lastFirst
           win.body:build()
           frame(win)
-          local p2 = problems(win)
-          ok = chk("U " .. name .. " scrolled to the end: still clean", #p2 == 0, table.concat(p2, " | ")) and ok
+          ok = sceneChecks(win, name .. " scrolled to the end") and ok
           dumpScene(name .. "_end", win)
         end
       end
     end
   end
+  SCALE = 1
   J.OPEN.farm = real
   -- what the preview says
   local win = openPreview("Medium", 1280, 800, function() farmWithTool(); todoScene() end)
@@ -920,19 +1099,17 @@ function SC.ui()
   for _, d in ipairs(drawn) do
     if d.k == "rect" and d.el == body and math.abs(d.col[1] - UI.C.cardSel[1]) < 1e-6 and math.abs(d.col[2] - UI.C.cardSel[2]) < 1e-6 then changedFill = true end
   end
-  ok = chk("U a changed row is lit, with now -> planned and the reason", changedFill and drew("Kai") ~= nil and drew("Relaxing") ~= nil
-    and drew("Farmer") ~= nil) and ok
-  ok = chk("U the head: crew, changes, how many to-dos below, and food", drew("7 crew: ") ~= nil and drew("to-dos below)") ~= nil
-    and drew("Food: not counted yet") ~= nil) and ok
-  local pk = drew("More below: ")
-  ok = chk("U the to-dos start below the rows here, and the bottom line says so", drew("For you to do") == nil and body.todoAt ~= nil
-    and pk ~= nil and pk.s:find("things for you to do (click to show)", 1, true) ~= nil, pk and pk.s) and ok
-  local ph = nil
-  for _, h in ipairs(body.hits) do if h.kind == "todos" then ph = h end end
-  if ph then body:onMouseDown(ph.x + 1, ph.y + 1) end
-  frame(win)
-  ok = chk("U a click on that line shows the to-dos (and the line goes)", ph ~= nil and drew("For you to do") ~= nil
-    and drew("More below: ") == nil) and ok
+  ok = chk("U a move is lit, one line: name, now -> planned, why", changedFill and drew("Kai") ~= nil and drew("Relaxing") ~= nil
+    and drew("Farmer") ~= nil and drew("waits for you: draw a farm field") ~= nil) and ok
+  local chips, missing = 0, {}
+  for _, c in ipairs(win.plan.strip or {}) do
+    chips = chips + 1
+    local d = drew(c.word .. " " .. c.n)
+    if not (d and d.el == win.head) then missing[#missing + 1] = c.word .. " " .. c.n end
+  end
+  ok = chk("U the head's top line: crew by area (Benches, Food, Waiting...)", chips >= 3 and #missing == 0 and drew("Waiting ") ~= nil,
+    table.concat(missing, ", ")) and ok
+  ok = chk("U the head's second line: who moves, and food", drew(" of 7 crew move, ") ~= nil and drew("Food: not counted yet.") ~= nil) and ok
   body.first = 1
   body:build()
   frame(win)
@@ -940,9 +1117,18 @@ function SC.ui()
   for _, h in ipairs(win.head.hits) do if h.kind == "head" then hh = h end end
   if hh then win.head:onMouseDown(hh.x + 1, hh.y + 1) end
   frame(win)
-  ok = chk("U a click on the head line shows 'For you to do' and its numbered lines", hh ~= nil
+  ok = chk("U a click on the head shows 'For you to do' and its numbered lines", hh ~= nil
     and drew("For you to do") ~= nil and drew("1. Draw a farm field for the base") ~= nil) and ok
-  ok = chk("U Apply, Cancel and the morning switch", win.applyBtn.title == "Apply" and win.cancelBtn.title == "Cancel"
+  local oneLine = true
+  for _, h in ipairs(body.hits) do
+    if h.kind == "todoText" then
+      local n2 = 0
+      for _, d in ipairs(drawn) do if d.k == "text" and d.el == body and d.s:find("^%d+%. ") and d.y >= body:absY() + h.y and d.y < body:absY() + h.y + h.h then n2 = n2 + 1 end end
+      if n2 ~= 1 then oneLine = false end
+    end
+  end
+  ok = chk("U each to-do is one line (the whole line in its tooltip)", oneLine) and ok
+  ok = chk("U Assign all, Cancel and the morning switch", win.applyBtn.title == "Assign all" and win.cancelBtn.title == "Cancel"
     and win.morningBtn.title == "Re-plan every morning: ON") and ok
   -- the Open button: NPC Crew's tool
   local hit = nil
@@ -951,6 +1137,48 @@ function SC.ui()
   opened = 0
   if hit then body:onMouseDown(hit.x + 1, hit.y + 1) end
   ok = chk("U the to-do's Open button opens the NPC Crew tool", hit ~= nil and opened == 1) and ok
+  -- the to-dos further down: the bottom line says so, a click shows them
+  local winB = openPreview("Large", 600, 440, busyScene)
+  frame(winB)
+  local bodyB = winB.body
+  local pk = drew("More below: ")
+  ok = chk("U the to-dos start below the rows here, and the bottom line says so", drew("For you to do") == nil and bodyB.todoAt ~= nil
+    and pk ~= nil and pk.s == "More below: 6 to-dos (click to show)", pk and pk.s) and ok
+  local ph = nil
+  for _, h in ipairs(bodyB.hits) do if h.kind == "todos" then ph = h end end
+  if ph then bodyB:onMouseDown(ph.x + 1, ph.y + 1) end
+  frame(winB)
+  ok = chk("U a click on that line shows the to-dos (and the line goes)", ph ~= nil and drew("For you to do") ~= nil
+    and drew("More below: ") == nil) and ok
+  winB:close()
+  -- everyone who stays: quiet, one line, under "No change"; the one kept here says so
+  winB = openPreview("Medium", 1280, 800, busyScene)
+  frame(winB)
+  bodyB = winB.body
+  bodyB.first = bodyB.lastFirst
+  bodyB:build()
+  frame(winB)
+  local quiet, lit = 0, false
+  for _, h in ipairs(bodyB.hits) do
+    if h.kind == "same" then
+      quiet = quiet + 1
+      for _, d in ipairs(drawn) do
+        if d.k == "rect" and d.el == bodyB and d.y == bodyB:absY() + h.y and math.abs(d.col[1] - UI.C.cardSel[1]) < 1e-6 then lit = true end
+      end
+    end
+  end
+  ok = chk("U no change: quiet rows (not lit) under 'No change', kept here, staying put and on guard said",
+    drew("No change (") ~= nil and quiet >= 3 and not lit and drew("kept here") ~= nil and drew("Staying put") ~= nil
+    and drew("On guard") ~= nil, quiet .. " quiet rows") and ok
+  -- the counts by area on one line when the body font fits them there (one line reads fastest)
+  local chipY, chipN = {}, 0
+  for _, dd in ipairs(drawn) do
+    if dd.k == "text" and dd.el == winB.head and dd.s:match("^%a+ %d+$") then chipY[dd.y] = true; chipN = chipN + 1 end
+  end
+  local nY = 0
+  for _ in pairs(chipY) do nY = nY + 1 end
+  ok = chk("U the counts by area stay on one line when a smaller font fits them", chipN >= 6 and nY == 1, chipN .. " chips on " .. nY .. " lines") and ok
+  winB:close()
   -- text follows the game's size
   local winL = openPreview("Large", 1280, 800, todoScene)
   frame(winL)
@@ -967,19 +1195,19 @@ function SC.ui()
   PL.plan = realPlan
   ok = chk("U while open: no plan per frame, one again after " .. PL.cfg.REPLAN_MS .. " ms", same == 0 and planCalls == 1,
     same .. " / " .. planCalls) and ok
-  -- the switch, Apply, Cancel
+  -- the switch, Assign all, Cancel
   winL:onMorning()
   ok = chk("U the switch turns the morning re-plan off and says so", PL.status().morning == false and winL.morningBtn.title:find("OFF", 1, true) ~= nil) and ok
   winL:onMorning()
   assigned = {}
   winL:onApply()
   frame(winL)
-  ok = chk("U Apply moves the ready rows and says who moved", #assigned >= 1 and winL.msg ~= nil and winL.msg:find("Moved: ", 1, true) == 1
+  ok = chk("U Assign all moves the ready rows and says who moved", #assigned >= 1 and winL.msg ~= nil and winL.msg:find("Moved: ", 1, true) == 1
     and winL.msg:find("start later by themselves", 1, true) ~= nil, tostring(winL.msg)) and ok
   ok = chk("U ... and the plan shown is the new one", winL.plan.changes < 7 and #problems(winL) == 0) and ok
   winL:onCancel()
   ok = chk("U Cancel closes", PL._ui.instance == nil and PL.status().open == false) and ok
-  -- a row click keeps a member where they are
+  -- a click on a name keeps them where they are (a pin); a click again lets the plan move them
   local winC = openPreview("Small", 1280, 800, function()
     reset(); local S = site(100, 100, with(FIELDS, FISH)); WS.on = false; FOOD = {daysLeft = 5, stock = 50, avg = 10}
     npc("Dan", {site = S, prog = "NPCFish", skills = {farming = 7, fishing = 1}}); npc("Eve", {site = S, prog = "NPCFarm", skills = {fishing = 6, farming = 1}}) end)
@@ -987,8 +1215,14 @@ function SC.ui()
   for _, h in ipairs(winC.body.hits) do if h.kind == "row" and h.data.name == "Dan" then rh = h end end
   local before = rh and rh.data.changed
   if rh then winC.body:onMouseDown(rh.x + 1, rh.y + 1) end
-  ok = chk("U a click on a planned row keeps them where they are (set by hand)", before == true and row(winC.plan, "Dan").state == "hand"
-    and row(winC.plan, "Dan").changed == false) and ok
+  frame(winC)
+  ok = chk("U a click on a move keeps them where they are (kept here)", before == true and row(winC.plan, "Dan").state == "pinned"
+    and row(winC.plan, "Dan").changed == false and drew("kept here") ~= nil and PL.status().pins == 1) and ok
+  local sh = nil
+  for _, h in ipairs(winC.body.hits) do if h.kind == "same" and h.data.name == "Dan" then sh = h end end
+  if sh then winC.body:onMouseDown(sh.x + 1, sh.y + 1) end
+  ok = chk("U a click on a kept row lets the plan move them again", sh ~= nil and row(winC.plan, "Dan").state ~= "pinned"
+    and row(winC.plan, "Dan").changed == true and PL.status().pins == 0) and ok
   winC:close()
   return ok
 end
@@ -1034,7 +1268,7 @@ function SC.tool()
 end
 
 -- ===================== run =====================
-for _, k in ipairs({"food", "bottleneck", "fit", "keep", "hand", "todo", "apply", "morning", "away", "kept", "asleep", "ui", "tool"}) do
+for _, k in ipairs({"food", "bottleneck", "fit", "keep", "hand", "double", "todo", "apply", "morning", "away", "kept", "asleep", "ui", "tool"}) do
   local okR, err = pcall(SC[k])
   if not okR then expect("scenario " .. k .. " ran", false, err) end
 end
@@ -1080,38 +1314,62 @@ local MUTANTS = {
       "        tradeSlot(P, B, \"reloading\", T_PROC, WHY.reloading)\n    end\n    foodSlots(P, B)\nend"}}},
   {"food short is not urgent", "food", {{"local urgent = days ~= nil and days < CFG.FOOD_LOW", "local urgent = false"}}},
   {"the bottleneck's maker gets no extra worker", "bottleneck", {{"for _, e in ipairs(extra) do tradeSlot(P, B, e.st, T_PROC, e.why) end", ""}}},
-  {"skill ignored", "fit", {{"local sc = fitOf(P, m, s.key) - cost", "local sc = - cost"}}},
+  {"skill ignored", "fit", {{"local function scoreOf(P, m, key) return fitOf(P, m, key) + stayOf(P, m, key) end",
+    "local function scoreOf(P, m, key) return stayOf(P, m, key) end"}}},
   {"a poor food worker stays on the wrong food job", "fit", {{"if lv < CFG.KEEP_LEVEL then\n                    for _, k2 in ipairs(FOOD_JOBS) do",
     "if false then\n                    for _, k2 in ipairs(FOOD_JOBS) do"}}},
   {"no profession bonus", "fit", {{"if PROF_JOB[key] and m.st == PROF_JOB[key] then bonus = CFG.PROF_BONUS end", ""}}},
-  {"a levelled member is moved anyway", "keep", {{"if lv < CFG.KEEP_LEVEL or s.urgent then return true end", "if true then return true end"}}},
-  {"set by hand ignored", "hand", {{"return d.hand[uid] ~= nil and not m.kept and not m.free end", "return false end"}}},
-  {"NPC Crew's own windows not seen", "hand", {{"elseif was ~= nil and was ~= now and ours ~= now and not d.hand[m.uid] then", "elseif false then"}}},
-  {"no to-do for a job that can't start", "todo", {{"if not s.ready and s.member and s.need and not s.member.locked then", "if false then"}}},
+  {"a levelled member is moved anyway", "keep", {{"if not m.claimed or m.cur == s.key then return true end", "if true then return true end"}}},
+  {"a job given by hand locks again (the old rule)", "hand", {{"local function pinOf(d, uid, m) return d.pin[uid] ~= nil and",
+    "local function pinOf(d, uid, m) return (d.pin[uid] ~= nil or d.hand[uid] ~= nil) and"}}},
+  {"a pin ignored", "hand", {{"local function pinOf(d, uid, m) return d.pin[uid] ~= nil and not m.kept and not m.free end",
+    "local function pinOf(d, uid, m) return false end"}}},
+  {"NPC Crew's own windows not seen", "hand", {{"elseif was ~= nil and was ~= now and ours ~= now then", "elseif false then"}}},
+  {"a second one on a job without a need (King's two foresters)", "double",
+    {{"    if foodShort then food() end\n", "    round(SPARE, 99, function() return \"nothing else is ready\" end)\n    if foodShort then food() end\n"}}},
+  {"logs running short not seen", "double", {{"    if P.logsShort then round({ \"forest\" }", "    if false then round({ \"forest\" }"}}},
+  {"a second one's row doesn't say why", "double", {{"            r.why = (ORDINAL[r.nth] or \"another\") .. \" one: \" .. tostring(r.why or \"\")\n", ""}}},
+  {"no to-do for a job that can't start", "todo", {{"if not s.ready and s.member and s.need and not s.member.pinned then", "if false then"}}},
   {"no station to-dos from 75", "todo", {{"    chainTodos(P, todo)\n", ""}}},
   {"to-dos not in chain order", "todo", {{"while j >= 1 and todo[j].ord > v.ord do", "while false do"}}},
   {"apply not through assignOne", "apply", {{"local ok, done, msg = pcall(a.J.assignOne, player, z, r.job)", "local ok, done, msg = true, true, \"ok\""}}},
   {"no bench hand-over", "apply", {{"            if r.state == \"ok\" then handOver(r) end\n", ""}}},
   {"the morning moves everyone", "morning", {{"local res = applyRows(player, { best }, \"morning\")", "local res = applyRows(player, plan.rows, \"morning\")"}}},
-  {"away members not marked", "away", {{"elseif m.away or not m.atBase then r.state, r.note = \"away\", \"applies when back\"", "elseif false then"}}},
+  {"the morning moves one given a job by hand", "morning", {{"and r.clear and not r.swap and not r.hand then", "and r.clear and not r.swap then"}}},
+  {"away members not marked", "away", {{"elseif m.away or not m.atBase then r.state, r.note = \"away\", \"starts when back\"", "elseif false then"}}},
   {"pending never retried", "away", {{"    retryPending(player)\n    local d = store()", "    local d = store()"}}},
-  {"kept members planned", "kept", {{"if m.locked or m.kept then return false end", "if m.locked then return false end"},
+  {"kept members planned", "kept", {{"if m.kept or m.pinned then return false end", "if m.pinned then return false end"},
     {"    if m.kept then\n        r.job, r.jobWord, r.changed, r.state = m.cur, nowWord(m), false, \"kept\"", "    if false then\n        r.job, r.jobWord, r.changed, r.state = m.cur, nowWord(m), false, \"kept\""}}},
+  {"told to stay counts as free", "kept", {{"local FREE_WORD = { NPCRelax = \"Relaxing\" }", "local FREE_WORD = { NPCRelax = \"Relaxing\", NPCStay = \"Staying put\" }"}}},
+  {"a sleeper moved at once (woken for it)", "asleep", {{"    local why = asleepNow(z, brain)\n    if why then return why end\n", ""}}},
+  {"a sleeper's row not marked", "asleep", {{"        elseif m.asleep then r.state, r.note = \"asleep\", \"asleep until 6:00\" end", "        end"}}},
   {"a sleeper on 81's night plan counts as on a shift plan", "asleep",
     {{"if isFn(EmpireCrewSleep, \"onPlan\") and EmpireCrewSleep.onPlan(BanditBrain.Get(z)) then return end", ""}}},
   {"a sleeper's job read as the routine (set by hand)", "asleep",
     {{"local dp = isFn(EmpireCrewSleep, \"dayProg\") and EmpireCrewSleep.dayProg(brain) or nil; if dp then return dp end", ""}}},
   {"the preview plans every frame", "ui", {{"if not force and nowMs() - (self.lastMs or 0) < CFG.REPLAN_MS and nowMs() >= (self.lastMs or 0) then return end", ""}}},
-  {"a heading left alone at the bottom", "ui", {{"if (it.kind == \"head\" or it.kind == \"base\") and nx and y + it.h + G + nx.h > H then break end", ""},
-    {"if (it.kind == \"head\" or it.kind == \"base\") and nx and y + it.h + G + nx.h > Hh then break end", ""}}},
+  {"a heading left alone at the bottom", "ui", {{"if isHead(it) and nx and y + it.h + gapOf(it, G) + nx.h > H then break end", ""},
+    {"if isHead(it) and nx and y + it.h + gapOf(it, G) + nx.h > Hh then break end", ""}}},
+  {"a row click doesn't keep them", "ui", {{"M.setPin(r.uid, not r.pinned, r.now)", ""}}},
+  {"the head without the counts by area", "ui", {{"plan.strip = stripOf(plan.rows)", "plan.strip = {}"}}},
+  {"the head's chips never wrap", "ui", {{"if x > 0 and x + SEP + cw > w then x, row = 0, row + 1 end", ""}}},
+  {"the head's chips take two lines before trying the smaller font", "ui", {{"if r2 <= 1 or rows > 2 then", "if rows > 2 then"}}},
+  {"unchanged rows lit like moves", "ui", {{"            elseif it.kind == \"same\" then\n", "            elseif it.kind == \"same\" then\n                self:fill(0, y, w, it.h, C.cardSel, 0.95)\n"}}},
   {"no line saying the to-dos are further down", "ui", {{"local peek = self.todoAt ~= nil and", "local peek = false and"}}},
   {"the Open button only runs a bare function, not 63's tool", "tool",
     {{"local fn = type(act) == \"function\" and act or (type(act) == \"table\" and (act.fn or act.run or act.open)) or nil",
       "local fn = type(act) == \"function\" and act or nil"}}},
   {"a to-do drops its tool", "tool", {{"act = e.s.act }", "act = nil }"}}},
-  {"to-do lines not wrapped", "ui", {{"local lines = T.wrap(m.F, i .. \". \" .. t.text, tw, 6)", "local lines = { i .. \". \" .. t.text }"}}},
+  {"to-do lines not fitted to one line", "ui", {{"s = fitWords(m.F, full, tw)", "s = full"}}},
 }
-expect("M the probe passes on the real source", probe(SRC, "food") and probe(SRC, "todo") and probe(SRC, "apply"))
+-- every scenario a mutant runs passes on the real source (so a caught mutant is caught by the mutation)
+local probed = {}
+for _, mu in ipairs(MUTANTS) do
+  if probed[mu[2]] == nil then
+    probed[mu[2]] = probe(SRC, mu[2])
+    expect("M the probe passes on the real source: " .. mu[2], probed[mu[2]])
+  end
+end
 for _, mu in ipairs(MUTANTS) do
   local src, applied = SRC, true
   for _, fr in ipairs(mu[3]) do

@@ -531,7 +531,7 @@ local function mainWrap(orig)
     return function(bandit, ...)
         if mp() then return orig(bandit, ...) end
         local brain = nil
-        pcall(function() brain = BanditBrain.Get(bandit) end)
+        if bandit then pcall(function() brain = BanditBrain.Get(bandit) end) end
         local uid = uidOf(brain)
         if not uid then return orig(bandit, ...) end
         local prev = cur
