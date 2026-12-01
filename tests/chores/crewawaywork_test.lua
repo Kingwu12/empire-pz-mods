@@ -5,12 +5,18 @@
 -- work hours (6:00-22:00, the 7-day cap, a night-only absence), never twice (two looks, two stream-ins, a reload in the
 -- middle, King sleeping at the base), rope from her bag then from base storage, the yard full / no yard / no rope, a
 -- partly loaded area, no trees left (stumps), asleep on the night plan, downed, rebuilt by presence, the job changed,
--- two bases, an axe that breaks, the 24-hour wait, a multiplayer client, the books (the real 76) on the right days,
--- one tree a tick, the words for King. Mutation probes at the end.
+-- two bases, an axe that breaks (with and without a spare), the 24-hour wait, a multiplayer client, the books (the real
+-- 76) on the right days, one tree a tick, the words for King. Silent felling: no ChopBlow, WeaponHit, WeaponHitEffects or
+-- sounding setCondition is ever called and the source names no sound call; trees fall by toppleTree() with no character;
+-- the axe wears by the expected value of vanilla's per-blow dice (condition, head, sharpness, the carry between trees,
+-- a dulled axe needing more blows, NoGearWear). Mutation probes at the end.
 -- Stand-ins follow NPC Crew 3.14.93.1: Squad.Collect entries {brain, zombie, away}, Forestry (ClearZone, WildTrees,
--- BumpTrees, FindStump, RemoveStump, Yards, FreeYardTile, YARD_OFF, YARD_ROT, SetRopeItems), ChopBlow (health minus the
--- axe's tree damage, the tree's drop on its own tile at 0), Skills.WearHeldWeapon, Persistence.Consumed, IsRope, Usable,
--- Haul.MaxCarry; 75's base read (whenRead, _cu.siteOf / takeItem); 81_CrewSleep's dayProg.
+-- BumpTrees, FindStump, RemoveStump, Yards, FreeYardTile, YARD_OFF, YARD_ROT, SetRopeItems), Skills.WearHeldWeapon (sync
+-- puts the stored condition, head and sharpness on the axe in hand; store keeps them and at 0 runs the break path: a
+-- spare from the bag or no axe), NoGearWear, Persistence.Consumed, IsRope, Usable, Haul.MaxCarry; 75's base read
+-- (whenRead, _cu.siteOf / takeItem); 81_CrewSleep's dayProg. The game jar's IsoTree.toppleTree() (the tree off its
+-- square, its drop on its own tile, a Jumbo stump), getHealth/setHealth, and the axe's getTreeDamage (TreeDamage x
+-- (sharpness + 1) / 2, at least 1), damage-check inputs and silent setConditionNoSound.
 -- Run: NODE_PATH=$HOME/node_modules node tests/chores/runner.js EmpireQoL/42/media/lua/client/84_CrewAwayWork.lua \
 --          tests/chores/crewawaywork_test.lua EmpireQoL/42/media/lua/client/76_CrewEconomy.lua
 assert(type(SRC2) == "string" and SRC2:find("EmpireCrewEconomy", 1, true), "76_CrewEconomy.lua as the 3rd argument")
@@ -38,7 +44,8 @@ local START = 7                  -- the world began at 7:00 (world hour 0)
 local W, MS, MPD = 0, 1000, 60   -- world hours, real ms, minutes a game day
 local function at(day, hour) W = (day - 1) * 24 + hour - START end
 local mp = false
-local SQ, LOADED_X, NILGET, WEAR, CONSUMED, BUMPS, BLOWS = {}, nil, 0, 0, {}, 0, 0
+local SQ, LOADED_X, NILGET, WEAR, CONSUMED, BUMPS = {}, nil, 0, 0, {}, 0
+local TOPPLES, LOUD, SOUNDCOND, NOWEAR = 0, 0, 0, false
 local EV, MD, HALOS, BOOKED, READS, STORE_ROPES, CREW, YARDS = {}, {}, {}, {}, {}, 0, {}, {}
 local SITE = {x = 120, y = 120, z = 0}
 
@@ -88,16 +95,49 @@ local function plant(x, y, hp, logs, jumbo)
   local sq = square(x, y)
   local t = {health = hp or 560, logs = logs or 4, jumbo = jumbo}
   function t.getHealth() return t.health end
+  function t.setHealth(_, v) t.health = math.max(0, v) end
+  -- the game jar's toppleTree(): toppleTree(null) -- with a character it would play FallingTree through them
+  function t.toppleTree(self, chr)
+    assert(self == t and chr == nil, "toppleTree with a character")
+    TOPPLES = TOPPLES + 1
+    sq.tree = nil
+    for _ = 1, t.logs do drop(sq, "Base.Log") end
+    drop(sq, "Base.TreeBranch2"); drop(sq, "Base.Twigs"); drop(sq, "Base.Splinters")
+    if t.jumbo then sq.stump = true end
+  end
+  function t.WeaponHit() LOUD = LOUD + 1 end
+  function t.WeaponHitEffects() LOUD = LOUD + 1 end
   sq.tree = t
   return t
 end
 local function treesLeft(z) local c = 0; for _, sq in pairs(SQ) do if sq.tree then c = c + 1 end end; return c end
 
-local function axe(td, cond, wear)
-  local a = newItem("Base.Axe")
-  a.td, a.cond, a.wear = td or 35, cond or 1000, wear or 0
-  function a.getTreeDamage() return a.td end
+-- o: clc (ConditionLowerChance, 50), mm (maintenance mod), sharp + inc (sharpness), head + hclc (head condition)
+local function axe(td, cond, o)
+  o = o or {}
+  local a = newItem(o.ft or "Base.Axe")
+  a.td, a.cond, a.clc, a.mm = td or 35, cond or 1000, o.clc or 50, o.mm or 0
+  a.sharp, a.inc, a.head, a.hclc = o.sharp, o.inc or 0, o.head, o.hclc or 50
+  function a.getTreeDamage()
+    if a.sharp then return math.max(1, math.floor(a.td * (a.sharp + 1) / 2)) end
+    return a.td
+  end
   function a.hasTag(_, tag) return tag == "CHOP_TREE" end
+  function a.getCondition() return a.cond end
+  function a.setConditionNoSound(_, v) a.cond = math.max(0, v) end
+  -- the sounding one: a lower condition plays the item's damage or break sound in the game
+  function a.setCondition(_, v) if v < a.cond then SOUNDCOND = SOUNDCOND + 1 end; a.cond = math.max(0, v) end
+  function a.getConditionLowerChance() return a.clc end
+  function a.getMaintenanceMod(_, eq, chr) assert(eq == true and chr, "getMaintenanceMod(true, her)"); return a.mm end
+  function a.hasSharpness() return a.sharp ~= nil end
+  function a.getSharpness() return a.sharp end
+  function a.setSharpness(_, v) assert(a.sharp ~= nil, "setSharpness on an axe without"); a.sharp = math.max(0, v) end
+  function a.getSharpnessIncrement() return a.inc end
+  function a.hasHeadCondition() return a.head ~= nil end
+  function a.getHeadCondition() return a.head end
+  function a.getHeadConditionLowerChance() return a.hclc end
+  function a.setHeadCondition(_, v) a.head = math.max(0, v); if a.head <= 0 then a:setCondition(0) end end
+  function a.isOfWeaponCategory(_, c) return c == "AXE" end
   return a
 end
 local function member(uid, name, x, y, zone)
@@ -105,6 +145,9 @@ local function member(uid, name, x, y, zone)
   local b = {npcUid = uid, fullname = name, program = {name = "NPCForest"}, cz = zone}
   z.brain = b
   z.primary = axe()
+  z.spares, z.wl, z.store = {}, 0, {}
+  function z.getWeaponLevel(_, ax) assert(ax, "getWeaponLevel(nil)"); return z.wl end
+  function z.hasTrait(_, tr) return z.trait == tr end
   function z.getX() return z.x + 0.5 end
   function z.getY() return z.y + 0.5 end
   function z.getPrimaryHandItem() return z.primary end
@@ -126,7 +169,9 @@ local function rowOfTrees(x1, x2, y, hp, logs) for x = x1, x2 do plant(x, y, hp,
 
 local function fresh(src)
   W, MS, MPD, mp = 0, 1000, 60, false
-  SQ, LOADED_X, NILGET, WEAR, CONSUMED, BUMPS, BLOWS = {}, nil, 0, 0, {}, 0, 0
+  SQ, LOADED_X, NILGET, WEAR, CONSUMED, BUMPS = {}, nil, 0, 0, {}, 0
+  TOPPLES, LOUD, SOUNDCOND, NOWEAR = 0, 0, 0, false
+  CharacterTrait, WeaponCategory = nil, nil
   EV, MD, HALOS, BOOKED, READS, STORE_ROPES, CREW, YARDS = {}, {}, {}, {}, {}, 0, {}, {}
   lines = {}
   function isClient() return mp end
@@ -198,23 +243,22 @@ local function fresh(src)
     end
     return out
   end}
-  function BanditsNPC.ChopBlow(z, b, tree, ax, x, y, zz)
-    assert(z and b and tree and ax, "ChopBlow with a nil")
-    BLOWS = BLOWS + 1
-    local sq = SQ[key(x, y)]
-    tree.health = tree.health - ax.td
-    ax.cond = ax.cond - ax.wear
-    if tree.health <= 0 then
-      sq.tree = nil
-      for _ = 1, tree.logs do drop(sq, "Base.Log") end
-      drop(sq, "Base.TreeBranch2"); drop(sq, "Base.Twigs")
-      if tree.jumbo then sq.stump = true end
-    end
-    return true
-  end
+  function BanditsNPC.ChopBlow() LOUD = LOUD + 1; return true end      -- the loud live blow: never called by the settle
+  function BanditsNPC.NoGearWear() return NOWEAR end
+  -- NPC Crew's wearHeldWeapon: the stored values per weapon; sync puts them on the axe in hand, store keeps lower ones
+  -- (not under NoGearWear) and at condition 0 runs the break path (a spare from her bag into her hand, or none)
   BanditsNPC.Skills = {WearHeldWeapon = function(z, mode)
     WEAR = WEAR + 1
-    if mode == "store" and z.primary and z.primary.cond <= 0 then z.primary = nil end
+    local w = z.primary
+    if not w then return end
+    local st = z.store[w]
+    if mode == "sync" then
+      if st then w.cond, w.head, w.sharp = st.c, st.h, st.s end
+      return
+    end
+    if mode ~= "store" or NOWEAR then return end
+    z.store[w] = {c = w.cond, h = w.head, s = w.sharp}
+    if w.cond <= 0 then z.inv[#z.inv + 1] = w; z.primary = table.remove(z.spares) end
   end}
   BanditsNPC.Persistence = {Consumed = function(z, types, why) CONSUMED[#CONSUMED + 1] = {n = #types, t1 = types[1], why = why} end}
   function BanditsNPC.IsRope(it) return it.ft == "Base.Rope" or it.ft == "Base.SheetRope" end
@@ -316,7 +360,13 @@ expect("1h no rope: the logs go into 76's books on day 1 under forest", lg == 28
 expect("1h no rope: 76 holds them", MD.EmpireCrewEconomy and MD.EmpireCrewEconomy.days["1"]
   and MD.EmpireCrewEconomy.days["1"].got.forest and MD.EmpireCrewEconomy.days["1"].got.forest["Base.Log"] == 28)
 expect("1h no rope: one tree a tick, then the tick handler is off", r1.k >= 7 and #(EV.OnTick or {}) == 0 and not r1.M.ticking(), r1.k)
-expect("1h no rope: wear synced and stored around every blow", WEAR == 2 * BLOWS and BLOWS == 16 * 7, WEAR .. "/" .. BLOWS)
+expect("1h no rope: 16 blows a tree counted, wear synced and stored once a tree (the 8th synced, then too long)", WEAR == 2 * 7 + 1
+  and lastLine("felled 7 trees (16.0 blows a tree)") ~= nil, WEAR .. " " .. tostring(lastLine("blows a tree")))
+expect("1h no rope: silent: every tree by toppleTree() with no character; no ChopBlow, WeaponHit or WeaponHitEffects",
+  TOPPLES == 7 and LOUD == 0, TOPPLES .. "/" .. LOUD)
+expect("1h no rope: the axe worn without its damage sound (setConditionNoSound), by the expected 1 in 100 a blow",
+  SOUNDCOND == 0 and r1.ana.z.primary.cond == 1000 - 1 and near(rec("u1").wear.c, 0.12, 1e-9),
+  r1.ana.z.primary.cond .. " " .. tostring(rec("u1").wear and rec("u1").wear.c))
 expect("1h no rope: the forest scan is told after each tree", BUMPS >= 7, BUMPS)
 expect("1h no rope: the settle is over (no pend left)", rec("u1") and rec("u1").pend == nil)
 expect("1h no rope: BanditBrain.Get never with nil", NILGET == 0, NILGET)
@@ -615,7 +665,7 @@ local function sAxe(src)
   local M = fresh(src)
   rowOfTrees(100, 119, 100)
   local ana = member("u1", "Ana Lopez", 100, 100, rect(100, 100, 119, 100))
-  ana.z.primary = axe(35, 40, 1)                 -- 40 blows left: 2 trees and half of the third
+  ana.z.primary = axe(35, 40, {clc = 0})         -- 1 in 0: every blow takes 1; 40 blows left: 2 trees and half of the third
   at(1, 8); look(); ana.loaded = false
   at(1, 12); ana.loaded = true; look(); ticks()
   return {trees = 20 - treesLeft(), hp = SQ[key(102, 100)].tree and SQ[key(102, 100)].tree.health}
@@ -623,6 +673,90 @@ end
 local r8a = sAxe()
 expect("axe breaks: 2 trees, the half-chopped third left standing, a wait for an axe",
   r8a.trees == 2 and r8a.hp == 560 - 8 * 35 and lastLine("no axe in hand") ~= nil, r8a.trees .. " " .. tostring(r8a.hp))
+
+-- ===== the axe: vanilla's per-blow wear as expected values =====
+-- one work hour (7 trees of 16 blows with a sharp-less Base.Axe stand-in); setup(ana) runs after fresh()
+local function sWear(src, setup)
+  local M = fresh(src)
+  rowOfTrees(100, 119, 100)
+  local ana = member("u1", "Ana Lopez", 100, 100, rect(100, 100, 119, 100))
+  if setup then setup(ana) end
+  at(1, 8); look(); ana.loaded = false
+  at(1, 9); ana.loaded = true; look(); ticks()
+  return {trees = 20 - treesLeft(), ana = ana, ax = ana.z.primary}
+end
+-- level 3 + maintenance 1 = 4, ConditionLowerChance 3: 1 in int(3 x 2 + 4) = 10 a blow, 1.6 a tree, 11.2 for 7 trees
+local function carrySetup(ana) ana.z.primary = axe(35, 100, {clc = 3, mm = 1}); ana.z.wl = 3 end
+local rw = sWear(nil, carrySetup)
+expect("wear: 7 trees take the expected 11.2 condition off 100: 89 kept by NPC Crew's store, 0.2 carried on her record",
+  rw.trees == 7 and rw.ax.cond == 89 and rw.ana.z.store[rw.ax] and rw.ana.z.store[rw.ax].c == 89
+  and near(rec("u1").wear.c, 0.2, 1e-9) and rec("u1").wear.ft == "Base.Axe",
+  rw.trees .. " " .. rw.ax.cond .. " " .. tostring(rec("u1").wear and rec("u1").wear.c))
+expect("wear: no sound (setConditionNoSound) and no world sound", SOUNDCOND == 0 and LOUD == 0, SOUNDCOND .. "/" .. LOUD)
+-- sharpness: 1 in 2 x int(1 + 0) = 2 a blow takes 0.2, so 0.1 a blow; TreeDamage 41 x (sharpness + 1) / 2:
+-- 38, 36, 34, 32 -> a 110-health tree falls on the 4th blow (3 with a sharp axe's 41); condition 1 in 2: 2 of 1000
+local function sSharp(src)
+  local M = fresh(src)
+  plant(100, 100, 110)
+  local ana = member("u1", "Ana Lopez", 100, 100, rect(100, 100, 103, 100))
+  ana.z.primary = axe(41, 1000, {clc = 1, sharp = 1, inc = 0.2})
+  at(1, 8); look(); ana.loaded = false
+  at(1, 9); ana.loaded = true; look(); ticks()
+  return {trees = 1 - treesLeft(), ax = ana.z.primary}
+end
+local rs = sSharp()
+expect("sharpness: the dulling axe needs 4 blows, not 3, and keeps 0.6 sharpness and 998 condition",
+  rs.trees == 1 and lastLine("felled 1 trees (4.0 blows a tree)") ~= nil and near(rs.ax.sharp, 0.6, 1e-9) and rs.ax.cond == 998,
+  tostring(lastLine("blows a tree")) .. " " .. tostring(rs.ax.sharp) .. " " .. rs.ax.cond)
+-- head condition 5, 1 in int(1 x 2 + 0) = 2 a blow: gone on the 10th blow, which breaks the axe (condition 0)
+local rh = sWear(nil, function(ana) ana.z.primary = axe(35, 1000, {head = 5, hclc = 1, clc = 1000}) end)
+local hx = rh.ana.z.inv[#rh.ana.z.inv]
+expect("head: the axe breaks on the 10th blow; the first tree keeps 560 - 10 x 35 = 210 health; a wait for an axe",
+  rh.trees == 0 and SQ[key(100, 100)].tree and SQ[key(100, 100)].tree.health == 210 and rh.ana.z.primary == nil
+  and hx and hx.cond == 0 and hx.head == 0 and lastLine("no axe in hand") ~= nil and lastLine("1 axe worn out") ~= nil,
+  rh.trees .. " " .. tostring(SQ[key(100, 100)].tree and SQ[key(100, 100)].tree.health))
+expect("head: broken without a sound (the condition is 0 before the head reaches 0)", SOUNDCOND == 0, SOUNDCOND)
+expect("head: no wear carried past a broken axe", rec("u1").wear == nil)
+-- a spare in her bag: the break path hands it over and it finishes the half-felled tree (8 more blows, not 16)
+local function sSpare(src)
+  local M = fresh(src)
+  rowOfTrees(100, 119, 100)
+  local ana = member("u1", "Ana Lopez", 100, 100, rect(100, 100, 119, 100))
+  local first = axe(35, 40, {clc = 0})
+  ana.z.primary = first
+  ana.z.spares = {axe(35, 1000)}
+  at(1, 8); look(); ana.loaded = false
+  at(1, 12); ana.loaded = true; look(); ticks()
+  return {trees = 20 - treesLeft(), ana = ana, first = first}
+end
+local rp = sSpare()
+expect("spare axe: the third tree is finished by the spare; all 20 trees in 4 work hours at 16.0 blows a tree",
+  rp.trees == 20 and lastLine("felled 20 trees (16.0 blows a tree)") ~= nil and rp.ana.z.primary ~= rp.first
+  and rp.first.cond == 0 and lastLine("1 axe worn out") ~= nil, rp.trees .. " " .. tostring(lastLine("blows a tree")))
+-- NPC Crew's sandbox NoGearWear: no wear at all, as live
+local rn = sWear(nil, function(ana) NOWEAR = true; ana.z.primary = axe(35, 40, {clc = 0}) end)
+expect("NoGearWear: the 40-condition axe that would break after 40 blows fells all 7 trees and keeps 40",
+  rn.trees == 7 and rn.ax.cond == 40 and rn.ana.z.store[rn.ax] == nil, rn.trees .. " " .. rn.ax.cond)
+-- Axeman, as WeaponHit: TreeDamage x 1.5 = 52.5, health truncated each blow: 560 -> 507 -> ... -> 30 -> -22: 11 blows
+local ra = sWear(nil, function(ana)
+  CharacterTrait, WeaponCategory = {AXEMAN = "AXEMAN"}, {AXE = "AXE"}
+  ana.z.trait = "AXEMAN"
+end)
+expect("Axeman: 11 blows a tree", lastLine("(11.0 blows a tree)") ~= nil, lastLine("blows a tree"))
+-- the source itself: nothing that sounds
+do
+  local code = SRC84:gsub("%-%-[^\n]*", "")
+  local bad = {}
+  for _, w in ipairs({"addSound", "WorldSoundManager", "playSound", "PlaySound", "PlayWorldSound", "getEmitter", "ChopBlow",
+                      "WeaponHit", ":setCondition(", "doBreakSound", "doDamagedSound"}) do
+    if code:find(w, 1, true) then bad[#bad + 1] = w end
+  end
+  local _, all = code:gsub("toppleTree%(", "")
+  local _, bare = code:gsub("toppleTree%(%)", "")
+  expect("silent by its source: no sound, world sound, loud blow or sounding setCondition in the code; toppleTree() bare",
+    #bad == 0 and all == 1 and bare == 1, table.concat(bad, " ") .. " " .. all .. "/" .. bare)
+end
+
 local function sExpire(src)
   local M = fresh(src)
   rowOfTrees(100, 119, 100)
@@ -725,6 +859,23 @@ mutant("the logs counted from the drop, not the tile", "local logs = math.max(0,
   "local logs = 4 + (after[\"Base.Log\"] or 0)", function(s) sNoRope(s); local lg = booked("u1"); return lg == 28 end)
 mutant("loose logs not recounted", "    p.loose = keep\n    return looseTotal(p)", "    return looseTotal(p)",
   function(s) sTaken(s); return countAll("Base.LogStacks4") == 3 and countAll("Base.Log") == 0 end)
+mutant("the wear fraction not carried from tree to tree", "local cw = type(rec.wear) == \"table\" and rec.wear.ft == ft and rec.wear or nil",
+  "local cw = nil", function(s) return sWear(s, carrySetup).ax.cond == 89 end)
+mutant("maintenance left out of the wear dice", "lvl = lvl + (num(function() return axe:getMaintenanceMod(true, z) end) or 0)", "",
+  function(s) return sWear(s, carrySetup).ax.cond == 89 end)
+mutant("a dull axe hits as hard as a sharp one", "                pcall(function() axe:setSharpness(st.s) end)\n", "",
+  function(s) sSharp(s); return lastLine("(4.0 blows a tree)") ~= nil end)
+mutant("a broken axe swings on", "        if hp <= 0 or broke then break end", "        if hp <= 0 then break end",
+  function(s) local r = sWear(s, function(ana) ana.z.primary = axe(35, 1000, {head = 5, hclc = 1, clc = 1000}) end)
+    return r.trees == 0 and SQ[key(100, 100)].tree and SQ[key(100, 100)].tree.health == 210 end)
+mutant("the half-felled tree heals", "        pcall(function() tree:setHealth(left) end)", "",
+  function(s) local r = sAxe(s); return r.hp == 560 - 8 * 35 end)
+mutant("the fall played through her", "pcall(function() tree:toppleTree() end)", "pcall(function() tree:toppleTree(z) end)",
+  function(s) return sNoRope(s).trees == 7 end)
+mutant("the wear with the item's damage sound", "pcall(function() axe:setConditionNoSound(cInt) end)",
+  "pcall(function() axe:setCondition(cInt) end)", function(s) sWear(s, carrySetup); return SOUNDCOND == 0 end)
+mutant("NoGearWear ignored", "    local nw = noWear()", "    local nw = false",
+  function(s) return sWear(s, function(ana) NOWEAR = true; ana.z.primary = axe(35, 40, {clc = 0}) end).ax.cond == 40 end)
 mutant("the live forester's tree not skipped", "if not skip[k] and not busy[k] then", "if not skip[k] then",
   function(s) sTwo(s); return SQ[key(101, 100)].tree ~= nil end)
 

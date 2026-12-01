@@ -350,10 +350,12 @@ Same request: "do they still do the jbo?"
 - **How much:** about 7 trees per game hour of work when the logs just lie where they fell, about 2 when they are also tied and carried to a wood yard 30 tiles away. Work hours are 6:00 to 22:00. At most the last 7 days count.
 - **The logs go where they would have gone:** tied 4 to a bundle with 2 ropes and stacked in the wood yard. The rope comes from the forester's bag first, then from your Empire storage. With no rope, no wood yard or a full yard, the logs wait where they fell, as they do live, and the forester carries them once you add rope or room.
 - **What you see:** a note over your head, "While you were away: Ana felled 12 trees (48 logs; 12 bundles tied and stacked in the wood yard)". The logs also count in the crew economy window for the days they were felled. Console lines start with `[EmpireCrewCatchUp]`.
+- **Quiet:** the catch-up makes no chopping or falling sounds and no noise that draws zombies, so arriving at the base doesn't set off minutes of axe noise. The trees just come down, and leave the same logs, branches and stumps a normal felling leaves.
+- **The axe wears as if it had done the work:** it loses about the condition (and sharpness) those blows would have cost it, and a dull axe takes more blows. If it would break, it breaks: the forester takes the spare axe from the bag if there is one, or waits for a new axe.
 - **It waits when it has to:** a forester who is in bed, downed or without an axe, or an area only partly loaded, carries on when that changes, for up to a day. Nothing is felled twice, even if you save and reload in the middle.
 - **Not caught up, and why:** farmers (the game already grows, dries and rots crops while you're away, so watering or harvesting afterwards would undo what it did), animal keepers (what the game does with animals while you're away can't be seen from a mod, so adding eggs or milk could double them), and replanting (the trees in planting areas keep growing while you're away, so they wait for the forester).
 
-Not seen in play yet: tested against stand-ins of NPC Crew's forester, the wood yard and the base. In a real save it still needs a look at the speed, the chopping sounds of the catch-up, and the bundles in the yard.
+Not seen in play yet: tested against stand-ins of NPC Crew's forester, the wood yard and the base. In a real save it still needs a look at the speed, that the trees come down quietly with their logs, and the bundles in the yard.
 
 ## New mods and house rules (1 Dec, evening)
 

@@ -4,14 +4,15 @@
 --
 -- WHAT IT DOES. A forester's body exists only while King is near her base, so while he is away no tree falls. Now, when
 -- she is loaded again at work and the trees of her Clear trees area are loaded too (their squares exist), the trees she
--- would have felled meanwhile are felled, at the rate her live job fells them, with NPC Crew's own blow, and the logs go
--- where the live job puts them. 81_CrewCatchUp does the same for bench work; this file does the forester.
+-- would have felled meanwhile are felled, at the rate her live job fells them, silently, and the logs go where the live
+-- job puts them. 81_CrewCatchUp does the same for bench work; this file does the forester.
 --
 -- THE RATE, FROM NPC CREW'S SOURCE (3.14.93.1), NOT A GUESS:
 --   * NPC Crew times every action in frames, about 60 a real second ("THE UNIT IS FRAMES", ForestJob.lua pend()).
---   * a blow: TimeItem ChopTree 70 (clearFell, ForestJob.lua:4422), and each blow is BanditsNPC.ChopBlow -> the vanilla
+--   * a blow: TimeItem ChopTree 70 (clearFell, ForestJob.lua:4422); live each blow is BanditsNPC.ChopBlow -> the vanilla
 --     tree:WeaponHit(her, axe), which takes axe:getTreeDamage() off the tree's health and topples it at 0
---     (BanditsNPC.lua:2250-2251: Base.Axe, TreeDamage 35, a size-8 tree 560 -> 16 blows). Strength does not change it.
+--     (BanditsNPC.lua:2250-2251: Base.Axe, TreeDamage 35, a size-8 tree 560 -> 16 blows). Strength does not change it;
+--     a dulled axe does (getTreeDamage falls with sharpness, see "the axe" below), and the settle counts that too.
 --   * a stump: TimeItem ChopTree 170, then Forestry.RemoveStump (clearFell clears stumps once no tree stands).
 --   * the logs (only when they reach the wood yard, see LOGS): each log lifted (LootLow 130) and dropped on the heap
 --     (LootLow 130, step 5b), 4 tied with 2 ropes (Loot 160, step 5), the bundle picked up (LootLow 130, step 4b) and
@@ -33,12 +34,26 @@
 -- WHAT IS FELLED: her Clear trees area (Forestry.ClearZone, the one her live job works), its standing wild trees with a
 --   loaded square (Forestry.WildTrees: her own plantation's trees are skipped, as live), nearest first from where she
 --   stands, the same order clearFell picks (squared distance, then smaller x, then smaller y). The tree she or another
---   forester is felling live (brain.clearAt) is left to them. Each tree is felled by NPC Crew's own blow, one
---   BanditsNPC.ChopBlow after another (vanilla WeaponHit: the real health, the real axe wear through NPC Crew's
---   Skills.WearHeldWeapon "sync"/"store" around each blow, the real drop: dropWood puts everything on the tree's own
---   tile), all blows of a tree in one tick, a tree at most every ACT_MS. Once no tree stands in the loaded part, the
---   stumps (only Jumbo trees leave one) are cleared with Forestry.RemoveStump (one Base.UnusableWood each, as live).
+--   forester is felling live (brain.clearAt) is left to them. A tree at most every ACT_MS.
+-- SILENT (2 Dec 2026, coordinator: no chop sounds and nothing that draws zombies when King arrives). Live blows are
+--   loud: WeaponHit plays the chop sound and adds a world sound of radius 20 per blow (IsoTree.WeaponHitEffects ->
+--   WorldSoundManager.addSound, which draws zombies), and the fall plays FallingTree through her (toppleTree(her)). The
+--   settle swings nothing. It counts the blows the tree would take (its health, the axe's getTreeDamage at each
+--   expected sharpness, Axeman x1.5 as WeaponHit), charges their time and wears the axe by them (below), then fells the
+--   tree with vanilla's own IsoTree.toppleTree() -- the felling half of WeaponHit with no one swinging. In single
+--   player it plays nothing (the FallingTree sound goes only through a character or from a server) and adds no world
+--   sound; it removes the tree (transmitRemoveItemFromSquare), drops exactly what a felled tree of that kind and size
+--   drops (IsoTree.dropWood: getLogYield - 1 logs, branches, twigs, saplings, the kind's seeds by vanilla's own dice,
+--   all on the tree's own tile), leaves a Jumbo tree's stump, and recalculates the square, light and sight lines, the
+--   same as a felling blow. Nothing here calls WeaponHit, ChopBlow, a sound or a world sound; the stumps go with
+--   Forestry.RemoveStump (transmitRemoveItemFromSquare and one Base.UnusableWood, no sound), the wood yard with tile
+--   objects only. Once no tree stands in the loaded part, the stumps (only Jumbo trees leave one) are cleared.
 --   Nothing is replanted: NPC Crew's clear-fell never plants (82_CrewWoodYard header).
+-- THE AXE: worn as the blows would have worn it, by the expected value of vanilla's per-blow dice (see "the axe"
+--   below), on the axe in her hand between NPC Crew's own Skills.WearHeldWeapon "sync" and "store" (as live around a
+--   blow), without the item's damage sound (setConditionNoSound). It breaks at the blow where it would: NPC Crew's
+--   break path puts it away and takes a spare from her bag; the tree keeps the health the blows left (setHealth) and the
+--   spare goes on with it; with no spare the rest waits for an axe.
 -- LOGS: as live with 82_CrewWoodYard: tied 4 to a bundle with 2 ropes and stacked in the base's wood yard (Forestry.Yards,
 --   the first tile Forestry.FreeYardTile offers, NPC Crew's slot offsets and rotation, F.SetRopeItems so the bundle
 --   gives its ropes back when opened), rope from her bag first (NPC Crew's Persistence.Consumed, as its own tie) and then
@@ -70,9 +85,11 @@
 --   * standing-order bench recipes: their inputs come from her crate through NPC Crew's own take, with food ages and
 --     tools; 81 settles the work lines that can be copied and says why the rest can't.
 --   * strength experience for the away blows (NPC Crew throttles Skills.Add by time; a burst would be thrown away).
+--   * the chance in the wear: every settle wears the expected amount, never a lucky or unlucky run.
 -- Single player only (a multiplayer client does nothing: felling there goes through the server).
--- UNVERIFIED in game: the frames-to-seconds rate at the player's frame rate; WeaponHit from a body that stands away from
--- the tree; the chop sounds of a whole tree in one tick; LogStacks4 placed by this file next to NPC Crew's own.
+-- UNVERIFIED in game: the frames-to-seconds rate at the player's frame rate; toppleTree() called from Lua (read in the
+-- game jar, not run); the Lua names CharacterTrait.AXEMAN and WeaponCategory.AXE (without them Axeman is not counted;
+-- NPC Crew never gives a crew member that trait); LogStacks4 placed by this file next to NPC Crew's own.
 -- Mock test: tests/chores/crewawaywork_test.lua.
 
 if EmpireCrewAwayWork and EmpireCrewAwayWork._loaded then return end
@@ -104,7 +121,7 @@ M.CFG = {
     BUNDLE_W = 12.0,    -- a bundle's weight (Forestry.YARD_WEIGHT)
     LOGS = 4,           -- NPC Crew's LOGS_PER_BUNDLE
     ROPES = 2,          -- NPC Crew's ROPES_PER_BUNDLE
-    MAX_BLOWS = 100,    -- blows on one tree at most; one that does not fall is left
+    MAX_BLOWS = 300,    -- blows on one tree at most; one that would not fall by then is left to the live job
     ACT_MS = 300,       -- real ms between two settled trees, bundles or stumps
     READ_MS = 60000,    -- real ms to wait for the base read (rope from storage); then no storage rope this pass
     SLOW_MS = 20,       -- a tick that took longer says so
@@ -309,7 +326,7 @@ end
 local function made(p)
     p.made = type(p.made) == "table" and p.made or {}
     local m = p.made
-    for _, k in ipairs({ "trees", "logs", "bundles", "ropeBag", "ropeStore", "stumps", "blows" }) do
+    for _, k in ipairs({ "trees", "logs", "bundles", "ropeBag", "ropeStore", "stumps", "blows", "broken" }) do
         m[k] = tonumber(m[k]) or 0
     end
     return m
@@ -340,7 +357,8 @@ local function report(job, how, why)
         .. ", " .. m.logs .. " logs, " .. m.bundles .. " bundles stacked in the wood yard (" .. (m.ropeBag + m.ropeStore)
         .. " rope: " .. m.ropeBag .. " from the bag, " .. m.ropeStore .. " from storage), " .. left .. " logs where they fell"
         .. ((left > 0 and p.left) and (" (" .. tostring(LEFT_WORD[p.left] or p.left) .. ")") or "")
-        .. ", " .. m.stumps .. " stumps cleared; " .. string.format("%.1f of %.1f", used, tonumber(p.wh) or 0)
+        .. ", " .. m.stumps .. " stumps cleared" .. (m.broken > 0 and (", " .. plural(m.broken, "axe") .. " worn out") or "")
+        .. "; " .. string.format("%.1f of %.1f", used, tonumber(p.wh) or 0)
         .. " work hours used, " .. span .. (rate and (", " .. rate .. " trees a work hour") or "")
         .. "; " .. how .. ": " .. tostring(why))
     if not did then return end
@@ -401,6 +419,103 @@ local function bookDay(job, ft, n)
     end
 end
 
+-- ---------- the axe: vanilla's wear per blow, as expected values ----------
+-- A live blow is IsoTree.WeaponHit(her, axe), which wears the axe with axe:damageCheck(level, 2.0, true, true, her)
+-- (2.0 for a CHOP_TREE weapon, and heldAxe only takes those; game jar B42.22.2, InventoryItem.damageCheck):
+--   level = her:getWeaponLevel(axe) + axe:getMaintenanceMod(true, her)
+--   sharpness: 1 in 2 x int(ConditionLowerChance + level / 2) takes getSharpnessIncrement() off; at 0 sharpness that
+--     roll takes 1 head condition instead (or 1 condition with no head)
+--   head: 1 in int(HeadConditionLowerChance x 2 + level) takes 1 head condition; at 0 head the condition goes to 0
+--   condition: 1 in int(ConditionLowerChance x 2 + level) takes 1 condition; at 0 the axe is broken
+--   (Rand.NextBool(n) is Next(n) == 0: 1 in n, every time when n <= 1). Then the blow takes
+--   axe:getTreeDamage() = max(1, int(TreeDamage x (sharpness + 1) / 2)) off the tree's health, x 1.5 with Axeman.
+-- The settle uses the expected value of each roll, blow by blow; the part of a point not yet lost is carried on her
+-- record (rec.wear), so the axe loses what the blows would have taken on average, and breaks at the blow where that
+-- reaches 0. NPC Crew's sandbox NoGearWear: no wear, as live.
+local function num(f) local v = nil; pcall(function() v = tonumber(f()) end); return v end
+local function trunc(x) if x >= 0 then return floor(x) end return ceil(x) end
+local function oneIn(n) n = trunc(n); if n <= 1 then return 1 end return 1 / n end
+local function wearOf(z, axe)
+    local w = { mult = 1 }
+    local lvl = num(function() return z:getWeaponLevel(axe) end) or 0
+    lvl = lvl + (num(function() return axe:getMaintenanceMod(true, z) end) or 0)
+    local clc = num(function() return axe:getConditionLowerChance() end) or 0
+    w.pC = oneIn(clc * 2 + lvl)
+    pcall(function() w.head = axe:hasHeadCondition() == true end)
+    if w.head then w.pH = oneIn((num(function() return axe:getHeadConditionLowerChance() end) or 0) * 2 + lvl) end
+    pcall(function() w.sharp = axe:hasSharpness() == true end)
+    if w.sharp then
+        w.pS = oneIn(2 * trunc(clc + trunc(lvl / 2)))
+        w.inc = num(function() return axe:getSharpnessIncrement() end) or 0
+    end
+    pcall(function()
+        if CharacterTrait and CharacterTrait.AXEMAN and WeaponCategory and WeaponCategory.AXE
+           and z:hasTrait(CharacterTrait.AXEMAN) and axe:isOfWeaponCategory(WeaponCategory.AXE) then w.mult = 1.5 end
+    end)
+    return w
+end
+local function noWear()
+    local nw = false
+    if type(BanditsNPC) == "table" and isFn(BanditsNPC, "NoGearWear") then pcall(function() nw = BanditsNPC.NoGearWear() == true end) end
+    return nw
+end
+-- the axe as NPC Crew stores it now (its "sync" has just put the stored values on the one in her hand)
+local function axeNow(axe, rec, ft)
+    local st = { c = num(function() return axe:getCondition() end) or 0 }
+    pcall(function() if axe:hasHeadCondition() then st.h = tonumber(axe:getHeadCondition()) end end)
+    pcall(function() if axe:hasSharpness() then st.s = tonumber(axe:getSharpness()) end end)
+    st.s0 = st.s
+    local cw = type(rec.wear) == "table" and rec.wear.ft == ft and rec.wear or nil
+    if cw then
+        st.c = st.c - math.min(math.max(tonumber(cw.c) or 0, 0), 1 - EPS)
+        if st.h then st.h = st.h - math.min(math.max(tonumber(cw.h) or 0, 0), 1 - EPS) end
+    end
+    return st
+end
+-- blow by blow until the tree falls or the axe breaks: the blows, the health left, broken. Only arithmetic and the
+-- axe's own tree damage at each expected sharpness (put on the axe in hand; axeBack puts the old one back).
+local function blowsFor(hp, axe, w, st, nw)
+    local td = num(function() return axe:getTreeDamage() end) or 0
+    local blows, broke = 0, false
+    while blows < CFG.MAX_BLOWS do
+        blows = blows + 1
+        if not nw then
+            if w.sharp and st.s then
+                if st.s > 0 then st.s = math.max(0, st.s - w.inc * w.pS)
+                elseif w.head and st.h then st.h = st.h - w.pS
+                else st.c = st.c - w.pS end
+            end
+            if w.head and st.h then st.h = st.h - w.pH end
+            st.c = st.c - w.pC
+            if w.head and st.h and st.h <= EPS then st.c = 0 end
+            if st.c <= EPS then broke = true end
+            if w.sharp and st.s then
+                pcall(function() axe:setSharpness(st.s) end)
+                td = num(function() return axe:getTreeDamage() end) or td
+            end
+        end
+        hp = trunc(hp - td * w.mult)
+        if hp <= 0 or broke then break end
+    end
+    return blows, hp, broke
+end
+local function axeBack(axe, st)
+    if st.s0 then pcall(function() axe:setSharpness(st.s0) end) end
+end
+-- the wear goes on the axe in her hand without a sound (setConditionNoSound; the head only after the condition, so its
+-- own drop to 0 finds the condition at 0 already), then NPC Crew's "store" keeps it and, at 0, runs its break path
+-- (the broken axe into her bag, a spare from it into her hand), as after a live blow
+local function wearOn(job, axe, st, ft, broke)
+    local cInt = (st.c <= EPS) and 0 or ceil(st.c - EPS)
+    local hInt = st.h and ((st.h <= EPS) and 0 or ceil(st.h - EPS)) or nil
+    pcall(function() axe:setConditionNoSound(cInt) end)
+    if hInt then pcall(function() axe:setHeadCondition(hInt) end) end
+    if st.s then pcall(function() axe:setSharpness(st.s) end) end
+    job.rec.wear = (not broke) and { ft = ft, c = cInt - st.c, h = hInt and (hInt - st.h) or 0 } or nil
+    local S = BanditsNPC.Skills
+    if isFn(S, "WearHeldWeapon") then pcall(function() S.WearHeldWeapon(job.z, "store") end) end
+end
+
 -- ---------- a tree ----------
 local function pickTree(trees, from, skip, busy)
     local best, bd = nil, nil
@@ -416,46 +531,53 @@ local function pickTree(trees, from, skip, busy)
     return best
 end
 
--- fell one tree with NPC Crew's own blow until it falls; the logs it dropped join the loose ones
+-- fell one tree, silently: the blows it would take are counted (time and axe wear), then vanilla fells it the way a
+-- felling blow does but with no one swinging (IsoTree.toppleTree(): no sound, no world sound, vanilla's own drop)
 local function fellOne(job, t, axe)
-    local p, z, b = job.p, job.z, job.b
+    local p, z = job.p, job.z
     local Fs = Fo()
     local sq = squareAt(t.x, t.y, t.z)
     local tree = treeOf(sq)
     if not tree then p.skip[key2(t.x, t.y)] = true; return end
     local from = p.pos or posOf(z) or { x = t.x, y = t.y }
     local walk = dist(from, t) / CFG.WALK
-    -- the time it needs, before a blow: health / the axe's tree damage (the count of NPC Crew's TreeDamage note, BanditsNPC.lua)
-    local hp, td = nil, nil
-    pcall(function() hp = tonumber(tree:getHealth()) end)
-    pcall(function() td = tonumber(axe:getTreeDamage()) end)
-    if not (td and td > 0) then return "noaxe" end
-    local est = (hp and hp > 0) and ceil(hp / td) or 1
-    if walk + est * CFG.CHOP / CFG.FRAMES > workLeftSec(p) + EPS then return "notime" end
-    local before = itemsOn(sq)
     local S = BanditsNPC.Skills
-    local blows = 0
-    while tree and blows < CFG.MAX_BLOWS do
-        pcall(function() if isFn(S, "WearHeldWeapon") then S.WearHeldWeapon(z, "sync") end end)
-        local hit = false
-        local ok = pcall(function() hit = BanditsNPC.ChopBlow(z, b, tree, axe, t.x, t.y, t.z) end)
-        pcall(function() if isFn(S, "WearHeldWeapon") then S.WearHeldWeapon(z, "store") end end)
-        if not (ok and hit) then break end
-        blows = blows + 1
-        tree = treeOf(sq)
-        if tree then
-            axe = heldAxe(z)              -- worn out and swapped: the tree waits for her live job
-            if not axe then break end
-        end
+    if isFn(S, "WearHeldWeapon") then pcall(function() S.WearHeldWeapon(z, "sync") end) end
+    local ft = nil
+    pcall(function() ft = axe:getFullType() end)
+    local td = num(function() return axe:getTreeDamage() end)
+    if not (td and td > 0) then return "noaxe" end
+    local hp = num(function() return tree:getHealth() end) or 0
+    local nw = noWear()
+    local st = axeNow(axe, job.rec, ft)
+    local blows, left, broke = blowsFor(hp, axe, wearOf(z, axe), st, nw)
+    if left > 0 and not broke then             -- would not fall in MAX_BLOWS: left to her live job, untouched
+        axeBack(axe, st)
+        p.skip[key2(t.x, t.y)] = true
+        return "nohit"
     end
+    if walk + blows * CFG.CHOP / CFG.FRAMES > workLeftSec(p) + EPS then axeBack(axe, st); return "notime" end
+    local before = itemsOn(sq)
+    if left <= 0 then
+        pcall(function() Fs.lastChopMs = getTimestampMs() end)   -- as ChopBlow: FindStump looks again for a fresh stump
+        pcall(function() tree:toppleTree() end)
+        if treeOf(sq) == tree then                 -- did not fall (it would on a server): left to her live job
+            axeBack(axe, st)
+            p.skip[key2(t.x, t.y)] = true
+            return "stopped"
+        end
+    else
+        pcall(function() tree:setHealth(left) end)   -- the axe broke first: the next axe goes on from here, as live
+    end
+    if not nw then wearOn(job, axe, st, ft, broke) end
     p.pos = { x = t.x, y = t.y }
     local m = made(p)
     m.blows = m.blows + blows
+    if broke then m.broken = m.broken + 1 end
     charge(job, walk + blows * CFG.CHOP / CFG.FRAMES)
-    if tree then
-        p.skip[key2(t.x, t.y)] = true      -- still standing: left to her live job
+    if left > 0 then
         bookDay(job, "Base.Log", 0)
-        return blows > 0 and "stopped" or "nohit"
+        return "broke"
     end
     if isFn(Fs, "BumpTrees") then pcall(function() Fs.BumpTrees() end) end
     local after = itemsOn(sq)
@@ -803,7 +925,7 @@ function M.ready()
     if mpClient() then return false end
     local B = BanditsNPC
     local Fs = Fo()
-    return type(B) == "table" and type(B.Squad) == "table" and isFn(B.Squad, "Collect") and isFn(B, "ChopBlow")
+    return type(B) == "table" and type(B.Squad) == "table" and isFn(B.Squad, "Collect")
         and isFn(Fs, "ClearZone") and isFn(Fs, "WildTrees")
 end
 
