@@ -486,7 +486,7 @@ function UI.tilePlan(m, W, tiles)
     return p
 end
 
--- her trade line: "Reloading at her bench (bench tier 2)", "Sorting"
+-- her trade line: "Reloading at the bench (bench tier 2)", "Sorting"
 function UI.tradeLine(r)
     local ok, t = pcall(M.rowText, r)
     return M.cap(ok and t[2] or tostring(r.job or ""))
@@ -669,10 +669,10 @@ end
 -- ---------- the tab strip ----------
 UI.TABS = { { key = "crew", label = "Crew" }, { key = "production", label = "Production" }, { key = "stock", label = "Stock" } }
 -- a short hint beside the tabs (a shorter one when it does not fit); the whole sentence is its hover
-UI.TAB_HINT = { crew = "Click a card to see her.", production = "Amber holds a chain up.", stock = "Soonest to run out first." }
+UI.TAB_HINT = { crew = "Click a card for details.", production = "Amber holds a chain up.", stock = "Soonest to run out first." }
 UI.TAB_HINT_SHORT = { crew = "Pick a card.", production = "Amber: held up.", stock = "Soonest first." }
 UI.TAB_TIP = {
-    crew = "Click a card to see her. Assign changes her job; her standing order is what she keeps in stock.",
+    crew = "Click a card for details. Assign changes the job; the standing order is what gets kept in stock.",
     production = "Loot comes in on the left, goods go out on the right. Amber holds a chain up; click a chain to fold it.",
     stock = "Everything the crew make or use, soonest to run out first. Net is made minus used, a day.",
 }
@@ -855,18 +855,18 @@ function UI.buildDetail()
         win.jobBox.font = m.F
         win.jobBox:initialise()
         self:addChild(win.jobBox)
-        win.assignBtn = button(self, "Assign", UI.Window.onAssign, "Same as Give the crew jobs, for her alone: a new trade goes"
-            .. " through NPC Crew's profession change, then a free bench (or her parked one), her crate, a standing order and Auto.")
+        win.assignBtn = button(self, "Assign", UI.Window.onAssign, "Same as Give the crew jobs, for this one person: a new trade goes"
+            .. " through NPC Crew's profession change, then a free bench (or the parked one), a crate, a standing order and Auto.")
         win.keepEntry = ISTextEntryBox:new("", 0, 0, 10, 10)
         win.keepEntry.font = m.F
         win.keepEntry:initialise(); win.keepEntry:instantiate()
         pcall(function() win.keepEntry:setOnlyNumbers(true) end)
-        win.keepEntry.tooltip = "Keep this many in base storage; she stops when the shelves hold it."
+        win.keepEntry.tooltip = "Keep this many in base storage; work stops when the shelves hold it."
         self:addChild(win.keepEntry)
         win.keepBtn = button(self, "Set keep", UI.Window.onKeep, "Keep the number in the box in stock for the picked line.")
-        win.upBtn = button(self, "Up", UI.Window.onUp, "She makes the first line below its target first (work lines take turns).")
-        win.downBtn = button(self, "Down", UI.Window.onDown, "Moves the picked line down her standing order.")
-        win.removeBtn = button(self, "Take out", UI.Window.onRemove, "Takes the picked line out of her standing order.")
+        win.upBtn = button(self, "Up", UI.Window.onUp, "The first line below its target gets made first (work lines take turns).")
+        win.downBtn = button(self, "Down", UI.Window.onDown, "Moves the picked line down the standing order.")
+        win.removeBtn = button(self, "Take out", UI.Window.onRemove, "Takes the picked line out of the standing order.")
         win.removeBtn.backgroundColor = { r = C.redBtn[1], g = C.redBtn[2], b = C.redBtn[3], a = 0.7 }
         win.addBox = ISComboBox:new(0, 0, 10, 10, win, nil)
         win.addBox.font = m.F
@@ -1033,7 +1033,7 @@ function UI.buildDetail()
         y = y + m.fh + G
         -- skill and wellbeing: a bar each (or on one line when the window is short)
         local lv = tonumber(r.skill)
-        local skillTip = lv and ("Her trade skill grows one level after level x 2 days of work. "
+        local skillTip = lv and ("Trade skill grows one level after level x 2 days of work. "
             .. ((lv < 10) and ((r.skillDays or 0) .. " of " .. (r.skillNeed or 0) .. " days to level " .. (lv + 1)) or "Top level")
             .. ". Work points: " .. M.fmt1(r.points or 0) .. " today, " .. M.fmt1(r.left or 0) .. " left.") or nil
         local skillFrac = lv and ((lv >= 10) and 1 or ((r.skillDays or 0) / math.max(1, r.skillNeed or 1))) or 0
@@ -1127,12 +1127,12 @@ function UI.buildDetail()
         local finds = {}
         for _, f in ipairs(info.finds or {}) do finds[#finds + 1] = (f.name or f.label) .. ", " .. M.whenText(f.day, (win.data or {}).today) end
         self:infoLine(y, "Rare finds", (#finds > 0) and table.concat(finds, "; ") or "none yet", (#finds > 0) and C.gold or C.dim,
-            (#finds > 0) and ("Rare finds on her runs: " .. table.concat(finds, "; ") .. ".") or nil)
+            (#finds > 0) and ("Rare finds on runs: " .. table.concat(finds, "; ") .. ".") or nil)
         -- the row labels
         self:text("Job", P, L.jobY + floor((m.btnH - m.fh) / 2), C.dim, m.F)
         self:text("Add", P, L.addY + floor((m.btnH - m.fh) / 2), C.dim, m.F)
         self:text("Keep", P, L.keepY + floor((m.btnH - m.fh) / 2), C.dim, m.F)
-        self:hit(P, L.keepY, L.rowLab, m.btnH, "keeplab", nil, "How many of the picked line she keeps in base storage.")
+        self:hit(P, L.keepY, L.rowLab, m.btnH, "keeplab", nil, "How many of the picked line to keep in base storage.")
         self:orderList()
         -- the picked line
         local pl = win.planRows and win.planSel and win.planRows[win.planSel] or nil
@@ -1175,7 +1175,7 @@ function UI.buildDetail()
         if #rows > 0 then
             self:text("Keep", P + nameW + numW - m.pad - T.w(m.F, "Keep"), L.titleY, C.dim, m.F)
             if cols == 2 then self:text("Have", P + nameW + 2 * numW - m.pad - T.w(m.F, "Have"), L.titleY, C.dim, m.F) end
-            self:hit(P + nameW, L.titleY, cols * numW, m.fh, "cols", nil, "Keep: how many she keeps in base storage."
+            self:hit(P + nameW, L.titleY, cols * numW, m.fh, "cols", nil, "Keep: how many to keep in base storage."
                 .. " Have: how many there are now.")
         end
         if #rows == 0 then
@@ -1248,7 +1248,7 @@ function UI.lineDetail(l)
         s = s .. "work line, " .. M.fmt1(l.cost or 0) .. " work points a batch"
         if l.uses and l.uses ~= "" then s = s .. ", uses " .. l.uses else s = s .. ", no materials" end
     else
-        s = s .. ((l.uses and l.uses ~= "") and ("uses " .. l.uses) or "materials from her crate")
+        s = s .. ((l.uses and l.uses ~= "") and ("uses " .. l.uses) or "materials from the crate")
     end
     s = s .. "; keep " .. T.num(l.target) .. (l.have and (", have " .. T.num(l.have)) or "")
     if l.tierOk == false then s = s .. ". Needs bench tier " .. tostring(l.minTier) end
@@ -1991,8 +1991,8 @@ function UI.buildWindow()
             self.addBox:clear()
             local lines = r and safe("line choices", {}, M.lineChoices, r.uid) or {}
             for _, c in ipairs(lines) do
-                self.addBox:addOptionWithData(c.label, c.name, c.work and "A work line: paid by her daily work points."
-                    or "A material line: takes its materials from her crate.")
+                self.addBox:addOptionWithData(c.label, c.name, c.work and "A work line: paid by daily work points."
+                    or "A material line: takes its materials from the crate.")
             end
             self.addBox.selected = (#lines > 0) and 1 or 0
         end
@@ -2077,7 +2077,7 @@ function UI.buildWindow()
 
     function Win:onKeep()
         local l = pickedLine(self)
-        if not l then self:say(false, "Pick a line in her standing order first."); self.detail:build(); return end
+        if not l then self:say(false, "Pick a line in the standing order first."); self.detail:build(); return end
         local v = tonumber(self.keepEntry:getText() or "")
         if not v then self:say(false, "Type how many to keep."); self.detail:build(); return end
         self:say(M.setTarget(self.sel, l.name, v))
@@ -2086,7 +2086,7 @@ function UI.buildWindow()
 
     function Win:onUp()
         local l = pickedLine(self)
-        if not l then self:say(false, "Pick a line in her standing order first."); self.detail:build(); return end
+        if not l then self:say(false, "Pick a line in the standing order first."); self.detail:build(); return end
         local ok, msg = M.moveLine(self.sel, l.name, -1)
         self:say(ok, msg)
         if ok then self.planSel = math.max(1, (self.planSel or 1) - 1) end
@@ -2095,7 +2095,7 @@ function UI.buildWindow()
 
     function Win:onDown()
         local l = pickedLine(self)
-        if not l then self:say(false, "Pick a line in her standing order first."); self.detail:build(); return end
+        if not l then self:say(false, "Pick a line in the standing order first."); self.detail:build(); return end
         local ok, msg = M.moveLine(self.sel, l.name, 1)
         self:say(ok, msg)
         if ok then self.planSel = (self.planSel or 1) + 1 end
@@ -2104,7 +2104,7 @@ function UI.buildWindow()
 
     function Win:onRemove()
         local l = pickedLine(self)
-        if not l then self:say(false, "Pick a line in her standing order first."); self.detail:build(); return end
+        if not l then self:say(false, "Pick a line in the standing order first."); self.detail:build(); return end
         self:say(M.setTarget(self.sel, l.name, 0))
         self.planSel = nil
         self.jobFor = nil

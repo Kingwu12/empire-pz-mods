@@ -548,7 +548,7 @@ function M.workerRows()
                           st = st, trade = tradeWord(st) or "no trade", bench = type(b.workstation) == "table" }
             -- job
             if prog == "NPCWork" then
-                row.job, row.jobKey = (tradeWord(st) or "trade") .. " at her bench", st
+                row.job, row.jobKey = (tradeWord(st) or "trade") .. " at the bench", st
             else
                 row.job = PROG_WORD[prog or ""] or (prog and tostring(prog):gsub("^NPC", ""):lower()) or "?"
                 row.jobKey = PROG_JOB[prog or ""]
@@ -594,7 +594,7 @@ function M.workerRows()
                     local word = (PW[pause] and PW[pause].word) or NW[pause]
                     row.status, row.kind = word, M.pauseKind(pause, PW[pause], word)
                 else
-                    row.status, row.kind = "at her bench", "working"
+                    row.status, row.kind = "at the bench", "working"
                 end
             elseif WORKING[prog or ""] then
                 row.status, row.kind = row.job, "working"
@@ -656,10 +656,10 @@ function M.jobChoices(row)
     if not J then return list end
     for _, st in ipairs(J.TRADES or {}) do
         list[#list + 1] = { key = st, label = "Trade: " .. ((J.TRADE_WORD or {})[st] or st),
-            tip = "She works a " .. ((J.BENCH_LABEL or {})[st] or "bench") .. " in the base (a free one, or one taken over)." }
+            tip = "Works a " .. ((J.BENCH_LABEL or {})[st] or "bench") .. " in the base (a free one, or one taken over)." }
     end
     for _, job in ipairs(J.JOBS or {}) do
-        list[#list + 1] = { key = job.key, label = "Base job: " .. job.word, tip = "She leaves her bench and does " .. job.word .. "." }
+        list[#list + 1] = { key = job.key, label = "Base job: " .. job.word, tip = "Leaves the bench and does " .. job.word .. "." }
     end
     if row then
         for _, c in ipairs(list) do if c.key == row.jobKey then c.current = true; c.label = c.label .. " (now)" end end
@@ -672,8 +672,8 @@ function M.assign(player, uid, key)
     local J = Jobs()
     if not isFn(J, "assignOne") then return false, "Give the crew jobs (63_CrewAutoJobs) isn't loaded" end
     local z, b = find(uid)
-    if not b then return false, "she isn't in the crew any more" end
-    if not z then return false, tostring(b.fullname or "She") .. " isn't loaded (too far away)" end
+    if not b then return false, "not in the crew any more" end
+    if not z then return false, tostring(b.fullname or "This crew member") .. " isn't loaded (too far away)" end
     local ok, done, msg = pcall(J.assignOne, player, z, key)
     if not ok then
         print(TAG .. "assign error: " .. tostring(done))
@@ -698,7 +698,7 @@ end
 function M.planRows(uid)
     local z, b = find(uid)
     local P = Prod()
-    if not b then return {}, "she isn't in the crew any more" end
+    if not b then return {}, "not in the crew any more" end
     if not isFn(P, "Plan") then return {}, "NPC Crew's standing orders aren't available" end
     local st = stationOf(b)
     if not st then return {}, "no trade" end
@@ -768,8 +768,8 @@ end
 
 local function withBody(uid)
     local z, b = find(uid)
-    if not b then return nil, nil, "she isn't in the crew any more" end
-    if not z then return nil, nil, tostring(b.fullname or "She") .. " isn't loaded (too far away)" end
+    if not b then return nil, nil, "not in the crew any more" end
+    if not z then return nil, nil, tostring(b.fullname or "This crew member") .. " isn't loaded (too far away)" end
     local P = Prod()
     if not (isFn(P, "SetPlanTarget") and isFn(P, "MovePlanItem") and isFn(P, "Plan")) then
         return nil, nil, "NPC Crew's standing orders aren't available"
@@ -789,7 +789,7 @@ function M.setTarget(uid, name, target)
     local ok, res = pcall(Prod().SetPlanTarget, z, name, target)
     if not ok then return false, "NPC Crew refused: " .. tostring(res) end
     if res ~= true then
-        return false, (target > 0) and "her standing order is full -- take a line out first" or (name .. " isn't in her standing order")
+        return false, (target > 0) and "the standing order is full -- take a line out first" or (name .. " isn't in the standing order")
     end
     record(z)
     return true, (target > 0) and (name .. ": keep " .. target) or (name .. " taken out")
@@ -799,7 +799,7 @@ function M.moveLine(uid, name, delta)
     local z, b, why = withBody(uid)
     if not z then return false, why end
     local i, plan = planIndex(b, name)
-    if not i then return false, name .. " isn't in her standing order" end
+    if not i then return false, name .. " isn't in the standing order" end
     local j = i + delta
     if j < 1 or j > #plan then return false, (delta < 0) and "already first" or "already last" end
     local ok, res = pcall(Prod().MovePlanItem, z, i, delta)
@@ -812,12 +812,12 @@ end
 function M.addLine(uid, name)
     local z, b, why = withBody(uid)
     if not z then return false, why end
-    if planIndex(b, name) then return false, name .. " is already in her standing order" end
+    if planIndex(b, name) then return false, name .. " is already in the standing order" end
     local st = stationOf(b)
     local P = Prod()
     local r = nil
     if st and isFn(P, "RecipeByName") then pcall(function() r = P.RecipeByName(st, name) end) end
-    if not r then return false, name .. " isn't a line of her trade" end
+    if not r then return false, name .. " isn't a line of this trade" end
     local W = Work()
     local target = W and isFn(W, "keepOf") and W.keepOf(st, name) or nil
     if not target then

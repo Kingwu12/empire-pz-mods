@@ -513,7 +513,7 @@ local function gearOne(api, player, m, cand, used, group)
         if e then
             local cur, locs = pushedOff(api, brain, e.info, group)
             if cur == nil then
-                r.notes[#r.notes + 1] = row.loc .. ": can't read what she wears"
+                r.notes[#r.notes + 1] = row.loc .. ": can't read what is worn"
             elseif e.score >= cur * CFG.BETTER and e.score - cur >= CFG.MIN_GAIN then
                 local rec = look(api, e.it, brain)
                 local before = invSet(z)
@@ -582,7 +582,7 @@ local function gearOne(api, player, m, cand, used, group)
     if meleeE and type(brain.weapons) ~= "table" then
         meleeE = nil; r.notes[#r.notes + 1] = "melee: no weapon slots"
     elseif meleeE and prog and TOOL_JOBS[prog] then
-        meleeE = nil; r.notes[#r.notes + 1] = "melee: left to her job (" .. tostring(prog) .. ")"
+        meleeE = nil; r.notes[#r.notes + 1] = "melee: left to the job (" .. tostring(prog) .. ")"
     end
     if meleeE then
         local old = brain.weapons.melee
@@ -720,7 +720,7 @@ function EmpireCrewGear.gearUp(player)
         if r.gun then parts[#parts + 1] = "gun " .. r.gun .. " (Arm the crew)" end
         for _, s in ipairs(r.notes) do parts[#parts + 1] = s end
         if r.back > 0 then parts[#parts + 1] = r.back .. " old piece" .. (r.back == 1 and "" or "s") .. " back in the crate" end
-        if r.kept > 0 then parts[#parts + 1] = r.kept .. " old piece" .. (r.kept == 1 and "" or "s") .. " stayed in her bag (crate full)" end
+        if r.kept > 0 then parts[#parts + 1] = r.kept .. " old piece" .. (r.kept == 1 and "" or "s") .. " stayed in the bag (crate full)" end
         if r.skip then parts[#parts + 1] = "skipped: " .. r.skip end
         print(LOG .. r.who .. ": " .. (#r.got > 0 and ("got " .. #r.got .. "; ") or "nothing new; ")
             .. (#parts > 0 and table.concat(parts, "; ") or "nothing better in the base"))

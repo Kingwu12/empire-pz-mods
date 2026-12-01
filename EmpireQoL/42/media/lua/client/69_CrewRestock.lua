@@ -353,10 +353,10 @@ function M.fill(rp, z, b, site, sk)
     end
     local crate = nil
     pcall(function() crate = a.P.CrateOf(b) end)                                             -- Production.lua:4371
-    if not crate then return 0, nil, "her crate isn't loaded" end
+    if not crate then return 0, nil, "the crate isn't loaded" end
     local stockSite = nil
     pcall(function() stockSite = a.H.FindSite(z, 60) end)                                    -- PickNext, Production.lua:7112
-    if not stockSite then return 0, nil, "no crew storage near her" end
+    if not stockSite then return 0, nil, "no crew storage nearby" end
     local ok, wants = pcall(wantsOf, a, z, b, crate, stockSite)
     if not ok then return 0, nil, "error " .. tostring(wants) end
     if type(wants) ~= "table" or #wants == 0 then return 0 end
@@ -428,7 +428,7 @@ function M.fill(rp, z, b, site, sk)
     end
     table.sort(gotOrder, function(x, y) return rank[x] < rank[y] end)
     if moveErr then print(LOG .. tostring(b.fullname or "?") .. ": move error " .. moveErr) end
-    if moved == 0 then return 0, nil, full and "her crate is full" or "nothing she needs in base storage" end
+    if moved == 0 then return 0, nil, full and "the crate is full" or "nothing needed in base storage" end
     local parts = {}
     for i = 1, #gotOrder do parts[#parts + 1] = got[gotOrder[i]] .. " " .. gotOrder[i] end
     return moved, table.concat(parts, ", ") .. (full and " (crate full)" or "")

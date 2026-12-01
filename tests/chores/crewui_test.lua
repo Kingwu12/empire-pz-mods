@@ -178,7 +178,7 @@ local function mkRows(count)
     local s = STATUS[(i - 1) % #STATUS + 1]
     local away = (i % 7 == 0)
     rows[#rows + 1] = {uid = "u" .. i, name = NAMES[(i - 1) % #NAMES + 1], away = away, prog = "NPCWork", st = st, trade = st,
-      bench = true, tier = 3, job = st .. " at her bench", jobKey = st,
+      bench = true, tier = 3, job = st .. " at the bench", jobKey = st,
       skill = (i == 3) and nil or ((i % 10) + 1), skillDays = 7, skillNeed = 20, points = 99999, left = -99999,
       wellbeing = (i == 4) and nil or ((i % 5) / 4),
       why = "starving, exhausted, no bed, bored stiff, filthy, hurt, scared of the dark and missing home",
@@ -281,7 +281,7 @@ end
 local function demoData()
   local function row(i, name, st, status, kind, skill, wb, today, away)
     return {uid = "d" .. i, name = name, away = away or false, prog = "NPCWork", st = st, trade = st, bench = true, tier = 2,
-      job = st .. " at her bench", jobKey = st, skill = skill, skillDays = 3, skillNeed = (skill or 1) * 2, points = 7.5, left = 2.5,
+      job = st .. " at the bench", jobKey = st, skill = skill, skillDays = 3, skillNeed = (skill or 1) * 2, points = 7.5, left = 2.5,
       wellbeing = wb, why = (wb and wb < 0.5) and "starving, tired, no bed" or "fed, rested, own bed",
       needs = {hunger = (wb and wb < 0.5) and 90 or 20, thirst = 15, fatigue = 40, boredom = 25, hygiene = 35},
       status = status, kind = kind, today = today or {}, week = today or {}}

@@ -373,7 +373,7 @@ expect("1 no item went to two people", noDup(worn) and riot1.container == nil an
   and A.wornRec.FullHat ~= Bn.wornRec.FullHat)
 expect("1 Cara (forester): the holed jacket and an army helmet; her melee slot is left to her job", C.clothing.Jacket == "Base.Jacket_Leather"
   and holed.container == nil and C.clothing.Hat == "Base.Hat_ArmyHelmet" and C.weapons.melee == "Base.BareHands"
-  and lastLine("Cara: got") and lastLine("Cara: got"):find("left to her job (NPCForest)", 1, true) ~= nil)
+  and lastLine("Cara: got") and lastLine("Cara: got"):find("left to the job (NPCForest)", 1, true) ~= nil)
 expect("1 Cara: her own army vest is not swapped for a worse one; the fanny pack beats no bag", C.clothing.TorsoExtraVestBullet == "Base.Vest_BulletArmy"
   and C.bag and C.bag.name == "Base.Bag_FannyPack" and fanny.container == nil)
 expect("1 Dan: a spare army helmet is not clearly better than his own at 90% (margin), so nothing at that slot",
@@ -430,7 +430,7 @@ CONTS = {fullbox}
 local g5 = EmpireQoL_CrewGearUp(P)
 expect("R a full crate: the new vest goes on, the old one stays in her bag", g5 == 1 and mo.brain.clothing.TorsoExtraVestBullet == "Base.Vest_BulletArmy"
   and newVest.container == nil and countIn(mo.inv, "Base.Vest_BulletPolice") == 1
-  and lastLine("Mo: got 1;"):find("1 old piece stayed in her bag (crate full)", 1, true) ~= nil)
+  and lastLine("Mo: got 1;"):find("1 old piece stayed in the bag (crate full)", 1, true) ~= nil)
 
 -- a crate whose removal does nothing (the item stays after NPC Crew said yes): still only one person gets it
 BanditZombie.CacheLightB, BanditZombie.Cache = {}, {}

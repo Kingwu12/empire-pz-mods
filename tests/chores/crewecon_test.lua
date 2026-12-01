@@ -403,13 +403,13 @@ local by = {}
 for _, r in ipairs(rows) do by[r.name] = r end
 expect("E one row per crew member, by name", #rows == 6 and rows[1].name == "Charles" and rows[6].name == "Zoe", rows[1].name)
 local rm = by.Mia
-expect("E Mia: reloading at her bench, tier 1, working on her batch", rm.job == "reloading at her bench" and rm.bench and rm.tier == 1
+expect("E Mia: reloading at the bench, tier 1, working on her batch", rm.job == "reloading at the bench" and rm.bench and rm.tier == 1
   and rm.kind == "working" and rm.status == "working: 5.56x45mm (Marz)", rm.status)
 expect("E Mia: skill 3, 2 of 6 days to the next level", rm.skill == 3 and rm.skillDays == 2 and rm.skillNeed == 6)
 expect("E Mia: points and wellbeing words", near(rm.points, 7.92) and near(rm.left, 3.2) and rm.wellbeing == 0.9 and rm.why == "fed, rested, own bed")
 expect("E Mia: made today nothing, 7 days 60 x 5.56", #rm.today == 0 and rm.week[1].n == 60 and rm.week[1].label == "5.56 Round")
 local t = E.rowText(rm)
-expect("E row text: job, skill, points, wellbeing, made", t[2] == "reloading at her bench (bench tier 1)" and t[4] == "Skill 3 (2/6 days)"
+expect("E row text: job, skill, points, wellbeing, made", t[2] == "reloading at the bench (bench tier 1)" and t[4] == "Skill 3 (2/6 days)"
   and t[5] == "Points 7.9 today, 3.2 left" and t[6] == "Wellbeing 90%: fed, rested, own bed" and t[7] == "Today: nothing     7 days: 60 5.56 Round", t[7])
 expect("E Ruby: idle, points spent; made 10 x 7.62x51 today", by.Ruby.kind == "idle" and by.Ruby.status == "points spent"
   and by.Ruby.today[1].n == 10 and by.Ruby.tier == 3, by.Ruby.status)
@@ -420,7 +420,7 @@ expect("E Nora: hunter with no bench, relaxing", by.Nora.kind == "idle" and by.N
 ruby.prodPause = "done"
 expect("E NPC Crew's own pause words ('shelves full')", E.workerRows()[5].status == "shelves full", E.workerRows()[5].status)
 mia.program = {name = "NPCRoutine"}; mia.jobBack = {name = "NPCWork"}
-expect("E a meal break resolves to the job she goes back to", by.Mia and E.workerRows()[3].job == "reloading at her bench (eating or sleeping now)", E.workerRows()[3].job)
+expect("E a meal break resolves to the job she goes back to", by.Mia and E.workerRows()[3].job == "reloading at the bench (eating or sleeping now)", E.workerRows()[3].job)
 local tot = E.totals(rows, E.economy(7))
 expect("E totals: 6 crew, 2 working, 2 idle, 1 unwell, 1 away", tot.crew == 6 and tot.working == 2 and tot.idle == 2 and tot.unwell == 1 and tot.away == 1)
 h1, hf, h3 = E.headerLines(tot)
@@ -441,7 +441,7 @@ BanditsNPC.Squad.Collect = function() error("squad broke") end
 okF, rowsF = pcall(E.workerRows)
 expect("F a failing crew list: no rows, no error", okF and #rowsF == 0)
 local okA, msgA = E.assign(PLAYER, "u-mia", "hunting")
-expect("F assign with no crew list: a reason", okA == false and msgA == "she isn't in the crew any more", msgA)
+expect("F assign with no crew list: a reason", okA == false and msgA == "not in the crew any more", msgA)
 BanditsNPC = newNPC()
 BanditsNPC.Production.Plan = function() error("plan broke") end
 local okP, prow, pwhy = pcall(E.planRows, "u-mia")
@@ -497,7 +497,7 @@ mia.prodPlan[4] = nil
 BanditsNPC.Production.PlanMax = function() return 3 end
 mia.prodPlan = {{name = "Pistol Ammo", target = 1}, {name = "5.56x45mm (Marz)", target = 1}, {name = "x", target = 1}}
 okH, msgH = E.setTarget("u-mia", "7.62x51mm (Marz)", 5)
-expect("H a full standing order: the reason", okH == false and msgH == "her standing order is full -- take a line out first", msgH)
+expect("H a full standing order: the reason", okH == false and msgH == "the standing order is full -- take a line out first", msgH)
 okH, msgH = E.setTarget("u-mia", "x", 0)
 expect("H take a line out", okH and #mia.prodPlan == 2 and msgH == "x taken out")
 expect("H changes are saved (RecordSoon)", #recorded >= 3)
