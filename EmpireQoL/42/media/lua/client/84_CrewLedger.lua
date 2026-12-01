@@ -33,6 +33,10 @@
 --   food as a whole and a good a bench or job works: one food on its own (a lollipop the crew snack on) never counts
 --   down, the crew eat whatever food there is. A bench good keeps its own state; the material that runs down first
 --   is named under it and puts it first.
+-- REALISTIC HUNGER (84_CrewHunger): the crew eat by calories, so the Food row's meals a day are 76's calories over a
+--   meal's (EmpireCrewHunger.meals) and its days left are 76's foodDays (the calories in storage over the whole crew's
+--   need, read once by 76's economy()). Which way it goes is pieces in against pieces eaten (76's item count), so a
+--   crate filling up is never red; otherwise 3 days or less is short.
 -- PURE: L.model and L.detail turn the books into the tab's rows; the window (78) draws them. Nothing here runs per frame.
 -- SINGLE PLAYER ONLY, like the other crew features: in multiplayer every wrap passes straight through.
 -- NOT VERIFIED in the engine: the item checks (instanceof on a real item, the script item's type for "is it food"),
@@ -587,6 +591,28 @@ local function freeOf(x) return x and (sumT(x.job) + sumT(x.scav)) or 0 end
 -- a good's state from its own flow a day: "up" building up, "steady", "down" drawing down, "short"; days its stock
 -- lasts at that rate, only when it is drawn down and `uses` (food as a whole, or a good a bench or the crew's water
 -- works): a scavenged sweet the crew snack on never counts down on its own (the Food row does, for all food)
+-- realistic hunger (84_CrewHunger): the food's meals by calories and its days left, from 76's economy() food (its
+-- calories and foodDays, read once by 76); nil when the crew do not eat by calories
+function L.foodKcal(f)
+    if type(f) ~= "table" then return nil end
+    local real = (type(f.model) == "table" and f.model.realistic) or num(f.kcalAvg) ~= nil or num(f.kcalToday) ~= nil
+        or num(f.stockKcal) ~= nil
+    if not real then return nil end
+    local H = EmpireCrewHunger
+    local function meals(k)
+        k = num(k)
+        if not k then return nil end
+        if not isFn(H, "meals") then return nil end
+        local ok, v = pcall(H.meals, k)
+        return ok and num(v) or nil
+    end
+    return {
+        meals = { avg = meals(f.kcalAvg) or num(f.avg), today = meals(f.kcalToday) or num(f.today) or 0 },
+        kcalAvg = num(f.kcalAvg), kcalToday = num(f.kcalToday), stock = num(f.stockKcal), need = num(f.needKcal),
+        crew = num(f.crew), days = num(f.daysLeft),
+    }
+end
+
 function L.stateOf(inD, outD, stock, uses)
     inD, outD = num(inD) or 0, num(outD) or 0
     local net = inD - outD
@@ -775,10 +801,25 @@ function L.model(data)
         end
     end
     if any or num(f.stock) then
+        local real = L.foodKcal(f)
         local eatD = (nd > 0) and num(f.avg) or num(f.today)
+        -- realistic hunger: the bar is in pieces (as what comes in is), the meals are on their own line
+        if real then eatD = (nd > 0) and (num(f.itemsAvg) or num(f.items)) or num(f.items) or eatD end
         local row = rowOf("food", FA, FT, nd, num(f.stock), { label = "Food (all kinds)", kind = "foodall", eatD = eatD })
         row.group = "food"
         row.meals = { avg = num(f.avg), today = num(f.today) or 0 }
+        if real then
+            row.meals, row.kcal = real.meals, real
+            if row.parts[1] and row.parts[1].key == "eaten" then row.parts[1].label = "pieces eaten" end
+            if row.state ~= "up" then
+                local days = real.days
+                if days and days <= CFG.SHORT_DAYS then row.state, row.days = "short", days
+                elseif row.state == "short" or row.state == "down" then row.state, row.days = "down", days
+                else row.days = nil end
+            end
+            row.tone = row.state and L.TONE[row.state] or "dim"
+            row.alarm = row.state == "short" or (row.state == "down" and row.days ~= nil)
+        end
         res.food = row
         res.free[#res.free + 1] = row
         res.byKey.food = row

@@ -314,6 +314,44 @@ local m2 = L.model(data({chainRows = {{key = "c1", label = "Planks", nodes = {{l
 expect("F a stopped chain: its step, reason and button", #m2.stopped == 1 and m2.stopped[1].step == "Saw"
   and m2.stopped[1].why == "No saw in the base" and m2.stopped[1].fix.label == "Best jobs")
 
+-- ===================== F2. realistic hunger (84_CrewHunger): the food row by calories =====================
+-- 76's economy() food under realistic hunger: 8 crew eat 17,600 kcal a day (8,800 today) in 30 pieces; 24,640 kcal in
+-- storage last them 1.4 days (76's foodDays). 76's own meal count is left stale at 15 to show the row reads the calories.
+local function realFood(extra)
+  local f = {model = {realistic = true}, avg = 15, today = 8, items = 12, itemsAvg = 30, stock = 40, kcalAvg = 17600,
+    kcalToday = 8800, stockKcal = 24640, needKcal = 17600, crew = 8, daysLeft = 1.4}
+  for k, v in pairs(extra or {}) do f[k] = v end
+  return f
+end
+do
+  local keepH = EmpireCrewHunger
+  EmpireCrewHunger = {meals = function(k) return k / 1100 end}   -- a stand-in of 84_CrewHunger's: 1,100 kcal a meal
+  local fr = L.model(data({econ = {food = realFood()}})).byKey.food
+  expect("F2 meals a day from the calories (17,600 kcal: 16 meals; 8,800 today: 8)", fr and near(fr.meals.avg, 16)
+    and near(fr.meals.today, 8) and fr.kcal and near(fr.kcal.kcalAvg, 17600), fr and fr.meals and fr.meals.avg)
+  expect("F2 the bar in pieces, as what comes in: 5 in (bass, lollipops), 30 pieces eaten", fr and near(fr.inD, 5)
+    and fr.parts[1].key == "eaten" and fr.parts[1].label == "pieces eaten" and near(fr.parts[1].v, 30))
+  expect("F2 days left from 76's foodDays: 1.4 days, short, red", fr and fr.state == "short" and near(fr.days, 1.4)
+    and fr.tone == "bad" and fr.alarm, fr and (tostring(fr.state) .. " " .. tostring(fr.days)))
+  fr = L.model(data({econ = {food = realFood({daysLeft = 12})}})).byKey.food
+  expect("F2 12 days of food, eating more than comes in: drawing down, 12 days, amber", fr.state == "down" and near(fr.days, 12)
+    and fr.tone == "warn")
+  fr = L.model(data({econ = {food = realFood({itemsAvg = 2, items = 2})}})).byKey.food
+  expect("F2 more pieces coming in than eaten: building up, never red (1.4 days in storage or not)", fr.state == "up"
+    and fr.tone == "ok" and not fr.alarm)
+  local unread = realFood()
+  unread.daysLeft, unread.stockKcal = nil, nil
+  fr = L.model(data({econ = {food = unread}})).byKey.food
+  expect("F2 storage not read yet: drawing down, no days", fr.state == "down" and fr.days == nil and not fr.alarm)
+  EmpireCrewHunger = nil
+  fr = L.model(data({econ = {food = realFood()}})).byKey.food
+  expect("F2 without 84_CrewHunger: 76's meals, no error", fr and near(fr.meals.avg, 15))
+  EmpireCrewHunger = keepH
+  local plain = L.model(data()).byKey.food
+  expect("F2 the crew not on calories: as before (76's meals eaten, no calories)", plain.kcal == nil
+    and plain.parts[1].label == "eaten" and near(plain.parts[1].v, 5))
+end
+
 -- ===================== G. the fold =====================
 local many = {}
 for i = 1, 12 do many[i] = {key = "g" .. i, label = "Good " .. i, state = "up", alarm = false} end
@@ -495,6 +533,12 @@ local function probe(src)
     if b.tone == "bad" or lg.tone == "bad" then return false end
     -- (c) no countdown for a good only snacked on
     if lo.days ~= nil then return false end
+    -- (e) realistic hunger: meals by calories, days from 76's foodDays
+    local keepH = EmpireCrewHunger
+    EmpireCrewHunger = {meals = function(k) return k / 1100 end}
+    local fr = L.model(data({econ = {food = realFood()}})).byKey.food
+    EmpireCrewHunger = keepH
+    if not (fr and near(fr.meals.avg, 16) and fr.state == "short" and near(fr.days, 1.4)) then return false end
     return true
   end)
   return ok2 and res == true
@@ -507,6 +551,9 @@ local MUTANTS = {
   {"(c) days left on a good only snacked on", "    if not uses then days = nil end\n", ""},
   {"(d) a delivery booked twice", "        if (DEPTH[key] or 0) == 0 and not mp() then", "        if not mp() then"},
   {"(d2) a second install wraps again", "    if w and tbl[field] == w then return true end", ""},
+  {"(e) realistic hunger: the food's days from the pieces, not 76's foodDays", "local days = real.days", "local days = row.days"},
+  {"(e2) realistic hunger: 76's meal count, not the calories", "meals = { avg = meals(f.kcalAvg) or num(f.avg)",
+   "meals = { avg = num(f.avg)"},
 }
 for _, mu in ipairs(MUTANTS) do
   local a, b2 = SRC:find(mu[2], 1, true)

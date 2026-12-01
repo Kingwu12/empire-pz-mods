@@ -1,0 +1,458 @@
+-- Empire QoL - Crew hunger, realistic (2 Dec 2026). The crew eat two meals a day, about 2,200 kcal, and a meal is
+-- what its calories are worth, not one item.
+-- King (asked how much the crew should eat): "Realistic, 2 a day"
+--
+-- NPC Crew 3.14.93.1, read in its source (nothing of it is edited; its functions are wrapped from here):
+--   * hunger rises Needs.Rate.hunger = 1.2 a game hour x the sandbox NeedsRateMult x an affinity factor (1.0 down to 0.6
+--     for a happy member) (shared/BanditsNPCNeeds.lua:34, :419-426, :481); Update holds every need at 0 when
+--     NeedsRateMult is 0 (:395-413) and skips time without a body (BodySeen :220).
+--   * a member eats at Needs.GetCritical() = 70 (40 while relaxing, shared/BanditsNPCRoutine.lua:685-690), and every
+--     piece of food takes 100 off hunger, a crisp the same as a pot of stew (shared/BanditsNPCPrograms.lua:5047, :5129).
+--     The eating routine goes on, a piece a pass, until hunger is at 5 or below (:4559).
+--   * at hunger 100 nothing happens: "needs in this mod have NO mechanical consequence" (Routine.lua:255-262). The
+--     profile says Hungry from 45 and Starving from 75 (ProfileData.lua:208); 75_CrewWork gives no work points from 90.
+--   So with 1.2 an hour a member ate one item every 2.4 days. Now, for King's recruited crew only (brain.recruited):
+--   1. THE RISE. Needs.Update is wrapped: while it runs, Rate.hunger is set so the rise is DAY_PTS (140) points a game day,
+--      5.83 a game hour, whatever NeedsRateMult and the affinity factor are (both divided out), then put back. That is
+--      two meals a day from the eat point (70) down to 0. NeedsRateMult 0 stays NPC Crew's "needs off".
+--   2. A MEAL. Routine.EatFromInventory (the member's bag) and Routine.EatFromContainer (a food crate) are wrapped: one call is one
+--      meal. The member's hunger in calories is hunger x DAY_KCAL / DAY_PTS (15.7 kcal a point). The member eats food after food in
+--      NPC Crew's own order (FoodInInventory; for a crate the same candidates and FoodRules.EatsBefore order as
+--      EatFromContainer) through NPC Crew's own call, until the calories cover the hunger. A food holding more than the member
+--      still needs is eaten only in part, the vanilla way: Food.multiplyFoodValues(1 - part), the call vanilla's
+--      ISAddBaitAction.lua:39 makes from Lua, which scales hunger, calories, carbohydrates, proteins and lipids
+--      (NPC Crew's own reading of the B42 jar, BanditsNPCProduction.lua:3862); the rest stays where it was (a pot of
+--      stew feeds several meals). Vanilla's crumb rule (ISEatFoodAction.lua:285): a rest worth less than 0.01 hunger is
+--      eaten too. A part from the bag is written to the member's saved bag the way NPC Crew writes a bait portion
+--      (Persistence.ConsumedUse field "h", then its snapshot). Needs.Reduce is wrapped: NPC Crew's "-100" after that
+--      meal becomes the meal's calories in points (kcal x 140 / 2200).
+--      Food with no calories: NPC Crew's own full meal (-100), as before; the meal ends with it.
+--   3. NOTHING LEFT. A meal eats at most ITEMS_MAX pieces; when the food runs out mid-meal the hunger stays up, and NPC
+--      Crew ends the routine itself (bag: nothing left, :5070; crate: see below), so nothing loops. A crate with no food
+--      at all gave NPC Crew's old free 40 points a pass ("the old 40", Programs.lua:5106-5129): now it answers
+--      "refused" (NPC Crew's own no-credit end, :5086-5094) and the spot counts as an empty food spot (IsDeadFood) until
+--      food is in it again, so a hungry member doesn't walk to it every two minutes.
+--   Single player only (as 76): in multiplayer the server eats (Storage.CrateUse) and nothing here is installed.
+-- The numbers are in this file only: 76 (the books, the Hands off food card), 80 (Best jobs) and 81 (days away) read
+-- them from here. Console, once a session: "[EmpireCrewHunger] realistic: 2 meals a day (2200 kcal), 5.83 a game hour,
+-- NeedsRateMult 1".
+
+EmpireCrewHunger = EmpireCrewHunger or {}
+local M = EmpireCrewHunger
+local TAG = "[EmpireCrewHunger] "
+
+M.DAY_KCAL = 2200                       -- THE NUMBER: what one crew member eats a game day
+M.MEALS = 2                             -- ... in two meals
+M.DAY_PTS = 140                         -- NPC Crew hunger points a game day: twice from its eat point (70) to 0
+M.MEAL_KCAL = M.DAY_KCAL / M.MEALS      -- 1100
+M.KCAL_PT = M.DAY_KCAL / M.DAY_PTS      -- 15.71 kcal a hunger point
+M.HOUR = M.DAY_PTS / 24                 -- 5.83 points a game hour
+M.CFG = {
+    ITEMS_MAX = 40,     -- pieces of food in one meal at most (tiny pieces: the next pass eats on)
+    CREDIT_MS = 1000,   -- a meal's points wait this long for NPC Crew's Reduce right after it
+    EMPTY_MS = 5000,    -- an empty food spot is looked into again at most this often
+    EMPTY_MAX = 64,     -- empty food spots remembered
+    CRUMB = 0.01,       -- vanilla's crumb rule: a rest worth less hunger than this is eaten too
+}
+local CFG = M.CFG
+
+local function isFn(t, k) return type(t) == "table" and type(t[k]) == "function" end
+local function mpClient() local mp = false; pcall(function() mp = isClient() == true end); return mp end
+local function nowMs() local t = 0; pcall(function() t = getTimestampMs() end); return tonumber(t) or 0 end
+local function clamp(v, lo, hi) if v < lo then return lo end if v > hi then return hi end return v end
+local function fmt2(v) v = tonumber(v) or 0; local r = math.floor(v * 100 + 0.5) / 100; if r == math.floor(r) then return tostring(math.floor(r)) end return tostring(r) end
+local function brainOf(z) local b = nil; if z then pcall(function() b = BanditBrain.Get(z) end) end; return type(b) == "table" and b or nil end
+local function NPC() return type(BanditsNPC) == "table" and BanditsNPC or nil end
+
+-- ---------- the numbers ----------
+-- NPC Crew's NeedsRateMult, read as its rateMult reads it (shared/BanditsNPCNeeds.lua:158): a world rule in its
+-- OptStore, the live sandbox option, then SandboxVars; 0..5; kept a second (NPC Crew keeps it a second too)
+function M.needsMult()
+    local now = nowMs()
+    if M._multAt and now >= M._multAt and now - M._multAt < 1000 then return M._mult end
+    local B, v = NPC(), nil
+    pcall(function()
+        local st = B.OptStore and B.OptStore()
+        if type(st) == "table" and type(st.NeedsRateMult) == "number" then v = st.NeedsRateMult end
+    end)
+    if v == nil then
+        pcall(function()
+            local opt = getSandboxOptions():getOptionByName("BanditsNPC.NeedsRateMult")
+            if opt then v = tonumber(opt:getValue()) end
+        end)
+    end
+    if v == nil then pcall(function() v = tonumber(B.Opt("NeedsRateMult", 1.0)) end) end
+    if v == nil or v ~= v then v = 1.0 end
+    M._mult, M._multAt = clamp(v, 0, 5), now
+    return M._mult
+end
+function M.on() return M.needsMult() > 0 end
+-- a game day's hunger rise of one member (0 when NPC Crew's needs are off), and what one member eats a day
+function M.dayRise() return M.on() and M.DAY_PTS or 0 end
+function M.dayKcal() return M.on() and M.DAY_KCAL or 0 end
+function M.meals(kcal) return (tonumber(kcal) or 0) / M.MEAL_KCAL end
+function M.points(kcal) return (tonumber(kcal) or 0) / M.KCAL_PT end
+-- the calories in a piece of food (what is left of it), or nil (none, or not readable)
+function M.kcalOf(it)
+    local k = nil
+    if it then pcall(function() k = tonumber(it:getCalories()) end) end
+    if k and k > 0 then return k end
+    return nil
+end
+-- NPC Crew's eat point (70; 40 while relaxing is per member)
+local function eatPoint()
+    local N, at = (NPC() or {}).Needs, nil
+    if isFn(N, "GetCritical") then pcall(function() at = tonumber(N.GetCritical()) end) end
+    return at or (type(N) == "table" and tonumber(N.Critical)) or 70
+end
+-- King's crew (NPC Crew's own list: recruited, his), or nil when it can't be read
+function M.crewCount()
+    local Q = (NPC() or {}).Squad
+    if not isFn(Q, "Collect") then return nil end
+    local list = nil
+    pcall(function() list = Q.Collect(nil) end)
+    if type(list) ~= "table" then return nil end
+    local n = 0
+    for _, e in ipairs(list) do if type(e) == "table" then n = n + 1 end end
+    return n
+end
+-- the model, for 76's window and books: { realistic, mult, on, rate (points a game hour), crit (eat point), perDay (meals a
+-- day each), every (days between meals), kcalDay, mealKcal, dayPts }
+function M.model()
+    local mult = M.needsMult()
+    local on = mult > 0
+    return { realistic = true, mult = mult, on = on, rate = on and M.HOUR or 0, crit = eatPoint(),
+             perDay = on and M.MEALS or 0, every = on and (1 / M.MEALS) or nil, kcalDay = on and M.DAY_KCAL or 0,
+             mealKcal = M.MEAL_KCAL, dayPts = on and M.DAY_PTS or 0 }
+end
+
+-- the member's hunger now (0-100)
+local function hungerOf(b)
+    local N, n = (NPC() or {}).Needs, nil
+    if isFn(N, "Get") then pcall(function() n = N.Get(b) end) end
+    if type(n) ~= "table" then n = b.needs end
+    return type(n) == "table" and (tonumber(n.hunger) or 0) or 0
+end
+-- a member this file feeds: King's recruited crew, NPC Crew's needs on
+local function mine(b) return type(b) == "table" and b.recruited and M.needsMult() > 0 or false end
+
+-- ---------- 1. the rise ----------
+local function affinity(b)
+    local A, f = (NPC() or {}).Affinity, 1
+    if isFn(A, "NeedsFactor") then pcall(function() f = tonumber(A.NeedsFactor(b)) or 1 end) end
+    if not (f and f > 0) then f = 1 end
+    return f
+end
+function M.wrapUpdate(orig)
+    return function(zombie, ...)
+        local b = brainOf(zombie)
+        local N = (NPC() or {}).Needs
+        local R = type(N) == "table" and N.Rate or nil
+        if not (type(R) == "table" and mine(b)) then return orig(zombie, ...) end
+        local was = R.hunger
+        R.hunger = M.HOUR / (M.needsMult() * affinity(b))
+        local ok, r1, r2 = pcall(orig, zombie, ...)
+        R.hunger = was
+        if not ok then error(r1, 0) end
+        return r1, r2
+    end
+end
+
+-- ---------- 2. a meal ----------
+-- what NPC Crew's eat call took out (Storage.TellServerRemoved, called for the eaten piece in both eat calls)
+local cap = nil
+function M.wrapRemoved(orig)
+    return function(c, item, ...)
+        local k = cap
+        if k and item then
+            local food = false
+            pcall(function() food = instanceof(item, "Food") == true end)
+            if food then
+                k.n = k.n + 1
+                local kc = M.kcalOf(item)
+                if kc then k.kcal = k.kcal + kc else k.none = true end
+            end
+        end
+        return orig(c, item, ...)
+    end
+end
+local function callEat(orig, ...)
+    local k = { n = 0, kcal = 0, none = false }
+    local prev = cap
+    cap = k
+    local ok, r1, r2, r3 = pcall(orig, ...)
+    cap = prev
+    if not ok then error(r1, 0) end
+    return k, r1, r2, r3
+end
+
+-- eat `need` kcal of a piece holding `kcal`, in place (the vanilla way); the kcal eaten, or nil: eat it whole (it holds
+-- no more than the member needs, the rest would be a crumb, it is not food that fills, or the engine refused)
+function M.eatPart(it, need, kcal)
+    need, kcal = tonumber(need), tonumber(kcal)
+    if not (it and need and kcal and need > 0 and kcal > need) then return nil end
+    local p = need / kcal
+    local h = nil
+    pcall(function() if instanceof(it, "Food") then h = tonumber(it:getHungChange()) end end)
+    if not (h and h < 0) then return nil end
+    if h * (1 - p) > -CFG.CRUMB then return nil end
+    local ok = pcall(function() it:multiplyFoodValues(1 - p) end)
+    if not ok then return nil end
+    -- the piece must really be smaller now (its hunger value scaled), or it would feed every meal forever: eat it whole
+    local h2 = nil
+    pcall(function() h2 = tonumber(it:getHungChange()) end)
+    if not (h2 and h2 > h + 1e-6) then return nil end
+    return need
+end
+
+local credit = {}   -- uid (or brain) -> { pts, at }: the points of the meal just eaten, for NPC Crew's Reduce
+local function creditKey(b) return (type(b.npcUid) == "string" and b.npcUid) or b end
+local function setCredit(b, pts) credit[creditKey(b)] = { pts = pts, at = nowMs() } end
+function M.wrapReduce(orig)
+    return function(zombie, key, amount, ...)
+        if key == "hunger" and amount == 100 then
+            local b = brainOf(zombie)
+            local c = b and credit[creditKey(b)]
+            if c then
+                credit[creditKey(b)] = nil
+                local age = nowMs() - c.at
+                if age >= 0 and age <= CFG.CREDIT_MS then amount = c.pts end
+            end
+        end
+        return orig(zombie, key, amount, ...)
+    end
+end
+
+local function nameOf(it) local s = nil; pcall(function() s = it:getName() end); return s or "?" end
+local function ftOf(it) local s = nil; pcall(function() s = it:getFullType() end); return s end
+local function book(b, it, kcal)   -- a part eaten: its calories into 76's books (no piece used up)
+    local Ec = EmpireCrewEconomy
+    if isFn(Ec, "noteAte") then pcall(Ec.noteAte, b, ftOf(it) or "?", nil, nil, kcal, true) end
+end
+
+-- the member's bag: a part stays in the bag; the saved bag follows (NPC Crew's bait-portion way, Fishing.lua:1550-1560)
+local function partInBag(zombie, b, it, need, kcal)
+    local B = NPC()
+    local pr = nil
+    pcall(function() pr = B.ItemPrint and B.ItemPrint(it) or nil end)
+    local ate = M.eatPart(it, need, kcal)
+    if not ate then return nil end
+    local Pp, ft = B.Persistence, ftOf(it)
+    local okU = false
+    if isFn(Pp, "ConsumedUse") and ft then
+        pcall(function() okU = Pp.ConsumedUse(zombie, ft, pr, tonumber(it:getHungChange()), "empire meal", "h") == true end)
+    end
+    if not okU and isFn(Pp, "RecordSoon") then pcall(Pp.RecordSoon, zombie, "empire meal") end
+    book(b, it, ate)
+    return ate
+end
+
+function M.wrapEatBag(orig)
+    return function(zombie, ...)
+        local b = brainOf(zombie)
+        if not mine(b) then return orig(zombie, ...) end
+        local R = NPC().Routine
+        local need = hungerOf(b) * M.KCAL_PT
+        credit[creditKey(b)] = nil
+        if need <= 0 or not isFn(R, "FoodInInventory") then return orig(zombie, ...) end
+        local first, ate, full, n = nil, 0, false, 0
+        while n < CFG.ITEMS_MAX and ate < need - 0.5 do
+            local it = nil
+            pcall(function() it = R.FoodInInventory(zombie) end)
+            if not it then break end
+            local kc = M.kcalOf(it)
+            local part = kc and partInBag(zombie, b, it, need - ate, kc) or nil
+            if part then
+                first, ate, n = first or nameOf(it), ate + part, n + 1
+                break
+            end
+            local k, what = callEat(orig, zombie, ...)
+            if what == nil then break end
+            first, n = first or what, n + 1
+            if k.none or (k.n == 0 and not kc) then full = true; break end
+            ate = ate + ((k.n > 0) and k.kcal or kc)
+        end
+        if first then setCredit(b, full and 100 or M.points(ate)) end
+        return first
+    end
+end
+
+-- the piece NPC Crew's EatFromContainer takes next on this square (its candidates: every container of every object,
+-- recursively, food it may eat (FoodRules.MayEat), it may take (Storage.MayEatFrom / MayTakeFrom); first by
+-- FoodRules.EatsBefore, ties in container order), or nil
+function M.crateNext(square, b)
+    local B = NPC()
+    if not (B and square) then return nil end
+    local FR, St = B.FoodRules, B.Storage
+    local best, bestD, ord = nil, nil, 0
+    local function consider(it)
+        ord = ord + 1
+        local ok, rank = true, 0
+        if isFn(FR, "MayEat") then
+            local g, r = pcall(FR.MayEat, it, b)
+            ok = g and r == true
+            if ok and isFn(FR, "EatRank") then pcall(function() rank = tonumber(FR.EatRank(it)) or 0 end) end
+        end
+        if ok and isFn(St, "MayTakeFrom") then
+            pcall(function()
+                local c = it:getContainer()
+                if c then
+                    if isFn(St, "MayEatFrom") then ok = St.MayEatFrom(c, it) == true else ok = St.MayTakeFrom(c, it) == true end
+                end
+            end)
+        end
+        if not ok then return end
+        local d = { rank = rank, val = 0, ord = ord }
+        pcall(function() d.val = -(tonumber(it:getHungerChange()) or 0) end)
+        if isFn(FR, "LeftDays") then pcall(function() d.left = FR.LeftDays(it) end) end
+        local first = bestD == nil
+        if not first then
+            if isFn(FR, "EatsBefore") then pcall(function() first = FR.EatsBefore(d, bestD) == true end)
+            else first = d.rank < bestD.rank end
+        end
+        if first then best, bestD = it, d end
+    end
+    local function collect(cont)
+        if not cont then return end
+        pcall(function()
+            local list = ArrayList.new()
+            cont:getAllEvalRecurse(function(x) return x.IsFood and x:IsFood() end, list)
+            for i = 0, list:size() - 1 do consider(list:get(i)) end
+        end)
+    end
+    pcall(function()
+        local objs = square:getObjects()
+        for i = 0, objs:size() - 1 do
+            local o = objs:get(i)
+            if B.MainContainer then collect(B.MainContainer(o)) end
+            if B.ExtraContainers then B.ExtraContainers(o, function(c) collect(c) end) end
+        end
+    end)
+    return best
+end
+
+-- empty food spots: "x,y,z" -> { at, food }
+local EMPTY, emptyN = {}, 0
+local function spotKey(x, y, z) return tostring(x) .. "," .. tostring(y) .. "," .. tostring(z or 0) end
+local function noFoodAt(square)
+    local Bs = (NPC() or {}).Base
+    if not isFn(Bs, "FoodAt") then return false end
+    local ok, fOk, fBlk, fAny = pcall(Bs.FoodAt, square)
+    return ok and not fOk and not fBlk and not fAny
+end
+local function markEmpty(square)
+    local k = nil
+    pcall(function() k = spotKey(square:getX(), square:getY(), square:getZ()) end)
+    if not k then return end
+    if not EMPTY[k] then
+        emptyN = emptyN + 1
+        if emptyN > CFG.EMPTY_MAX then EMPTY, emptyN = {}, 1 end
+    end
+    EMPTY[k] = { at = nowMs(), food = false }
+end
+M._empty = function() return EMPTY end
+function M.wrapDeadFood(orig)
+    return function(spot, ...)
+        if orig(spot, ...) then return true end
+        if type(spot) ~= "table" or not spot.x then return false end
+        local k = spotKey(spot.x, spot.y, spot.z)
+        local e = EMPTY[k]
+        if not e then return false end
+        local now = nowMs()
+        if not (now >= e.at and now - e.at < CFG.EMPTY_MS) then
+            e.at = now
+            local R = (NPC() or {}).Routine
+            local fOk, fBlk, fAny = true, false, false
+            if isFn(R, "FoodHere") then pcall(function() fOk, fBlk, fAny = R.FoodHere(spot) end) end
+            e.food = (fOk or fBlk or fAny) and true or false
+        end
+        if e.food then EMPTY[k] = nil; emptyN = math.max(0, emptyN - 1); return false end
+        return true
+    end
+end
+
+function M.wrapEatCrate(orig)
+    return function(square, zombie, ...)
+        local b = brainOf(zombie)
+        if not (square and mine(b)) then return orig(square, zombie, ...) end
+        local need = hungerOf(b) * M.KCAL_PT
+        credit[creditKey(b)] = nil
+        if need <= 0 then return orig(square, zombie, ...) end
+        local ate, full, n, any = 0, false, 0, false
+        while n < CFG.ITEMS_MAX and ate < need - 0.5 do
+            local it = M.crateNext(square, b)
+            local kc = it and M.kcalOf(it) or nil
+            local part = kc and M.eatPart(it, need - ate, kc) or nil
+            if part then
+                book(b, it, part)
+                ate, n, any = ate + part, n + 1, true
+                break
+            end
+            local k, r1, r2, r3 = callEat(orig, square, zombie, ...)
+            if r1 ~= true then
+                if any then break end
+                -- nothing eaten at all: a crate with no food in it gets no free points (NPC Crew's old 40)
+                if r1 == false and r2 == nil and noFoodAt(square) then
+                    markEmpty(square)
+                    return false, "refused"
+                end
+                return r1, r2, r3
+            end
+            any, n = true, n + 1
+            if k.none or (k.n == 0 and not kc) then full = true; break end
+            ate = ate + ((k.n > 0) and k.kcal or kc)
+        end
+        setCredit(b, full and 100 or M.points(ate))
+        return true
+    end
+end
+
+-- ---------- load ----------
+-- wraps each NPC Crew call once (a second load finds its own wrapper); the names hooked and the names missing
+function M.installHooks()
+    local B = NPC()
+    local hooked, missing = {}, {}
+    if mpClient() or not B then return hooked, { "NPC Crew" } end
+    M._w = M._w or {}
+    local function wrap(tbl, tname, name, maker)
+        if not isFn(tbl, name) then missing[#missing + 1] = tname .. "." .. name; return end
+        local key = tname .. "." .. name
+        if not (M._w[key] and tbl[name] == M._w[key]) then
+            local w = maker(tbl[name])
+            M._w[key] = w
+            tbl[name] = w
+        end
+        hooked[#hooked + 1] = key
+    end
+    wrap(B.Needs, "Needs", "Update", M.wrapUpdate)
+    wrap(B.Needs, "Needs", "Reduce", M.wrapReduce)
+    wrap(B.Routine, "Routine", "EatFromInventory", M.wrapEatBag)
+    wrap(B.Routine, "Routine", "EatFromContainer", M.wrapEatCrate)
+    wrap(B.Routine, "Routine", "IsDeadFood", M.wrapDeadFood)
+    wrap(B.Storage, "Storage", "TellServerRemoved", M.wrapRemoved)
+    return hooked, missing
+end
+
+-- the session's one console line
+function M.line(missing)
+    local m = M.needsMult()
+    local s = TAG .. "realistic: " .. M.MEALS .. " meals a day (" .. M.DAY_KCAL .. " kcal), "
+        .. ((m > 0) and (fmt2(M.HOUR) .. " a game hour, NeedsRateMult " .. fmt2(m))
+            or "NeedsRateMult 0: NPC Crew's needs are off, the crew never get hungry")
+    if type(missing) == "table" and #missing > 0 then s = s .. " -- not found: " .. table.concat(missing, ", ") end
+    return s
+end
+
+local _, missing = M.installHooks()
+M.missing = missing
+if not M._said then
+    local function say()
+        if M._said then return end
+        M._said = true
+        M._multAt = nil
+        print(M.line(M.missing))
+    end
+    local added = false
+    pcall(function() if Events and Events.OnGameStart then Events.OnGameStart.Add(say); added = true end end)
+    if not added then say() end
+end

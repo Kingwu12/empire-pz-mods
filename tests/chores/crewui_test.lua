@@ -1340,6 +1340,20 @@ for _, f in ipairs({"Medium", "Large"}) do
   expect("B " .. name .. ": the stopped chains in a narrow window, clean", #p == 0 and has("Open the Animals tab") ~= nil,
     table.concat(p, " | "))
 end
+-- realistic hunger (84_CrewHunger): 76's food by calories, 1.4 days of food in storage (76's foodDays)
+do
+  local keepH = EmpireCrewHunger
+  EmpireCrewHunger = {meals = function(k) return k / 1100 end}   -- a stand-in of 84_CrewHunger's: 1,100 kcal a meal
+  local name, p = runScene("Medium", 1280, 800, "demo", "production", "kcal", nil, function(win)
+    local ef = E.economy().food
+    ef.model = {realistic = true, perDay = 2, kcalDay = 2200, mealKcal = 1100}
+    ef.kcalAvg, ef.kcalToday, ef.itemsAvg, ef.items = 17600, 8800, 30, 12
+    ef.stockKcal, ef.needKcal, ef.crew, ef.daysLeft = 24640, 17600, 8, 1.4
+    win:refresh(true)
+  end)
+  EmpireCrewHunger = keepH
+  expect("B " .. name .. ": the food row by calories, clean", #p == 0 and has("16 meals") ~= nil, table.concat(p, " | "))
+end
 
 -- the 3D portrait (NPC Crew's shared model): one square box in the detail panel, clear of text and buttons
 local PORT = nil
@@ -1742,6 +1756,31 @@ local function sectionJ(expect)
   expect("J a bench row keeps its own state; the material that runs out is the red line under it",
     textIs(pv, "Log: short, under a day left", C.bad) and not textIs(pv, "short, under a day left") and not textIs(pv, "drawing down, 10 days"),
     texts(pv))
+  -- realistic hunger (84_CrewHunger): 76's food by calories (8 crew eat 17,600 kcal a day; 24,640 kcal in storage last
+  -- them 1.4 days, 76's foodDays); the food row's meals are the calories over a meal's, its days 76's
+  do
+    local ef = E.economy().food
+    local keep = {}
+    for k, v in pairs(ef) do keep[k] = v end
+    local keepH = EmpireCrewHunger
+    EmpireCrewHunger = {meals = function(k) return k / 1100 end}   -- a stand-in of 84_CrewHunger's: 1,100 kcal a meal
+    ef.model = {realistic = true, perDay = 2, kcalDay = 2200, mealKcal = 1100}
+    ef.kcalAvg, ef.kcalToday, ef.itemsAvg, ef.items = 17600, 8800, 30, 12
+    ef.stockKcal, ef.needKcal, ef.crew, ef.daysLeft = 24640, 17600, 8, 1.4
+    wj:refresh(true)
+    frame(wj)
+    expect("J realistic hunger: the food row eats 16 meals a day by its calories, 1.4 days left in red (76's foodDays)",
+      has("16 meals a day") and (textIs(pv, "short, 1.4 days left", C.bad) or textIs(pv, "1.4 days left", C.bad))
+      and has("pieces eaten 30"), texts(pv))
+    local h = good(pv, "food")
+    expect("J ... its hover: the calories, the storage and the crew", h and tostring(h.tip):find("16 meals a day (17,600 kcal)", 1, true)
+      and tostring(h.tip):find("24,640 kcal, about 1.4 days for the crew of 8", 1, true), h and h.tip)
+    for k in pairs(keep) do ef[k] = keep[k] end
+    for k in pairs(ef) do if keep[k] == nil then ef[k] = nil end end
+    EmpireCrewHunger = keepH
+    wj:refresh(true)
+    frame(wj)
+  end
   expect("J water: no state (wells, lakes and rain are not counted)", (function()
     local h = good(pv, "water")
     if not h then return false end
@@ -1990,6 +2029,29 @@ local function sectionK(expect)
   w:showTab("crew")
   expect("K a tab switch clears the answer", w.handsMsg == nil)
   w:close()
+  -- 2 Dec 2026 (84_CrewHunger): 76's food card comes first; below 2 days of food it is red, and so is the tab's badge
+  do
+    local keepCard = E.foodCard
+    local function foodScene(tone, text)
+      E.foodCard = function() return {need = {text = text, tip = "t", fix = E.plannerStep(), tone = tone, key = "food"}} end
+      local wf = openScene("Medium", 1920, 1080, "demo", "hands")
+      frame(wf)
+      return wf
+    end
+    local wf = foodScene("bad", "Food for 1.4 days: 6,120 kcal in storage, the crew of 2 eat 4,400 kcal a day.")
+    local fv = wf.handsView
+    local bdg = wf.tabStrip:badge("hands")
+    expect("K food for 1.4 days: a red card on top, Best jobs at its right", textsHere(fv, "Food for 1.4 days") ~= nil
+      and hasFill(C.redRow, fv) and (E.plannerStep() == nil or textsHere(fv, "Best jobs", C.white) ~= nil))
+    expect("K ... and the tab's badge is red (four cards)", bdg and bdg.n == "4" and sameCol(bdg.col, C.redBtn), bdg and bdg.n)
+    wf:close()
+    wf = foodScene(nil, "Food for 3.4 days: 15,000 kcal in storage, the crew of 2 eat 4,400 kcal a day.")
+    bdg = wf.tabStrip:badge("hands")
+    expect("K food for 3.4 days: an amber card, no red, the badge amber", textsHere(wf.handsView, "Food for 3.4 days") ~= nil
+      and not hasFill(C.redRow, wf.handsView) and bdg and sameCol(bdg.col, C.amberFill))
+    wf:close()
+    E.foodCard = keepCard
+  end
   -- everything at once: three bases, the list scrolls to its last filed line, nothing overlaps at any position
   local wh = openScene("Large", 800, 600, "hard", "hands")
   frame(wh)
@@ -2484,7 +2546,9 @@ local MUTANTS_K = {
   {"the tab never follows the switch", "self.handsMsg = (not ok) and { ok = false, text = tostring(msg or \"\") } or nil\n        self:refresh(false)",
    "self.handsMsg = (not ok) and { ok = false, text = tostring(msg or \"\") } or nil"},
   {"a need's button does nothing", "win:onHandsFix(h.data)", "local _ = 0"},
-  {"the badge counts nothing", "local n = #(((d.hands or {}).needs) or {})", "local n = 0"},
+  {"the badge counts nothing", "local n, red = #list, false", "local n, red = 0, false"},
+  {"the food card never red (84)", "local bad = nd.tone == \"bad\"", "local bad = false"},
+  {"the badge never red (84)", "if type(nd) == \"table\" and nd.tone == \"bad\" then red = true end", "if false then red = true end"},
   {"the amber cards stay when switched off (76)", "        if v.on then\n            if not b.collection then", "        if true then\n            if not b.collection then", 2},
   {"the shared pen gets no button (76)", "                        if ok and type(a) == \"table\" then fix = a end", "", 2},
   {"no manure-crate card (76)", "if own > 0 and not b.dung then", "if false then", 2},

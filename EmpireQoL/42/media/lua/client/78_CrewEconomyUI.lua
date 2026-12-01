@@ -24,8 +24,9 @@
 --      crew gather or scavenge (fishing, logging, farming, animals, water, scavenging): its name and where it comes
 --      from, a day (today small under it), a bar split by where it goes (eaten, drunk, each bench, banked) scaled to
 --      that good's own flow, stock, and its state: building up green, steady grey, drawing down amber (days left when
---      something uses it), short red at 3 days or less. Food (all kinds) first with 76's meals as eaten, then each
---      food, water, fuel, the rest by flow. Past 8 lines: "and N more, all building up" and Show (the short and
+--      something uses it), short red at 3 days or less. Food (all kinds) first with 76's meals as eaten (with
+--      realistic hunger: the meals by calories on its second line, its days 76's foodDays; see 84_CrewLedger), then
+--      each food, water, fuel, the rest by flow. Past 8 lines: "and N more, all building up" and Show (the short and
 --      drawing-down rows always stay). Then MADE AT BENCHES: a stopped chain as a card (where it stopped, the reason in
 --      red, its button when King has something to open), then a row per good a bench makes: what it takes -> what it
 --      makes a day, stock, and the material that runs down first. A click on a row opens that good's detail in the
@@ -235,6 +236,17 @@ function D.diamond(p, x, y, d, col, a)
     for _, r in ipairs(rowsOf("d", d)) do p:fill(x + r[1], y + r[2], r[3], r[4], col, a) end
 end
 
+-- an arrow pointing right, centred in (x, y, w, h) (Best jobs, 80, draws its "now -> job" with it)
+function D.arrow(p, x, y, w, h, col)
+    local head = math.max(3, math.min(floor(h / 2), floor(w / 2)))
+    local cy = y + floor(h / 2)
+    p:fill(x + 2, cy - 1, math.max(1, w - head - 2), 2, col, 0.9)
+    for i = 0, head - 1 do
+        local hh = 2 * (head - i)
+        p:fill(x + w - head + i, cy - floor(hh / 2), 1, hh, col, 0.9)
+    end
+end
+
 function D.bar(p, x, y, w, h, frac, col)
     if w <= 2 or h <= 2 then return end
     frac = clamp(tonumber(frac) or 0, 0, 1)
@@ -438,7 +450,8 @@ function UI.tiles(d)
     elseif f.stock then fv, fc = f.stock .. " items", C.text end
     local fw = M.foodWords and M.foodWords(f, crew) or ""
     tiles[2] = { label = L[2], value = fv, col = fc,
-        tip = "Food items in base storage: " .. tostring(f.stock or "not read yet") .. ". The crew eat "
+        tip = "Food items in base storage: " .. tostring(f.stock or "not read yet")
+            .. ((f.stockKcal and M.kcalText) and (" (" .. M.kcalText(f.stockKcal) .. ")") or "") .. ". The crew eat "
             .. M.fmt1(f.avg or f.today or 0) .. " meals a day." .. (fw ~= "" and (" " .. fw) or "") }
     local first = nil
     for _, r in ipairs(d.stock or {}) do if r.daysLeft then first = r; break end end
@@ -719,8 +732,10 @@ function UI.buildTabs()
             for _, r in ipairs(d.chainRows or {}) do if r.slow then n = n + 1 end end
             return n > 0 and { n = tostring(n), col = C.redBtn } or nil
         elseif key == "hands" then
-            local n = #(((d.hands or {}).needs) or {})
-            return n > 0 and { n = tostring(n), col = C.amberFill } or nil
+            local list = ((d.hands or {}).needs) or {}
+            local n, red = #list, false
+            for _, nd in ipairs(list) do if type(nd) == "table" and nd.tone == "bad" then red = true end end
+            return n > 0 and { n = tostring(n), col = red and C.redBtn or C.amberFill } or nil
         elseif key == "areas" then
             -- areas nobody works (a wood yard is every forester's)
             local n = 0
@@ -1758,12 +1773,28 @@ function UI.buildProd()
     end
     UI.partWords = partWords
 
-    local function srcWords(r)
-        if r.kind == "foodall" then return "all food the crew eat" end
+    local function kcalWords(v) return (M.kcalText and tonumber(v)) and M.kcalText(v) or nil end
+    -- realistic hunger: the meals by calories (84_CrewHunger), on the food row's second line; in a width, the longest
+    -- of "16 meals a day (17,600 kcal)", "16 meals a day", "16 meals" that fits
+    local function mealWords(r, font, w)
+        local k = r.kcal
+        if not (k and r.meals and r.meals.avg) then return nil end
+        local n = T.num(r.meals.avg)
+        local kw = kcalWords(k.kcalAvg)
+        local opts = { n .. " meals a day" .. (kw and (" (" .. kw .. ")") or ""), n .. " meals a day", n .. " meals" }
+        if not (font and w) then return opts[1] end
+        for _, s in ipairs(opts) do if T.w(font, s) <= w then return s end end
+        return opts[#opts]
+    end
+
+    local function srcWords(r, font, w)
+        if r.kind == "foodall" then return mealWords(r, font, w) or "all food the crew eat" end
         local s = {}
         for _, x in ipairs(r.src or {}) do s[#s + 1] = x.label end
         return table.concat(s, ", ")
     end
+
+    local function L_days(v) return EmpireCrewLedger.daysWords(v) end
 
     local function rowTip(r)
         local s = r.label .. ": " .. T.num(r.inD) .. " a day comes in (" .. T.num(r.inT) .. " today)"
@@ -1773,7 +1804,19 @@ function UI.buildProd()
             s = s .. " from " .. table.concat(p, ", ")
         end
         s = s .. ". Where it goes, a day: " .. ((#(r.parts or {}) > 0) and partWords(r) or "nothing yet") .. "."
-        if tonumber(r.stock) then s = s .. " In stock: " .. T.num(r.stock) .. "." end
+        local k = r.kind == "foodall" and r.kcal or nil
+        if k then
+            s = s .. " The crew eat by calories: " .. (mealWords(r) or "no meals on the books yet")
+                .. ", " .. T.num((r.meals or {}).today or 0) .. " today."
+        end
+        if tonumber(r.stock) then
+            s = s .. " In stock: " .. T.num(r.stock) .. ((k and kcalWords(k.stock)) and (" pieces, " .. kcalWords(k.stock)) or "")
+            if k and k.days then
+                s = s .. ", about " .. L_days(k.days) .. " for the crew of " .. T.num(k.crew or 0)
+                    .. ((k and kcalWords(k.need)) and (" (" .. kcalWords(k.need) .. " a day)") or "")
+            end
+            s = s .. "."
+        end
         if r.state then s = s .. " " .. string.upper(EmpireCrewLedger.stateWords(r.state, r.days):sub(1, 1))
             .. EmpireCrewLedger.stateWords(r.state, r.days):sub(2) .. "." end
         if r.ft == "water" then
@@ -1839,7 +1882,7 @@ function UI.buildProd()
         local y1 = y + bp
         local y2 = y1 + m.fh
         self:text(T.fit(m.F, r.label, c.nameW), c.nameX, y1, C.text, m.F)
-        self:text(T.fit(c.small, srcWords(r), c.nameW), c.nameX, y2, C.faint, c.small)
+        self:text(T.fit(c.small, srcWords(r, c.small, c.nameW), c.nameW), c.nameX, y2, C.faint, c.small)
         local v = plus(r.inD)
         self:text(v, c.inR - T.w(m.F, v), y1, ((r.inD or 0) > 0.05) and C.text or C.dim, m.F)
         local ts = "today " .. T.num(r.inT or 0)
@@ -2371,8 +2414,9 @@ function UI.buildHands()
             local cut = table.concat(lines, " ") ~= nd.text
             local ch = math.max(#lines * m.fh, (fw > 0) and m.btnH or 0) + 2 * m.bp
             blocks[#blocks + 1] = { h = ch + G, draw = function(p, y)
-                p:fill(0, y, W, ch, C.amberFill, 0.55)
-                p:line(0, y, W, ch, C.amberLine, 0.8)
+                local bad = nd.tone == "bad"
+                p:fill(0, y, W, ch, bad and C.redRow or C.amberFill, bad and 0.95 or 0.55)
+                p:line(0, y, W, ch, bad and C.bad or C.amberLine, 0.8)
                 local ty = y + floor((ch - #lines * m.fh) / 2)
                 for i, l in ipairs(lines) do p:text(l, m.bp, ty + (i - 1) * m.fh, C.text, m.F) end
                 p:hit(0, y, W - ((fw > 0) and (fw + m.bp) or 0), ch, "need", nd, cut and (nd.text .. " " .. (nd.tip or "")) or nd.tip)

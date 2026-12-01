@@ -334,11 +334,13 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   twice; multiplayer passes straight through; NPC Crew's own answers pass back unchanged. 76's noteJob decorated:
   scavenging lines booked as free, batches with materials by trade. The rows: each bar scaled to its own flow, the
   sinks, the states, the fold (food as a whole and the alarms kept, the biggest flows next, the order kept), a bench
-  good's materials and its own state. The daily count from 75's or 31's read (60 busiest goods), You / other (King
+  good's materials and its own state; under realistic hunger the Food row's meals by calories, its days from 76's
+  foodDays, its bar in pieces, building up never red, and without 84_CrewHunger 76's meals. The daily count from 75's or 31's read (60 busiest goods), You / other (King
   hauling 50 logs, spoilage), a good's detail (who, where it goes, the keep that pauses a bench, what to add). The
   lifecycle: first day, no crew, no 76, King away 3 days, a reload, a good first seen today, logging stopped, water
   off, 400+ goods, multiplayer (mutations: a bar scaled to the largest good, a surplus shown red, days left on an
-  unused good, a delivery booked twice).
+  unused good, a delivery booked twice, the food's days from the pieces and not foodDays, 76's meal count and not the
+  calories).
 - `crewplanner_test.lua` (80_CrewPlanner + 63_CrewAutoJobs, 76_CrewEconomy, 78_CrewEconomyUI; 75 stubbed): "Best jobs".
   Bottom-up: with food under 3 days the free member and a levelled reloader both farm and the reloader rung waits for
   crew; with 30 days the reloader stays and the free member takes the forester rung. The ammo chain: one medic, smith and
