@@ -2,8 +2,8 @@
 -- King: "we never want respawn as that kills the satisfaction... there are soo many zombies on map to clear anyways"
 -- and "we dont want randomly spawning zombies...".
 -- At game start (single player only) this makes sure the save's sandbox values keep those rules, even if a
--- mod update, the sandbox page or an old preset turned something back on. It only ever LOWERS things, and only
--- rewrites a value that breaks a rule (a value that is already fine is never touched):
+-- mod update, the sandbox page or an old preset turned something back on. It only rewrites a value that breaks
+-- a rule (a value that is already fine is never touched):
 --   ZombieRespawn         must be 4 (None); RespawnHours, RespawnUnseenHours, RespawnMultiplier must be 0
 --   ZombieMigrate         must be false     (cleared areas do not refill from outside)
 --   RedistributeHours     must be 0         (zombies are not shuffled into empty parts of a cell)
@@ -12,7 +12,9 @@
 --     ReactiveSEScenes.EnableScreamScene = false, ReactiveSEScenes.ScreamZombieCount = 0.
 --     Gunfight, crash and corpse scenes are left alone (they place corpses and loot, no live zombies).
 --   Military Drop (only when loaded): MilitaryDrop.MinZombies = 0 and MilitaryDrop.MaxZombies = 0 (no guards).
--- Not touched: GeneratorFuelConsumption, MetaEvent, Helicopter and everything else.
+--   GeneratorFuelConsumption must be 1.0 (normal). King 1 Dec 2026, asked whether to keep the near-free 0.01
+--     the save had: "Normal fuel use". Generators burn fuel at the vanilla rate again.
+-- Not touched: MetaEvent, Helicopter and everything else.
 -- Same mechanism as 50_Cheats.lua and 58_CrewBaseArea.lua: option:setValue + getSandboxOptions():set + toLua(),
 -- so the change persists in the save and SandboxVars is refreshed. The vanilla zombie options are likely under
 -- "ZombieConfig." (or "ZombieLore."), so each name is tried with those prefixes and then bare; the line in
@@ -97,6 +99,9 @@ function H.apply()
     enforce(so, st, "ReactiveSEScenes.ScreamZombieCount", above0, 0, true)
     enforce(so, st, "MilitaryDrop.MinZombies", above0, 0, true)
     enforce(so, st, "MilitaryDrop.MaxZombies", above0, 0, true)
+
+    -- generators burn fuel at the normal rate
+    enforce(so, st, "GeneratorFuelConsumption", function(v) return num(v) ~= nil and math.abs(num(v) - 1.0) > 0.0001 end, 1.0, true)
 
     if st.dirty then pcall(function() so:toLua() end) end
     print("[EmpireHouseRules] " .. st.changed .. " value(s) changed, " .. st.failed .. " failed"

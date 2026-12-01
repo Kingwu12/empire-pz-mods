@@ -10,7 +10,7 @@
 #   .\tools\add-to-save.ps1            # newest save, preset EmpirePlay
 #   .\tools\add-to-save.ps1 -DryRun    # only show what would be added
 #   .\tools\add-to-save.ps1 -Save 'Riverside'   # a save by folder name
-#   .\tools\add-to-save.ps1 -Remove 'GenRange,ProximityInventory'   # take those mod ids OUT of the save's list
+#   .\tools\add-to-save.ps1 -Remove 'GenRange,KnownAndCollected'   # take those mod ids OUT of the save's list
 #       (same backup first; with -Remove nothing is added; works with -DryRun and -Save too)
 param(
     [string]$Preset = 'EmpirePlay',

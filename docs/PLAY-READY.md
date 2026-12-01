@@ -263,7 +263,7 @@ New mods (nothing is on the PC yet; steps in `docs/ADD-MODS-2026-12-01.md`):
 - **Barricade The Door:** lock a door with a chair so it takes zombies longer to get in.
 
 Removed from the mod list, each for one reason:
-- **ProximityInventory:** our own base registry already does what it did.
+- **ProximityInventory: NOT removed after all (put back the same evening).** The review said our base registry did the same job. It does not: the registry is the crew's list of base containers, while Proximity Inventory is your "Proximity" tab in the loot window that shows everything in the containers next to you, so you don't open chests one by one (your 27 Nov call). It only does anything when you stand by storage. It is back in its old spot after Accessible Containers.
 - **KnownAndCollected (and its patch):** a duplicate of Has Been Read, and it threw a warning.
 - **GenRange:** a duplicate of Better Generator Info.
 - **IMWSEnergyDrinks (old id):** kept for now. It is the old copy of Energy Drinks, but taking it out could delete its drinks from your world, so we test that first.
@@ -274,6 +274,7 @@ House rules (your words: "we never want respawn... there are soo many zombies on
 - The zombie count does not climb with the days (population peak is held at the starting level).
 - Reactive Sound Events no longer spawns zombie or scream scenes (corpses, loot and gunfights stay).
 - Military Drop brings no guard zombies.
+- Generators burn fuel at the normal rate (your call, 1 Dec: "Normal fuel use"). The save had 0.01, almost free fuel. Expect to refuel a generator every few days of game time again; Better Generator Info shows how much is left.
 - Changes reach cells you have not loaded yet; a cell you already visited keeps the zombies it has.
 
 ## Removing stairs you built wrong (1 Dec, evening)

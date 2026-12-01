@@ -54,11 +54,11 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
 - `cheats_test.lua` (50_Cheats): Numpad 4 / 6 and the right-click submenu open the vanilla item list and spawn-vehicle windows; one vehicle window at a time; a missing vanilla UI never throws.
 - `houserules_test.lua` (77_HouseRules, 1 Dec): at game start a save that breaks King's no-respawn / no-new-zombies rules is fixed and saved once
   (ZombieMigrate off, RedistributeHours 0, population peak down to the start multiplier, Reactive Sound Events zombie and scream scenes off,
-  Military Drop guards 0, respawn back to None), values already fine are not rewritten (second start writes nothing, no toLua), a peak below the start
+  Military Drop guards 0, respawn back to None, generator fuel 0.01 or 3.0 back to normal 1.0), values already fine (fuel already 1.0 included) are not rewritten (second start writes nothing, no toLua), a peak below the start
   is not raised, missing ReactiveSE / MilitaryDrop options are skipped, bare option names are found, an MP client does nothing, a throwing `set` is
-  caught and counted, MetaEvent / generator fuel / gunfight scene untouched. Four mutations each break it: drop the "is it already fine" check (4 checks
+  caught and counted, MetaEvent / gunfight scene untouched (23 checks). Six mutations each break it: drop the "is it already fine" check (4 checks
   fail), drop the MP-client guard (MP check fails), drop the pcall around set (failure-count check fails), compare the peak with `>= 0` instead of
-  `> start` (2 checks fail). The real option names (`ZombieConfig.` prefix or not) are only confirmed in game: read the `[EmpireHouseRules]` lines in console.txt.
+  `> start` (2 checks fail), drop the fuel rule (7 fail), compare fuel with `>= 0` so a fine 1.0 is rewritten (2 fail). The real option names (`ZombieConfig.` prefix or not) are only confirmed in game: read the `[EmpireHouseRules]` lines in console.txt.
 - `zone_test.lua`: EmpireBases.getEmpireZoneBase cache and EmpireZones.version invalidation; the yard (30 Nov): the box
   grown by the yard with the painted box kept, inYard (6 out in, 7 out not, ground floor only), farm tiles cut out, worked
   out once per change, the 6 -> 10 -> 3 -> off cycle, a truck docking in the yard.

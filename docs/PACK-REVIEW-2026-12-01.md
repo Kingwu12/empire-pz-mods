@@ -36,7 +36,7 @@ Evidence: the newest save `2026-11-28_12-47-32` (mods.txt written 1 Dec 13:38, c
 
 ### Top FIX and CUT items
 
-1. `ProximityInventory` (CUT): audit verdict CUT, still enabled, duplicates the EmpireQoL registry.
+1. `ProximityInventory` (CUT, **reversed 1 Dec: KEEP**): this verdict was wrong. The EmpireQoL registry is the crew's container list, not a loot-window view; Proximity Inventory is King's "Proximity" loot tab (his 27 Nov call: no opening chests one by one). Put back in the preset.
 2. `IMWSEnergyDrinks` (CUT): its mod.info calls it "Energy Drinks OBSOLETE" and the NEW id from the same item is enabled too.
 3. `Neat_Crafting` (FIX): console logs the batch-cannot-continue bug twice.
 4. `ReactiveSE` (FIX via settings): spawns zombie and scream scenes.
@@ -53,7 +53,7 @@ Evidence: the newest save `2026-11-28_12-47-32` (mods.txt written 1 Dec 13:38, c
 | IMWSEnergyDrinks | 2674541310 | Energy Drinks OBSOLETE | 2026-04-05 | 1.5 | CUT | mod.info name is "Energy Drinks OBSOLETE"; same Workshop item 2674541310 as IMWSEnergyDrinksNEW, which is enabled too. Duplicate items. |
 | KnownAndCollected | 2881764317 | Known And Collected | 2026-08-10 | 0.2 | CUT | Duplicate of P4HasBeenRead (both mark read books); audit said keep one. 42.13 patch logs: require("ISInventoryTransferAction") failed. |
 | KnownAndCollected42.13patch | 3625570271 | Known And Collected 42.13+ patch | 2026-01-04 | 1.4 | CUT | Patch for the duplicate above. Console WARN: require("ISInventoryTransferAction") failed. |
-| ProximityInventory | 3669550831 | Proximity Inventory B42.19+ | 2026-06-04 | 0.4 | CUT | Audit CUT 26 Nov but still enabled. Overlaps EmpireQoL base registry and EmpireSortAll (container enumeration). Last update 2026-06-04. |
+| ProximityInventory | 3669550831 | Proximity Inventory B42.19+ | 2026-06-04 | 0.4 | CUT | Audit CUT 26 Nov but still enabled. Overlaps EmpireQoL base registry and EmpireSortAll (container enumeration). Last update 2026-06-04. **Reversed 1 Dec: KEEP.** No overlap: it is the player's loot-window tab, which nothing else gives. |
 | Neat_Crafting | 3502080466 | Neat Crafting [B42.12] | 2026-11-26 | 4.4 | FIX | Console (2x): "[Neat Crafting] Selected-type input allocation failed after refresh; batch cannot continue." Batch crafting (ammo) is the thing King needs. Test ammo crafting; if it stops, disable Neat_Crafting + AddonXP. |
 | Neat_Crafting_AddonXP | 3540503606 | Neat Crafting - XP & Mod Display [B42.12 | 2026-10-15 | 4.0 | FIX | Add-on of Neat_Crafting; goes with it. |
 | ReactiveSE | 3656190498 | Reactive Sound Events | 2026-10-24 | 20.3 | FIX | Mod is fine but its settings spawn zombies: EnableZombieScene true (8 to 16 zombies), EnableScreamScene true (3 zombies). Against the no-spawn rule. See Settings. |
@@ -309,7 +309,7 @@ Subscribe: 3694097672, 3811010882, 3817018338, 3811752923, 3814073243, 383326007
 ### Removals to do at the same time (FIX and CUT)
 
 1. **Unsubscribe the dead items still on disk** (none are enabled in the save): Guns of 93 3183820077 (78 MB), Ammo Loot Drop for Guns of 93 3404184088, Knox Survivors 3749727604, More Traits Legacy 1299328280, old Common Sense 2875848298, Check Around 3300688173, Military Tool Kit 2705406713, Erika's Furniture Store 3363546437, Auto Mechanics 3387539308, Swap It 2366717227, On the Door 3056481712, 41.78+ Propane Torch Fix 2883755057, old Simple Flashlight on Belt 3394588830, Load All Magazines 2920899878, Every Texture Optimized 3119788162 (269 MB). Also the third-party tile packs the old Harbor needed (`DylansTiles`, `tkTiles_01`, `Diederiks Tile Palooza`, 144 MB): the 42 folder of the port no longer requires them. 
-2. **Remove from the mod list:** `ProximityInventory`, `IMWSEnergyDrinks` (keep `IMWSEnergyDrinksNEW`), `KnownAndCollected` + `KnownAndCollected42.13patch` (keep `P4HasBeenRead`), `GenRange` (keep `BetterGeneratorInfo`).
+2. **Remove from the mod list:** ~~`ProximityInventory`~~ (reversed: kept), `IMWSEnergyDrinks` (keep `IMWSEnergyDrinksNEW`), `KnownAndCollected` + `KnownAndCollected42.13patch` (keep `P4HasBeenRead`), `GenRange` (keep `BetterGeneratorInfo`).
 3. **Settings fixes** from section 4 (Reactive Sound Events zombie and scream scenes, population peak, migration).
 4. **Watch:** Neat_Crafting batch bug (section 2), three Marz guns without reload animation.
 
@@ -334,7 +334,7 @@ I could not decode `map_sand.bin` (binary, no decoder in the repo tools). I used
 | `ReactiveSEScenes.EnableGunfightScene`, `EnableVehicleCrashScene`, `CorpseCount` 3, `EventSceneChance` 100 | true | spawns corpses and loot at event sites, no live zombies | Fun, allowed (corpse and loot scenes). |
 | `ZombiesCountBeforeDelete` | 300 | vanilla default | OK |
 | `PlayerSpawnZombieRemoval` | 1 | zombies removed around spawn | OK |
-| `GeneratorFuelConsumption` | **0.01** | almost free generator fuel (vanilla 1.0) | Not in any repo doc. Probably deliberate for hands-off power; confirm with King. |
+| `GeneratorFuelConsumption` | **0.01** | almost free generator fuel (vanilla 1.0) | Not in any repo doc. Probably deliberate for hands-off power; confirm with King. **King 1 Dec: "Normal fuel use"; 77_HouseRules sets 1.0.** |
 | `CarSpawnRate` 3, `TrafficJam` true, `LockedCar` 4, `CarGasConsumption` 1.0 | | roads have cars, jams exist | Matches "driving is not danger" |
 | `BanditsNPC.NoHostileBandits`, `MaxCrewPerPlayer` | true, 12 | no raids; crew cap 12 | OK |
 | `EvolvingTraitsWorld.DisableAllDynamicTraits` | true | no traits gained or lost | OK |

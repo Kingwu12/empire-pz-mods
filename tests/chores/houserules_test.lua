@@ -1,5 +1,6 @@
 -- Mock test for 77_HouseRules.lua: values that break King's no-respawn / no-new-zombies rules are fixed and
 -- saved once; values already fine are not rewritten; a missing mod option is skipped; an MP client does nothing.
+-- Generator fuel goes back to normal (King 1 Dec: "Normal fuel use").
 local handlers = {}
 Events = setmetatable({}, {__index = function(t, name)
   local e = {Add = function(f) handlers[name] = handlers[name] or {}; table.insert(handlers[name], f) end}
@@ -37,18 +38,27 @@ expect("peak equals start", VALS["ZombieConfig.PopulationPeakMultiplier"] == 1.0
 expect("reactive zombie and scream scenes off, scream count 0", VALS["ReactiveSEScenes.EnableZombieScene"] == false
   and VALS["ReactiveSEScenes.EnableScreamScene"] == false and VALS["ReactiveSEScenes.ScreamZombieCount"] == 0)
 expect("military drop guards 0", VALS["MilitaryDrop.MinZombies"] == 0 and VALS["MilitaryDrop.MaxZombies"] == 0)
-expect("gunfight scene, MetaEvent and generator fuel untouched", VALS["ReactiveSEScenes.EnableGunfightScene"] == true
-  and VALS["MetaEvent"] == 3 and VALS["GeneratorFuelConsumption"] == 0.01)
-expect("respawn values already fine are not rewritten", #sets == 8 and not has("ZombieRespawn") and not has("RespawnHours"))
+expect("gunfight scene and MetaEvent untouched", VALS["ReactiveSEScenes.EnableGunfightScene"] == true
+  and VALS["MetaEvent"] == 3)
+expect("generator fuel back to normal 1.0", VALS["GeneratorFuelConsumption"] == 1.0 and has("GeneratorFuelConsumption 0.01 -> 1"))
+expect("respawn values already fine are not rewritten", #sets == 9 and not has("ZombieRespawn") and not has("RespawnHours"))
 expect("saved once with toLua", lua == 1)
 expect("one console line per changed value", has("ZombieMigrate true -> false") and has("RedistributeHours 12 -> 0")
-  and has("PopulationPeakMultiplier 1.5 -> 1") and has("8 value(s) changed, 0 failed"))
-expect("nothing else printed (8 changes + 1 summary)", #lines == 9)
+  and has("PopulationPeakMultiplier 1.5 -> 1") and has("9 value(s) changed, 0 failed"))
+expect("nothing else printed (9 changes + 1 summary)", #lines == 10)
 
 -- second run: all fine, nothing written
 local before = #sets
 lines = {}; sets = {}; lua = 0; fire("OnGameStart")
 expect("second start rewrites nothing and does not call toLua", #sets == 0 and lua == 0 and has("0 value(s) changed"))
+
+-- fuel already normal (or within rounding of it) is not rewritten; a higher value is brought down to normal
+v = broken(); v["GeneratorFuelConsumption"] = 1.0
+reset(v); fire("OnGameStart")
+expect("fuel already 1.0 is not rewritten", not has("GeneratorFuelConsumption") and has("8 value(s) changed"))
+v = broken(); v["GeneratorFuelConsumption"] = 3.0
+reset(v); fire("OnGameStart")
+expect("fuel 3.0 goes to 1.0", VALS["GeneratorFuelConsumption"] == 1.0 and has("GeneratorFuelConsumption 3.0 -> 1"))
 
 -- respawn turned on by someone
 local v = broken(); v["ZombieConfig.ZombieRespawn"] = 2; v["ZombieConfig.RespawnHours"] = 72; v["ZombieConfig.RespawnMultiplier"] = 0.1
@@ -66,7 +76,7 @@ v = broken(); v["ReactiveSEScenes.EnableZombieScene"] = nil; v["ReactiveSEScenes
 v["ReactiveSEScenes.ScreamZombieCount"] = nil; v["MilitaryDrop.MinZombies"] = nil; v["MilitaryDrop.MaxZombies"] = nil
 reset(v)
 expect("missing mod options do not throw", select(1, pcall(fire, "OnGameStart")) == true)
-expect("the core rules still applied", VALS["ZombieConfig.ZombieMigrate"] == false and has("3 value(s) changed"))
+expect("the core rules still applied", VALS["ZombieConfig.ZombieMigrate"] == false and has("4 value(s) changed"))
 
 -- bare option names (no ZombieConfig prefix) are found too
 reset({ZombieMigrate = true, RedistributeHours = 0}); fire("OnGameStart")
@@ -80,7 +90,7 @@ MP = false
 -- a throwing set() is caught
 reset(broken()); failSet = true
 expect("a throwing set is caught", select(1, pcall(fire, "OnGameStart")) == true)
-expect("failures are counted, not saved as changes", has("0 value(s) changed, 8 failed") and lua == 0)
+expect("failures are counted, not saved as changes", has("0 value(s) changed, 9 failed") and lua == 0)
 
 -- no sandbox options at all
 local keep = getSandboxOptions
