@@ -115,7 +115,7 @@ M.CFG = {
     LOSS_DAYS = 7,
     STARVING = 90,             -- hunger or thirst (0-100) at which she does no work
     EXHAUSTED = 90,            -- fatigue
-    WORD_HUNGRY = 50, WORD_TIRED = 50, WORD_BORED = 60, WORD_DIRTY = 60, WORD_THIRSTY = 50,
+    WORD_TIRED = 50, WORD_BORED = 60, WORD_DIRTY = 60,   -- "hungry" / "thirsty": NPC Crew's eat point (needPoint)
     BENCH = { 1.0, 1.25, 1.5 },
     CARRY_CAP = 10,            -- points carried into the next day at most (and owed at most)
     REPORT_HOUR = 20,
@@ -211,6 +211,9 @@ M.PAUSE = {
     worktired  = { text = "Too tired to work -- needs sleep first.", word = "too tired" },
     workoff    = { text = "Crew work days are off (Empire menu).", word = "work days off" },
     workshort  = { text = "Short of materials -- the base has too little for these lines.", word = "short of materials" },
+    -- 84_CrewHunger's hold (2 Dec 2026): past the eat point with food (water) to have, no new batch until they've had it
+    workeat    = { text = "Eating before the next batch.", word = "eating first" },
+    workdrink  = { text = "Drinking before the next batch.", word = "drinking first" },
 }
 local NPC_WORD = { done = "shelves full", nomats = "no materials", unsure = "storage not loaded", nosite = "no base storage",
     noplan = "no standing order", norecipe = "line missing", cratego = "crate gone", unreach = "can't reach the crate" }
@@ -426,12 +429,26 @@ local function reading(b, z, d, today, noLoss, nd)
     return clamp(wb, CFG.WB_MIN, CFG.WB_MAX), nd, hurt, bed, loss
 end
 
--- why, in plain words: fed / rested always, then what is wrong
-local function wordsOf(nd, hurt, bed, loss, short)
+-- NPC Crew's eat and drink point: the number Routine.MaybeStart sends a member to eat or drink at (Needs.GetCritical(),
+-- else Needs.Critical, else 70; at most 40 while relaxing, shared/BanditsNPCRoutine.lua:685-695). "hungry" and "thirsty"
+-- start there, so the word means "eats (drinks) now" (King, 2 Dec 2026: what the windows say must match what the crew
+-- do; from 50 a well-fed member read "hungry" 3 hours in 10).
+local function needPoint(b)
+    local N, at = type(BanditsNPC) == "table" and BanditsNPC.Needs or nil, nil
+    if isFn(N, "GetCritical") then pcall(function() at = tonumber(N.GetCritical()) end) end
+    at = at or (type(N) == "table" and tonumber(N.Critical)) or 70
+    if type(b) == "table" and type(b.program) == "table" and b.program.name == "NPCRelax" then at = math.min(at, 40) end
+    return at
+end
+M.needPoint = needPoint
+
+-- why, in plain words: fed / rested always, then what is wrong. at: her eat and drink point (needPoint)
+local function wordsOf(nd, hurt, bed, loss, short, at)
+    at = tonumber(at) or needPoint(nil)
     local w = {}
-    w[#w + 1] = (nd.hunger >= CFG.STARVING and "starving") or (nd.hunger >= CFG.WORD_HUNGRY and "hungry") or "fed"
+    w[#w + 1] = (nd.hunger >= CFG.STARVING and "starving") or (nd.hunger >= at and "hungry") or "fed"
     w[#w + 1] = (nd.fatigue >= CFG.EXHAUSTED and "exhausted") or (nd.fatigue >= CFG.WORD_TIRED and "tired") or "rested"
-    if nd.thirst >= CFG.STARVING then w[#w + 1] = "parched" elseif nd.thirst >= CFG.WORD_THIRSTY then w[#w + 1] = "thirsty" end
+    if nd.thirst >= CFG.STARVING then w[#w + 1] = "parched" elseif nd.thirst >= at then w[#w + 1] = "thirsty" end
     if nd.boredom >= CFG.WORD_BORED then w[#w + 1] = "bored" end
     if nd.hygiene >= CFG.WORD_DIRTY then w[#w + 1] = "dirty" end
     if hurt then w[#w + 1] = "hurt" end
@@ -452,7 +469,7 @@ end
 function M.wellbeing(b, z)
     local d = store()
     local wb, nd, hurt, bed, loss = reading(b, z, d, M.today())
-    return wb, wordsOf(nd, hurt, bed, loss, false), offWhy(nd), nd, hurt
+    return wb, wordsOf(nd, hurt, bed, loss, false, needPoint(b)), offWhy(nd), nd, hurt
 end
 M.NPC_WORD = NPC_WORD
 
@@ -542,8 +559,8 @@ local function grant(d, m, b, z, today)
     noteGranted(m, today)
     m.bal = clamp(tonumber(m.bal) or 0, -CFG.CARRY_CAP, CFG.CARRY_CAP) + pts
     m.pts, m.wb, m.lv, m.tier, m.off, m.day = pts, wb, lv, tier, off, today
-    m.why = wordsOf(nd, hurt, bed, loss, true)
-    m.whyLong = wordsOf(nd, hurt, bed, loss, false)
+    m.why = wordsOf(nd, hurt, bed, loss, true, needPoint(b))
+    m.whyLong = wordsOf(nd, hurt, bed, loss, false, needPoint(b))
     m.made = {}
     m.hurt = hurt
 end
