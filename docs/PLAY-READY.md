@@ -209,7 +209,7 @@ Nine Workshop items added on 29 Nov 2026. Each was checked on the Steam API: upd
 
 Your calls: the crew's base should be the base you defined, it should reach some way outdoors, and the crew should not sleep in your bed.
 
-- **The base reaches 6 tiles outdoors now.** Before, only the painted indoor tiles counted. Now every ground-floor tile within 6 tiles of the painted base counts as base too: crates, rain barrels and fields there are base storage, the base sort reaches them, and a truck parked there docks. Basements and upper floors get no extra ring. Empire menu (Numpad 0) > Base zone > "Base yard: 6 tiles" switches 6, 10, 3, off.
+- **The base reaches 6 tiles outdoors now.** Before, only the painted indoor tiles counted. Now every ground-floor tile within 6 tiles of the painted base counts as base too: crates, rain barrels and fields there are base storage, the base sort reaches them, and a truck parked there docks. Basements and upper floors get no extra ring. Empire menu (Numpad 0) > switches > "Base yard: 6 tiles" switches 6, 10, 3, off.
 - **A neighbour's house within 6 tiles counts as base too** (its ground floor). If that pulls in boxes you don't want, set the yard to 3 or off.
 - **The crew's base area is your Empire base plus the yard, and it keeps following it.** Paint more base or change the yard and the crew area is redrawn within ten game minutes (the yard button redraws it at once).
 - **Pieces of your base that stood apart are joined now.** Last session 457 of your 1,304 base tiles were in pieces the crew could not use, because they did not touch the beacon's piece. The yard joins pieces up to 12 tiles apart. A piece still cut off gets a one-tile path to the nearest joined piece when the gap is 30 tiles or less. The console line `[EmpireCrewBase] beacon ...: joined to the beacon now N, not joined M` says how many tiles are joined.
@@ -232,6 +232,18 @@ You asked why survivors sometimes show "away" ("Out of range - waiting where you
 - **What to do:** walk to where she was posted and wait about 10 seconds, or press "Bring here / unstick" on her card in the crew roster.
 - **To find the real cause:** our pack now writes one console line each time a crew member goes away or comes back (`[EmpireCrewAway]`): where her post is, how far you are, whether that spot is loaded, and whether you're in the base. It changes nothing in the game. I'll read these lines after you next play.
 
+## A cleaner, wider Empire menu (1 Dec, evening)
+
+You asked: "the empire menu is getting hectic and large... the base zone hide and show outline we can just make toggle right? and just make it all nicer... and maybe wide as well?"
+
+- **Numpad 0 opens one wide, short window.** No more long list.
+- **On/off switches sit in a strip at the top and light up green when on:** Auto-chores, Crew auto jobs, Crew farm auto, Horde nights, Base outline, Base yard (6 / 10 / 3 tiles / off), Easy aim, Zombies attack walls. Clicking a switch flips it and the menu stays open.
+- **Base outline is one switch now.** It replaces the old Show and Hide pair.
+- **Actions sit below in four columns:** Base, Crew (and You), Vehicle, Travel (and Cheats). Clicking one runs it and closes the menu.
+- **Labels are short; hover a button to see what it does.** Delete vehicle and Clear this room are tinted red.
+- **Crew report** sits in the Crew column. It lights up once the crew work days are in.
+- The numpad keys still work, and a button shows its key.
+
 ## Crew jobs take benches from old trades; crated ammo counts (1 Dec, afternoon)
 
 - "No bench" with benches built: a crew member keeps a claim on the bench of every trade she was once put on. Lucy
@@ -249,8 +261,8 @@ Your call: "we dont want randomly spawning zombies... if i cleared river side th
 - **How:** a noise only zombies hear starts 220 tiles out on that side and creeps toward the base. The real zombies living along that side follow it, including ones in areas you are nowhere near (the same thing the helicopter does). A side you have already cleared sends very few.
 - **An hour before** they arrive: "The horde is close: north-east side." From about 23:00 to 02:00 the noise sits 12 tiles outside your wall on that side and holds them there. Zombies can now break walls, so fortify that side.
 - **Each horde** comes from a different side than the last, and the noise reaches further each time (80 tiles, growing to 200).
-- **Empire menu (Numpad 0) > Base:** "Horde nights: ON/OFF" shows the day of the next one; "Horde night: tonight" calls one early.
-- The existing Cheats switch "Zombies attack my walls" must stay ON (it is ON in the save now). Turning it off makes walls safe again.
+- **Empire menu (Numpad 0):** the "Horde nights: ON/OFF" switch (hover it to see the day of the next one); Base > "Horde night: tonight" calls one early.
+- The switch "Zombies attack walls" must stay ON (it is ON in the save now). Turning it off makes walls safe again.
 - Not checked in the game: how far zombies in far-off areas really walk and how tightly they stay together. After the first horde, console.txt `[EmpireHordeNight]` lines say how many arrived, so the distance and loudness can be tuned.
 
 ## A harder game: walls can break, darker nights, survival pressure (1 Dec)
@@ -269,12 +281,14 @@ Your call: "make base able to be broken so i have to fortify more... no runners,
 
 You asked for a button that packs ammo into cartons and then crates.
 
-- **Empire menu (Numpad 0) > Base > "Pack ammo (boxes, cartons, crates)".** It goes through every box in the base and packs what Guns of Marz lets you pack by hand: loose rounds into boxes (20 a box for 5.56 and 7.62x51; 50, 25 or 10 for other calibres), 12 boxes into a carton, and 4 cartons into a crate. One press does it all, with no crafting time. The same rounds go in as come out.
-- **It keeps 200 loose rounds of each calibre.** Your trip restock and "Top off mags" only use loose rounds, so those stay loose.
+- **Empire menu (Numpad 0) > Base > "Pack ammo".** It goes through every box in the base and packs what Guns of Marz lets you pack by hand: loose rounds into boxes (20 a box for 5.56 and 7.62x51; 50, 25 or 10 for other calibres), 12 boxes into a carton, and 4 cartons into a crate. One press does it all, with no crafting time. The same rounds go in as come out.
+- **It keeps 40 loose rounds of each calibre** (was 200, which meant most calibres never got a single box). Your trip restock and "Top off mags" only use loose rounds, so one gun's worth stays loose. The crew open boxes and crates themselves, so they need no loose stock.
 - New boxes, cartons and crates go into the box that held the most of that ammo (after Numpad 3, your Ammo box). Anything short of a full box, carton or crate stays as it is.
-- It leaves alone: what you carry, favourites, ammo cans you placed, fridges and compost.
+- **It adds everything up across the whole base first**, so 15 rounds on each of ten shelves still make boxes, and boxes spread over many shelves make cartons and crates. Ammo in ammo cans you placed counts too. If the box that held the ammo is full, the new pack goes to any other box with room (before, one full shelf stopped that calibre and you had to pack the rest by hand).
+- It leaves alone: what you carry, favourites, fridges and compost. Cars, bags you carry and boxes in unloaded areas are not in the base, so they are not counted.
+- After a press the console and the screen say it per calibre, for example `556x45 1,240 rounds -> 1 crate, 2 cartons, 3 boxes, 14 loose`, and say plainly if a calibre had no room for more.
 - To use packed ammo, take a crate from base storage and open it the normal way (right-click > Open): a crate gives 4 cartons, a carton gives 12 boxes, and a box gives the rounds.
-- Console line: `[EmpireSortAll] pack ammo: ... made: box=N carton=N crate=N noRoom=N reserve=200`.
+- Console line: `[EmpireSortAll] pack ammo: ... made: box=N carton=N crate=N noRoom=N reserve=40`, then one line per calibre.
 
 **Making your own ammo (Ammo Maker, already in the pack).**
 - Firing drops spent casings on the ground under you. A brass catcher catches them instead: the Advanced one always, the Improvised one half the time.
@@ -408,7 +422,7 @@ Your call: as hands off as possible, you have lots of seeds, food should go to t
 - **A crop you pick is yours.** A field where you picked, changed or cleared the crop in the crew's Fields tab is never touched again.
 - **The harvest goes to your food storage.** A crew base with no produce crate gets the Empire food box (fresh, dry or frozen food, or a fridge or freezer) nearest its fields, within 45 tiles of the beacon, with 5 kg free. With no food box in reach it takes the nearest Empire box. When that box is full it moves to the next one. A produce crate you set, move or clear is yours.
 - **Seeds only in boxes the crew doesn't use?** The console says so. Empire menu > "Label my boxes for the crew" fixes it.
-- **Off switch:** Empire menu > "Crew farm: auto ON/OFF".
+- **Off switch:** Empire menu > the "Crew farm auto" switch.
 - **Not seen in play yet.** The `[EmpireCrewCrop]` lines in console.txt say each crop picked, each crate set and why a field was left alone.
 
 ## Unstick frees the trailer too (30 Nov)

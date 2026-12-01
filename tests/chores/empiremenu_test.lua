@@ -1,4 +1,5 @@
--- Mock test for 21_EmpireMenu.lua (28 Nov 2026): the Empire menu (every feature as a button).
+-- Mock test for 21_EmpireMenu.lua (28 Nov 2026; laid out again 1 Dec 2026): the Empire menu, a strip of on/off
+-- switches on top (lit green when on) and four columns of actions below.
 -- Run: node tests/chores/runner.js EmpireQoL/42/media/lua/client/21_EmpireMenu.lua tests/chores/empiremenu_test.lua
 local handlers = {}
 Events = setmetatable({}, {__index = function(t, name)
@@ -86,10 +87,12 @@ EmpireCrewFarmAuto = {ready = function() return true end, isAuto = function() re
 local chores = {state = {on = true}}
 chores.toggle = function() chores.state.on = not chores.state.on; calls[#calls + 1] = "chores" end
 EmpireAutoChores = chores
-local baseExists = false
+local baseExists, lit = false, false
 EmpireZonesPaint = {baseZone = function() return baseExists and {} or nil end,
   autoDetect = function(p) baseExists = true; calls[#calls + 1] = "zone:" .. tostring(p) end,
-  show = rec("show"), hide = rec("hide")}
+  show = function() lit = true; calls[#calls + 1] = "show"; return true end,
+  hide = function() lit = false; calls[#calls + 1] = "hide" end,
+  isShown = function() return lit end}
 local hordeOn, hordeActive = true, false
 EmpireHordeNight = {ready = function() return true end,
   menuLabel = function() if not hordeOn then return "Horde nights: OFF" end
@@ -104,15 +107,31 @@ EmpireCheats = {openItems = rec("items"), openVehicles = rec("vehicles"), thumpO
 M.open(P); win = UI.instance
 local enabled = 0
 for _, b in ipairs(win.buttons) do if b.enable then enabled = enabled + 1 end end
-expect("with everything installed all but 'Show outline' are on", enabled == 28 and btn(win, "Show the outline").enable == false)
+expect("with these features installed 27 buttons work, the outline switch waits for a base", enabled == 27 and btn(win, "Base outline").enable == false)
 expect("no label is wider than its button", (function()
   for _, b in ipairs(win.buttons) do if #b.title * 7 + 12 > b.width then return false end end return true end)())
+-- the layout King asked for (1 Dec 2026): wide, switches on top, four action columns side by side, hover tips
+expect("the window is wide and short", win.width > win.height and win.height < 600)
+expect("switches sit in a strip above the actions", btn(win, "Auto-chores").y < btn(win, "Sort the base").y
+  and btn(win, "Base yard").y < btn(win, "Sort the base").y)
+expect("four action columns side by side", (function()
+  local xs, nx = {}, 0
+  for _, b in ipairs(win.buttons) do if b.kind ~= "switch" and not xs[b.x] then xs[b.x] = true; nx = nx + 1 end end
+  return nx == 4 end)() and btn(win, "Sort the base").y == btn(win, "Give the crew jobs").y
+  and btn(win, "Give the crew jobs").y == btn(win, "Unload it into the base").y and btn(win, "Unload it").y == btn(win, "Travel window").y)
+expect("every button has a hover tip", (function()
+  for _, b in ipairs(win.buttons) do if type(b.tooltip) ~= "string" or #b.tooltip < 10 then return false end end return true end)())
+expect("buttons that delete or clear things are red", btn(win, "Delete it").backgroundColor == M.COLOURS.red
+  and btn(win, "Clear this room").backgroundColor == M.COLOURS.red and btn(win, "Sort the base").backgroundColor ~= M.COLOURS.red)
+expect("a switch that is on is lit green, one that is off is not", btn(win, "Auto-chores").backgroundColor == M.COLOURS.on
+  and btn(win, "Crew auto jobs").backgroundColor == M.COLOURS.off)
+expect("crew report greyed until the crew work days are installed", btn(win, "Crew report").enable == false)
 
 click(btn(win, "Sort the base"))
 expect("an action button runs the feature and closes the menu", calls[#calls] == "sort" and not win:isVisible() and UI.instance == nil)
 for _, t in ipairs({{"Find an item", "find"}, {"Loot corpses", "vacuum"}, {"Top off mags", "mags"}, {"Item list", "items"},
                     {"Spawn vehicle", "vehicles"}, {"Travel window", "travel"}, {"Home / Back", "home"},
-                    {"Reorganize the whole base", "reorg"}, {"Pack ammo", "packammo"}, {"Storage overview", "storage"}, {"Make this room the food store", "foodstore"}, {"Base storage", "basestorage"},
+                    {"Reorganize the whole base", "reorg"}, {"Pack ammo", "packammo"}, {"Storage overview", "storage"}, {"This room = food store", "foodstore"}, {"Base storage", "basestorage"},
                     {"Haul the building", "haul"}, {"Move load to the other", "moveload"},
                     {"Crew area = Empire base", "crewbase"}, {"Label my boxes", "crewlabel"}, {"Gear up the crew", "crewgear"},
                     {"Give the crew jobs", "crewjobs"}}) do
@@ -125,29 +144,29 @@ M.open(P); win = UI.instance
 expect("auto-chores shows ON", btn(win, "Auto-chores").title:find("ON"))
 click(btn(win, "Auto-chores"))
 expect("toggling auto-chores flips the label and keeps the menu", calls[#calls] == "chores" and btn(win, "Auto-chores").title:find("OFF") and win:isVisible())
+expect("and its tile goes dark", btn(win, "Auto-chores").backgroundColor == M.COLOURS.off)
 click(btn(win, "Auto-chores"))
 expect("and flips back", btn(win, "Auto-chores").title:find("ON"))
 expect("crew auto jobs shows OFF", btn(win, "Crew auto jobs").title:find("OFF"))
 click(btn(win, "Crew auto jobs"))
 expect("crew auto jobs turns on in place", calls[#calls] == "crewauto:true" and btn(win, "Crew auto jobs").title:find("ON") and win:isVisible())
-expect("crew farm auto shows ON", btn(win, "Crew farm").title == "Crew farm: auto ON")
+expect("crew farm auto shows ON", btn(win, "Crew farm").title == "Crew farm auto: ON")
 click(btn(win, "Crew farm"))
-expect("crew farm auto turns off in place", calls[#calls] == "farmauto:false" and btn(win, "Crew farm").title == "Crew farm: auto OFF" and win:isVisible())
+expect("crew farm auto turns off in place", calls[#calls] == "farmauto:false" and btn(win, "Crew farm").title == "Crew farm auto: OFF" and win:isVisible())
 expect("the old Arm button is gone (Gear up runs the arm step)", not pcall(btn, win, "Arm the crew"))
--- horde nights (1 Dec 2026): the toggle re-labels in place, "tonight" is greyed while OFF or while a horde runs
-expect("horde nights shows ON with the next day", btn(win, "Horde nights").title == "Horde nights: ON (next: day 9, in 4 days)")
-expect("the two horde buttons share a row", btn(win, "Horde nights").y == btn(win, "Horde night: tonight").y
-  and btn(win, "Horde night: tonight").x > btn(win, "Horde nights").x)
+-- horde nights (1 Dec 2026): the switch re-labels in place, "tonight" is greyed while OFF or while a horde runs
+expect("horde nights switch is short, the next day is in its tip", btn(win, "Horde nights").title == "Horde nights: ON"
+  and btn(win, "Horde nights").tooltip:find("Next: day 9, in 4 days", 1, true))
 click(btn(win, "Horde nights"))
 expect("horde nights turns OFF in place, tonight greyed", calls[#calls] == "horde:false" and btn(win, "Horde nights").title == "Horde nights: OFF"
   and btn(win, "Horde night: tonight").enable == false and win:isVisible())
 click(btn(win, "Horde nights"))
-expect("and ON again, tonight offered", calls[#calls] == "horde:true" and btn(win, "Horde nights").title:find("ON (next: day 9", 1, true)
+expect("and ON again, tonight offered", calls[#calls] == "horde:true" and btn(win, "Horde nights").title == "Horde nights: ON"
   and btn(win, "Horde night: tonight").enable == true)
 click(btn(win, "Horde night: tonight"))
 expect("tonight runs and closes the menu", calls[#calls] == "tonight" and not win:isVisible() and UI.instance == nil)
 M.open(P); win = UI.instance
-expect("while a horde runs: label says so, tonight greyed", btn(win, "Horde nights").title == "Horde nights: ON (horde under way)"
+expect("while a horde runs: the tip says so, tonight greyed", btn(win, "Horde nights").tooltip:find("Horde under way", 1, true)
   and btn(win, "Horde night: tonight").enable == false)
 hordeActive = false
 EmpireHordeNight.ready = function() return false end
@@ -155,15 +174,36 @@ win:refresh()
 expect("multiplayer client: the horde toggle is greyed", btn(win, "Horde nights").enable == false)
 EmpireHordeNight.ready = function() return true end
 win:refresh()
-expect("walls button shows the live state", btn(win, "Zombies").title:find("attack my walls: ON"))
+expect("walls switch shows the live state", btn(win, "Zombies").title == "Zombies attack walls: ON")
 click(btn(win, "Zombies"))
-expect("walls toggle flips the label", thump == false and btn(win, "Zombies").title:find("leave my walls alone"))
+expect("walls switch flips the label", thump == false and btn(win, "Zombies").title == "Zombies attack walls: OFF" and win:isVisible())
 expect("zone button offers to set the base first", btn(win, "Set the base here"))
 click(btn(win, "Set the base here"))
-expect("zone detect runs for player 0, stays open, label becomes add-to-base", calls[#calls] == "zone:0" and win:isVisible() and btn(win, "Add this building"))
-expect("the outline buttons are available once a base exists", btn(win, "Show the outline").enable and btn(win, "Hide the outline").enable)
-click(btn(win, "Show the outline")); click(btn(win, "Hide the outline"))
-expect("show and hide run and keep the menu", calls[#calls - 1] == "show" and calls[#calls] == "hide" and win:isVisible())
+expect("zone detect runs for player 0, stays open, label becomes add-to-base", calls[#calls] == "zone:0" and win:isVisible() and btn(win, "Add this area to the base"))
+-- the outline is one switch now (King, 1 Dec 2026: "the base zone hide and show outline we can just make toggle right?")
+expect("the outline switch works once a base exists and reads OFF", btn(win, "Base outline").enable and btn(win, "Base outline").title == "Base outline: OFF")
+expect("there is no separate show / hide pair any more", not pcall(btn, win, "Show the outline") and not pcall(btn, win, "Hide the outline"))
+click(btn(win, "Base outline"))
+expect("outline switch: lights the outline, reads ON, lit green, menu stays", calls[#calls] == "show"
+  and btn(win, "Base outline").title == "Base outline: ON" and btn(win, "Base outline").backgroundColor == M.COLOURS.on and win:isVisible())
+click(btn(win, "Base outline"))
+expect("outline switch: second click hides it", calls[#calls] == "hide" and btn(win, "Base outline").title == "Base outline: OFF")
+do -- an older EmpireZones without isShown: the switch remembers what it did
+  local isShown = EmpireZonesPaint.isShown; EmpireZonesPaint.isShown = nil
+  click(btn(win, "Base outline")); local a = calls[#calls]; local t1 = btn(win, "Base outline").title
+  click(btn(win, "Base outline")); local b = calls[#calls]
+  expect("outline switch without isShown still flips show / hide", a == "show" and t1 == "Base outline: ON" and b == "hide"
+    and btn(win, "Base outline").title == "Base outline: OFF")
+  EmpireZonesPaint.isShown = isShown
+end
+-- easy aim switch (50_Cheats)
+local aim = false
+EmpireCheats.easyAimOn = function() return aim end
+EmpireCheats.toggleEasyAim = function() aim = not aim; calls[#calls + 1] = "aim" end
+win:refresh()
+expect("easy aim switch reads OFF", btn(win, "Easy aim").enable and btn(win, "Easy aim").title == "Easy aim: OFF")
+click(btn(win, "Easy aim"))
+expect("easy aim switch turns on in place", calls[#calls] == "aim" and btn(win, "Easy aim").title == "Easy aim: ON" and win:isVisible())
 -- the yard (30 Nov 2026): how far the base reaches outdoors, 6 -> 10 -> 3 -> off
 expect("yard button shows the live setting", btn(win, "Base yard").title == "Base yard: 6 tiles")
 click(btn(win, "Base yard"))
@@ -183,8 +223,15 @@ expect("a throwing feature is caught", not win:isVisible() and UI.instance == ni
 -- 5. walls switch unavailable (setting not found): greyed
 EmpireCheats.thumpOn = function() return nil end
 M.open(P); win = UI.instance
-expect("walls button greyed when the setting is missing", btn(win, "Zombies and my walls").enable == false)
+expect("walls switch greyed when the setting is missing", btn(win, "Zombies attack walls").title == "Zombies attack walls"
+  and btn(win, "Zombies attack walls").enable == false)
 close()
+
+-- 5b. crew work days installed (75_CrewWork): the Crew report button opens the report and closes the menu
+EmpireCrewWork = {openReport = rec("report"), ready = function() return true end}
+M.open(P); win = UI.instance
+click(btn(win, "Crew report"))
+expect("crew report opens the report", calls[#calls] == "report" and UI.instance == nil)
 
 -- 6. right-click entry; reopening leaves one window
 local menu = {opts = {}}

@@ -237,6 +237,8 @@ EmpireZonesPaint = {
         return zz ~= nil
     end,
     hide = function(player) clearShown(pNum(player or 0)) end,
+    -- is the outline lit now (the Empire menu's one outline switch, 1 Dec 2026)
+    isShown = function() return #shown > 0 end,
 }
 
 -- the farm painter (30 Nov 2026): two corners make an Empire farm zone (type "farm"); the crew's fields follow it
