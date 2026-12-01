@@ -94,7 +94,11 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   mid-sweep throw it away; a box whose square unloads mid-sweep is left out with its items; `rebuildIfShort` (once per
   key per index, not right after a rebuild); `noteConsumed` with the box (also corrects a running rebuild that already
   read it); `containersHolding` (nil while stale); `warm` never builds in one go; a transfer during a rebuild leaves the
-  new index stale.
+  new index stale. Review fixes (1 Dec, later): an excluded box (production node, crew job crate) is neither counted nor
+  known, and `known` holds each box's item count when read; 200 of 400 boxes unloading at once cost no more per tick than
+  a plain slice (it prints a `MEASURE` line in Lua VM instructions, counted with `debug.sethook`: about 19k against 22k;
+  the old drop took 780k in one tick) and leave every count and box list exact; a box read, taken from, then unloaded
+  comes off with what was left in it; a sweep the player walked out of mid-way is rebuilt on the next read from inside.
 - `buildpanel_test.lua` (44_CraftFromBase + the real 31_BaseCache, 1 Dec): the build window gets only the base boxes
   holding an item a build recipe can use (item set read once from `getAllBuildableRecipes` / `getPossibleInputItems`).
   It prints a `MEASURE` line for a 550-box, 22,940-item stand-in of King's base: 550 boxes / 22,940 items before, 90 boxes
@@ -106,7 +110,15 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   no base-change check, no unloaded-box check, no reset on load, no per-key memo, transfers during a sweep not marking it
   stale, takes during a sweep not applied, containersHolding while stale, no build filter, dropping boxes the index never
   saw, filtering the craft window, no retry, retrying on listener refreshes, the fetch marking the index stale, first-pass
-  takes counted twice after the rebuild, and no Base storage retry.
+  takes counted twice after the rebuild, and no Base storage retry. Review fixes (1 Dec, later): a production node full of
+  planks by you outside the base stays in the build window; a box filled without a transfer the index sees (Remove +
+  AddItem) is in it from the next refresh with no rebuild, and stays. Nine more mutations, all caught: excluded boxes
+  marked known, no size check in the filter, the filter's memo never rechecking, 13_Recovery or 60_CrewAmmo not marking
+  the index stale, a drop counted as one unit, no prune phase, a take not lowering the box's count, and a sweep not
+  noting that the player stepped outside.
+- `recovery_test.lua` (EmpireNPC 13_Recovery, 1 Dec): a fallen survivor's kit goes into the nearest base box and the base
+  index is marked stale (the move is not a transfer it sees); nothing moved, a death in the field, or the player's own
+  death leave it alone; with no base index loaded the kit still goes back.
 - `basestorage_test.lua` (52_BaseStorage + 19_FindItem): the Base storage window, and (30 Nov) taking 1 of 3000 planks
   against a copy of the game's quicksort with a depth guard (with a mutation showing the game's sort overflows on the same
   list, and a check that no `table.sort` is left), plus the 40-tile reach: opening near the base, listing and taking from
@@ -162,7 +174,8 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   smaller box kept, one console line, and no error without NPC Crew. Not checked: NPC Crew's real scan with the new box.
 - `crewammo_test.lua` (60_CrewAmmo): Guns of Marz boxes and cartons go into NPC Crew's own box tables in place (only when
   the items exist, no crates, vanilla rows untouched), and the at-base top-up from boxed ammo: the fewest boxes that cover
-  the shortfall, her Keep row as the target, a carton opened into 12 boxes in its crate, (1 Dec) a crate opened into 4 cartons and one of them into 12 boxes (a crate of another round left shut), the cooldown, and the skips
+  the shortfall, her Keep row as the target, a carton opened into 12 boxes in its crate (which marks the base index stale, 1
+  Dec: the boxes left in the crate are new to it), (1 Dec) a crate opened into 4 cartons and one of them into 12 boxes (a crate of another round left shut), the cooldown, and the skips
   (melee only, fighting, away, not yours, hand-over in flight, old body, stocked, multiplayer, favourites, a full bag).
 - `crewgear_test.lua` (61_CrewGear): "Gear up the crew" gives every crew member near the base a spare gun (54's arm step), the
   best armour per slot when it clearly beats hers (1.2x and +10), the biggest empty bag and a solid melee weapon (foresters and
