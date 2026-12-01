@@ -23,6 +23,10 @@
 -- have a separate system desiened". It was also the car-entry hitch: his console showed OnEnterVehicle taking 555 ms in
 -- this file, the water/food pass walking all ~550 base boxes and ~23,000 items. The gun restock (mags and rounds,
 -- through the base index) stays on. The kit code stays here, off, so it can come back as its own designed system.
+-- WHOLE MODULE OFF (1 Dec 2026, evening). King: "nah i have never seen the gun ammo top up at base go off auto...
+-- ive always manually being doing it myself it fine... off". CFG.ENABLED = false: no base beat, no car-boarding pass,
+-- no just-left-base catch-up, no mag top-off from here. The Empire menu's "Top off mags" button (39_TopOffMags) is
+-- separate and still works by hand. The code stays here, off.
 -- It never takes guns, never takes favourites, never goes over 90% of his carry weight, and backs off for
 -- an hour of game time per ammo type the base has none of.
 --
@@ -31,7 +35,7 @@
 -- slot is short and not backed off; bandages and painkillers use the index). No scan of the world, no per-frame handler.
 
 local CFG = {
-    ENABLED       = true,
+    ENABLED       = false, -- off since 1 Dec 2026 (King: "ive always manually being doing it myself it fine... off")
     MAG_TARGET    = 3,    -- spare mags per magazine type
     ROUND_TARGET  = 40,   -- loose rounds per ammo type
     MAX_MOVE      = 150,  -- items moved per restock (instant list moves; three guns need ~130)
@@ -452,5 +456,5 @@ if AC and AC.register then
     AC.register("restock", 70, chore, { enabled = function() return CFG.ENABLED end })
 end
 
-print("[EmpireQoL] PreTripRestock loaded: stocks hand/hotbar guns with spare mags + rounds from base storage (base beat, vehicle boarding, just-left-base); trip kit "
-    .. (CFG.KIT_ENABLED and "on" or "off") .. ".")
+print("[EmpireQoL] PreTripRestock loaded: gun restock " .. (CFG.ENABLED and "on" or "off")
+    .. " (spare mags + rounds from base storage), trip kit " .. (CFG.KIT_ENABLED and "on" or "off") .. ".")

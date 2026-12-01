@@ -56,7 +56,7 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   Lag hunt (1 Dec): the four game-clock events (EveryOneMinute/TenMinutes/Hours/Days) are timed too, with their own
   50 ms limit and at most one line per event per 10 s (the next line counts the ones held back); per-frame events are not.
   chores_test: a chore over 50 ms names itself, once per 10 s. mechanics_craft_test: a build-panel call over 100 ms
-  names itself with its list size, once per 5 s. restock_test: the trip kit is off by default.
+  names itself with its list size, once per 5 s. restock_test: the trip kit is off by default, and (1 Dec, evening) the whole gun restock too (module switch off; boarding does nothing).
 - `carlag_test.lua` (03_CarLag + 01_EventTimer, 1 Dec): the car-entry lag probe. Wraps at OnGameStart around what mods
   left there (a perform override made after EmpireQoL loads is inside the wrapper); args, several return values with a nil
   hole and errors pass through unchanged; the car window opens on E (onEnter), a car right-click (not the joypad test pass),

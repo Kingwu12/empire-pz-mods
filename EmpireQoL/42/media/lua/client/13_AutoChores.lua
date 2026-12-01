@@ -562,7 +562,7 @@ local function applyToggle(player, on)
     for k in pairs(state.fails) do state.fails[k] = 0 end
     local md = modData(player)
     if md then md.EmpireAutoChoresOff = (not on) or nil end
-    say(player, on and "Auto-chores ON (needs, loot, sort, farm, production, restock)" or "Auto-chores OFF", on)
+    say(player, on and "Auto-chores ON (needs, loot, sort, farm, production)" or "Auto-chores OFF", on)
 end
 EmpireAutoChores.toggle = function()
     local p = getSpecificPlayer(0)
