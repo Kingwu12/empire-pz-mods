@@ -46,8 +46,8 @@
 --   * not settled, and why (docs/CREW-WORK.md "While you're away"): fishing (NPC Crew settles a fisher's missed casts
 --     itself, Fishing.lua CatchUp); material lines (cook and other NPC Crew recipes: their inputs come from her crate
 --     through NPC Crew's own take, with food ages and tools, nothing this file can copy); fresh meat from the hunter
---     (it would be minted fresh days late, into a box that is not cold); the forester, farmer and animal keeper (their
---     work is vanilla trees, plants and animals: no rate exists to copy, and vanilla already moves crops and animals on
+--     (it would be minted fresh days late, into a box that is not cold); the forester (84_CrewAwayWork.lua fells her
+--     trees); the farmer and animal keeper (their work is vanilla plants and animals, and vanilla already moves them on
 --     with the clock while unloaded); junk breakdown, bird feeders and nitre beds (hourly chores of a loaded base).
 --   * nothing spawns: no zombie, no NPC, no raid; items are only added to and taken from base storage. Singleplayer:
 --     a multiplayer client does nothing (75's own rule).
