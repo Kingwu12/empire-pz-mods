@@ -18,7 +18,8 @@ local events = {}
 function triggerEvent(name, obj) events[#events + 1] = name end
 function instanceof(o, cls) return type(o) == "table" and o.classes ~= nil and o.classes[cls] == true end
 IsoObjectType = {wall = "T_wall", doorW = "T_doorW", normal = "T_normal"}
-IsoFlagType = {WallN = "F_WallN", solidfloor = "F_floor"}
+IsoFlagType = {WallN = "F_WallN", solidfloor = "F_floor", collideN = "F_collideN", collideW = "F_collideW",
+  HoppableN = "F_HoppableN", solid = "F_solid", FloorOverlay = "F_FloorOverlay"}
 function getCore() return {getScreenWidth = function() return 1920 end, getScreenHeight = function() return 1080 end} end
 
 local modals = {}
@@ -112,8 +113,8 @@ local function menuFor(worldobjects, test)
   fire("OnFillWorldObjectContextMenu", 0, ctx, worldobjects, test or false)
   return ctx
 end
-local function labels(sub) local t = {}; for _, o in ipairs(sub.opts) do t[#t + 1] = o.label end; return table.concat(t, " | ") end
-local function has(sub, label) for _, o in ipairs(sub.opts) do if o.label == label then return o end end end
+local function labels(sub) local t = {}; for _, o in ipairs(sub and sub.opts or {}) do t[#t + 1] = o.label end; return table.concat(t, " | ") end
+local function has(sub, label) for _, o in ipairs(sub and sub.opts or {}) do if o.label == label then return o end end end
 
 -- ================= 1. the room with the black office chair =================
 local room = {sqs = {}}
@@ -198,6 +199,7 @@ local octx2 = menuFor({bench})
 local osub = octx2.opts[1].sub
 expect("outdoors: movable furniture is offered", has(osub, "Pick up Park Bench") and has(osub, "Remove Park Bench"))
 expect("outdoors the area option says 'around here'", osub.opts[#osub.opts].label == "Clear furniture around here...")
+expect("no street clutter near the bench: no clutter-clear option", not has(osub, "Clear small clutter around here..."))
 
 -- ================= 6. clear the room =================
 local rr = {sqs = {}}
@@ -316,6 +318,163 @@ local q0 = stairObj(h0, "T_sTN"); stairObj(h1, "T_sMN"); stairObj(h2, "T_sBN")
 expect("a failing buildUtil falls back to our own layout", pcall(F.removeStairs, P, q0) and #h0.objs == 0 and #h1.objs == 0 and #h2.objs == 0)
 buildUtil = nil
 expect("a plain object is not a stair", F.isStair(mkObj(mkSquare(1, 2, 0, nil), {sprite = "furniture_x"})) == false)
+
+-- ================= 10. street clutter outdoors (1 Dec 2026): the run-over cone =================
+-- In B42.22 a car hitting a cone swaps the SAME IsoObject's sprite to damaged_objects_01_26/27: no pick-up flag,
+-- no container, no room outdoors. Before this, nothing listed it.
+cells = {}
+local function street(x, y, room)
+  local s = mkSquare(x, y, 0, room); cells[x .. "," .. y .. ",0"] = s
+  s.floor = mkObj(s, {sprite = "floors_exterior_street_01_16", flags = {F_floor = true}})
+  return s
+end
+for dx = -8, 8 do for dy = -8, 8 do street(1000 + dx, 1000 + dy) end end
+local road = cells["1000,1000,0"]
+local cone = mkObj(road, {sprite = "damaged_objects_01_26", flags = {F_FloorOverlay = true, CanScrap = true}})
+local cctx = menuFor({road.floor})
+local csub = cctx.opts[1] and cctx.opts[1].sub
+expect("outdoors: right-click the road under a run-over cone offers 'Remove knocked-over cone'",
+  csub ~= nil and has(csub, "Remove knocked-over cone") ~= nil)
+expect("the fallen cone has no pick-up flag, so no Pick up entry", not has(csub, "Pick up knocked-over cone"))
+expect("a clutter-clear option is offered next to the cone", has(csub, "Clear small clutter around here...") ~= nil)
+expect("the furniture area clear stays the last entry", csub ~= nil and csub.opts[#csub.opts].label == "Clear furniture around here...")
+halos = {}
+local rc = has(csub, "Remove knocked-over cone")
+if rc then rc.fn(rc.target, table.unpack(rc.args)) end
+expect("Remove takes the cone off the road, the road tile stays", #road.objs == 1 and road.objs[1] == road.floor)
+expect("the cone removal is announced in plain words", halos[#halos] == "Removed knocked-over cone")
+expect("the furniture area clear never lists a fallen cone", (function()
+  local c2 = mkObj(road, {sprite = "damaged_objects_01_27"})
+  local l = F.clearList(road)
+  for i = #road.objs, 1, -1 do if road.objs[i] == c2 then table.remove(road.objs, i) end end
+  return #l == 0 end)())
+
+-- plain names for the other leftovers and litter
+local function nameOf(sprite, flags, move)
+  local s = mkSquare(5000, 5000, 0, nil)
+  local o = mkObj(s, {sprite = sprite, flags = flags, move = move})
+  local kind, p, junk = F.classify(o, s)
+  return junk, kind
+end
+expect("knocked-down stop sign", nameOf("damaged_objects_01_0") == "knocked-down stop sign")
+expect("knocked-over parking meter", nameOf("damaged_objects_01_5") == "knocked-over parking meter")
+expect("smashed mailbox (both kinds)", nameOf("damaged_objects_01_9") == "smashed mailbox" and nameOf("damaged_objects_01_20") == "smashed mailbox")
+expect("knocked-over wheelie bin", nameOf("damaged_objects_01_13") == "knocked-over wheelie bin")
+expect("knocked-down street sign", nameOf("damaged_objects_01_22") == "knocked-down street sign")
+expect("broken barrier", nameOf("damaged_objects_01_57") == "broken barrier")
+expect("an unknown leftover still gets a plain name", nameOf("damaged_objects_01_99") == "wrecked street object")
+expect("loose junk decal (no tile properties at all)", nameOf("trash&junk_01_3") == "junk")
+local tj, tk = nameOf("trash_01_5", nil, {name = "Trash", type = "FloorRug"})
+expect("litter that can be picked up keeps its Pick up, named 'trash'", tj == "trash" and tk == "furniture")
+expect("broken glass", nameOf("brokenglass_1_2", nil, {name = "Broken Glass", type = "FloorRug"}) == "broken glass")
+expect("a mod map's rubble sheet gets a readable name", nameOf("rubble_pile_02_1") == "rubble pile")
+
+-- ================= 11. never touched outdoors =================
+local keep = street(1200, 1200)
+mkObj(keep, {sprite = "fencing_01_8", flags = {F_collideN = true, F_HoppableN = true}})
+mkObj(keep, {sprite = "lighting_outdoor_01_8", flags = {streetlight = true, lightswitch = true}})
+mkObj(keep, {sprite = "electricity_pylon_12", flags = {PhysicsShape = true}})
+mkObj(keep, {sprite = "street_trafficlines_01_3", flags = {F_FloorOverlay = true}})
+mkObj(keep, {sprite = "walls_exterior_house_01_0", otype = "T_wall"})
+mkObj(keep, {sprite = "vegetation_trees_01_8", classes = {IsoTree = true}})
+mkObj(keep, {sprite = "Item_Cone", classes = {IsoWorldInventoryObject = true}})
+mkObj(keep, {sprite = "blends_natural_01_16"})
+expect("outdoors: a fence, lamp post, utility pole, road, road paint, wall, tree and a dropped item get no menu at all",
+  #menuFor({keep.floor}).opts == 0)
+-- the guard: a sheet name that looks like clutter is still kept when the tile is really structure
+local g = street(1300, 1300)
+mkObj(g, {sprite = "debris_01_5", flags = {F_collideN = true}})               -- a fence piece in a debris sheet
+mkObj(g, {sprite = "rubble_walls_01_3"})                                      -- a wall sheet
+mkObj(g, {sprite = "litter_01_6", flags = {PhysicsShape = true}})              -- a pole
+mkObj(g, {sprite = "damaged_objects_01_41", flags = {F_solid = true}})         -- blocks the way: not small
+mkObj(g, {sprite = "damaged_objects_01_42", flags = {streetlight = true}})     -- a street lamp
+expect("guard: clutter-looking fence, wall, pole, solid block and lamp are never offered", #menuFor({g.floor}).opts == 0)
+expect("guard: the clutter clear skips them too", #F.clutterList(g) == 0)
+
+-- ================= 12. the 8 tiles around the click =================
+local mid = cells["1000,1000,0"]
+local nextCone = mkObj(cells["1001,999,0"], {sprite = "damaged_objects_01_27"})
+mkObj(cells["1002,1000,0"], {sprite = "damaged_objects_01_26"})                -- two tiles away: not in the menu
+mkObj(cells["999,1000,0"], {sprite = "furniture_bench_c", move = {name = "Bench"}})   -- furniture next door: not pulled in
+local shop = {sqs = {}}
+function shop:getSquares() return mkList(shop.sqs) end
+local shopSq = mkSquare(999, 1001, 0, shop); cells["999,1001,0"] = shopSq; shop.sqs = {shopSq}
+mkObj(shopSq, {sprite = "damaged_objects_01_22"})                              -- indoors next door: not pulled in
+local nctx = menuFor({mid.floor})
+local nsub = nctx.opts[1] and nctx.opts[1].sub
+expect("a cone on the next tile is listed, marked '(next tile)'", nsub ~= nil and has(nsub, "Remove knocked-over cone (next tile)") ~= nil)
+expect("only one cone listed: the one two tiles away is not", (function() local k = 0
+  for _, o in ipairs(nsub and nsub.opts or {}) do if o.label:find("knocked-over cone", 1, true) then k = k + 1 end end; return k == 1 end)())
+expect("furniture on a neighbouring tile is not pulled in", not labels(nsub):find("Bench", 1, true))
+expect("an indoor tile next to the click is not looked at", not labels(nsub):find("street sign", 1, true))
+local rn = has(nsub, "Remove knocked-over cone (next tile)")
+if rn then rn.fn(rn.target, table.unpack(rn.args)) end
+expect("removing it takes the cone off its own tile", #cells["1001,999,0"].objs == 1)
+
+-- ================= 13. indoors is unchanged =================
+local hall = {sqs = {}}
+function hall:getSquares() return mkList(hall.sqs) end
+local in1 = mkSquare(2000, 2000, 0, hall); cells["2000,2000,0"] = in1
+local in2 = mkSquare(2001, 2000, 0, hall); cells["2001,2000,0"] = in2
+hall.sqs = {in1, in2}
+in1.floor = mkObj(in1, {sprite = "floors_interior_01_1", flags = {F_floor = true}})
+mkObj(in1, {sprite = "damaged_objects_01_26"})
+mkObj(in2, {sprite = "damaged_objects_01_27"})
+mkObj(in1, {sprite = "trash_01_5", move = {name = "Trash", type = "FloorRug"}})
+local ictx = menuFor({in1.floor})
+local isub = ictx.opts[1].sub
+expect("indoors: the same object is listed the old way, by its sprite name", has(isub, "Remove damaged_objects_01_26") ~= nil
+  and not has(isub, "Remove knocked-over cone"))
+expect("indoors: litter keeps its old name too (Pick up Trash / Remove Trash)", has(isub, "Pick up Trash") ~= nil
+  and has(isub, "Remove Trash") ~= nil and not has(isub, "Remove trash"))
+expect("indoors: no look at the next tile and no clutter-clear option",
+  not labels(isub):find("damaged_objects_01_27", 1, true) and not has(isub, "Clear small clutter around here...")
+  and isub.opts[#isub.opts].label == "Clear this room of furniture...")
+
+-- ================= 14. clear small clutter around here =================
+cells = {}
+for dx = -8, 8 do for dy = -8, 8 do street(3000 + dx, 3000 + dy) end end
+local yard = {sqs = {}}
+function yard:getSquares() return mkList(yard.sqs) end
+local roomSq = mkSquare(3002, 3002, 0, yard); cells["3002,3002,0"] = roomSq; yard.sqs = {roomSq}
+local here = cells["3000,3000,0"]
+mkObj(here, {sprite = "damaged_objects_01_26"})
+mkObj(cells["3003,2998,0"], {sprite = "damaged_objects_01_0"})
+mkObj(cells["2995,3005,0"], {sprite = "trash&junk_01_2"})                              -- 5 tiles away: inside
+mkObj(cells["3001,3001,0"], {sprite = "trash_01_7", move = {name = "Trash", type = "FloorRug"}})
+local far = mkObj(cells["3006,3000,0"], {sprite = "damaged_objects_01_27"})          -- 6 tiles away: outside
+local indoorCone = mkObj(roomSq, {sprite = "damaged_objects_01_27"})                  -- indoors: never in the outdoor clear
+local bench2 = mkObj(cells["2999,3000,0"], {sprite = "furniture_bench_d", move = {name = "Bench"}})
+local fence2 = mkObj(cells["3000,3001,0"], {sprite = "fencing_01_9", flags = {F_collideW = true}})
+local cl, ccap = F.clutterList(here)
+expect("the clutter clear finds the 4 pieces within 5 tiles outdoors", #cl == 4 and ccap == false)
+modals = {}; halos = {}
+local cctx2 = menuFor({here.floor})
+local cc = has(cctx2.opts[1].sub, "Clear small clutter around here...")
+cc.fn(cc.target, table.unpack(cc.args))
+expect("it asks once, naming the count and the radius", #modals == 1 and modals[1].text:find("Remove 4 pieces of street clutter within 5 tiles", 1, true))
+expect("the confirm says what stays and that it cannot be undone", modals[1].text:find("Furniture, fences, lamps, cars and items on the ground stay", 1, true)
+  and modals[1].text:find("cannot be undone", 1, true))
+modals[1].cb(modals[1].target, {internal = "NO"})
+expect("No: nothing removed", #F.clutterList(here) == 4)
+modals[1].cb(modals[1].target, {internal = "YES"})
+expect("Yes: the 4 pieces are gone", #F.clutterList(here) == 0 and halos[#halos] == "Removed 4 objects")
+local function onSq(s, o) for _, x in ipairs(s.objs) do if x == o then return true end end return false end
+expect("the cone 6 tiles away, the indoor one, the bench, the fence and every road tile stay",
+  onSq(cells["3006,3000,0"], far) and onSq(roomSq, indoorCone) and onSq(cells["2999,3000,0"], bench2)
+  and onSq(cells["3000,3001,0"], fence2) and onSq(here, here.floor))
+modals = {}; halos = {}
+F.askClutter(P, here)
+expect("nothing left: says so, no dialog", #modals == 0 and halos[#halos] == "No street clutter around here")
+-- cap
+for dx = -5, 5 do for dy = -5, 5 do
+  local s = cells[(3000 + dx) .. "," .. (3000 + dy) .. ",0"]
+  if s.room == nil then mkObj(s, {sprite = "damaged_objects_01_26"}); mkObj(s, {sprite = "damaged_objects_01_27"}) end
+end end
+modals = {}
+F.askClutter(P, here)
+expect("a street full of cones is capped at 150 and says so", modals[1] and modals[1].text:find("Remove 150 pieces", 1, true)
+  and modals[1].text:find("first 150", 1, true))
 
 realprint(string.format("%d checks, %d failed", n, fails))
 if fails > 0 then os.exit(1) end
