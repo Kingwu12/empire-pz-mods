@@ -3329,7 +3329,7 @@ function UI.buildWindow()
         local has = type(P) == "table" and type(P.open) == "function"
         if type(self.jobsBtn.setEnable) == "function" then self.jobsBtn:setEnable(has) else self.jobsBtn.enable = has end
         self.jobsBtn.tooltip = has and "Best jobs: plans every crew member's job for the chains, bottom-up (water and food"
-            .. " first), and lists what you must do for it (an area to draw, a bench to build). You check it, then Apply."
+            .. " first), and lists what you must do for it (an area to draw, a bench to build). One click on Assign all moves everyone."
             or "Best jobs: the job planner isn't loaded (Empire QoL's 80_CrewPlanner)."
     end
 

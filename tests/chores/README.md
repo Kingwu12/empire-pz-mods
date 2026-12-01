@@ -341,36 +341,48 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   off, 400+ goods, multiplayer (mutations: a bar scaled to the largest good, a surplus shown red, days left on an
   unused good, a delivery booked twice, the food's days from the pieces and not foodDays, 76's meal count and not the
   calories).
-- `crewplanner_test.lua` (80_CrewPlanner + 63_CrewAutoJobs, 76_CrewEconomy, 78_CrewEconomyUI; 75 stubbed): "Best jobs".
-  Bottom-up: with food under 3 days the free member and a levelled reloader both farm and the reloader rung waits for
-  crew; with 30 days the reloader stays and the free member takes the forester rung. The ammo chain: one medic, smith and
-  reloader; a gunpowder (grains) bottleneck gives a second medic, but not while the medics are short of nitre. Fit:
-  each food job to the best at it, a Farmer by trade first (+2), a poor fisher who farms well farms. A forester levelled
-  (strength 5) stays, at 2 moves, and moves for farming 9. Set by hand: a job from the Crew economy window or NPC Crew's
-  own window (a change neither 63 nor the planner made) is never planned or applied; relaxing again clears it; a row
-  click sets or clears it. To-dos in chain order with who starts then: farm field (with the NPC Crew tool button from
-  OPEN's third value), fishing zone, collection crate, forest area (no tile range made up), smithing bench, the furnace
-  75 says is missing (once), a thing to bring; two bases ordered by rung, not base. Apply through assignOne: one halo,
-  one console line each, the plan clean afterwards and the planner's own moves not "by hand"; a profession change
-  (SwitchTrade) and a swap where the trade leaver goes first and the bench is handed over (ReleaseBench keeps the new
-  reloader). The morning re-plan: nothing before 6:00, one move (the lowest rung) at the first hour from 6:00, none again
-  that day, one more the next day (never a hand-set member), none when switched off. Away / outside the base and unwell
-  members planned, marked "applies when back / well", pending, applied the next game hour once back. Following the
-  player and shift-plan members never planned. The preview (27 scenes: Small / Medium / Large x 1920x1080, 1280x800,
-  600x440 x a busy base with 12 long names, the to-do base, two members; the busy base also scrolled to the end):
-  nothing overlaps, clips or leaves its panel, and "For you to do" never sits alone at the bottom; changed rows lit; the
-  head (with how many to-dos are below; a click on it shows them); when the to-dos are further down the bottom line says
-  so and a click on it shows them; numbered to-dos; the Open button; Large text
-  in the rows; no plan per frame (one after 3 s); the switch, Apply (moved / start later) and Cancel. No she/her in
-  80's strings, MP off. With PLANNER_DUMP as a 5th argument it prints the draw lists for `tools/dev/crewui_preview.py
-  --planner`. 22 mutations, each caught (food after ammo, food never urgent, no bottleneck worker, skill ignored, no
-  food re-pick, no profession bonus, levelled moved, hand lock off, NPC Crew windows unseen, no to-dos, no station
-  to-dos, to-dos unsorted, apply faked, no bench hand-over, morning moves all, away unmarked, pending never retried,
-  kept planned, plan every frame, a heading alone at the bottom, no "more below" line, to-dos unwrapped). Scene T: a
+- `crewplanner_test.lua` (80_CrewPlanner + 63_CrewAutoJobs, 76_CrewEconomy, 78_CrewEconomyUI; 75 stubbed): "Best jobs",
+  318 checks. Bottom-up: with food under 3 days the free member and a levelled reloader both farm and the reloader rung
+  waits for crew; with 30 days the reloader stays and the free member takes the forester rung. The ammo chain: one medic,
+  smith and reloader; a gunpowder (grains) bottleneck gives a second medic, but not while the medics are short of nitre.
+  Fit: each food job to the best at it, a Farmer by trade first (+2), a poor fisher who farms well farms; rows carry the
+  skill ("Farming 7"). A forester levelled (strength 5) stays, at 2 moves, and moves for farming 9. Given by hand (the
+  Crew economy window, NPC Crew's own window): seen and recorded, but Assign all still moves them and clears it; a row
+  click keeps a member ("kept here", never applied) and a second click lets go; relaxing clears both. No doubling
+  (scene 14, King 2 Dec 2026: "two on foresting... no need"): two foresters with food for 4 days, the second goes to
+  food ("second one: food lasts 4 days") and Assign all moves only that one; logs short (75's build chain) keeps two
+  foresters ("second one: logs run short"); logs fine, the second takes the job nobody has; every needed job staffed,
+  the second stays ("second one: nothing else is ready"); the top line's counts by area. To-dos in chain order with
+  who starts then: farm field (with the NPC Crew tool button from OPEN's third value), fishing zone, collection crate,
+  forest area (no tile range made up), smithing bench, the furnace 75 says is missing (once), a thing to bring; two
+  bases ordered by rung, not base. Assign all through assignOne: one halo, one console line each, the plan clean
+  afterwards and the planner's own moves not "by hand"; a profession change (SwitchTrade) and a swap where the trade
+  leaver goes first and the bench is handed over (ReleaseBench keeps the new reloader). The morning re-plan: nothing
+  before 6:00, one move (the lowest rung) at the first hour from 6:00, none again that day, the next day one more but
+  never the member given a job by hand, never a kept member, the kept one moved once let go, none when switched off.
+  Away / outside the base and unwell members planned, marked "starts when back / well", pending, applied the next game
+  hour once back. Following the player, on guard, told to stay and shift-plan members never planned or applied. Asleep
+  in bed (81's bedtime stubbed): planned, "asleep until 6:00", pending, applied the first hour from 6:00. The preview
+  (42 scenes: Small / Medium / Large x 1920x1080, 1280x800, 600x440, plus the game's 2x font at 1920x1080 and 1280x800,
+  x a busy base with 12 long names, the to-do base, two members; the busy base also scrolled to the end): nothing
+  overlaps, clips or leaves its panel, no heading alone at the bottom, every move one line; the head's counts by area
+  (one line when a smaller font fits them) and its line under; lit move rows and quiet "No change" rows ("kept here",
+  "Staying put", "On guard"); to-dos one line each and the Open button; "More below: 6 to-dos (click to show)" and a
+  click on it or the head shows them; a row click keeps and lets go; Large text in the rows; no plan per frame (one
+  after 3 s); the switch, Assign all (moved / start later) and Cancel. No she/her in 80's strings, MP off. With
+  PLANNER_DUMP as a 5th argument it prints the draw lists for `tools/dev/crewui_preview.py --planner` (a font with
+  "*2" is the 2x scale; a button's own colour is drawn). 39 mutations, each caught, and every scenario a mutation runs
+  passes on the real source first (food after ammo, food never urgent, no bottleneck worker, skill ignored, no food
+  re-pick, no profession bonus, levelled moved, the old hand lock back, a pin ignored, NPC Crew windows unseen, a second
+  one before the need, logs short unseen, a second one's why gone, no to-dos, no station to-dos, to-dos unsorted, apply
+  faked, no bench hand-over, morning moves all, morning moves the one given by hand, away unmarked, pending never
+  retried, kept planned, Stay as free, a sleeper moved at once, a sleeper's row unmarked, plan every frame, a heading
+  alone at the bottom, a row click that keeps nobody, no counts by area, chips that never wrap, chips on two lines
+  before the smaller font, unchanged rows lit, no "more below" line, to-dos not fitted to one line). Scene T: a
   forest-area to-do carries 63's tool (OPEN's third value) and its Open button starts NPC Crew's forest cursor for that
   site with the player (2 mutations: a bare-function-only Open, a to-do that drops its tool). Scene 13 (1 Dec 2026): a
   member asleep on 81's night plan (schedule on, in NPC Crew's routine) keeps their day job in the plan and is neither
-  "kept on a shift plan" nor "set by hand" (2 mutations: 80's keptWhy hook gone, jobName's sleeper line gone).
+  "kept on a shift plan" nor "given by hand" (2 mutations: 80's keptWhy hook gone, jobName's sleeper line gone).
 - `crewsleep_test.lua` (81_CrewSleep + 63_CrewAutoJobs, 66_KingsBed; NPC Crew stand-in with 3.14.93's Schedule /
   Squad / Base / Zones / Interact / Production signatures): sleep at night on NPC Crew's own shift plan and a crew bed
   each. Night: from 22:00 a member on Auto gets the plan on (SetType to Sleep only where the hour is not Sleep, then
