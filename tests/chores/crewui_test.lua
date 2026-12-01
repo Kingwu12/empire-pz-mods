@@ -291,7 +291,7 @@ local function mkEcon()
   for i = 1, 10 do
     ins[i] = {kind = "food", ft = "Base.In" .. i, label = "Raw material with a long name " .. i, avg = 12345 / i, today = 2}
   end
-  return {food = {stock = 99999, daysLeft = 2.4, avg = 35.5, today = 40}, water = {today = 99999, avg = 12.5},
+  return {food = {stock = 99999, daysLeft = 2.4, avg = 35.5, today = 40}, water = {today = 99999, avg = 12.5, perDay = 12.5},
           outputs = outs, inputs = ins, days = 7}
 end
 
@@ -379,7 +379,7 @@ local function demoData()
     {index = 3, name = "Shotgun Shells", target = 40, have = 0, work = false, tierOk = false, minTier = 3},
     {index = 4, name = "7.62x51mm (Marz)", target = 60, have = 45, work = true, cost = 6, tierOk = true, minTier = 2},
   }
-  local econ = {food = {stock = 64, daysLeft = 5.3, avg = 12, today = 9}, water = {today = 8, avg = 10}, outputs = {},
+  local econ = {food = {stock = 64, daysLeft = 5.3, avg = 12, today = 9}, water = {today = 8, avg = 16, perDay = 16}, outputs = {},
     inputs = {{kind = "food", ft = "Base.Lollipop", label = "Lollipop", avg = 2, today = 1}}}
   return rows, chains, wanted, finds, plan, econ
 end
@@ -525,8 +525,8 @@ local function stubAreas(kind)
 end
 
 -- ---- the Economy tab's books (76's day records, 84's ledger and its counts), per data set ----
--- demo: a believable base (8 crew, 7 here): fish, the garden, eggs and milk, water, a salvager's scrap and a lollipop
--- found twice, three benches (planks from logs King hauled, rounds from scrap, bandages from sheets); eggs run short,
+-- demo: a believable base (8 crew, 7 here): fish, the garden, eggs and milk, water, a salvager's scrap and wire and a
+-- lollipop found twice (nine goods come in free: one more than the list shows, so the fold line is drawn), three benches (planks from logs King hauled, rounds from scrap, bandages from sheets); eggs run short,
 -- scrap draws down. hard: King's case and worse (20 crew, 9 here, 30 goods with long names, one at 99999 a day, 8
 -- benches). off / error / finds0: the hard books; nocrew: nothing booked.
 local ITEMS = {
@@ -534,7 +534,7 @@ local ITEMS = {
   ["Base.Egg"] = {"Egg", "Food"}, ["Base.Lollipop"] = {"Lollipop", "Food"}, ["Base.ScrapMetal"] = {"Scrap Metal", "Normal"},
   ["Base.Log"] = {"Log", "Normal"}, ["Base.Nails"] = {"Nails", "Normal"}, ["Base.GunPowder"] = {"Gunpowder", "Normal"},
   ["Base.Sheet"] = {"Sheet", "Normal"}, ["Base.Plank"] = {"Plank", "Normal"}, ["Base.Bullets556"] = {"5.56x45mm (Marz)", "Normal"},
-  ["Base.Bandage"] = {"Bandage", "Normal"}, ["Base.WoodenCrate"] = {"Wooden Crate", "Normal"},
+  ["Base.Bandage"] = {"Bandage", "Normal"}, ["Base.WoodenCrate"] = {"Wooden Crate", "Normal"}, ["Base.Wire"] = {"Wire", "Normal"},
 }
 local HARD_NAMES = {"Largemouth bass from the river behind the base", "Oak logs, split and stacked for the winter",
   "Potatoes from the long garden by the fence", "Chicken eggs from the coop on the hill", "Scrap metal sheets from wrecked cars",
@@ -578,6 +578,7 @@ local function seedBooks(kind, crew)
     for _, g in ipairs(sp.scav) do add(sub(r.made, g[1]), g[2], part(g[3])); add(sub(m.free, g[1]), g[2], part(g[3])) end
     for _, e in ipairs(sp.ate) do add(r.ate, e[1], part(e[2])) end
     r.drank = part(sp.drank)
+    if sp.water then r.water, r.wn = part(sp.water), part(sp.drank) end
     for _, b in ipairs(sp.bench) do
       add(sub(r.made, b[1]), b[2], part(b[3]))
       local used = {}
@@ -588,17 +589,17 @@ local function seedBooks(kind, crew)
   end
   local sp
   if kind == "demo" then
-    sp = {crew = 8, here = 7, drank = 10,
+    sp = {crew = 8, here = 7, drank = 19, water = 16,
       got = {{"fish", "Base.Bass", 6, "d1"}, {"farm", "Base.Carrots", 5, "d5"}, {"farm", "Base.Potato", 3, "d5"},
              {"livestock", "Base.Egg", 2, "d2"}, {"livestock", "milk", 4, "d2"}, {"water", "water", 10}},
-      scav = {{"salvage", "Base.ScrapMetal", 6}},
+      scav = {{"salvage", "Base.ScrapMetal", 6}, {"salvage", "Base.Wire", 5}},
       ate = {{"Base.Bass", 5}, {"Base.Carrots", 4}, {"Base.Egg", 3}},
       bench = {{"carpentry", "Base.Plank", 8, {["Base.Log"] = 4, ["Base.Nails"] = 2}},
                {"reloading", "Base.Bullets556", 36, {["Base.ScrapMetal"] = 7, ["Base.GunPowder"] = 2}},
                {"medicine", "Base.Bandage", 4, {["Base.Sheet"] = 2}}}}
     STOCK = {["Base.Bass"] = 30, ["Base.Carrots"] = 14, ["Base.Potato"] = 9, ["Base.Egg"] = 2, ["Base.Lollipop"] = 3,
       ["Base.ScrapMetal"] = 42, ["Base.Log"] = 0, ["Base.Nails"] = 100, ["Base.GunPowder"] = 20, ["Base.Sheet"] = 12,
-      ["Base.Plank"] = 140, ["Base.Bullets556"] = 230, ["Base.Bandage"] = 18}
+      ["Base.Plank"] = 140, ["Base.Bullets556"] = 230, ["Base.Bandage"] = 18, ["Base.Wire"] = 25}
   else
     sp = {crew = crew, here = math.min(9, crew - 2), drank = 55, got = {{"water", "water", 60}, {"livestock", "milk", 12}},
       scav = {}, ate = {}, bench = {}}
@@ -626,7 +627,9 @@ local function seedBooks(kind, crew)
   -- way: away meals, the days it keeps), so the Food row shows 76's number, never a sum of its own
   local eatA, eatT = 0, 0
   for _, e in ipairs(sp.ate) do eatA, eatT = eatA + e[2], eatT + math.floor(e[2] * 0.5) end
-  SEEDECON = {avg = eatA + 1, today = eatT, drank = sp.drank, drankT = math.floor(sp.drank * 0.5)}
+  SEEDECON = {avg = eatA + 1, today = eatT, waterA = 0, waterT = E.litresOf(ed.days["40"])}
+  -- 76's water, from the same books (its litresOf, as its economy() reads them)
+  for k = 33, 39 do SEEDECON.waterA = SEEDECON.waterA + E.litresOf(ed.days[tostring(k)]) / 7 end
   if kind == "demo" then
     -- a sweet the salvager found twice this week
     for _, k in ipairs({35, 38}) do
@@ -655,7 +658,7 @@ local function setData(kind)
       {index = 2, name = "Wooden Crate", target = 4, have = 1, work = true, cost = 3, tierOk = true, minTier = 1, out = "Base.WoodenCrate"}}
     seedBooks("demo")
     econ.food.avg, econ.food.today = SEEDECON.avg, SEEDECON.today
-    econ.water = {avg = SEEDECON.drank, today = SEEDECON.drankT}
+    econ.water = E.waterOf(SEEDECON.waterT, SEEDECON.waterA, true)
     EmpireCrewWork = {today = function() return 40 end, pipelinesOn = function() return true end, isOn = function() return true end,
       chainStatus = function() CHAIN_CALLS = CHAIN_CALLS + 1; return chains end,
       pipeData = function() return {led = {[40] = {dung = {m = 0, u = 2}, nitre = {m = 2, u = 1}, grains = {m = 0, u = 2},
@@ -991,17 +994,22 @@ local function content(win, kind, tab)
           rows[#rows + 1] = r
         end
       end
+      -- the Water row (2 Dec 2026) is its own section, not one of the goods that come in free
       local free = 0
-      for _, r in ipairs(rows) do if not r.bench then free = free + 1 end end
+      for _, r in ipairs(rows) do if not r.bench and r.key ~= "water" then free = free + 1 end end
       need(free <= LG.CFG.ROWS, "at most " .. LG.CFG.ROWS .. " goods before the Show line (got " .. free .. ")")
       if (pv.first or 1) == 1 and mdl.food then need(rows[1] and rows[1].key == "food", "Food (all kinds) the first good") end
       if #mdl.free > LG.CFG.ROWS and benchY < math.huge then need(has(" more, all "), "the fold line ('and N more, all ...')") end
       -- numbers right-aligned: in each section the "a day" numbers end at one x, the stocks at another
+      -- (the Water row counts in litres, "16 l", on the same columns as the goods above it)
       local ends = {}
+      local function isNum(r, s)
+        return s:match("^[+%-]?%d[%d,%.]*[kKmM]?$") or (r.key == "water" and s:match("^%d[%d,%.]* l$"))
+      end
       for _, r in ipairs(rows) do
         local nums = {}
         for _, d in ipairs(r.texts) do
-          if d.font == win.m.F and (d.s:match("^[+%-]?%d[%d,%.]*[kKmM]?$") or d.s == "-") then nums[#nums + 1] = d end
+          if d.font == win.m.F and (isNum(r, d.s) or d.s == "-") then nums[#nums + 1] = d end
         end
         need(#nums >= 2, "a day and stock in the row of " .. tostring(r.key))
         if #nums >= 2 then
@@ -1018,7 +1026,7 @@ local function content(win, kind, tab)
         -- two lines: today's count under the day's, in the small text (the same text at Small)
         local today, dayY = false, math.huge
         for _, d in ipairs(r.texts) do
-          if d.font == win.m.F and d.s:match("^[+%-]?%d[%d,%.]*[kKmM]?$") then dayY = math.min(dayY, d.y) end
+          if d.font == win.m.F and isNum(r, d.s) then dayY = math.min(dayY, d.y) end
         end
         for _, d in ipairs(r.texts) do
           if d.s:find("^today ") and d.y > dayY and (d.font ~= win.m.F or win.m.key == "Small") then today = true end
@@ -1408,39 +1416,81 @@ do
   EmpireCrewHunger = keepH
   expect("B " .. name .. ": the food row by calories, clean", #p == 0 and has("16 meals") ~= nil, table.concat(p, " | "))
 end
--- realistic water (84_CrewThirst, 2 Dec 2026): 76's water card right after the food card (red, 1.4 days), the water
--- line after the food line in a narrow window at large text, and the "Water a day" tile in litres
+-- realistic water (84_CrewThirst, 2 Dec 2026), the previews w1-w4. Each is one base state the real code reads: the
+-- demo's 8 crew, 84_CrewThirst's 2 l a member a day (16 l), the water stored (or running taps), and the food in storage
+-- (84_CrewHunger's 2,200 kcal a member a day) for the Food tile and the Hands off food card or line. 76's water is its own
+-- M.waterOf over the demo's books (8 l drunk by midday), as its economy() makes it; the cards, tiles and rows are the
+-- real ones.
+local CREW_N, DAY_L, DAY_KCAL = 8, 2, 2200
+local function baseState(win, o)
+  o = o or {}
+  local need = CREW_N * DAY_L
+  EmpireCrewThirst = {days = function()
+    local litres = o.endless and 0 or (o.litres or 0)
+    return {crew = CREW_N, needL = need, litres = litres, days = (not o.endless) and (litres / need) or nil,
+      endless = o.endless or false, endlessWhat = o.endless and (o.what or "taps") or nil, read = true}
+  end}
+  local ec = E.economy()
+  ec.water = E.waterOf(SEEDECON.waterT, o.avg or SEEDECON.waterA, true)
+  local fd = o.foodDays or 5.3
+  local kNeed = CREW_N * DAY_KCAL
+  E.foodDays = function() return {crew = CREW_N, needKcal = kNeed, stockKcal = fd * kNeed, days = fd} end
+  ec.food.daysLeft = fd
+  win:refresh(true)
+end
+local KEEP_FD = E.foodDays
+-- one panel's words in drawing order, joined (a long line wraps at large text)
+local function joined(el)
+  local o = {}
+  for _, d in ipairs(textsOf(el)) do o[#o + 1] = d.s end
+  return table.concat(o, " ")
+end
+local function baseDone() EmpireCrewThirst, E.foodDays = nil, KEEP_FD end
+-- the Economy tab scrolled until its Water row shows
+local function toWater(win)
+  for _ = 1, 60 do
+    frame(win)
+    for _, d in ipairs(drawn) do
+      if d.k == "text" and d.el == win.prodView and d.s == "Water (litres)" then return end
+    end
+    if win.prodView.first >= (win.prodView.lastFirst or 1) then return end
+    win.prodView:onWheel(1, 0)
+  end
+end
 do
-  local keepF, keepW = E.foodCard, E.waterCard
-  E.foodCard = function() return {need = {text = "Food for 3.4 days: 15,000 kcal in storage, the crew of 2 eat 4,400 kcal a day.",
-    tip = "t", fix = E.plannerStep(), key = "food"}} end
-  E.waterCard = function() return {need = {text = "Water for 1.4 days: 8.4 l stored, the crew of 3 drink 6 l a day.",
-    tip = "Each crew member drinks 2 l a day.", tone = "bad", key = "water"}} end
-  local name, p = runScene("Medium", 1280, 800, "demo", "hands", "water")
-  expect("B " .. name .. ": the red water card under the food card, clean", #p == 0 and has("Water for 1.4 days") ~= nil
+  -- w1: 25.6 l stored for 16 l a day, 1.6 days: the red water card under the amber food card (3.4 days)
+  local name, p = runScene("Medium", 1280, 800, "demo", "hands", "water", nil, function(win)
+    baseState(win, {litres = 25.6, foodDays = 3.4})
+  end)
+  expect("B " .. name .. ": the red water card under the food card, clean", #p == 0
+    and has("Water for 1.6 days: 25.6 l stored, the crew of 8 drink 16 l a day.") ~= nil
     and has("Food for 3.4 days") ~= nil, table.concat(p, " | "))
-  E.foodCard = function() return {line = {label = "Food", value = "for 9 days (39,600 kcal in storage, the crew of 3 eat 6,600 kcal a day)", tone = "text"}} end
-  E.waterCard = function() return {line = {label = "Water", value = "for 26.6 days (160 l stored, the crew of 3 drink 6 l a day)", tone = "text"}} end
-  -- the lines come after the cards: scrolled down to them, as King would at large text in a small window
+  -- w2: 425.6 l, 26.6 days: the Water line under the Food line (5.3 days), scrolled down to them at large text
+  local hv
   name, p = runScene("Large", 800, 600, "demo", "hands", "waterline", nil, function(win)
+    hv = win.handsView
+    baseState(win, {litres = 425.6})
     for _ = 1, 40 do
       frame(win)
       if has("for 26.6 days") then break end
       win.handsView:onWheel(1, 0)
     end
   end)
-  expect("B " .. name .. ": the Water line under the Food line at large text, clean", #p == 0 and has("for 26.6 days") ~= nil
-    and has("for 9 days") ~= nil, table.concat(p, " | "))
-  E.waterCard = function() return {line = {label = "Water", value = "the taps run: free and endless", tone = "text"}} end
-  name, p = runScene("Medium", 1280, 800, "demo", "hands", "taps")
-  expect("B " .. name .. ": the taps line, clean", #p == 0 and has("the taps run: free and endless") ~= nil, table.concat(p, " | "))
-  E.foodCard, E.waterCard = keepF, keepW
+  expect("B " .. name .. ": the Water line under the Food line at large text, clean", #p == 0
+    and joined(hv):find("for 26.6 days (426 l stored, the crew of 8 drink 16 l a day)", 1, true) ~= nil
+    and joined(hv):find("for 5.3 days", 1, true) ~= nil, table.concat(p, " | ") .. " // " .. joined(hv))
+  -- w3: running taps: the line says so, and so does the Water tile
+  name, p = runScene("Medium", 1280, 800, "demo", "hands", "taps", nil, function(win) baseState(win, {endless = true}) end)
+  expect("B " .. name .. ": the taps line and the taps tile, clean", #p == 0 and has("the taps run: free and endless") ~= nil
+    and has("taps: endless") ~= nil, table.concat(p, " | "))
+  -- w4: the Economy tab's Water row: 16 l a day, 8 l today, 53 l stored, 3.3 days left (amber)
   name, p = runScene("Medium", 1280, 800, "demo", "production", "water", nil, function(win)
-    local ew = E.economy().water
-    ew.today, ew.avg, ew.stockL, ew.daysLeft, ew.endless = 1.3, 4.8, 20, 3.3, nil
-    win:refresh(true)
+    baseState(win, {litres = 53})
+    toWater(win)
   end)
-  expect("B " .. name .. ": the water tile in litres, clean", #p == 0 and has("4.8 l") ~= nil, table.concat(p, " | "))
+  expect("B " .. name .. ": the Water row in litres, clean", #p == 0 and has("Water (litres)") ~= nil
+    and has("3.3 days left") ~= nil and has("16 l a day") ~= nil, table.concat(p, " | "))
+  baseDone()
 end
 
 -- the 3D portrait (NPC Crew's shared model): one square box in the detail panel, clear of text and buttons
@@ -1828,8 +1878,8 @@ local function sectionJ(expect)
     and has("8 crew, 7 here most of the week."), texts(pv))
   local keys = {}
   for _, h in ipairs(pv.hits) do if h.kind == "good" then keys[#keys + 1] = h.data end end
-  expect("J comes in free: food as a whole, each food, water, the rest; the alarms and the busiest kept; then the benches",
-    table.concat(keys, " ") == "food Base.Bass Base.Carrots Base.Egg water Base.ScrapMetal milk Base.Bullets556 Base.Plank Base.Bandage",
+  expect("J comes in free: food as a whole, each food, the rest; the alarms and the busiest kept; then Water; then the benches",
+    table.concat(keys, " ") == "food Base.Bass Base.Carrots Base.Egg Base.ScrapMetal Base.Wire milk water Base.Bullets556 Base.Plank",
     table.concat(keys, " "))
   expect("J the rest in one line with Show (a potato and a lollipop, no row each)", has("and 2 more, all building up") ~= nil
     and hitOf(pv, "more") ~= nil and not has("Lollipop") and not has("Potato"))
@@ -1871,7 +1921,7 @@ local function sectionJ(expect)
     wj:refresh(true)
     frame(wj)
   end
-  expect("J water: no state (wells, lakes and rain are not counted)", (function()
+  expect("J water without 84_CrewThirst: no state (its storage is not read)", (function()
     local h = good(pv, "water")
     if not h then return false end
     local box = {x = pv:absX() + h.x, y = pv:absY() + h.y, w = h.w, h = h.h}
@@ -1881,8 +1931,21 @@ local function sectionJ(expect)
     return true
   end)())
   -- the benches: what each takes and makes, and the material that runs down first
-  expect("J made at benches: takes -> makes, a day", has("Scrap Metal 7, Gunpowder 2 -> 36") and has("Log 4, Nails 2 -> 8")
-    and has("Sheet 2 -> 4"), texts(pv))
+  -- (the whole list, scrolled: the benches sit under the Water section)
+  local function inList(s)
+    local was, found = pv.first, false
+    for f = 1, pv.lastFirst or 1 do
+      pv.first = f
+      pv:build()
+      for _, op in ipairs(pv.ops or {}) do if op[1] == 1 and tostring(op[2]):find(s, 1, true) then found = true end end
+      if found then break end
+    end
+    pv.first = was
+    pv:build()
+    return found
+  end
+  expect("J made at benches: takes -> makes, a day", inList("Scrap Metal 7, Gunpowder 2 -> 36") and inList("Log 4, Nails 2 -> 8")
+    and inList("Sheet 2 -> 4"), texts(pv))
   expect("J ... and the material that runs down first, in its colour", textIs(pv, "Gunpowder: drawing down, 10 days", C.warn)
     and textIs(pv, "Log: short, under a day left", C.bad), texts(pv))
   -- the stopped chains: name and step, the reason in red, a button where King has something to open
@@ -2224,6 +2287,112 @@ local function sectionK(expect)
   EmpireQoL_CrewHandsOffToggle = keepToggle
 end
 sectionK(expect)
+
+-- ===================== W. one water figure (2 Dec 2026) =====================
+-- King: "what the windows say must match what the crew do". One base state rendered on the Hands off tab and the
+-- Economy tab: the Water tile, the Hands off card, the Economy tab's Water row (its a day, its bar, its hover) all say the
+-- same litres a day, the crew's 8 x 2 l, never the books' last-week average (13.5 l here: two of the eight joined this
+-- week), and the same litres drunk today. With running taps the tile says so, not a number; the row and the hover still
+-- say what the crew drink.
+local function sectionW(expect)
+  local function lpd(s) local v = s and s:match("([%d%.,]+) l a day"); return v and tonumber((v:gsub(",", ""))) end
+  local function ltd(s) local v = s and s:match("([%d%.,]+) l so far today"); return v and tonumber((v:gsub(",", ""))) end
+  local function textUnder(win, el)
+    local o = {}
+    for _, d in ipairs(drawn) do if d.k == "text" and under(d.el, el) then o[#o + 1] = d.s end end
+    return table.concat(o, " ")
+  end
+  local function tileOf(win)
+    for _, h in ipairs(win.header.hits) do
+      if h.kind == "tile" and type(h.data) == "table" and h.data.label == "Water" then
+        local drawnV = false
+        for _, d in ipairs(drawn) do if d.k == "text" and d.el == win.header and d.s == h.data.value then drawnV = true end end
+        return h.data.value, h.tip, drawnV
+      end
+    end
+  end
+  -- the Water row as drawn: its a day (the first "N l" right of its name), today, the bar's words, the state, the hover
+  local function rowOf(win)
+    local pv = win.prodView
+    local lab = nil
+    for _, d in ipairs(drawn) do if d.k == "text" and d.el == pv and d.s == "Water (litres)" then lab = d end end
+    if not lab then return nil end
+    local r = {}
+    for _, d in ipairs(drawn) do
+      if d.k == "text" and d.el == pv and math.abs(d.y - lab.y) < 1 and d.s:match("^[%d%.,]+ l$") and d.x > lab.x
+        and (not r.dayX or d.x < r.dayX) then r.day, r.dayX = tonumber((d.s:match("^([%d%.,]+)"):gsub(",", ""))), d.x end
+      if d.k == "text" and d.el == pv and d.y > lab.y and d.y < lab.y + 3 * lab.h then
+        local t = d.s:match("^today ([%d%.,]+) l$")
+        if t then r.today = tonumber(t) end
+        local b = d.s:match("^drunk ([%d%.,]+) l$")
+        if b then r.bar = tonumber(b) end
+      end
+      if d.k == "text" and d.el == pv and math.abs(d.y - lab.y) < 1 and (d.s == "taps: endless" or d.s:find("days? left$")) then
+        r.state = d.s
+      end
+    end
+    for _, h in ipairs(pv.hits) do if h.kind == "good" and h.data == "water" then r.tip = h.tip end end
+    return r
+  end
+  local need, today = CREW_N * DAY_L, SEEDECON and SEEDECON.waterT
+  -- stored water, 3.3 days
+  local got = {}
+  local _, p1 = runScene("Medium", 1280, 800, "demo", "hands", "wone", nil, function(win)
+    today = SEEDECON.waterT
+    baseState(win, {litres = 53, avg = 13.5})
+    frame(win)
+    got.tileV, got.tileTip, got.tileDrawn = tileOf(win)
+    got.hands = textUnder(win, win.handsView)
+  end)
+  local _, p2 = runScene("Medium", 1280, 800, "demo", "production", "wone", nil, function(win)
+    baseState(win, {litres = 53, avg = 13.5})
+    toWater(win)
+    got.ptileV = tileOf(win)
+    got.row = rowOf(win)
+  end)
+  local row = got.row or {}
+  expect("W both tabs drawn clean", #p1 == 0 and #p2 == 0, table.concat(p1, " | ") .. " || " .. table.concat(p2, " | "))
+  expect("W the figure is the crew's: 8 x 2 l = 16 l a day, and the books' average (13.5 l) shows nowhere", need == 16
+    and not (got.hands or ""):find("13.5", 1, true) and not tostring(got.tileTip):find("13.5", 1, true)
+    and not tostring(row.tip):find("13.5", 1, true))
+  local places = {
+    {"the Water tile", lpd(got.tileV)}, {"the tile's hover", lpd(got.tileTip)}, {"the Hands off card", lpd(got.hands)},
+    {"the Economy tab's tile", lpd(got.ptileV)}, {"the Water row's a day", row.day}, {"the Water row's bar", row.bar},
+    {"the Water row's hover", lpd(row.tip)},
+  }
+  for _, pl in ipairs(places) do
+    expect("W " .. pl[1] .. " says the one figure, 16 l a day", pl[2] == need, tostring(pl[2]))
+  end
+  expect("W the tile is drawn as it is", got.tileDrawn == true)
+  local todays = {{"the tile's hover", ltd(got.tileTip)}, {"the Water row's today", row.today}, {"the Water row's hover", ltd(row.tip)}}
+  for _, pl in ipairs(todays) do
+    expect("W " .. pl[1] .. ": today is the litres drunk so far today (8 l)", pl[2] ~= nil and pl[2] == today, tostring(pl[2]))
+  end
+  expect("W the stored water: 3.3 days left on the row, and on the Hands off card", row.state == "3.3 days left"
+    and (got.hands or ""):find("Water for 3.3 days: 53 l stored", 1, true) ~= nil, tostring(row.state))
+  -- running taps
+  local tp = {}
+  local _, p3 = runScene("Medium", 1280, 800, "demo", "hands", "wtaps", nil, function(win)
+    baseState(win, {endless = true, avg = 13.5})
+    frame(win)
+    tp.tileV, tp.tileTip = tileOf(win)
+    tp.hands = textUnder(win, win.handsView)
+  end)
+  local _, p4 = runScene("Medium", 1280, 800, "demo", "production", "wtaps", nil, function(win)
+    baseState(win, {endless = true, avg = 13.5})
+    toWater(win)
+    tp.row = rowOf(win)
+  end)
+  local trow = tp.row or {}
+  expect("W taps: drawn clean", #p3 == 0 and #p4 == 0, table.concat(p3, " | ") .. " || " .. table.concat(p4, " | "))
+  expect("W taps: the tile says so, no number that looks like stock", tp.tileV == "taps: endless", tostring(tp.tileV))
+  expect("W taps: the tile's hover still says what the crew drink, and that the taps run", lpd(tp.tileTip) == need
+    and tostring(tp.tileTip):find("The taps run: free and endless.", 1, true) ~= nil, tostring(tp.tileTip))
+  expect("W taps: the Hands off line, the row's state, the row's a day", (tp.hands or ""):find("the taps run: free and endless", 1, true)
+    ~= nil and trow.state == "taps: endless" and trow.day == need, tostring(trow.state) .. " " .. tostring(trow.day))
+  baseDone()
+end
+sectionW(expect)
 
 -- ===================== L. the Work areas tab, end to end =====================
 -- the real 63, 76 and 78 on the NPC Crew stand-in (tests/chores/npccrew_standin.lua), by clicks on the tab: each kind's
@@ -2657,6 +2826,46 @@ for _, mu in ipairs(MUTANTS_K) do
   else
     local m = base:sub(1, a - 1) .. mu[3] .. base:sub(b2 + 1)
     local res = (mu[4] == 2) and probeK(SRC, m) or probeK(m, SRC2)
+    expect("D mutation '" .. mu[1] .. "' is caught", res == false)
+  end
+end
+-- one water figure (section W) on a mutated window, 76 or 84
+local function probeW(src, src2, src5)
+  local bad = 0
+  local ok, err = pcall(function()
+    if UI and UI.instance then UI.instance:close() end
+    EmpireCrewEconomy = nil
+    assert(load(src2 or SRC2, "76_CrewEconomy"))()
+    assert(load(src or SRC, "78_CrewEconomyUI"))()
+    loadLedger(src5)
+    E, UI = EmpireCrewEconomy, EmpireCrewEconomy.UI
+    KEEP_FD = E.foodDays
+    sectionW(function(nm, c, dt) if not c then bad = bad + 1; if DEBUGI then realprint("W-probe: " .. nm .. " " .. tostring(dt)) end end end)
+  end)
+  if DEBUGI and not ok then realprint("W-probe error " .. tostring(err)) end
+  baseDone()
+  return ok and bad == 0
+end
+DEBUGI = true
+expect("D the section W probe passes on the real source", probeW() == true)
+DEBUGI = false
+local MUTANTS_W = {
+  {"the Water tile from the books' average (78)", "    local per = tonumber(wt.perDay)\n", "    local per = tonumber(wt.avg)\n"},
+  {"the Water tile shows a number with running taps (78)", "    if wt.endless then value, col =", "    if false then value, col ="},
+  {"the Water row's a day what was carried in (78)", "return litresOf(r.dayL or 0), \"today \"", "return litresOf(r.inD or 0), \"today \""},
+  {"the one figure from the books, not the crew's 2 l each (76)", "if w.realistic and tonumber(w.crew) then w.perDay",
+   "if false then w.perDay", 2},
+  {"the Water row's a day from the books (84)", "local dayL = num(w.perDay) or per(", "local dayL = num(w.avg) or per(", 5},
+  {"the Water row's today what was carried (84)", "local todayL = num(w.today) or", "local todayL = (xt and freeOf(xt)) or", 5},
+}
+for _, mu in ipairs(MUTANTS_W) do
+  local base = (mu[4] == 2) and SRC2 or ((mu[4] == 5) and SRC5 or SRC)
+  local a, b2 = base:find(mu[2], 1, true)
+  if not a then expect("D mutation '" .. mu[1] .. "' applies", false)
+  else
+    local m = base:sub(1, a - 1) .. mu[3] .. base:sub(b2 + 1)
+    local res
+    if mu[4] == 2 then res = probeW(SRC, m) elseif mu[4] == 5 then res = probeW(SRC, SRC2, m) else res = probeW(m, SRC2) end
     expect("D mutation '" .. mu[1] .. "' is caught", res == false)
   end
 end

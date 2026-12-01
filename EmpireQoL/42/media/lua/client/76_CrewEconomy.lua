@@ -404,6 +404,26 @@ function M.litresOf(r)
     return (tonumber(r.water) or 0) + math.max(0, n - wn) * M.OLD_DRINK_L
 end
 
+-- the crew's water, the ONE set of numbers every window shows (King, 2 Dec 2026: "what the windows say must match what
+-- the crew do"): perDay, the litres the whole crew drink a game day, is read by the Water tile, the Hands off card or
+-- line, the Economy tab's Water row and the header line, and nothing works out its own. With 84_CrewThirst it is its
+-- model (2 l a member, 0 when NPC Crew's needs are off), else the books' average (today's before a whole day). today:
+-- litres drunk so far today (the books). Stock, days left and taps / well from 84_CrewThirst's read.
+function M.waterOf(today, avg, fresh)
+    local w = { today = tonumber(today) or 0, avg = tonumber(avg) }
+    local Th = EmpireCrewThirst
+    if isFn(Th, "days") then
+        local ok, wd = pcall(Th.days, fresh)
+        if ok and type(wd) == "table" then
+            w.realistic, w.crew, w.needL, w.stockL, w.endless, w.endlessWhat, w.read, w.daysLeft =
+                true, wd.crew, wd.needL, wd.litres, wd.endless, wd.endlessWhat, wd.read, wd.days
+        end
+    end
+    if w.realistic and tonumber(w.crew) then w.perDay = tonumber(w.needL) or 0
+    else w.perDay = w.avg or ((w.today > 0) and w.today or nil) end
+    return w
+end
+
 -- the eat / drink wrappers. zArg: which argument is the zombie. ate(r1): did she eat / drink.
 M._eat = nil
 function M.wrapEat(orig, zArg, ate)
@@ -813,17 +833,9 @@ function M.economy(days, fresh)
             fd.daysLeft = fdays.days   -- the one food-days figure (foodDays), as the Hands off card shows it
         end
     end
-    -- water in litres (84_CrewThirst: 2 l a member a day), and how long the base's water lasts the whole crew
-    res.water = { today = T.water, avg = avg(A.water), drinks = T.drank, drinksAvg = avg(A.drank) }
-    local Th = EmpireCrewThirst
-    if isFn(Th, "days") then
-        local ok, wd = pcall(Th.days, fresh)
-        if ok and type(wd) == "table" then
-            local w = res.water
-            w.realistic, w.crew, w.needL, w.stockL, w.endless, w.endlessWhat, w.read, w.daysLeft =
-                true, wd.crew, wd.needL, wd.litres, wd.endless, wd.endlessWhat, wd.read, wd.days
-        end
-    end
+    -- water in litres (84_CrewThirst: 2 l a member a day): the one water figure, and how long the base's water lasts
+    res.water = M.waterOf(T.water, avg(A.water), fresh)
+    res.water.drinks, res.water.drinksAvg = T.drank, avg(A.drank)
     -- the header's top goods a day (the average, or today's count before a whole day is on the books)
     local tops = {}
     for _, o in ipairs(outs) do
@@ -2446,7 +2458,7 @@ function M.flow(chains, econ)
                            each = f.each, away = f.away, model = f.model, kcalToday = f.kcalToday, kcalAvg = f.kcalAvg,
                            stockKcal = f.stockKcal, needKcal = f.needKcal, crew = f.crew, items = f.items,
                            itemsAvg = f.itemsAvg },
-                  water = { perDay = w.avg, today = w.today or 0, stockL = w.stockL, daysLeft = w.daysLeft,
+                  water = { perDay = w.perDay or w.avg, today = w.today or 0, stockL = w.stockL, daysLeft = w.daysLeft,
                             endless = w.endless }, mats = {}, out = {} }
     if type(chains) == "table" and #chains > 0 then
         local made, taken, seenIn, seenOut, outBy = {}, {}, {}, {}, {}
@@ -2802,8 +2814,9 @@ function M.handsOffView(st, player)
     return v
 end
 
--- the tab's data: EmpireCrewHandsOff.status, read once (the window calls it with every refresh)
-function M.handsOff(player)
+-- the tab's data: EmpireCrewHandsOff.status, read once (the window calls it with every refresh, with its economy() so
+-- the water card's numbers are the window's)
+function M.handsOff(player, econ)
     local H = EmpireCrewHandsOff
     local v
     if not isFn(H, "status") then v = M.handsOffView(nil, player) else v = M.handsOffView(H.status(player), player) end
@@ -2830,16 +2843,17 @@ function M.handsOff(player)
                 v.sections = type(v.sections) == "table" and v.sections or {}
                 table.insert(v.sections, 1, { title = "Food", lines = { c.line } }); sAt = 2
             end
+            -- sealed cans, no opener: a to-do right after the food one
+            if type(c.cans) == "table" then table.insert(v.needs, nAt, c.cans); nAt = nAt + 1 end
         end
         -- 84_CrewThirst: how long the water lasts, right after the food
-        local okW, cw = pcall(M.waterCard, player)
+        local okW, cw = pcall(M.waterCard, player, type(econ) == "table" and econ.water or nil)
         if okW and type(cw) == "table" then
             if cw.need then table.insert(v.needs, nAt, cw.need)
             elseif cw.line then
                 v.sections = type(v.sections) == "table" and v.sections or {}
                 table.insert(v.sections, math.min(sAt, #v.sections + 1), { title = "Water", lines = { cw.line } })
             end
-            if type(c.cans) == "table" then table.insert(v.needs, c.need and 2 or 1, c.cans) end   -- sealed cans, no opener
         end
     end
     return v
@@ -2983,34 +2997,36 @@ function M.litresText(l)
     if l >= 100 then return tostring(math.floor(l + 0.5)) .. " l" end
     return fmt1(l) .. " l"
 end
-function M.waterCard(player)
-    local Th = EmpireCrewThirst
-    if not isFn(Th, "days") then return nil end
-    local wd = Th.days(false)
-    if type(wd) ~= "table" then return nil end
-    local crew = tonumber(wd.crew) or 0
+-- w: the window's water (76's economy().water, M.waterOf), so the card says what the tiles and the Economy tab say;
+-- without it, read the same way
+function M.waterCard(player, w)
+    if not (type(w) == "table" and w.realistic) then w = M.waterOf(nil, nil, false) end
+    if not w.realistic then return nil end
+    local crew = tonumber(w.crew) or 0
     if crew <= 0 then return nil end
-    if (tonumber(wd.needL) or 0) <= 0 then
+    local per = tonumber(w.perDay) or 0
+    if per <= 0 then
         return { line = { label = "Water", value = "NPC Crew's needs are off: the crew don't drink", tone = "dim" } }
     end
-    if wd.endless then
-        return { line = { label = "Water", value = (wd.endlessWhat == "well") and "a well: free and endless"
+    if w.endless then
+        return { line = { label = "Water", value = (w.endlessWhat == "well") and "a well: free and endless"
             or "the taps run: free and endless", tone = "text" } }
     end
-    if not wd.read then
+    if not w.read then
         return { line = { label = "Water", value = "storage not read yet", tone = "dim" } }
     end
-    local d = tonumber(wd.days) or 0
-    local drink = "the crew of " .. crew .. " drink " .. M.litresText(wd.needL) .. " a day"
+    local d = tonumber(w.daysLeft) or 0
+    local stock = tonumber(w.stockL) or 0
+    local drink = "the crew of " .. crew .. " drink " .. M.litresText(per) .. " a day"
     local text
-    if (tonumber(wd.litres) or 0) <= 0 then text = "No water for the crew: none stored, no running tap or well; " .. drink .. "."
-    else text = "Water for " .. daysWord(d) .. ": " .. M.litresText(wd.litres) .. " stored, " .. drink .. "." end
+    if stock <= 0 then text = "No water for the crew: none stored, no running tap or well; " .. drink .. "."
+    else text = "Water for " .. daysWord(d) .. ": " .. M.litresText(stock) .. " stored, " .. drink .. "." end
     if d < CFG.FOOD_CARD_DAYS then
         local tip = "Each crew member drinks 2 l a day. Counted: clean water in the base's barrels and in water bottles in"
             .. " storage. Fill rain barrels or bring water. Taps on running water, or a well, are free and endless."
         return { need = { text = text, tip = tip, tone = (d < CFG.FOOD_RED_DAYS) and "bad" or nil, key = "water" } }
     end
-    return { line = { label = "Water", value = "for " .. daysWord(d) .. " (" .. M.litresText(wd.litres) .. " stored, "
+    return { line = { label = "Water", value = "for " .. daysWord(d) .. " (" .. M.litresText(stock) .. " stored, "
         .. drink .. ")", tone = "text" } }
 end
 
@@ -3046,8 +3062,9 @@ local function headerLines(t)
     local tops = {}
     for _, tp in ipairs(t.top or {}) do tops[#tops + 1] = fmt1(tp.perDay) .. " " .. tp.label end
     local w = t.water or {}
+    w = { today = w.today, perDay = w.perDay or w.avg }
     local l2 = "Top goods a day: " .. (#tops > 0 and table.concat(tops, ",  ") or "none yet")
-        .. "     Water: " .. fmt1(w.today or 0) .. " l today" .. (w.avg and (", " .. fmt1(w.avg) .. " l a day") or "")
+        .. "     Water: " .. fmt1(w.today or 0) .. " l today" .. (w.perDay and (", " .. fmt1(w.perDay) .. " l a day") or "")
     return l1, food, l2
 end
 M.headerLines = headerLines

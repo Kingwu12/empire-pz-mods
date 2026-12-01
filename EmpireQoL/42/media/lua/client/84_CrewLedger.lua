@@ -743,6 +743,41 @@ local function rowOf(key, xa, xt, nd, stock, opts)
     return row
 end
 
+-- the crew's water (2 Dec 2026, King: "what the windows say must match what the crew do"): its own row, what the crew
+-- drink, not a good that comes in free. A day is 76's one water figure (w = economy().water, perDay: what the Water tile
+-- and the Hands off card say), else the books'; today is the litres drunk so far today. Its stock and days left come
+-- from 84_CrewThirst's read (none with running taps or a well), red and amber where the Hands off card is; the water
+-- carriers are where it comes from. xa / xt: the books' water (the window, today). nil when nobody drinks or carries.
+function L.waterRow(w, xa, xt, nd)
+    w = type(w) == "table" and w or {}
+    nd = num(nd) or 0
+    local function per(fn)
+        if nd > 0 then return xa and fn(xa) / nd or 0 end
+        return xt and fn(xt) or 0
+    end
+    local dayL = num(w.perDay) or per(function(x) return x.drank end)
+    local todayL = num(w.today) or (xt and xt.drank or 0)
+    local inD, inT = per(freeOf), xt and freeOf(xt) or 0
+    if dayL <= 0 and todayL <= 0 and inD <= 0 and inT <= 0 then return nil end
+    local row = { key = "water", ft = "water", label = "Water (litres)", kind = "water", group = "water",
+                  dayL = dayL, todayL = todayL, inD = inD, inT = inT, freeD = inD, outD = dayL, outT = todayL,
+                  crew = num(w.crew), endless = w.endless == true, endlessWhat = w.endlessWhat, read = w.read,
+                  realistic = w.realistic == true, uses = true }
+    row.stock = (not row.endless) and num(w.stockL) or nil
+    row.parts = (dayL > 0) and { { key = "drunk", label = "drunk", v = dayL, tone = "drink" } } or {}
+    row.scale = dayL
+    row.days = (not row.endless) and num(w.daysLeft) or nil
+    local e = E()
+    local ecfg = (e and type(e.CFG) == "table") and e.CFG or {}
+    if row.days and row.days < (num(ecfg.FOOD_RED_DAYS) or 2) then row.state = "short"
+    elseif row.days and row.days < (num(ecfg.FOOD_CARD_DAYS) or 5) then row.state = "down" end
+    row.tone = row.state and L.TONE[row.state] or (row.endless and "ok" or "dim")
+    row.alarm = row.state ~= nil
+    row.src = {}
+    if inD > 0 or inT > 0 then row.src[1] = { kind = "job", key = "water", label = L.JOB_WORD.water or "Carrying water", v = inD } end
+    return row
+end
+
 local RANK = { food = 1, water = 2, fuel = 3, good = 4 }
 local function rankOf(r)
     if r.kind == "foodall" then return 0 end
@@ -836,18 +871,19 @@ function L.model(data)
         res.free[#res.free + 1] = row
         res.byKey.food = row
     end
-    -- each good that comes in free (gathered or scavenged)
+    -- each good that comes in free (gathered or scavenged); water is its own row, below
     for ft in pairs(keys) do
         local xa, xt = GA[ft], GT[ft]
-        if ft ~= "?" and (freeOf(xa) + freeOf(xt)) > 0 then
-            local row = rowOf(ft, xa, xt, nd, stockOf(read, ft), { noState = ft == "water" })
-            if ft == "water" then row.label = "Water (litres)"
-            elseif ft == "milk" then row.label = "Milk (litres)" end
-            row.group = isFood[ft] and "food" or ((ft == "water") and "water" or (isFuel(ft) and "fuel" or "good"))
+        if ft ~= "?" and ft ~= "water" and (freeOf(xa) + freeOf(xt)) > 0 then
+            local row = rowOf(ft, xa, xt, nd, stockOf(read, ft))
+            if ft == "milk" then row.label = "Milk (litres)" end
+            row.group = isFood[ft] and "food" or (isFuel(ft) and "fuel" or "good")
             res.free[#res.free + 1] = row
             res.byKey[ft] = row
         end
     end
+    res.water = L.waterRow(econ.water, GA.water, GT.water, nd)
+    if res.water then res.byKey.water = res.water end
     sortBy(res.free, function(a, b)
         local ra, rb = rankOf(a), rankOf(b)
         if ra ~= rb then return ra < rb end

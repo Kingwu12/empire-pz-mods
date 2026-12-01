@@ -21,13 +21,15 @@
 --   2. ECONOMY (redesigned 2 Dec 2026, built from proven economy-game patterns; its rows come from 84_CrewLedger).
 --      One line on top: "A day, 7-day average (today small under it). 12 crew, 4 here most of the week." plus the food
 --      reason when there is one (76's foodWhy; the hover has 76's foodWords). Then COMES IN FREE: a row per good the
---      crew gather or scavenge (fishing, logging, farming, animals, water, scavenging): its name and where it comes
---      from, a day (today small under it), a bar split by where it goes (eaten, drunk, each bench, banked) scaled to
+--      crew gather or scavenge (fishing, logging, farming, animals, scavenging): its name and where it comes
+--      from, a day (today small under it), a bar split by where it goes (eaten, each bench, banked) scaled to
 --      that good's own flow, stock, and its state: building up green, steady grey, drawing down amber (days left when
 --      something uses it), short red at 3 days or less. Food (all kinds) first with 76's meals as eaten (with
 --      realistic hunger: the meals by calories on its second line, its days 76's foodDays; see 84_CrewLedger), then
---      each food, water, fuel, the rest by flow. Past 8 lines: "and N more, all building up" and Show (the short and
---      drawing-down rows always stay). Then MADE AT BENCHES: a stopped chain as a card (where it stopped, the reason in
+--      each food, fuel, the rest by flow. Past 8 lines: "and N more, all building up" and Show (the short and
+--      drawing-down rows always stay). Then WATER (2 Dec 2026): one row of what the crew drink a day, 76's one water
+--      figure (the Water tile and the Hands off card say the same), today small, from the taps / a well / storage, the
+--      stored litres and how long they last. Then MADE AT BENCHES: a stopped chain as a card (where it stopped, the reason in
 --      red, its button when King has something to open), then a row per good a bench makes: what it takes -> what it
 --      makes a day, stock, and the material that runs down first. A click on a row opens that good's detail in the
 --      list's place: Back, COMES IN by job with who, You / other (the count's change minus what was booked: what King
@@ -425,7 +427,7 @@ end
 UI.urgCol = urgCol
 
 -- the five tiles of the top strip, most important first (fixed short labels; what changes is the value)
-UI.TILE_LABELS = { "Crew", "Food lasts", "Runs out first", "Bring back", "Water a day" }
+UI.TILE_LABELS = { "Crew", "Food lasts", "Runs out first", "Bring back", "Water" }
 function UI.tiles(d)
     local t = d.totals or {}
     local L = UI.TILE_LABELS
@@ -465,14 +467,46 @@ function UI.tiles(d)
     tiles[4] = { label = L[4], value = w1 and (w1.name or w1.label) or "nothing urgent", col = w1 and urgCol(w1.urgency) or C.dim,
         tip = w1 and (w1.label .. (w1.examples and (": " .. w1.examples) or "") .. (w1.feeds and (". Feeds " .. w1.feeds) or "")
             .. ". The crew still work without it; it makes them produce more.") or "Nothing the crew need from outside right now." }
-    local wt = (d.econ and d.econ.water) or {}
-    -- 84_CrewThirst: litres; the hover says how long the base's water lasts
-    local wl = (wt.endless and ((wt.endlessWhat == "well") and " A well: free and endless." or " The taps run: free and endless."))
-        or (wt.daysLeft and (" Stored: " .. M.fmt1(wt.stockL or 0) .. " l, " .. UI.daysText(wt.daysLeft) .. " for the crew."))
-        or ""
-    tiles[5] = { label = L[5], value = M.fmt1(wt.avg or wt.today or 0) .. " l", col = C.text,
-        tip = "Water drunk today: " .. M.fmt1(wt.today or 0) .. " l." .. wl }
+    tiles[5] = UI.waterTile(d.econ and d.econ.water, L[5])
     return tiles
+end
+
+-- the Water tile: the crew's litres a day (76's one water figure, perDay: what the Hands off card and the Economy tab's
+-- Water row say too); with running taps or a well it says so instead of a number. The hover: the figure, today, stock.
+function UI.waterTile(wt, label)
+    wt = type(wt) == "table" and wt or {}
+    local per = tonumber(wt.perDay)
+    local lt = M.litresText or function(v) return M.fmt1(v) .. " l" end
+    local value, col
+    if wt.endless then value, col = (wt.endlessWhat == "well") and "a well: endless" or "taps: endless", C.ok
+    elseif per and per > 0 then value, col = lt(per) .. " a day", C.text
+    elseif per and wt.realistic then value, col = "needs off", C.dim
+    else value, col = "not counted yet", C.dim end
+    local crew = tonumber(wt.crew)
+    local who = (crew and crew > 0) and ("The crew of " .. crew) or "The crew"
+    local tip = (per and per > 0) and (who .. " drink " .. lt(per) .. " a day; " .. lt(wt.today or 0) .. " so far today.")
+        or ((per and wt.realistic) and "NPC Crew's needs are off: the crew don't drink." or "Nothing drunk on the books yet.")
+    if wt.endless then tip = tip .. ((wt.endlessWhat == "well") and " A well: free and endless." or " The taps run: free and endless.")
+    elseif wt.daysLeft then tip = tip .. " Stored: " .. lt(wt.stockL or 0) .. ", " .. UI.daysText(wt.daysLeft) .. " for the crew."
+    elseif wt.realistic and wt.read == false then tip = tip .. " Storage not read yet." end
+    return { label = label or "Water", value = value, col = col, tip = tip }
+end
+
+-- the Economy tab's Water row (84_CrewLedger.waterRow): its a-day and today words ("16 l", "today 8 l"), the same
+-- litres as the tile; and its state words and colour: the taps or a well, else how long the stored water lasts (red
+-- and amber where the Hands off card is)
+local function litresOf(v) return M.litresText and M.litresText(v) or (M.fmt1(v) .. " l") end
+function UI.waterDayText(r)
+    return litresOf(r.dayL or 0), "today " .. litresOf(r.todayL or 0)
+end
+function UI.waterState(r)
+    if r.endless then return (r.endlessWhat == "well") and "a well: endless" or "taps: endless", C.ok end
+    if r.days then
+        local col = (r.state == "short" and C.bad) or (r.state == "down" and C.warn) or C.text
+        return UI.daysText(r.days) .. " left", col
+    end
+    if r.realistic and r.read == false then return "not read yet", C.dim end
+    return "", C.dim
 end
 
 -- the tile strip for a width: the fonts and the grid. Five in a row with the body / heading fonts when the labels and
@@ -715,8 +749,8 @@ UI.TAB_TIP = {
     areas = "Every place the crew work: trees to clear, trees to plant, the wood yard, fishing spots, farm fields, animal"
         .. " pens and water runs. Draw marks one out with NPC Crew's own tool; Who works it gives it to a crew member, who"
         .. " starts right away.",
-    production = "What the crew gather and scavenge for free and where each good goes (eaten, drunk, each bench, banked),"
-        .. " then what the benches make from what. A day: the average of the last whole days, today in small. Click a good"
+    production = "What the crew gather and scavenge for free and where each good goes (eaten, each bench, banked), what"
+        .. " the crew drink, then what the benches make from what. A day: the average of the last whole days, today in small. Click a good"
         .. " for who brings it in, where it goes and the keep that pauses a bench.",
     stock = "Everything the crew make or use, soonest to run out first. Net is made minus used, a day.",
     hands = "What the crew do without a click: their goods filed into your storage, their crates set up, and every pen"
@@ -1623,6 +1657,7 @@ function UI.buildProd()
             self:headBlock(blocks, d, mdl, W)
             if mdl then
                 self:freeBlocks(blocks, d, mdl, W)
+                self:waterBlocks(blocks, d, mdl, W)
                 self:benchBlocks(blocks, d, mdl, W)
             else
                 local lines = T.wrap(m.F, "The crew ledger (84_CrewLedger) isn't loaded, so what comes in and where it goes"
@@ -1711,12 +1746,19 @@ function UI.buildProd()
         nameW = math.min(nameW, floor(W * 0.24))
         local inW = math.max(T.w(m.F, "+99.9"), T.w(small, "today 99"))
         for _, r in ipairs(rows) do
-            inW = math.max(inW, T.w(m.F, plus(r.inD or r.madeD)), T.w(small, "today " .. T.num(r.inT or r.madeT or 0)))
+            if r.kind == "water" then
+                local a, t = UI.waterDayText(r)
+                inW = math.max(inW, T.w(m.F, a), T.w(small, t))
+            else
+                inW = math.max(inW, T.w(m.F, plus(r.inD or r.madeD)), T.w(small, "today " .. T.num(r.inT or r.madeT or 0)))
+            end
         end
         local stockW = math.max(T.w(m.F, "999"), T.w(small, "stock"))
         for _, r in ipairs(rows) do if tonumber(r.stock) then stockW = math.max(stockW, T.w(m.F, T.num(r.stock))) end end
         local stW = T.w(m.F, "building up")
-        for _, r in ipairs(rows) do stW = math.max(stW, T.w(m.F, (EmpireCrewLedger.stateWords(r.state, r.days)))) end
+        for _, r in ipairs(rows) do
+            stW = math.max(stW, T.w(m.F, (r.kind == "water") and (UI.waterState(r)) or (EmpireCrewLedger.stateWords(r.state, r.days))))
+        end
         local stFull = stW
         stW = math.min(stW, math.max(T.w(m.F, "building up"), floor(W * 0.26)))
         local c = { P = P, G = G, small = small, sh = T.h(small) }
@@ -1825,29 +1867,33 @@ function UI.buildProd()
         end
         if r.state then s = s .. " " .. string.upper(EmpireCrewLedger.stateWords(r.state, r.days):sub(1, 1))
             .. EmpireCrewLedger.stateWords(r.state, r.days):sub(2) .. "." end
-        if r.ft == "water" then
-            s = s .. " Water is counted in litres. What is not carried comes from taps, wells and rain."
-        end
         return s .. " Click for who brings it in and where it goes."
+    end
+    -- the rows the columns are measured over: what comes in free, and the water row (so both sections line up)
+    local function colRows(mdl)
+        local rows = {}
+        for _, r in ipairs(mdl.free or {}) do rows[#rows + 1] = r end
+        if mdl.water then rows[#rows + 1] = mdl.water end
+        return rows
     end
 
     function Pd:freeBlocks(blocks, d, mdl, W)
         local m = self.win.m
         local Lg = EmpireCrewLedger
         heading(blocks, m, W, "Comes in free", "what the crew gather and scavenge, and where it goes",
-            "What the crew bring in without materials: fishing, logging, farming, animals, water, scavenging. Each bar is"
-            .. " that good's own flow a day, split by where it goes: eaten, drunk, each bench, banked. An amber mark: more"
+            "What the crew bring in without materials: fishing, logging, farming, animals, scavenging. Each bar is"
+            .. " that good's own flow a day, split by where it goes: eaten, each bench, banked. An amber mark: more"
             .. " goes out than comes in, the rest comes out of stock.")
         local rows, more = Lg.fold(mdl.free, self.showAll)
         if #rows == 0 then
-            local lines = T.wrap(m.F, "Nothing gathered yet. Fishers, foresters, farmers, animal keepers, water carriers and"
-                .. " scavengers bring goods in here.", W, 2)
+            local lines = T.wrap(m.F, "Nothing gathered yet. Fishers, foresters, farmers, animal keepers and scavengers"
+                .. " bring goods in here.", W, 2)
             blocks[#blocks + 1] = { h = #lines * m.fh + m.gap, draw = function(p, y)
                 for i, l in ipairs(lines) do p:text(l, 0, y + (i - 1) * m.fh, C.dim, m.F) end
             end }
             return
         end
-        local c = self:cols(W, mdl.free)
+        local c = self:cols(W, colRows(mdl))
         -- the column words, small, over their columns
         blocks[#blocks + 1] = { h = c.sh + 2, draw = function(p, y)
             local ad = "a day"
@@ -1900,6 +1946,51 @@ function UI.buildProd()
         self:text(st, c.stockR - T.w(m.F, st), y1, tonumber(r.stock) and C.text or C.faint, m.F)
         if r.state then self:text(stateText(m, r, c.stateW, c.stateShort), c.stateX, y1, toneCol(r.tone), m.F) end
         self:hit(0, y, W, c.rh - 2, "good", r.key, rowTip(r))
+    end
+
+    -- the crew's water (2 Dec 2026): its own section after what comes in free, one row of what the crew drink a day
+    -- (84_CrewLedger.waterRow, 76's one water figure: the Water tile and the Hands off card say the same)
+    function Pd:waterBlocks(blocks, d, mdl, W)
+        local r = mdl.water
+        if not r then return end
+        local m = self.win.m
+        heading(blocks, m, W, "Water", "what the crew drink, a day",
+            "What the whole crew drink: 2 l a member a day, the same as the Water tile and the Hands off tab. Today, small:"
+            .. " the litres drunk so far today. Running taps and wells are free and endless; else the clean water in the"
+            .. " base's barrels and in water bottles in storage is counted, and how long it lasts.", m.gap)
+        local c = self:cols(W, colRows(mdl))
+        blocks[#blocks + 1] = { h = c.rh, draw = function(p, y) p:waterRow(r, y, W, c) end }
+    end
+
+    function Pd:waterRow(r, y, W, c)
+        local m = self.win.m
+        self:fill(0, y, W, c.rh - 2, C.card, 0.92)
+        if r.alarm then self:fill(0, y, 3, c.rh - 2, toneCol(r.tone), 0.95) end
+        local y1 = y + m.bp
+        local y2 = y1 + m.fh
+        self:text(T.fit(m.F, r.label, c.nameW), c.nameX, y1, C.text, m.F)
+        local from = r.endless and ((r.endlessWhat == "well") and "from a well" or "from the taps")
+            or (tonumber(r.stock) and "from storage") or ""
+        if #(r.src or {}) > 0 then from = (from ~= "" and (from .. ", ") or "") .. r.src[1].label end
+        self:text(T.fit(c.small, from, c.nameW), c.nameX, y2, C.faint, c.small)
+        local v, ts = UI.waterDayText(r)
+        self:text(v, c.inR - T.w(m.F, v), y1, ((r.dayL or 0) > 0.05) and C.text or C.dim, m.F)
+        self:text(ts, c.inR - T.w(c.small, ts), y2, C.faint, c.small)
+        bar(self, c.barX, y1 + 1, c.barW, m.fh - 2, { parts = r.parts, scale = r.scale })
+        local pw = ((r.dayL or 0) > 0) and ("drunk " .. v) or "nothing drunk yet"
+        self:text(T.fit(c.small, pw, c.barW), c.barX, y2, C.dim, c.small)
+        local st = tonumber(r.stock) and litresOf(r.stock) or "-"
+        self:text(st, c.stockR - T.w(m.F, st), y1, tonumber(r.stock) and C.text or C.faint, m.F)
+        local sw, scol = UI.waterState(r)
+        if sw ~= "" then self:text(T.fit(m.F, sw, c.stateW), c.stateX, y1, scol, m.F) end
+        local crew = tonumber(r.crew)
+        local tip = ((crew and crew > 0) and ("The crew of " .. crew) or "The crew") .. " drink " .. v .. " a day; "
+            .. litresOf(r.todayL or 0) .. " so far today."
+        if r.endless then tip = tip .. ((r.endlessWhat == "well") and " A well: free and endless." or " The taps run: free and endless.")
+        elseif tonumber(r.stock) then tip = tip .. " Stored: " .. litresOf(r.stock)
+            .. (r.days and (", " .. UI.daysText(r.days) .. " for the crew") or "") .. "." end
+        if (r.inD or 0) > 0.05 then tip = tip .. " The water carriers bring in " .. litresOf(r.inD) .. " a day." end
+        self:hit(0, y, W, c.rh - 2, "good", r.key, tip .. " Click for who carries it and where it goes.")
     end
 
     -- what the benches make, from what: stopped chains first (their reason and button), then a row per good made
@@ -3029,7 +3120,7 @@ function UI.buildWindow()
         -- the Economy tab's stopped chains (84 builds its rows from the books, the econ numbers and these)
         d.chainRows = safe("chain rows", {}, M.chainRows, d.chains or d.fallback, d.rows, player) or {}
         -- the Hands off tab: what 79 has set up and what only King can do (its badge counts those)
-        d.hands = safe("hands off", nil, M.handsOff, player)
+        d.hands = safe("hands off", nil, M.handsOff, player, d.econ)
         -- the Work areas tab: the areas of a base (its badge counts the ones nobody works), and the worker pick when open
         local av, awhy = safe("work areas", nil, M.workAreas, player, self.areaSk)
         if type(av) ~= "table" then
