@@ -2,13 +2,15 @@
 -- King: "will they automatically arm themselves? i have so many guns... especially weaker guns and ammo i want them to use up"
 --
 -- 1. LABEL MY BOXES FOR THE CREW  (EmpireQoL_CrewLabelBoxes)
---    Every EmpireSortAll-tagged box inside the crew base area (the NPC Crew base zone you stand in) that NPC Crew has not
+--    Every Empire storage box inside the crew base area (the NPC Crew base zone you stand in) that NPC Crew has not
 --    claimed yet gets the matching crew category, through St.SetManual: the same call the NPC Crew Storage panel's
 --    right-click "category" menu makes, after the same tile-clash check (St.TileConflict). Empire tags map to crew
 --    categories (TAG_TO_CAT); a box with several tags takes the category most of its tags share (ties: crew list order);
---    tags with no crew match (Compost, Animals, Animal parts, Furniture) are skipped. Left alone: boxes the crew already
---    labelled, its intake / order / fish / yield / manure / ingredient crates, and boxes in a crew category zone.
---    Running it again changes nothing. Labelled boxes are where the crew's Keep "restock" trips look for supplies.
+--    tags with no crew match (Compost, Animals, Animal parts, Furniture) are skipped. Since 1 Dec 2026 untagged boxes
+--    are labelled too (fridges and freezers "fresh", composters never, the rest "misc"), and the same pass runs by
+--    itself every game hour for every crew base (1b below). Left alone: boxes the crew already labelled or excluded,
+--    its intake / order / fish / yield / manure / ingredient crates, and boxes in a crew category zone.
+--    Running it again changes nothing. Labelled boxes are where every crew job looks for tools and supplies.
 -- 2. ARM THE CREW  (EmpireQoL_CrewArm, single player)
 --    Each of your crew near the base (in the crew base area or within NEAR_TILES of you) with no firearm gets the
 --    weakest spare firearm in base storage (lowest max damage; never a favourite, never the type you carry in your
@@ -26,8 +28,8 @@
 --   squad uniforms (you set it once, the crew equips from storage), an "equip from locker" button (one
 --   press, best-for-them pick, ammo comes with the gun), copy-paste settings (one click labels many boxes
 --   from what you already set). Ours: two Empire menu buttons, a halo with the result and one console line per action.
--- PERFORMANCE: nothing runs per frame, per tick or on a timer. Each button does one pass on click: Label reads the
---   Storage overview rows once (EmpireSortAll.storage.list) and writes only boxes that change; Arm reads the base index
+-- PERFORMANCE: nothing runs per frame or per tick. Label reads the Storage overview rows once (EmpireSortAll.storage.list)
+--   and writes only boxes that change, on click and once a game hour (1b); Arm (on click only) reads the base index
 --   (EmpireBaseCache) and the loaded crew list (BanditZombie.CacheLightB), scans only the containers that hold the
 --   chosen gun's ammo and mags, and caches item-script lookups per type.
 -- UNVERIFIED in game: giveToCompanion is a window method called with a stand-in self ({ zombie = z }; it only reads
@@ -146,6 +148,99 @@ end
 -- ============================================================
 -- 1. Label my boxes for the crew
 -- ============================================================
+-- The crew category for a box with no Empire tag (1 Dec 2026): a fridge or freezer holds fresh food, a composter is not
+-- storage (the manure crate is NPC Crew's own), anything else takes anything.
+-- Appliances and stations are not storage, even untagged (King's 1 Dec log: hands off put the collection crate on a
+-- Barbecue): matched as lowercase words in the container type.
+local NOT_STORAGE = { "barbecue", "bbq", "stove", "oven", "microwave", "fireplace", "campfire", "toaster", "coffee", "grill",
+                      "furnace", "forge", "kiln", "smelt", "generator", "trough", "compost", "fueltank", "corpse" }
+EmpireCrewQoL.NOT_STORAGE = NOT_STORAGE
+local function notStorage(c)
+    local t = ""
+    pcall(function() t = string.lower(c:getType() or "") end)
+    for _, w in ipairs(NOT_STORAGE) do if t:find(w, 1, true) then return true end end
+    return false
+end
+function EmpireCrewQoL.catForRow(row)
+    if type(row) ~= "table" then return nil end
+    if row.tags then return EmpireCrewQoL.catForTags(row.tags) end
+    if row.c and notStorage(row.c) then return nil end
+    if row.kind == "compost" then return nil end
+    if row.kind == "fridge" or row.kind == "freezer" then return "fresh" end
+    return "misc"
+end
+
+-- One box: label it for the crew base (site, siteKey) when nothing claims it yet. Counts into res.
+local function labelRow(api, ctx, site, siteKey, row, res, byCat)
+    local St, R = api.St, api.R
+    local a = St.AddressOf(row.c)
+    if not a then res.refused = res.refused + 1; return end
+    local key = St.BinKey(a.x, a.y, a.z, a.idx)
+    site = R.Sites()[siteKey] or site   -- every SetManual pushes a fresh copy of the site
+    local s = St.Data(site)
+    local cat = EmpireCrewQoL.catForRow(row)
+    local catAt = ctx.catAt[siteKey]
+    if catAt == nil then
+        catAt = isFn(St, "CatResolver") and St.CatResolver(site) or false
+        ctx.catAt[siteKey] = catAt
+    end
+    if s.manual[key] ~= nil then
+        res.already = res.already + 1
+    elseif s.intake == key or (type(s.intakes) == "table" and s.intakes[key] ~= nil)
+        or (type(s.orders) == "table" and s.orders[key] ~= nil) or ctx.special[key] ~= nil
+        or (ctx.jobRole and ctx.jobRole(row.c)) or (catAt and catAt(a.x, a.y, a.z)) then
+        res.claimed = res.claimed + 1
+    elseif not cat then
+        res.nomatch = res.nomatch + 1
+    elseif isFn(St, "TileConflict") and St.TileConflict(site, key, cat) then
+        res.clash = res.clash + 1
+    else
+        local ok, whyM = St.SetManual(site, key, cat)
+        if ok then
+            res.labelled = res.labelled + 1
+            byCat[cat] = (byCat[cat] or 0) + 1
+            if not row.tags then res.untagged = res.untagged + 1 end
+        else
+            res.refused = res.refused + 1
+            print(LOG .. "label: NPC Crew refused " .. key .. " as " .. cat .. " (" .. tostring(whyM) .. ")")
+        end
+    end
+end
+
+-- The shared pass. onlySite: label boxes of that crew base only (the button), else every box in any crew base area.
+local function labelPass(api, player, onlySite, onlyZone)
+    local St, R, Z = api.St, api.R, api.Z
+    if EmpireSortConfig and type(EmpireSortConfig.crewClaimsChanged) == "function" then EmpireSortConfig.crewClaimsChanged() end
+    local ctx = {
+        jobRole = EmpireSortConfig and EmpireSortConfig.crewRoleOf,
+        special = isFn(St, "SpecialCrateRoles") and St.SpecialCrateRoles() or {},
+        catAt = {},
+    }
+    local res = { labelled = 0, already = 0, claimed = 0, nomatch = 0, clash = 0, refused = 0, outside = 0, tagged = 0,
+                  untagged = 0, rows = 0 }
+    local byCat = {}
+    for _, row in ipairs(EmpireSortAll.storage.list(player)) do
+        if row.canTag ~= false and row.c then
+            res.rows = res.rows + 1
+            if row.tags then res.tagged = res.tagged + 1 end
+            local site, zone = onlySite, onlyZone
+            if not onlySite then site, zone = crewBaseAt(api, row.x, row.y, row.z) end
+            if not (site and zone and Z.Contains(zone, row.x + 0.5, row.y + 0.5, row.z)) then
+                res.outside = res.outside + 1
+            else
+                labelRow(api, ctx, site, R.KeyFor(site.x, site.y, site.z or 0), row, res, byCat)
+            end
+        end
+    end
+    local parts = {}
+    for _, cat in ipairs(CAT_ORDER) do if byCat[cat] then parts[#parts + 1] = cat .. " " .. byCat[cat] end end
+    res.summary = string.format("labelled %d boxes for the crew (%s; %d had no Empire tag); already labelled %d, crew job or zone "
+        .. "crates %d, no crew match %d, tile clash %d, refused %d, outside the crew area %d", res.labelled,
+        #parts > 0 and table.concat(parts, ", ") or "none", res.untagged, res.already, res.claimed, res.nomatch, res.clash,
+        res.refused, res.outside)
+    return res
+end
+
 function EmpireCrewQoL.labelBoxes(player)
     player = player or getSpecificPlayer(0)
     if not player then return nil end
@@ -156,71 +251,62 @@ function EmpireCrewQoL.labelBoxes(player)
     if not (EmpireSortAll and EmpireSortAll.storage and type(EmpireSortAll.storage.list) == "function") then
         say(player, "Empire Sort isn't running", false); print(LOG .. "label: EmpireSortAll.storage.list missing"); return nil
     end
-    local St, R, Z = api.St, api.R, api.Z
     local px, py, pz = floorPos(player)
     local site, zone = crewBaseAt(api, px, py, pz)
     if not site then
         say(player, "Stand inside your crew base area first", false)
         print(LOG .. "label: not inside a crew base area at " .. px .. "," .. py .. "," .. pz); return nil
     end
-    local siteKey = R.KeyFor(site.x, site.y, site.z or 0)
-    if EmpireSortConfig and type(EmpireSortConfig.crewClaimsChanged) == "function" then EmpireSortConfig.crewClaimsChanged() end
-    local jobRole = EmpireSortConfig and EmpireSortConfig.crewRoleOf
-    local special = isFn(St, "SpecialCrateRoles") and St.SpecialCrateRoles() or {}
-    local catAt = isFn(St, "CatResolver") and St.CatResolver(site) or nil
-    local res = { labelled = 0, already = 0, claimed = 0, nomatch = 0, clash = 0, refused = 0, outside = 0, tagged = 0 }
-    local byCat = {}
-    for _, row in ipairs(EmpireSortAll.storage.list(player)) do
-        if row.tags and row.canTag ~= false and row.c then
-            res.tagged = res.tagged + 1
-            if not Z.Contains(zone, row.x + 0.5, row.y + 0.5, row.z) then
-                res.outside = res.outside + 1
-            else
-                local a = St.AddressOf(row.c)
-                if not a then
-                    res.refused = res.refused + 1
-                else
-                    local key = St.BinKey(a.x, a.y, a.z, a.idx)
-                    site = R.Sites()[siteKey] or site   -- every SetManual pushes a fresh copy of the site
-                    local s = St.Data(site)
-                    local cat = EmpireCrewQoL.catForTags(row.tags)
-                    if s.manual[key] ~= nil then
-                        res.already = res.already + 1
-                    elseif s.intake == key or (type(s.intakes) == "table" and s.intakes[key] ~= nil)
-                        or (type(s.orders) == "table" and s.orders[key] ~= nil) or special[key] ~= nil
-                        or (jobRole and jobRole(row.c)) or (catAt and catAt(a.x, a.y, a.z)) then
-                        res.claimed = res.claimed + 1
-                    elseif not cat then
-                        res.nomatch = res.nomatch + 1
-                    elseif isFn(St, "TileConflict") and St.TileConflict(site, key, cat) then
-                        res.clash = res.clash + 1
-                    else
-                        local ok, whyM = St.SetManual(site, key, cat)
-                        if ok then
-                            res.labelled = res.labelled + 1
-                            byCat[cat] = (byCat[cat] or 0) + 1
-                        else
-                            res.refused = res.refused + 1
-                            print(LOG .. "label: NPC Crew refused " .. key .. " as " .. cat .. " (" .. tostring(whyM) .. ")")
-                        end
-                    end
-                end
-            end
-        end
-    end
-    local parts = {}
-    for _, cat in ipairs(CAT_ORDER) do if byCat[cat] then parts[#parts + 1] = cat .. " " .. byCat[cat] end end
-    print(string.format("%slabelled %d boxes for the crew (%s); already labelled %d, crew job or zone crates %d, no crew match %d, "
-        .. "tile clash %d, refused %d, outside the crew area %d", LOG, res.labelled, #parts > 0 and table.concat(parts, ", ") or "none", res.already,
-        res.claimed, res.nomatch, res.clash, res.refused, res.outside))
+    local res = labelPass(api, player, site, zone)
+    print(LOG .. res.summary)
     if res.labelled > 0 then
         say(player, "Labelled " .. res.labelled .. (res.labelled == 1 and " box" or " boxes") .. " for the crew", true)
-    elseif res.tagged - res.outside == 0 then
-        say(player, "No tagged Empire boxes in the crew area", false)
+    elseif res.rows - res.outside == 0 then
+        say(player, "No Empire boxes in the crew area", false)
     else
         say(player, "Nothing new to label for the crew", true)
     end
     return res
+end
+
+-- ============================================================
+-- 1b. Empire storage is the crew's storage, all the time (1 Dec 2026)
+-- ============================================================
+-- King, 1 Dec 2026: "i got charles davis to get to felling but he then said he got no axe??? wtf we literally said the
+-- entire empire storage is open for crew for appropriate things". Every base job of NPC Crew (forester, fisher, farmer,
+-- animal keeper, water carrier, cook) looks for its tools and supplies in its bag, the crew's labelled boxes (St.BinsFor)
+-- and the intake, never in the rest of the base. The button above labelled tagged boxes once, so an untagged box, a
+-- fridge, a box placed later or a box 79 filed a drop into stayed invisible. Now every Empire box inside a crew base
+-- area is labelled for that base, untagged ones too (EmpireCrewQoL.catForRow), on the first ten-minute tick after load
+-- and then every game hour. Nothing else changes: a box NPC Crew already labelled or excluded ("never touch"), its
+-- intake, order, fish, yield, manure and ingredient crates and crew-zone crates are left alone, and Empire Sort still
+-- sorts every labelled box (category bins stay normal storage, EmpireSortAll_Config CREW_SKIP_ROLES).
+-- PERFORMANCE: one Storage overview read (EmpireSortAll.storage.list) a game hour, only when NPC Crew runs, on a single
+-- player game, and with the player inside an Empire base (the list is empty elsewhere); writes only boxes that change.
+-- One console line when it labels something.
+CFG.AUTO_LABEL = true
+function EmpireCrewQoL.labelAll(player)
+    if not CFG.AUTO_LABEL or isMP() then return nil end
+    player = player or getSpecificPlayer(0)
+    if not player then return nil end
+    local api = storageApi()
+    if not api then return nil end
+    if not (EmpireSortAll and EmpireSortAll.storage and type(EmpireSortAll.storage.list) == "function") then return nil end
+    local res = labelPass(api, player, nil, nil)
+    if res.labelled > 0 or res.refused > 0 then print(LOG .. "auto: " .. res.summary) end
+    return res
+end
+
+local autoDone = false
+local function autoLabel()
+    local ok, err = pcall(EmpireCrewQoL.labelAll)
+    if not ok then print(LOG .. "auto label failed: " .. tostring(err)) end
+end
+if Events then
+    if Events.EveryTenMinutes then
+        Events.EveryTenMinutes.Add(function() if not autoDone then autoDone = true; autoLabel() end end)
+    end
+    if Events.EveryHours then Events.EveryHours.Add(autoLabel) end
 end
 
 -- ============================================================

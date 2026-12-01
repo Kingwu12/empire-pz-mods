@@ -18,7 +18,7 @@
 --     30 Nov version (done[] without ours[]) is adopted only when every tile of it is painted Empire base or the beacon path.
 --   * From the Empire menu, "Crew area = Empire base": replaces the crew area with the Empire base and its yard and takes
 --     it back under the automatic rule (pressing it is King saying so). "Base yard" in the same menu redraws at once.
---   * Then labels the tagged Empire boxes for the crew (54_CrewQoL) when you stand inside the area.
+--   * Then labels the Empire boxes for the crew (54_CrewQoL) when you stand inside the area (54 also does it every hour).
 --   The crew mod takes at most 64 rectangles per base area. An irregular Empire base is merged into fewer, slightly
 --   larger rectangles (cells of 2, 4, 8... tiles) until it fits. A beacon outside the Empire base gets a one-tile path to
 --   it. JOINING (King's save 30 Nov: 457 of 1304 tiles were in pieces not joined to the beacon): the yard ring joins base

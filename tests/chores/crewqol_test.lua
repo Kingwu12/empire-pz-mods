@@ -170,6 +170,10 @@ EmpireSortAll = {storage = {list = function() return storageRows end}}
 local held = {}
 EmpireAutoChores = {isHeld = function(it) return held[it] == true end}
 
+-- game events: Add records the handler, fire() runs them (54 adds its hourly auto label)
+local function newEvent() local e = {fns = {}}; e.Add = function(f) e.fns[#e.fns + 1] = f end
+  e.fire = function() for _, f in ipairs(e.fns) do f() end end; return e end
+Events = {EveryTenMinutes = newEvent(), EveryHours = newEvent()}
 assert(load(SRC2, "EmpireSortAll_Config"))()
 assert(load(SRC, "54_CrewQoL"))()
 expect("load line printed", lastLine("[EmpireQoL] Crew QoL loaded") ~= nil)
@@ -206,7 +210,7 @@ box("untagged", 18, 10, nil)
 
 local r1 = EmpireQoL_CrewLabelBoxes(P)
 local man = SITES[SITEKEY].storage.manual
-expect("B labels 5 new boxes", r1 and r1.labelled == 5)
+expect("B labels 6 new boxes (one untagged)", r1 and r1.labelled == 6 and r1.untagged == 1)
 expect("B Gun -> weapons, Ammo+Mags -> ammo", man["10:10:0:1"] == "weapons" and man["11:10:0:1"] == "ammo")
 expect("B Gun+Ammo tie -> weapons", man["12:10:0:1"] == "weapons")
 expect("B Perishable -> fresh, Books+SkillBooks+Misc -> literature", man["13:10:0:1"] == "fresh" and man["15:10:0:1"] == "literature")
@@ -217,14 +221,14 @@ expect("B intake, order, fish, ingredient and crew-zone crates are left alone", 
   and man["22:20:0:1"] == nil and man["23:20:0:1"] == nil and man["24:20:0:1"] == nil and man["25:20:0:1"] == nil and man["40:40:0:1"] == nil)
 expect("B NPC Crew's refusal is counted and said", r1.refused == 2 and lastLine("refused 44:44:0:1 as tools (otherbase)") ~= nil)
 expect("B boxes outside the crew area are skipped", r1.outside == 1 and man["200:10:0:1"] == nil)
-expect("B placed ammo and untagged boxes are not touched", man["17:10:0:1"] == nil and man["18:10:0:1"] == nil)
+expect("B a placed ammo box is not touched; an untagged box becomes misc", man["17:10:0:1"] == nil and man["18:10:0:1"] == "misc")
 expect("B every write went to the current site (no stale copy)", staleWrites == 0)
-expect("B halo and console line", lastHalo().msg == "Labelled 5 boxes for the crew" and lastHalo().col == "green"
-  and lastLine("labelled 5 boxes for the crew (fresh 1, weapons 2, ammo 1, literature 1)") ~= nil)
+expect("B halo and console line", lastHalo().msg == "Labelled 6 boxes for the crew" and lastHalo().col == "green"
+  and lastLine("labelled 6 boxes for the crew (fresh 1, weapons 2, ammo 1, literature 1, misc 1; 1 had no Empire tag)") ~= nil)
 local calls1 = #setCalls
 local r2 = EmpireQoL_CrewLabelBoxes(P)
-expect("B running it again labels nothing", r2.labelled == 0 and r2.already == 6 and #setCalls == calls1 + 1
-  and lastHalo().msg == "Nothing new to label for the crew" and lastLine("labelled 0 boxes for the crew (none)") ~= nil)
+expect("B running it again labels nothing", r2.labelled == 0 and r2.already == 7 and #setCalls == calls1 + 1
+  and lastHalo().msg == "Nothing new to label for the crew" and lastLine("labelled 0 boxes for the crew (none; 0 had no Empire tag)") ~= nil)
 P.x = 200
 local r3 = EmpireQoL_CrewLabelBoxes(P)
 expect("B outside the crew base area: asks to stand inside, writes nothing", r3 == nil and #setCalls == calls1 + 1
@@ -353,6 +357,78 @@ expect("C ok-check true with NPC Crew", EmpireCrewQoL.armReady() == true)
 local f0 = findCalls
 EmpireQoL_CrewArm(P)
 expect("C item scripts are looked up once per type, not per click", findCalls - f0 <= 1)
+
+-- =========================== D. Empire storage is the crew's storage, every hour (1 Dec 2026) ===========================
+-- King: "he then said he got no axe??? wtf we literally said the entire empire storage is open for crew". Every Empire box
+-- in a crew base area is labelled for the crew by itself (untagged boxes and fridges too), wherever King stands, quietly,
+-- on the first ten-minute tick and every game hour; never on an MP client.
+local listCalls = 0
+local function probeAuto(src, report)
+  local ok, bad = pcall(function()
+    local fails0 = 0
+    local function chk(name, c) if not c then fails0 = fails0 + 1; if report then report(name, false) end elseif report then report(name, true) end end
+    SITES = {[SITEKEY] = {x = 100, y = 100, z = 0, storage = {manual = {["30:30:0:1"] = false}, intake = "31:30:0:1"}}}
+    storageRows, listCalls = {}, 0
+    EmpireSortAll = {storage = {list = function() listCalls = listCalls + 1; return storageRows end}}
+    local function r(name, x, y, tags, kind) local c = container("crate", x, y, 0, 1)
+      storageRows[#storageRows + 1] = {c = c, x = x, y = y, z = 0, tags = tags, kind = kind, canTag = true}; return c end
+    r("axes", 5, 30, {Tools = true}, "tagged")
+    r("plain", 6, 30, nil, "general")          -- an untagged shelf: where the axe sat
+    r("fridge", 7, 30, nil, "fridge")
+    r("compost", 8, 30, nil, "compost")       -- never storage
+    r("never", 30, 30, nil, "general")        -- King set "never touch" in NPC Crew
+    r("intake", 31, 30, nil, "general")       -- the crew's drop crate
+    r("far", 300, 30, nil, "general")         -- outside every crew base area
+    r("bbq", 11, 30, nil, "general").ctype = "barbecue"   -- an appliance is never storage
+    Events = {EveryTenMinutes = newEvent(), EveryHours = newEvent()}
+    EmpireCrewQoL = nil
+    assert(load(src, "54_CrewQoL"))()
+    P.x = 200                                 -- King is out of the crew area (still in the Empire base)
+    local h0 = #halos
+    Events.EveryTenMinutes.fire()
+    Events.EveryTenMinutes.fire()
+    local man = SITES[SITEKEY].storage.manual
+    chk("D the first ten-minute tick labels the crew area's boxes, King anywhere", man["5:30:0:1"] == "tools")
+    chk("D an untagged box is labelled for the crew (misc)", man["6:30:0:1"] == "misc")
+    chk("D a fridge is labelled fresh", man["7:30:0:1"] == "fresh")
+    chk("D a composter, a never-touch box, the intake and a box outside are left alone", man["8:30:0:1"] == nil
+      and man["30:30:0:1"] == false and man["31:30:0:1"] == nil and man["300:30:0:1"] == nil)
+    chk("D a barbecue (an untagged appliance) is never labelled", man["11:30:0:1"] == nil)
+    chk("D only the first ten-minute tick runs it", listCalls == 1)
+    chk("D quiet: no halo, one console line", #halos == h0 and lastLine("auto: labelled 3 boxes for the crew") ~= nil)
+    r("new", 9, 30, nil, "general")           -- a box placed later (or one 79 filed a drop into)
+    Events.EveryHours.fire()
+    chk("D every game hour: a new box is labelled", SITES[SITEKEY].storage.manual["9:30:0:1"] == "misc")
+    local nl = #lines
+    Events.EveryHours.fire()
+    chk("D nothing new: no console line", #lines == nl)
+    mp = true
+    r("mp", 10, 30, nil, "general")
+    Events.EveryHours.fire()
+    mp = false
+    chk("D an MP client labels nothing", SITES[SITEKEY].storage.manual["10:30:0:1"] == nil)
+    P.x = 30
+    return fails0
+  end)
+  if not ok then if report then report("D probe error " .. tostring(bad), false) end return false end
+  return bad == 0
+end
+expect("D the auto label probe passes on the real source", probeAuto(SRC, expect))
+local MUTANTS_D = {
+  {"untagged boxes skipped", '    return "misc"\nend', '    return nil\nend'},
+  {"fridges not fresh", 'if row.kind == "fridge" or row.kind == "freezer" then return "fresh" end', ''},
+  {"composters labelled", 'if row.kind == "compost" then return nil end', ''},
+  {"only the base King stands in", 'if not onlySite then site, zone = crewBaseAt(api, row.x, row.y, row.z) end', ''},
+  {"no hourly pass", 'if Events.EveryHours then Events.EveryHours.Add(autoLabel) end', ''},
+  {"every ten minutes", 'if not autoDone then autoDone = true; autoLabel() end', 'autoLabel()'},
+  {"appliances labelled", 'if row.c and notStorage(row.c) then return nil end', ''},
+  {"MP clients label", 'if not CFG.AUTO_LABEL or isMP() then return nil end', 'if not CFG.AUTO_LABEL then return nil end'},
+}
+for _, mu in ipairs(MUTANTS_D) do
+  local a, b = SRC:find(mu[2], 1, true)
+  if not a then expect("D mutation '" .. mu[1] .. "' applies", false)
+  else expect("D mutation '" .. mu[1] .. "' is caught", probeAuto(SRC:sub(1, a - 1) .. mu[3] .. SRC:sub(b + 1)) == false) end
+end
 
 realprint(string.format("%d checks, %d failed", n, fails))
 if fails > 0 then os.exit(1) end

@@ -466,6 +466,15 @@ books, so the first day shows today's numbers only.
   tool). Same base storage and NEVER list as the restock; never favourites, broken tools or anything in a bag. On the
   hourly pass and right after a job is given (assign, Crew economy window, Best jobs). One console line per tool:
   `[EmpireCrewTools] Charles Davis: Axe from Crate at 6120,5230`. `69_CrewRestock.lua` (tools), `crewtools_test.lua`.
+- Every Empire box in a crew base area is the crew's storage. NPC Crew's base jobs look for tools and supplies only in
+  their bag, the crew's labelled boxes and the collection crate. So every Empire box inside a crew base area is
+  labelled for that base by itself: on the first ten-minute tick after load, then every game hour, wherever King
+  stands. Untagged boxes become "misc", fridges and freezers "fresh"; composters never. That covers what the tool fetch
+  above does not: saplings, rope, bait, nets, chum, seeds, feed, buckets, fuel. It also covers what hands off files
+  into an untagged box. Left alone: boxes NPC Crew already labelled or set to "never touch", and its collection,
+  order, fish, yield, manure and ingredient crates. Empire Sort still sorts every labelled box. One console line when it
+  labels something: `[EmpireQoL] Crew QoL: auto: labelled 3 boxes for the crew (...)`. `54_CrewQoL.lua`
+  (labelAll), `crewqol_test.lua` section D.
 
 ## Best jobs (80_CrewPlanner)
 
