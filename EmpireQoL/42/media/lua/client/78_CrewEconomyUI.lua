@@ -691,14 +691,18 @@ function UI.buildHeader()
 end
 
 -- ---------- the tab strip ----------
-UI.TABS = { { key = "crew", label = "Crew" }, { key = "production", label = "Economy", short = "Econ" },
-    { key = "stock", label = "Stock" }, { key = "hands", label = "Hands off", short = "Hands" } }
+UI.TABS = { { key = "crew", label = "Crew" }, { key = "areas", label = "Work areas", short = "Areas" },
+    { key = "production", label = "Economy", short = "Econ" }, { key = "stock", label = "Stock" },
+    { key = "hands", label = "Hands off", short = "Hands" } }
 -- a short hint beside the tabs (a shorter one when it does not fit); the whole sentence is its hover
-UI.TAB_HINT = { crew = "Click a card for details.", production = "Red holds a chain up.", stock = "Soonest to run out first.",
+UI.TAB_HINT = { crew = "Click a card for details.", areas = "Draw an area, then pick who works it.", production = "Red holds a chain up.", stock = "Soonest to run out first.",
     hands = "Amber needs you." }
-UI.TAB_HINT_SHORT = { crew = "Pick a card.", production = "Red: held up.", stock = "Soonest first.", hands = "Amber: you." }
+UI.TAB_HINT_SHORT = { crew = "Pick a card.", areas = "Draw, then pick.", production = "Red: held up.", stock = "Soonest first.", hands = "Amber: you." }
 UI.TAB_TIP = {
     crew = "Click a card for details. Assign changes the job; the standing order is what gets kept in stock.",
+    areas = "Every place the crew work: trees to clear, trees to plant, the wood yard, fishing spots, farm fields, animal"
+        .. " pens and water runs. Draw marks one out with NPC Crew's own tool; Who works it gives it to a crew member, who"
+        .. " starts right away.",
     production = "What goes into the pipeline and what comes out, a day (the 7-day average; today in small). Under it each"
         .. " chain step by step: red holds it up, with the reason and the button that sets it right.",
     stock = "Everything the crew make or use, soonest to run out first. Net is made minus used, a day.",
@@ -721,6 +725,13 @@ function UI.buildTabs()
         elseif key == "hands" then
             local n = #(((d.hands or {}).needs) or {})
             return n > 0 and { n = tostring(n), col = C.amberFill } or nil
+        elseif key == "areas" then
+            -- areas nobody works (a wood yard is every forester's)
+            local n = 0
+            for _, k in ipairs(((d.areas or {}).kinds) or {}) do
+                if not k.shared then for _, a in ipairs(k.areas or {}) do if #(a.workers or {}) == 0 then n = n + 1 end end end
+            end
+            return n > 0 and { n = tostring(n), col = C.amberFill } or nil
         end
         local n = 0
         for _, r in ipairs(d.stock or {}) do if r.daysLeft and r.daysLeft < CFG.LOW_DAYS then n = n + 1 end end
@@ -732,15 +743,17 @@ function UI.buildTabs()
         local m = win.m
         local x = 0
         -- the window's tab font; when the tabs do not fit the strip (big font scales, a narrow window): smaller text,
-        -- then the short names, then less padding. A tab never runs out of its strip.
+        -- then the short names, then less padding. A tab never runs out of its strip. A count shrinks with its tab's
+        -- text (never bigger than the window's text).
         local badges = {}
         for _, t in ipairs(UI.TABS) do badges[t.key] = self:badge(t.key) end
+        local function countF(f) return (T.h(f) < m.fh) and f or m.F end
         local function total(f, short, pad)
             local s = 0
             for _, t in ipairs(UI.TABS) do
                 local b = badges[t.key]
                 s = s + T.w(f, short and (t.short or t.label) or t.label) + 2 * pad + m.gap
-                    + (b and (T.w(m.F, b.n) + 2 * m.bp + m.gap) or 0)
+                    + (b and (T.w(countF(f), b.n) + 2 * m.bp + m.gap) or 0)
             end
             return s
         end
@@ -751,10 +764,11 @@ function UI.buildTabs()
             if total(hf, short, tp) <= self.width then break end
         end
         local ty = floor((self.height - T.h(hf)) / 2)
+        local bf = countF(hf)
         for _, t in ipairs(UI.TABS) do
             local b = badges[t.key]
             local label = short and (t.short or t.label) or t.label
-            local bw = b and (T.w(m.F, b.n) + 2 * m.bp) or 0
+            local bw = b and (T.w(bf, b.n) + 2 * m.bp) or 0
             local w = T.w(hf, label) + 2 * tp + (b and (bw + m.gap) or 0)
             local on = win.tab == t.key
             self:fill(x, 0, w, self.height, on and C.tabOn or C.tab, 0.92)
@@ -762,9 +776,9 @@ function UI.buildTabs()
             self:text(label, x + tp, ty, on and C.white or C.text, hf)
             if b then
                 local bx = x + tp + T.w(hf, label) + m.gap
-                local by = floor((self.height - m.fh) / 2)
-                self:fill(bx, by - 1, bw, m.fh + 2, b.col, 0.95)
-                self:text(b.n, bx + m.bp, by, C.white, m.F)
+                local by = floor((self.height - T.h(bf)) / 2)
+                self:fill(bx, by - 1, bw, T.h(bf) + 2, b.col, 0.95)
+                self:text(b.n, bx + m.bp, by, C.white, bf)
             end
             self:hit(x, 0, w, self.height, "tab", t.key)
             x = x + w + m.gap
@@ -775,6 +789,7 @@ function UI.buildTabs()
         if win.tab == "crew" and #((win.data or {}).rows or {}) == 0 then hint = "" end
         if win.tab == "production" and not self:badge("production") then hint = "" end
         if win.tab == "hands" and not self:badge("hands") then hint = "" end
+        if win.tab == "areas" and (win.data or {}).areas and ((win.data.areas.why) ~= nil) then hint = "" end
         if T.w(m.F, hint) > self.width - hx then hint = UI.TAB_HINT_SHORT[win.tab] or "" end
         if hint ~= "" and T.w(m.F, hint) <= self.width - hx then
             self:text(hint, hx, floor((self.height - m.fh) / 2), C.dim, m.F)
@@ -2201,6 +2216,321 @@ function UI.buildHands()
     return Hn
 end
 
+-- ---------- Work areas tab (1 Dec 2026) ----------
+-- King: "like can you not mix the empire our own code wiht the original crew npc UIs? ... and of course we need zone
+-- define inside the fucking UI....". Every work area the crew need, in our own window: on the left the kinds, each named
+-- for what it does, with how many areas it has and whether anybody works them; on the right the picked kind: what it
+-- does, its Draw button (NPC Crew's own drag tool; the window steps aside and opens again on the new area), and each
+-- area as a card (name, size, where, who works it) with Who works it (the crew of that base, best fit first; a click
+-- gives them the area and starts them) and Delete (asks once more). 63 holds the data and NPC Crew's calls.
+function UI.buildAreas()
+    local function button(p, x, y, w, label, col, kind, data, tip, m)
+        p:fill(x, y, w, m.btnH, col, 0.95)
+        p:line(x, y, w, m.btnH, (col == C.on or col == C.tabOn) and C.selLine or C.line, 0.9)
+        local s = T.fit(m.F, label, w - 2 * m.bp)
+        p:text(s, x + floor((w - T.w(m.F, s)) / 2), y + floor((m.btnH - m.fh) / 2), C.white, m.F)
+        p:hit(x, y, w, m.btnH, kind, data, tip)
+    end
+    -- whole blocks, scrolled a block at a time (the Hands off tab's way); focus: a block to bring into view once
+    local function scrollBlocks(p, blocks, m)
+        local h = p.height
+        local acc, lastFirst = 0, #blocks
+        for k = #blocks, 1, -1 do
+            if acc + blocks[k].h > h then break end
+            acc = acc + blocks[k].h
+            lastFirst = k
+        end
+        p.lastFirst = math.max(1, lastFirst)
+        if p.focus ~= nil then
+            for k, b in ipairs(blocks) do
+                if b.focus == p.focus then p.first = k end
+            end
+            p.focus = nil
+        end
+        p.first = clamp(p.first or 1, 1, p.lastFirst)
+        local y, fit = 0, 0
+        for k = p.first, #blocks do
+            if y + blocks[k].h > h then break end
+            blocks[k].draw(p, y)
+            y = y + blocks[k].h
+            fit = fit + 1
+        end
+        p.fit, p.total = fit, #blocks
+        D.scrollbar(p, p.width - m.sb, 0, m.sb, h, p.first, #blocks - p.lastFirst + 1, #blocks)
+    end
+    local function scrollHit(p, h, y)
+        local d = h.data
+        if y < d.ty then p.first = clamp((p.first or 1) - math.max(1, (p.fit or 1) - 1), 1, p.lastFirst or 1)
+        elseif y > d.ty + d.th then p.first = clamp((p.first or 1) + math.max(1, (p.fit or 1) - 1), 1, p.lastFirst or 1) end
+        p:build()
+    end
+    local function viewOf(win)
+        return (win.data or {}).areas or { bases = {}, kinds = {}, why = "Work areas can't be shown right now." }
+    end
+
+    -- the left column: the bases (when more than one) and the kinds of area
+    local Ak = UI.Panel:derive("EmpireCrewEconAreaKinds")
+    UI.AreaKinds = Ak
+    function Ak:build()
+        self:begin()
+        local win = self.win
+        local m = win.m
+        local G = m.gap
+        local W = self.width - m.sb - G
+        local v = viewOf(win)
+        local blocks = {}
+        if #(v.bases or {}) > 1 then
+            blocks[#blocks + 1] = { h = m.fh + m.bp, draw = function(p, y) p:text("Base", 0, y, C.dim, m.F) end }
+            for _, b in ipairs(v.bases) do
+                local on = b.sk == v.sk
+                local label = T.fit(m.F, tostring(b.name) .. " (" .. tostring(b.n) .. " crew)", W - 2 * m.bp)
+                blocks[#blocks + 1] = { h = m.btnH + m.bp, draw = function(p, y)
+                    p:fill(0, y, W, m.btnH, on and C.tabOn or C.tab, 0.92)
+                    p:line(0, y, W, m.btnH, on and C.selLine or C.line, 0.8)
+                    p:text(label, m.bp, y + floor((m.btnH - m.fh) / 2), on and C.white or C.text, m.F)
+                    p:hit(0, y, W, m.btnH, "base", b.sk, "The work areas of " .. tostring(b.name) .. ".")
+                end }
+            end
+            blocks[#blocks + 1] = { h = G, draw = function() end }
+        end
+        for _, k in ipairs(v.kinds or {}) do
+            local on = k.key == win.areaKind
+            local n, idle = #(k.areas or {}), 0
+            if not k.shared then for _, a in ipairs(k.areas or {}) do if #(a.workers or {}) == 0 then idle = idle + 1 end end end
+            local sub, short, tone
+            if n == 0 then sub, tone = "None yet", C.faint
+            elseif idle == n then
+                sub, short, tone = (n == 1) and "1 area, nobody on it" or (n .. " areas, nobody on them"), n .. " with nobody", C.warn
+            elseif idle > 0 then sub, short, tone = n .. " areas, " .. idle .. " with nobody", idle .. " of " .. n .. " with nobody", C.warn
+            else sub, tone = (n == 1) and "1 area" or (n .. " areas"), C.dim end
+            local ch = 2 * m.fh + 2 * m.bp
+            local subW = (short and T.w(m.F, sub) > W - 2 * m.bp) and short or sub
+            local title, subS = T.fit(m.F, k.title, W - 2 * m.bp), T.fit(m.F, subW, W - 2 * m.bp)
+            blocks[#blocks + 1] = { h = ch + G, focus = k.key, draw = function(p, y)
+                p:fill(0, y, W, ch, on and C.cardSel or C.card, 0.92)
+                p:line(0, y, W, ch, on and C.selLine or C.line, 0.85)
+                p:text(title, m.bp, y + m.bp, C.white, m.F)
+                p:text(subS, m.bp, y + m.bp + m.fh, tone, m.F)
+                p:hit(0, y, W, ch, "kind", k.key, k.title .. ": " .. tostring(k.line) .. ((subS ~= sub) and (" " .. sub .. ".") or ""))
+            end }
+        end
+        scrollBlocks(self, blocks, m)
+    end
+    function Ak:onHit(h, x, y)
+        local win = self.win
+        if h.kind == "kind" then win:onAreaKind(h.data)
+        elseif h.kind == "base" then win:onAreaBase(h.data)
+        elseif h.kind == "scroll" then scrollHit(self, h, y) end
+    end
+    function Ak:onWheel(dir)
+        self.first = clamp((self.first or 1) + dir, 1, self.lastFirst or 1)
+        self:build()
+    end
+
+    -- the right side: the picked kind, its buttons, its areas and the worker pick
+    local Al = UI.Panel:derive("EmpireCrewEconAreaList")
+    UI.AreaList = Al
+    function Al:build()
+        self:begin()
+        local win = self.win
+        local m = win.m
+        local G, P = m.gap, m.pad
+        local W = self.width - m.sb - G
+        local v = viewOf(win)
+        local k = nil
+        for _, x in ipairs(v.kinds or {}) do if x.key == win.areaKind then k = x end end
+        k = k or (v.kinds or {})[1]
+        local blocks = {}
+        local function para(s, col, maxL, font, fh)
+            s = tostring(s or "")
+            font, fh = font or m.F, fh or m.fh
+            local ls = T.wrap(font, s, W, maxL)
+            local cut = table.concat(ls, " ") ~= s
+            blocks[#blocks + 1] = { h = #ls * fh + G, draw = function(p, y)
+                for i, l in ipairs(ls) do p:text(l, 0, y + (i - 1) * fh, col, font) end
+                if cut then p:hit(0, y, W, #ls * fh, "line", nil, s) end
+            end }
+        end
+        if not k then
+            local why = v.why or "Work areas can't be shown right now."
+            para("Work areas", C.white, 1, m.H, m.hh)
+            para(why, C.warn, 4)
+            if why == "Work areas can't be shown right now." then
+                para("Close this window and open it again. If this stays, the game's console log says why.", C.dim, 3)
+            end
+            return scrollBlocks(self, blocks, m)
+        end
+        para(k.title, C.white, 1, m.H, m.hh)
+        para(k.line, C.dim, 4)
+        local msg = win.areasMsg
+        if msg and msg.text ~= "" then para(msg.text, (msg.ok == true and C.ok) or (msg.ok == false and C.bad) or C.dim, 3) end
+        if v.why then
+            para(v.why, C.warn, 4)
+            return scrollBlocks(self, blocks, m)
+        end
+        -- Draw (and NPC Crew's own pickers for this kind), as many to a row as fit
+        local btns = { { label = k.draw.label, tip = k.draw.tip, kind = "draw", col = C.on } }
+        for _, e in ipairs(k.extra or {}) do btns[#btns + 1] = { label = e.label, tip = e.tip, kind = "extra", data = e.key, col = C.tab } end
+        local row, rx = {}, 0
+        local function flush()
+            local r = row
+            blocks[#blocks + 1] = { h = m.btnH + G, draw = function(p, y)
+                for _, b in ipairs(r) do button(p, b.x, y, b.w, b.label, b.col, b.kind, b.data, b.tip, m) end
+            end }
+            row, rx = {}, 0
+        end
+        for _, b in ipairs(btns) do
+            b.w = math.min(T.w(m.F, b.label) + 2 * P, W)
+            if #row > 0 and rx + G + b.w > W then flush() end
+            b.x = (#row > 0) and (rx + G) or 0
+            rx = b.x + b.w
+            row[#row + 1] = b
+        end
+        if #row > 0 then flush() end
+        if k.note then para(k.note, C.dim, 2) end
+        local n = #(k.areas or {})
+        blocks[#blocks + 1] = { h = m.fh + G + 2, draw = function(p, y)
+            p:text((n == 0) and "No areas yet" or ("Areas here (" .. n .. ")"), 0, y, C.white, m.F)
+            p:fill(0, y + m.fh + 1, W, 1, C.line, 0.8)
+        end }
+        if n == 0 then
+            local how = "Use the button above to mark one out."
+            if k.key == "pen" then how = "Draw a pen with the game's own animal zone tool; it shows here."
+            elseif k.key == "water" then how = "Make a list in NPC Crew's water window; it shows here." end
+            para(how, C.faint, 3)
+        end
+        local pickW = k.shared and 0 or (T.w(m.F, "Who works it") + 2 * P)
+        local delW = k.noDelete and 0 or (math.max(T.w(m.F, "Delete"), T.w(m.F, "Really delete?")) + 2 * P)
+        local bwAll = pickW + delW + ((pickW > 0 and delW > 0) and G or 0)
+        local side = bwAll > 0 and (W - 2 * m.bp - bwAll - G) >= floor(W * 0.5)
+        local tw = side and (W - 2 * m.bp - bwAll - G) or (W - 2 * m.bp)
+        local gapX = math.max(2 * G, T.w(m.F, "  "))
+        for _, ar in ipairs(k.areas or {}) do
+            local lines = {}
+            local sizeS = ar.size or ""
+            local nameW = tw - ((sizeS ~= "") and (T.w(m.F, sizeS) + gapX) or 0)
+            if nameW >= floor(tw * 0.5) then
+                lines[1] = { T.fit(m.F, ar.name, nameW), C.white, right = (sizeS ~= "") and sizeS or nil }
+            else
+                lines[1] = { T.fit(m.F, ar.name, tw), C.white }
+                if sizeS ~= "" then lines[#lines + 1] = { T.fit(m.F, sizeS, tw), C.dim } end
+            end
+            if ar.where then lines[#lines + 1] = { T.fit(m.F, ar.where, tw), C.dim } end
+            local who, whoS
+            local names = ar.workers or {}
+            if #names == 0 then
+                who = k.shared and "No forester at this base yet" or "Nobody works it yet"
+                whoS = who
+            else
+                local pre = k.shared and "Logs from: " or "Worked by: "
+                who = pre .. table.concat(names, ", ")
+                whoS = who
+                for keep = #names - 1, 1, -1 do
+                    if table.concat(T.wrap(m.F, whoS, tw, 2), " ") == whoS then break end
+                    local shown = {}
+                    for i = 1, keep do shown[i] = names[i] end
+                    whoS = pre .. table.concat(shown, ", ") .. " and " .. (#names - keep) .. " more"
+                end
+            end
+            local whoL = T.wrap(m.F, whoS, tw, 2)
+            for _, l in ipairs(whoL) do lines[#lines + 1] = { l, (#ar.workers > 0) and C.text or C.warn } end
+            local full = ar.name .. (sizeS ~= "" and (", " .. sizeS) or "") .. (ar.where and (". " .. ar.where) or "") .. ". " .. who .. "."
+            local cut = false
+            for _, l in ipairs(lines) do if l[1]:find("...", 1, true) then cut = true end end
+            if table.concat(whoL, " ") ~= who then cut = true end   -- the hover has every name
+            local textH = #lines * m.fh
+            local btnRow = (bwAll > 0 and not side) and (m.btnH + m.bp) or 0
+            local ch = math.max(textH, side and m.btnH or 0) + btnRow + 2 * m.bp
+            local armed = win.areaArm == ar.id
+            local picking = win.areaPick == ar.id
+            blocks[#blocks + 1] = { h = ch + G, focus = ar.id, draw = function(p, y)
+                local sel = win.areaSel == ar.id
+                p:fill(0, y, W, ch, sel and C.cardSel or C.card, 0.92)
+                p:line(0, y, W, ch, sel and C.selLine or C.line, 0.85)
+                local ty = side and (y + floor((ch - textH) / 2)) or (y + m.bp)
+                for i, l in ipairs(lines) do
+                    p:text(l[1], m.bp, ty + (i - 1) * m.fh, l[2], m.F)
+                    if l.right then p:text(l.right, m.bp + tw - T.w(m.F, l.right), ty + (i - 1) * m.fh, C.dim, m.F) end
+                end
+                p:hit(0, y, side and (W - m.bp - bwAll - G) or W, side and ch or (m.bp + textH), "area", ar.id, cut and full or nil)
+                local bx, by = W - m.bp - bwAll, y + floor((ch - m.btnH) / 2)
+                if not side then bx, by = m.bp, y + 2 * m.bp + textH end
+                if pickW > 0 then
+                    button(p, bx, by, pickW, "Who works it", picking and C.tabOn or C.on, "pick", ar.id,
+                        picking and "Close the list." or "Pick who works this area. They start right away.", m)
+                    bx = bx + pickW + G
+                end
+                if delW > 0 then
+                    button(p, bx, by, delW, armed and "Really delete?" or "Delete", armed and C.redBtn or C.tab, "delete", ar.id,
+                        armed and "Press again to delete it. Trees, crops and logs stay where they are."
+                        or "Delete this area. It asks once more.", m)
+                end
+            end }
+            if picking then
+                local list = (win.data or {}).pick or {}
+                local head = (#list > 0) and "Who works it? Best fit first:" or "Nobody from the crew is at this base right now."
+                local headS = T.fit(m.F, head, W - P)
+                blocks[#blocks + 1] = { h = m.fh + m.bp, draw = function(p, y)
+                    p:text(headS, P, y, (#list > 0) and C.text or C.warn, m.F)
+                end }
+                local gw = T.w(m.F, "Pick") + 2 * P
+                local inner = W - P - 2 * m.bp - gw - G
+                local whys = {}
+                local nmW = 0
+                for i, c in ipairs(list) do
+                    nmW = math.max(nmW, T.w(m.F, c.name))
+                    whys[i] = c.busy and (M.cap(c.busy) .. ". " .. tostring(c.why or "")) or tostring(c.why or "")
+                end
+                nmW = math.min(nmW, floor(inner * 0.45))
+                local one = true
+                for i, c in ipairs(list) do
+                    if T.w(m.F, c.name) > nmW or T.w(m.F, whys[i]) > inner - nmW - gapX then one = false end
+                end
+                local rh = one and (m.btnH + 2) or math.max(m.btnH + 2, 2 * m.fh + 2 * m.bp)
+                for i, c in ipairs(list) do
+                    local why = whys[i]
+                    local nmS = T.fit(m.F, c.name, one and nmW or inner)
+                    local whyS = T.fit(m.F, why, one and (inner - nmW - gapX) or inner)
+                    local col = c.works and C.ok or (c.busy and C.warn or C.dim)
+                    blocks[#blocks + 1] = { h = rh, draw = function(p, y)
+                        p:fill(P, y, W - P, rh, (i % 2 == 0) and C.zebra or C.tile, 0.9)
+                        if one then
+                            local tyy = y + floor((rh - m.fh) / 2)
+                            p:text(nmS, P + m.bp, tyy, C.white, m.F)
+                            p:text(whyS, P + m.bp + nmW + gapX, tyy, col, m.F)
+                        else
+                            local tyy = y + floor((rh - 2 * m.fh) / 2)
+                            p:text(nmS, P + m.bp, tyy, C.white, m.F)
+                            p:text(whyS, P + m.bp, tyy + m.fh, col, m.F)
+                        end
+                        local tip = "Give " .. c.name .. " this area. They start right away."
+                        if nmS ~= c.name or whyS ~= why then tip = c.name .. ": " .. why .. ". " .. tip end
+                        p:hit(P, y, W - P - gw - m.bp, rh, "assign", c.uid, tip)
+                        button(p, W - m.bp - gw, y + floor((rh - m.btnH) / 2), gw, "Pick", C.on, "assign", c.uid, tip, m)
+                    end }
+                end
+                blocks[#blocks + 1] = { h = G, draw = function() end }
+            end
+        end
+        scrollBlocks(self, blocks, m)
+    end
+    function Al:onHit(h, x, y)
+        local win = self.win
+        if h.kind == "draw" then win:onAreaDraw()
+        elseif h.kind == "extra" then win:onAreaExtra(h.data)
+        elseif h.kind == "area" then win:onAreaSelect(h.data)
+        elseif h.kind == "pick" then win:onAreaPick(h.data)
+        elseif h.kind == "delete" then win:onAreaDelete(h.data)
+        elseif h.kind == "assign" then win:onAreaAssign(h.data)
+        elseif h.kind == "scroll" then scrollHit(self, h, y) end
+    end
+    function Al:onWheel(dir)
+        self.first = clamp((self.first or 1) + dir, 1, self.lastFirst or 1)
+        self:build()
+    end
+    return Ak, Al
+end
+
 -- ---------- the window ----------
 function UI.buildWindow()
     local Win = ISCollapsableWindow:derive("EmpireCrewEconomyUI")
@@ -2213,6 +2543,7 @@ function UI.buildWindow()
         o.lastMs, o.lastGm = 0, nil
         o.msg, o.msgOk = nil, true
         o.tab = UI.tab or "crew"
+        o.areaKind = UI.areaKind or "clear"
         o.filter = UI.filter or "all"
         o.minimumWidth, o.minimumHeight = CFG.MIN_W, CFG.MIN_H
         o:setResizable(true)
@@ -2249,6 +2580,12 @@ function UI.buildWindow()
         self.prodView = add(self, UI.Prod:new(0, 0, 10, 10, self))
         self.stockView = add(self, UI.Stock:new(0, 0, 10, 10, self))
         self.handsView = add(self, UI.Hands:new(0, 0, 10, 10, self))
+        self.areasView = ISPanel:new(0, 0, 10, 10)
+        self.areasView:initialise()
+        self.areasView:noBackground()
+        self:addChild(self.areasView)
+        self.areaKinds = add(self.areasView, UI.AreaKinds:new(0, 0, 10, 10, self))
+        self.areaList = add(self.areasView, UI.AreaList:new(0, 0, 10, 10, self))
         -- the tab row last: its hover box hangs over the content below it and must draw on top
         self.tabStrip = add(self, UI.Tabs:new(0, 0, 10, 10, self))
         self:layout()
@@ -2308,8 +2645,11 @@ function UI.buildWindow()
         local cy = ty + tabH + G
         if not fits then cy = by + m.btnH + G end
         local ch = H - cy - P - rh
-        for _, v in ipairs({ self.crewView, self.prodView, self.stockView, self.handsView }) do set(v, P, cy, W - 2 * P, ch) end
+        for _, v in ipairs({ self.crewView, self.prodView, self.stockView, self.handsView, self.areasView }) do
+            set(v, P, cy, W - 2 * P, ch)
+        end
         self:layoutCrew()
+        self:layoutAreas()
         self.laidW, self.laidH = W, H
     end
 
@@ -2332,6 +2672,18 @@ function UI.buildWindow()
         self.detail:layout()
     end
 
+    -- the Work areas tab: the kinds on the left (wide enough for their names), the picked kind on the right
+    function Win:layoutAreas()
+        local m = self.m
+        local G = m.gap
+        local cw, ch = self.areasView.width, self.areasView.height
+        local want = 0
+        for _, s in ipairs({ "Clear trees", "Fishing spot", "2 areas, 1 with nobody" }) do want = math.max(want, T.w(m.F, s)) end
+        local lw = clamp(want + 2 * m.bp + m.sb + 2 * G, floor(cw * 0.22), floor(cw * 0.36))
+        set(self.areaKinds, 0, 0, lw, ch)
+        set(self.areaList, lw + G, 0, cw - lw - G, ch)
+    end
+
     function Win:rebuild()
         local on = false
         local W = EmpireCrewWork
@@ -2342,7 +2694,7 @@ function UI.buildWindow()
         self.workBtn.backgroundColor = { r = c[1], g = c[2], b = c[3], a = 0.9 }
         -- the header, the tab row and the shown tab only: a hidden tab is built when it is shown (showTab refreshes)
         local shown = { crew = { self.roster, self.detail }, production = { self.prodView }, stock = { self.stockView },
-                        hands = { self.handsView } }
+                        hands = { self.handsView }, areas = { self.areaKinds, self.areaList } }
         local list = { self.header, self.tabStrip }
         for _, p in ipairs(shown[self.tab] or shown.crew) do list[#list + 1] = p end
         for _, p in ipairs(list) do
@@ -2389,6 +2741,37 @@ function UI.buildWindow()
         d.chainRows = safe("chain rows", {}, M.chainRows, d.chains or d.fallback, d.rows, player) or {}
         -- the Hands off tab: what 79 has set up and what only King can do (its badge counts those)
         d.hands = safe("hands off", nil, M.handsOff, player)
+        -- the Work areas tab: the areas of a base (its badge counts the ones nobody works), and the worker pick when open
+        local av, awhy = safe("work areas", nil, M.workAreas, player, self.areaSk)
+        if type(av) ~= "table" then
+            -- a plain reason (63 not loaded, multiplayer) as it is; an error (76 printed it to the console) in plain words
+            local why = (type(awhy) == "string" and awhy ~= "" and not awhy:find("could not do that", 1, true)) and awhy or nil
+            av = { bases = {}, kinds = {}, why = why or "Work areas can't be shown right now." }
+        end
+        d.areas = av
+        if av.sk then self.areaSk = av.sk end
+        local kind = nil
+        for _, k in ipairs(av.kinds or {}) do if k.key == self.areaKind then kind = k end end
+        if not kind and (av.kinds or {})[1] then kind = av.kinds[1]; self.areaKind = kind.key end
+        local has = {}
+        for _, ar in ipairs((kind or {}).areas or {}) do has[ar.id] = true end
+        if self.areaSel ~= nil and not has[self.areaSel] then self.areaSel = nil end
+        if self.areaPick ~= nil and not has[self.areaPick] then self.areaPick = nil end
+        if self.areaArm ~= nil and not has[self.areaArm] then self.areaArm = nil end
+        d.pick = nil
+        if self.areaPick ~= nil and kind and not kind.shared then
+            local list = safe("area workers", {}, M.areaWorkers, player, av.sk, kind.key, self.areaPick)
+            list = type(list) == "table" and list or {}
+            -- the member King asked for (a refusal's button) first
+            for i, c in ipairs(list) do
+                if self.areaPrefer ~= nil and c.uid == self.areaPrefer and i > 1 then
+                    table.remove(list, i)
+                    table.insert(list, 1, c)
+                    break
+                end
+            end
+            d.pick = list
+        end
         self.data = d
         self.tileList = UI.tiles(d)
         self.info = {}
@@ -2468,12 +2851,13 @@ function UI.buildWindow()
         local ok = false
         for _, t in ipairs(UI.TABS) do if t.key == key then ok = true end end
         if not ok then key = "crew" end
-        if key ~= self.tab then self.prodMsg, self.handsMsg = nil, nil end
+        if key ~= self.tab then self.prodMsg, self.handsMsg, self.areasMsg, self.areaArm = nil, nil, nil, nil end
         self.tab, UI.tab = key, key
         self.crewView:setVisible(key == "crew")
         self.prodView:setVisible(key == "production")
         self.stockView:setVisible(key == "stock")
         self.handsView:setVisible(key == "hands")
+        self.areasView:setVisible(key == "areas")
         if key == "crew" then UI.portraitClaim(self.detail, opening and "open" or "tab") else UI.portraitHide(self.detail) end
         if opening then self:rebuild() else self:refresh(false) end
     end
@@ -2531,6 +2915,7 @@ function UI.buildWindow()
         local fix, uid = (UI.fixNow(self)), self.sel
         if not (fix and uid) then return end
         local ok, msg, how = M.runSetup(player(self), uid, fix)
+        if ok and how == "areas" then return end
         if ok and how == "tool" then
             print(TAG .. tostring(msg))
             self:close()
@@ -2546,6 +2931,7 @@ function UI.buildWindow()
         local fix = type(row) == "table" and row.fix or nil
         if not fix then return end
         local ok, msg, how = M.runStep(player(self), fix)
+        if ok and how == "areas" then return end
         if ok and how == "tool" then
             print(TAG .. tostring(msg))
             self:close()
@@ -2573,12 +2959,82 @@ function UI.buildWindow()
     function Win:onHandsFix(fix)
         if type(fix) ~= "table" then return end
         local ok, msg, how = M.runStep(player(self), fix)
+        if ok and how == "areas" then return end
         if ok and how == "tool" then
             print(TAG .. tostring(msg))
             self:close()
             return
         end
         self.handsMsg = { ok = ok, text = tostring(msg or "") }
+        self:refresh(false)
+    end
+
+    -- the Work areas tab (1 Dec 2026): a kind, a base, an area picked; Draw (NPC Crew's drag tool: the window steps
+    -- aside and opens again on the new area, M.showAreas); Who works it; Delete, pressed twice
+    local function areaReset(self)
+        self.areaSel, self.areaPick, self.areaArm, self.areasMsg = nil, nil, nil, nil
+        if self.areaList then self.areaList.first = 1 end
+    end
+    function Win:onAreaKind(key)
+        if key ~= self.areaKind then areaReset(self) end
+        self.areaKind, UI.areaKind = key, key
+        self:refresh(false)
+    end
+    function Win:onAreaBase(sk)
+        if sk ~= self.areaSk then areaReset(self) end
+        self.areaSk = sk
+        self:refresh(false)
+    end
+    local function areaSay(self, ok, msg)
+        self.areasMsg = { ok = ok, text = tostring(msg or "") }
+    end
+    function Win:onAreaDraw()
+        local ok, msg, how = M.areaDraw(player(self), self.areaSk, self.areaKind, self.areaPrefer)
+        if ok and how == "tool" then
+            print(TAG .. tostring(msg))
+            self:close()
+            return
+        end
+        areaSay(self, ok, msg)
+        self:refresh(false)
+    end
+    function Win:onAreaExtra(key)
+        local ok, msg = M.areaExtra(player(self), self.areaSk, self.areaKind, key)
+        areaSay(self, ok, msg)
+        self:refresh(false)
+    end
+    function Win:onAreaSelect(id)
+        self.areaSel, self.areaArm = id, nil
+        self.areaKinds:build()
+        self.areaList:build()
+    end
+    function Win:onAreaPick(id)
+        self.areaSel, self.areaArm = id, nil
+        if self.areaPick == id then self.areaPick = nil else self.areaPick = id; self.areaList.focus = id end
+        self:refresh(false)
+    end
+    function Win:onAreaAssign(uid)
+        local id, sk, kind, pl = self.areaPick, self.areaSk, self.areaKind, player(self)
+        if id == nil then return end
+        local ok, msg = M.areaAssign(pl, sk, kind, id, uid, function(ok2, msg2)
+            pcall(M.showAreas, pl, { sk = sk, kind = kind, id = id, ok = ok2 == true, msg = msg2 })
+        end)
+        areaSay(self, ok, msg)
+        if ok then self.areaPick = nil end
+        self.areaList.first = 1
+        self:refresh(false)
+    end
+    function Win:onAreaDelete(id)
+        if self.areaArm ~= id then
+            self.areaArm, self.areaSel = id, id
+            self.areaKinds:build()
+            self.areaList:build()
+            return
+        end
+        local ok, msg = M.areaDelete(player(self), self.areaSk, self.areaKind, id)
+        self.areaArm = nil
+        if ok then self.areaSel, self.areaPick = nil, nil end
+        areaSay(self, ok, msg)
         self:refresh(false)
     end
 
@@ -2674,7 +3130,7 @@ function UI.build()
     end
     local ok, err = pcall(function()
         UI.buildPanel(); UI.buildHeader(); UI.buildTabs(); UI.buildRoster(); UI.buildDetail(); UI.buildProd()
-        UI.buildStock(); UI.buildHands(); UI.buildWindow()
+        UI.buildStock(); UI.buildHands(); UI.buildAreas(); UI.buildWindow()
     end)
     if not ok then
         print(TAG .. "could not build the window: " .. tostring(err))
@@ -2713,6 +3169,32 @@ function M.showStep(player, ok, msg)
     if not win then return false end
     if win.tab ~= "production" then win:showTab("production") end
     win.prodMsg = { ok = ok == true, text = tostring(msg or "") }
+    win:refresh(false)
+    return true
+end
+
+-- (1 Dec 2026) the Work areas tab on a base, a kind and an area (o = { sk, kind, id, pick, prefer, ok, msg }): a
+-- refusal's button (63 openAreas), or a drag tool's answer (the window opens again if it stepped aside). pick opens the
+-- worker pick on that area, prefer puts that member first in it.
+function M.showAreas(player, o)
+    o = type(o) == "table" and o or {}
+    local win = UI.instance
+    if not win then
+        if not player then pcall(function() player = getSpecificPlayer(0) end) end
+        if not M.open(player) then return false end
+        win = UI.instance
+    end
+    if not win then return false end
+    if win.tab ~= "areas" then win:showTab("areas") end
+    if o.sk then win.areaSk = o.sk end
+    if o.kind then win.areaKind, UI.areaKind = o.kind, o.kind end
+    win.areaSel = o.id
+    win.areaPick = (o.pick and o.id ~= nil) and o.id or nil
+    win.areaArm = nil
+    win.areaPrefer = o.prefer
+    win.areasMsg = (o.msg ~= nil) and { ok = o.ok, text = tostring(o.msg) } or nil
+    if win.areaList then win.areaList.first = 1; win.areaList.focus = o.id end
+    if win.areaKinds then win.areaKinds.focus = win.areaKind end
     win:refresh(false)
     return true
 end
@@ -2761,4 +3243,4 @@ function M.open(player)
     return true
 end
 
-print("[EmpireQoL] Crew economy window: Crew | Economy | Stock | Hands off (Empire menu > Crew economy)")
+print("[EmpireQoL] Crew economy window: Crew | Work areas | Economy | Stock | Hands off (Empire menu > Crew economy)")

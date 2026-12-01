@@ -1,16 +1,19 @@
--- Mock test for 63_CrewAutoJobs.lua's next steps (1 Dec 2026). King: "i can't even assign him the job beacuse it says to
--- draw zones first.... the whole system is fucked". A base job refused for want of an area, a list or a crate comes
--- back from assignOne with an action { key, label, tip, run(player, z, done) } that opens NPC Crew's own tool or window:
--- the forest drag tool (and on its Finish the member gets the area and starts), the area tool for fishing and fields,
--- the crop and water windows, the beacon window's Animals and Storage tabs.
--- NPC Crew stand-in with the installed mod's signatures (3.14.93.1): BanditsNPCForestCursor.Begin(player, z, kind,
--- opts), Interact.CommitForestZone(z, x1, y1, x2, y2, z, extend, opts) -> true, fid | false, code (it asks "start
--- now?" with an ISModalDialog), ForestZones.ZoneById / Rect / Site, Forestry.RangeCheck(z, rect, site) -> ok, worst,
--- bad, Interact.ForestAssign(z, sk, slot, fid) -> ok, code, BanditsNPCZoneCursor.Begin(player, site, kind, onDone,
--- opts), BanditsNPCFarmCropWindow.Open(sk, fid), BanditsNPCWaterWindow.OpenFor(z), BanditsNPCBeaconWindow.OpenForSite
--- (sk, tab). Mutations at the end.
+-- Mock test for 63_CrewAutoJobs.lua's work areas and next steps (1 Dec 2026). King: "like can you not mix the empire
+-- our own code wiht the original crew npc UIs? ... and of course we need zone define inside the fucking UI....".
+-- Every work area is drawn, seen, given a worker and deleted from the Crew economy window's Work areas tab (78), and a
+-- base job refused for want of an area comes back from assignOne with a button that opens that tab (never a drag tool
+-- of its own). This test runs 63's side of it on the NPC Crew stand-in (tests/chores/npccrew_standin.lua, the installed
+-- mod's signatures); crewui_test section L clicks through the window itself.
+--   A  the refusals and their buttons (the Work areas tab on the right kind; crate, boxes and crop as before)
+--   B  workAreas: the kinds in order, each area's name, size, where and who works it; bases; no coordinates
+--   C  areaWorkers: best fit first (on it, then doing that job, then skill), only crew of that base
+--   D  areaDraw: each kind's NPC Crew tool and kind; the extra pickers; the windows for pens and water
+--   E  Finish and Esc: the window opens again on the new area with its worker pick (out of range: said, no pick)
+--   F  areaAssign: NPC Crew's doors in its windows' order (assign, then start); its question when they are busy
+--   G  areaDelete; the base step with nobody loaded
+-- Mutations at the end.
 -- Run: NODE_PATH=$HOME/node_modules node tests/chores/runner.js EmpireQoL/42/media/lua/client/63_CrewAutoJobs.lua \
---          tests/chores/crewsetup_test.lua
+--          tests/chores/crewsetup_test.lua tests/chores/npccrew_standin.lua
 local realprint = print
 local lines = {}
 function print(...) local t = {}; for i = 1, select("#", ...) do t[#t + 1] = tostring((select(i, ...))) end; lines[#lines + 1] = table.concat(t, " ") end
@@ -24,33 +27,15 @@ local NOW = 1000000
 function getTimestampMs() return NOW end
 local md = {}
 ModData = {getOrCreate = function(k) md[k] = md[k] or {}; return md[k] end}
-Events = {EveryHours = {Add = function() end}}
+-- the game tick (a drag tool's Cancel waits one before it opens the window again)
+local ticks = {}
+Events = {EveryHours = {Add = function() end},
+  OnTick = {Add = function(fn) ticks[#ticks + 1] = fn end,
+            Remove = function(fn) for i, f in ipairs(ticks) do if f == fn then table.remove(ticks, i); break end end end}}
+local function tick() local now = {}; for i, f in ipairs(ticks) do now[i] = f end; for _, f in ipairs(now) do f() end end
 local P = {getPlayerNum = function() return 0 end}
 function getSpecificPlayer() return P end
-
--- ---- the world ----
-local function tk(x, y, z) return x .. "," .. y .. "," .. (z or 0) end
-local sitesByKey, crew, calls, opened, begins, dialogs = {}, {}, {}, {}, {}, {}
-local RANGE, COMMIT = {}, {}
-local function site(x, y, o)
-  local s = {x = x, y = y, z = 0, zone = {parts = {{x1 = x - 10, y1 = y - 10, x2 = x + 10, y2 = y + 10}}, z = 0}}
-  for k, v in pairs(o or {}) do s[k] = v end
-  sitesByKey[tk(x, y, 0)] = s
-  return s
-end
-local function npc(name, s, o)
-  o = o or {}
-  local b = {fullname = name, npcUid = name, recruited = true, program = {name = "NPCCompanion"}, skills = {}}
-  local z = {brain = b, site = s}
-  function z:getX() return s.x end function z:getY() return s.y end function z:getZ() return 0 end
-  function z:getVehicle() return nil end
-  crew[#crew + 1] = {brain = b, zombie = z, away = o.away == true}
-  return b, z
-end
-local function call(z, what) calls[#calls + 1] = z.brain.fullname .. ":" .. what end
-local function called(what) for _, c in ipairs(calls) do if c == what then return true end end return false end
-local function prog(z) return z.brain.program and z.brain.program.name end
-
+local dialogs = {}
 ISModalDialog = {}
 function ISModalDialog.new(cls, x, y, w, h, text)
   local o = {text = text}
@@ -58,263 +43,412 @@ function ISModalDialog.new(cls, x, y, w, h, text)
   dialogs[#dialogs + 1] = o
   return o
 end
-local I = {
-  SetOrder = function(z, p) call(z, "SetOrder " .. p); z.brain.program = {name = p} end,
-  OrderHaul = function(z) call(z, "OrderHaul"); z.brain.haulSiteKey = tk(z.site.x, z.site.y); z.brain.program = {name = "NPCHaul"}; return true end,
-  OrderFarm = function(z, sk) call(z, "OrderFarm"); z.brain.farm = {s = sk}; z.brain.program = {name = "NPCFarm"}; return true, "ok" end,
-  OrderLivestock = function(z, sk) call(z, "OrderLivestock"); z.brain.livestock = {s = sk}; z.brain.program = {name = "NPCLivestock"}; return true, "ok" end,
-  OrderFish = function(z, sk) call(z, "OrderFish"); z.brain.fishSite = sk; z.brain.program = {name = "NPCFish"}; return true end,
-  ForestAssign = function(z, sk, slot, fid) call(z, "ForestAssign " .. slot .. " " .. tostring(fid))
-    if COMMIT.assign then return false, COMMIT.assign end
-    z.brain.forester = z.brain.forester or {s = sk}; z.brain.forester[slot] = fid; return true, "ok" end,
-  WaterAssign = function(z, sk, lid) call(z, "WaterAssign " .. lid); z.brain.wcarrier = {s = sk, l = lid}; return true, "ok" end,
-  OrderWater = function(z) call(z, "OrderWater"); z.brain.program = {name = "NPCWater"}; return true end,
-}
--- NPC Crew's commit: saves the area into the base, then asks "start now?" (askStartWorking)
-local function commitOrig(zombie, x1, y1, x2, y2, zz, extend, opts)
-  call(zombie, "Commit")
-  if COMMIT.code then return false, COMMIT.code end
-  local s = sitesByKey[opts.sk]
-  s.forest = s.forest or {forest = {}}
-  local fid = "T" .. (#s.forest.forest + 1)
-  s.forest.forest[#s.forest.forest + 1] = {fid = fid, x1 = x1, y1 = y1, x2 = x2, y2 = y2}
-  ISModalDialog:new(0, 0, 300, 150, "Area marked out. " .. zombie.brain.fullname .. " is not working the forest yet -- start now?")
-  return true, fid
-end
-BanditsNPC = {
-  TRANSIENT_PROGRAMS = {}, MayCommand = function() return true end,
-  AtBase = function(z) return z.site, z.site ~= nil end,
-  ResolvedProgram = function(b) return b.program and b.program.name end,
-  Base = {Zone = function(s) return s.zone end},
-  Zones = {Contains = function(zone, x, y) local p = zone.parts[1]; return x >= p.x1 and x <= p.x2 + 1 and y >= p.y1 and y <= p.y2 + 1 end},
-  BeaconRegistry = {KeyFor = function(x, y, z) return tk(x, y, z) end},
-  Squad = {Collect = function() local out = {}
-    for _, e in ipairs(crew) do out[#out + 1] = {brain = e.brain, zombie = (not e.away) and e.zombie or nil, away = e.away} end
-    return out end},
-  Schedule = {IsOn = function() return false end, HOME_RANGE = 75},
-  Interact = I,
-  Persistence = {RecordSoon = function(z, why) call(z, "Record " .. why) end},
-  Haul = {Enabled = function() return true end},
-  Storage = {Data = function(s) return s.storage or {} end, BinsFor = function(s) return s.bins or {} end},
-  Farm = {Fields = function(s) return s.fields or {} end,
-    Rule = function(sk, fid, key) local s = sitesByKey[sk]; return (key == "crop" and s and s.crops and s.crops[fid]) or false end},
-  Livestock = {ZonesOfSite = function(s) return s.animals or {} end},
-  Fishing = {ZoneOf = function(s) return s.fishZone end},
-  ForestZones = {KIND_PLANT = "forest", KIND_CLEAR = "fclear", Known = function() return true end,
-    ZonesOf = function(s, kind) return (s.forest or {})[kind] or {} end,
-    ZoneById = function(sk, fid) for _, zn in ipairs(((sitesByKey[sk] or {}).forest or {}).forest or {}) do
-      if zn.fid == fid then return zn end end return nil end,
-    Rect = function(zn) return {x1 = zn.x1, y1 = zn.y1, x2 = zn.x2, y2 = zn.y2} end,
-    Site = function(sk) return sitesByKey[sk] end},
-  Forestry = {RangeCheck = function() if RANGE.bad then return false, RANGE.worst, RANGE.bad end return true end},
-  WaterLists = {Known = function() return true end, Lists = function(s) return s.wlists or {} end},
-}
-BanditBrain = {Get = function(z) return z and z.brain end}
-BanditsNPCForestCursor = {Begin = function(pl, z, kind, opts) begins[#begins + 1] = {tool = "forest", pl = pl, z = z, kind = kind, opts = opts} end}
-BanditsNPCZoneCursor = {Begin = function(pl, s, kind, onDone, opts) begins[#begins + 1] = {tool = "zone", pl = pl, site = s, kind = kind, onDone = onDone, opts = opts} end}
-BanditsNPCFarmCropWindow = {Open = function(sk, fid) opened[#opened + 1] = "crop " .. sk .. " " .. tostring(fid) end}
-BanditsNPCWaterWindow = {OpenFor = function(z) opened[#opened + 1] = "water " .. z.brain.fullname end}
-BanditsNPCBeaconWindow = {OpenForSite = function(sk, tab) opened[#opened + 1] = "beacon " .. sk .. " " .. tab; return {} end}
+assert(SRC2 and SRC2 ~= "", "pass tests/chores/npccrew_standin.lua as the third argument")
+local W = assert(load(SRC2, "npccrew_standin"))()
+local tk = W.tk
 
-local function reset()
-  for k in pairs(sitesByKey) do sitesByKey[k] = nil end
-  crew, calls, opened, begins, dialogs, lines = {}, {}, {}, {}, {}, {}
-  RANGE, COMMIT = {}, {}
-  md = {}
-  I.CommitForestZone = commitOrig
-  NOW = 1000000
-end
+-- the Crew economy window's door (78): what 63 asks it to show
+local shows = {}
+local function lastShow() return shows[#shows] or {} end
+
+local function has(list, v) for _, x in ipairs(list or {}) do if x == v then return true end end return false end
+local function kindOf(view, key) for _, k in ipairs(view.kinds or {}) do if k.key == key then return k end end return nil end
 
 -- the whole check, on any 63 source (the mutations run it again)
 local function suite(src, expect)
-  reset()
+  W.reset()
+  shows, dialogs, ticks, lines, md = {}, {}, {}, {}, {}
+  NOW = 1000000
+  EmpireCrewEconomy = {showAreas = function(pl, o) shows[#shows + 1] = o; return true end}
   EmpireCrewJobs = nil
   assert(load(src, "63_CrewAutoJobs"))()
   local M = EmpireCrewJobs
   local answers = {}
   local function done(ok, msg, again) answers[#answers + 1] = {ok = ok, msg = msg, again = again} end
 
-  -- ===== A. forester: the refusal has a "Draw a forest area" button, Finish gives the area and starts the job =====
-  local S = site(100, 100)
-  local SK = tk(100, 100)
-  local mia, miaZ = npc("Mia", S)
+  -- ===== A. the refusals: each button opens the Work areas tab on its kind, that member first =====
+  local S, SK = W.site(100, 100)
+  local mia, miaZ = W.npc("Mia", S)
   local ok, msg, act = M.assignOne(P, miaZ, "forest")
-  expect("A forester with no forest area: refused, the reason, and its next step",
-    ok == false and msg == "Mia: draw a forest zone" and type(act) == "table" and act.key == "forest", tostring(msg))
-  expect("A the step is a button: Draw a forest area, with a tip", act and act.label == "Draw a forest area"
-    and type(act.tip) == "string" and #act.tip > 10 and type(act.run) == "function")
+  expect("A forester with no area: refused, the reason, its next step", ok == false and msg == "Mia: mark trees to clear"
+    and type(act) == "table" and act.key == "forest", tostring(msg))
+  expect("A the forester's button: Draw where to clear trees (never planting), with a tip", act and act.label == "Draw where to clear trees"
+    and act.areas == "clear" and type(act.tip) == "string" and #act.tip > 10 and type(act.run) == "function")
   local r1, r2, r3 = false, nil, nil
   if act then r1, r2, r3 = act.run(P, miaZ, done) end
-  local bg = begins[1] or {}
-  expect("A the button opens NPC Crew's own forest tool for that member and base",
-    r1 == true and r3 == "tool" and bg.tool == "forest" and bg.pl == P and bg.z == miaZ and bg.kind == "forest"
-      and type(bg.opts) == "table" and bg.opts.sk == SK, tostring(r2))
-  expect("A it says what to do: drag, then Finish", type(r2) == "string" and r2:find("Finish", 1, true) ~= nil, r2)
-  -- King presses Finish: NPC Crew saves the area through its commit
-  NOW = NOW + 60000
-  local c1, c2 = BanditsNPC.Interact.CommitForestZone(miaZ, 95, 95, 105, 105, 0, false, {kind = "forest", sk = SK})
-  expect("A Finish: NPC Crew's own commit runs and answers as before", called("Mia:Commit") and c1 == true and c2 == "T1")
-  expect("A Finish: the new area is theirs (ForestAssign with its id)", called("Mia:ForestAssign f T1"))
-  expect("A Finish: the job starts (forester)", called("Mia:SetOrder NPCForest") and prog(miaZ) == "NPCForest")
-  local a1 = answers[1] or {}
-  expect("A the answer: Mia -> forester, works the new forest area",
-    #answers == 1 and a1.ok == true and a1.msg == "Mia -> forester: works the new forest area", tostring(a1.msg))
-  expect("A NPC Crew's \"start now?\" question is closed (the job already runs)", dialogs[1] and dialogs[1].destroyed == true)
-  expect("A one console line", lastLine("Mia -> forester") ~= nil)
-  -- a later draw that is not ours (extend, or nobody asked) goes through untouched
-  local before = #calls
-  BanditsNPC.Interact.CommitForestZone(miaZ, 80, 80, 90, 90, 0, false, {kind = "forest", sk = SK})
-  expect("A a later draw nobody asked for: NPC Crew's commit only, nothing assigned",
-    #answers == 1 and not called("Mia:ForestAssign f T2") and #calls == before + 1)
-
-  -- ===== B. the area is outside their work range: said in plain words, the button again, no job =====
-  local S2 = site(300, 100)
-  local SK2 = tk(300, 100)
-  local ruby, rubyZ = npc("Ruby", S2)
-  local _, m2, act2 = M.assignOne(P, rubyZ, "forest")
-  act2.run(P, rubyZ, done)
-  RANGE = {worst = 112, bad = {"far"}}
-  BanditsNPC.Interact.CommitForestZone(rubyZ, 380, 100, 410, 120, 0, false, {kind = "forest", sk = SK2})
-  local a2 = answers[2] or {}
-  expect("B outside the work range: the plain reason (how far, the limit)", a2.ok == false and type(a2.msg) == "string"
-    and a2.msg:find("Ruby: that forest area is outside the work range", 1, true) ~= nil and a2.msg:find("112 tiles", 1, true) ~= nil
-    and a2.msg:find("the limit is 75", 1, true) ~= nil, tostring(a2.msg))
-  expect("B ... with the button to draw again", type(a2.again) == "table" and a2.again.label == "Draw a forest area")
-  expect("B ... and no job given", not called("Ruby:ForestAssign f T1") and not called("Ruby:SetOrder NPCForest"))
-  RANGE = {}
-  -- NPC Crew refuses the area (not yours): said, flow over; a "too far" refusal keeps the tool open (no answer yet)
-  act2.run(P, rubyZ, done)
-  COMMIT.code = "far"
-  BanditsNPC.Interact.CommitForestZone(rubyZ, 380, 100, 410, 120, 0, false, {kind = "forest", sk = SK2})
-  expect("B NPC Crew's tool stays open after its own \"too far\": no answer yet", #answers == 2)
-  COMMIT.code = "denied"
-  BanditsNPC.Interact.CommitForestZone(rubyZ, 300, 100, 305, 105, 0, false, {kind = "forest", sk = SK2})
-  local a3 = answers[3] or {}
-  expect("B NPC Crew refuses the area: the reason in plain words", a3.ok == false and type(a3.msg) == "string"
-    and a3.msg:find("not yours to command", 1, true) ~= nil, tostring(a3.msg))
-  COMMIT.code = nil
-  -- an old draw (the button pressed long ago) is not ours any more
-  act2.run(P, rubyZ, done)
-  NOW = NOW + 3600000
-  BanditsNPC.Interact.CommitForestZone(rubyZ, 300, 100, 305, 105, 0, false, {kind = "forest", sk = SK2})
-  expect("B a draw an hour after the button: not ours, nothing assigned", #answers == 3 and not called("Ruby:SetOrder NPCForest"))
-
-  -- ===== C. fishing: the area tool, and on Finish the job =====
-  local S3 = site(500, 100)
-  local SK3 = tk(500, 100)
-  local hal, halZ = npc("Hal", S3)
-  local _, m3, act3 = M.assignOne(P, halZ, "fish")
-  expect("C fishing with no area: Draw a fishing area", m3 == "Hal: draw a fishing zone" and act3 and act3.label == "Draw a fishing area", m3)
-  begins = {}
-  local f1, _, f3 = act3.run(P, halZ, done)
-  local bf = begins[1] or {}
-  expect("C the button opens NPC Crew's area tool for fishing at that base",
-    f1 == true and f3 == "tool" and bf.tool == "zone" and bf.site == S3 and bf.kind == "fish" and type(bf.onDone) == "function")
-  S3.fishZone = {kind = "fish"}
-  if bf.onDone then bf.onDone(S3, "fish") end
-  local a4 = answers[#answers] or {}
-  expect("C Finish: the job is given", called("Hal:OrderFish") and prog(halZ) == "NPCFish" and a4.ok == true, tostring(a4.msg))
-
-  -- ===== D. a farm field, then its crop =====
-  local S4 = site(700, 100)
-  local SK4 = tk(700, 100)
-  local zoe, zoeZ = npc("Zoe", S4)
-  local _, m4, act4 = M.assignOne(P, zoeZ, "farm")
-  expect("D farming with no field: Draw a farm field", act4 and act4.label == "Draw a farm field", m4)
-  begins = {}
-  act4.run(P, zoeZ, done)
-  local bd = begins[1] or {}
-  expect("D the area tool for a field", bd.tool == "zone" and bd.kind == "farm" and bd.site == S4)
-  S4.fields = {{fid = "F7", no = 1}}
-  if bd.onDone then bd.onDone(S4, "farm") end
-  expect("D Finish: NPC Crew's crop window for the new field", opened[#opened] == "crop " .. SK4 .. " F7", opened[#opened])
-  local _, m5, act5 = M.assignOne(P, zoeZ, "farm")
-  expect("D a field with no crop: Pick a crop", act5 and act5.label == "Pick a crop", m5)
-  local k1, k2 = act5.run(P, zoeZ, done)
-  expect("D the crop window opens for that field, and says press Assign again",
-    k1 == true and opened[#opened] == "crop " .. SK4 .. " F7" and k2:find("Assign again", 1, true) ~= nil, k2)
-
-  -- ===== E. water, animals, the collection crate, labelled boxes =====
-  local S5 = site(900, 100)
-  local SK5 = tk(900, 100)
-  local nora, noraZ = npc("Nora", S5)
-  local _, mw, aw = M.assignOne(P, noraZ, "water")
-  local w1 = aw and aw.run(P, noraZ, done)
-  expect("E water: Make a water list opens NPC Crew's water window for that member",
-    aw and aw.label == "Make a water list" and w1 == true and opened[#opened] == "water Nora", mw)
-  local _, ma, aa = M.assignOne(P, noraZ, "livestock")
-  local an1, an2 = false, ""
-  if aa then an1, an2 = aa.run(P, noraZ, done) end
-  expect("E animals: the Animals tab, and the text names the game's own animal zone tool",
-    aa and aa.label == "Open the Animals tab" and an1 == true and opened[#opened] == "beacon " .. SK5 .. " animals"
-      and an2:find("animal zone tool", 1, true) ~= nil, ma)
-  local _, mc, ac = M.assignOne(P, noraZ, "haul")
+  local sh = lastShow()
+  expect("A it opens Work areas on Clear trees for that base, Mia first; no drag tool of its own",
+    r1 == true and r3 == "areas" and sh.kind == "clear" and sh.sk == SK and sh.prefer == "u-Mia" and #W.begins == 0, tostring(r2))
+  expect("A it says what to press", type(r2) == "string" and r2:find("Draw trees to clear", 1, true) ~= nil, r2)
+  local want = {fish = {"Draw a fishing spot", "fish"}, farm = {"Draw a farm field", "farm"},
+    livestock = {"Show the animal pens", "pen"}, water = {"Show the water runs", "water"}}
+  for _, job in ipairs({"fish", "farm", "livestock", "water"}) do
+    local _, mj, aj = M.assignOne(P, miaZ, job)
+    local n0 = #shows
+    local o1, _, o3 = false, nil, nil
+    if aj then o1, _, o3 = aj.run(P, miaZ, done) end
+    expect("A " .. job .. ": " .. want[job][1] .. " opens Work areas on that kind", aj and aj.label == want[job][1] and aj.areas == want[job][2]
+      and o1 == true and o3 == "areas" and #shows == n0 + 1 and lastShow().kind == want[job][2], tostring(mj))
+  end
+  expect("A a farm field is drawn in our tab: NPC Crew's crop window never opens", #W.opened == 0 and #W.begins == 0, table.concat(W.opened, ","))
+  -- a field with no crop: NPC Crew's crop window for it (67 picks crops on its own; this is the button when it hasn't)
+  W.zone(S, "farm", 90, 90, 95, 95, {fid = "F7"})
+  local _, m5, act5 = M.assignOne(P, miaZ, "farm")
+  local k1, k2 = false, ""
+  if act5 then k1, k2 = act5.run(P, miaZ, done) end
+  expect("A a field with no crop: Pick a crop opens NPC Crew's crop window for it", act5 and act5.label == "Pick a crop" and k1 == true
+    and W.opened[#W.opened] == "crop " .. SK .. " F7" and tostring(k2):find("Assign again", 1, true) ~= nil, m5)
+  -- the collection crate and the labelled boxes, as before
+  local _, mc, ac = M.assignOne(P, miaZ, "haul")
   local cr1, cr2 = false, ""
-  if ac then cr1, cr2 = ac.run(P, noraZ, done) end
-  expect("E no collection crate: the Storage tab, with Set intake crate named",
-    ac and ac.label == "Set a collection crate" and cr1 == true and opened[#opened] == "beacon " .. SK5 .. " storage"
-      and cr2:find("Set intake crate", 1, true) ~= nil, mc)
-  S5.storage = {intake = "bin:1"}
-  local _, mb, ab = M.assignOne(P, noraZ, "haul")
-  local bx1 = ab and ab.run(P, noraZ, done)
-  expect("E no labelled boxes: Label storage boxes opens the Storage tab",
-    ab and ab.label == "Label storage boxes" and bx1 == true and opened[#opened] == "beacon " .. SK5 .. " storage", mb)
-
-  -- ===== F. no refusal without a next step; the step without a member; a missing tool =====
-  local S6 = site(1100, 100)
-  local leo, leoZ = npc("Leo", S6)
+  if ac then cr1, cr2 = ac.run(P, miaZ, done) end
+  expect("A no collection crate: the Storage tab, with Set intake crate named", ac and ac.label == "Set a collection crate" and cr1 == true
+    and W.opened[#W.opened] == "beacon " .. SK .. " storage" and cr2:find("Set intake crate", 1, true) ~= nil, mc)
+  S.storage = {intake = "bin:1"}
+  local _, mb, ab = M.assignOne(P, miaZ, "haul")
+  local bx1 = ab and ab.run(P, miaZ, done)
+  expect("A no labelled boxes: Label storage boxes opens the Storage tab", ab and ab.label == "Label storage boxes" and bx1 == true
+    and W.opened[#W.opened] == "beacon " .. SK .. " storage", mb)
+  -- every "X first" refusal has a button; the step without a member (a planner row); the window missing
+  local S6 = W.site(1100, 100)
+  local _, leoZ = W.npc("Leo", S6)
   local none = {}
   for _, key in ipairs({"forest", "fish", "farm", "livestock", "water", "haul"}) do
     local okj, mj, aj = M.assignOne(P, leoZ, key)
     if okj or not (type(aj) == "table" and type(aj.run) == "function" and type(aj.label) == "string") then none[#none + 1] = key .. " " .. tostring(mj) end
   end
-  expect("F every \"X first\" refusal comes with a button", #none == 0, table.concat(none, "; "))
-  -- the step without a member (a planner): the forest tool for a loaded member of that base
+  expect("A every \"X first\" refusal comes with a button", #none == 0, table.concat(none, "; "))
   local _, _, af = M.assignOne(P, leoZ, "forest")
-  begins = {}
+  local n0 = #shows
   af.run(P, nil, done)
-  expect("F without a member: the forest tool for one standing in that base", begins[1] and begins[1].z == leoZ)
-  local S7 = site(1300, 100)
-  do
-    local saved = crew
-    local _, ghZ = npc("Gus", S7)
-    local _, _, ag = M.assignOne(P, ghZ, "forest")
-    crew = {}
-    local e1, e2 = ag.run(P, nil, done)
-    expect("F nobody in that base: said, no tool", e1 == false and type(e2) == "string" and e2:find("No crew member", 1, true) ~= nil, e2)
-    crew = saved
-  end
-  local savedW = BanditsNPCWaterWindow
-  BanditsNPCWaterWindow = nil
-  local _, _, aw2 = M.assignOne(P, leoZ, "water")
-  local x1, x2 = aw2.run(P, leoZ, done)
-  expect("F NPC Crew's window missing: said plainly, no error", x1 == false and type(x2) == "string" and x2:find("isn't there", 1, true) ~= nil, x2)
-  BanditsNPCWaterWindow = savedW
-  -- the job table says Forester
+  expect("A without a member (a planner row): Work areas for that base, nobody first", #shows == n0 + 1 and lastShow().sk == tk(1100, 100)
+    and lastShow().kind == "clear" and lastShow().prefer == nil)
+  local keepE = EmpireCrewEconomy
+  EmpireCrewEconomy = nil
+  local x1, x2 = af.run(P, leoZ, done)
+  expect("A the window not loaded: said plainly, nothing else", x1 == false and x2 == "The Crew economy window isn't loaded." and #W.begins == 0, x2)
+  EmpireCrewEconomy = keepE
   local word = nil
   for _, j in ipairs(M.JOBS or {}) do if j.key == "forest" then word = j.word end end
-  expect("F the job is called forester", word == "forester", word)
+  expect("A the job is called forester", word == "forester", word)
 
-  -- ===== G. the base's next step with no member in hand (the Economy tab's chain rows) =====
-  crew = {}
-  local S8 = site(1500, 100)
-  local _, kimZ = npc("Kim", S8)
-  local SK8 = tk(1500, 100)
-  local gf, gwhy = M.baseStep(P, "forest")
-  expect("G a base with no forest area: the forest step, with the reason",
-    type(gf) == "table" and gf.label == "Draw a forest area" and gwhy == "draw a forest zone" and gf.sk == SK8, gwhy)
-  S8.forest = {forest = {{fid = "T1", x1 = 0, y1 = 0, x2 = 1, y2 = 1}}}
-  expect("G ... none once the base has one", M.baseStep(P, "forest") == nil)
-  opened = {}
-  local ga = M.baseStep(P, nil, "animals")
-  local ga1 = ga and ga.run(P, nil, done)
-  expect("G a tab step: the Animals tab of that base", ga and ga.label == "Open the Animals tab" and ga1 == true
-    and opened[#opened] == "beacon " .. SK8 .. " animals")
-  expect("G an unknown job: nothing", M.baseStep(P, "nosuchjob") == nil)
+  -- ===== B. workAreas: one base, every kind =====
+  W.reset()
+  shows = {}
+  local B, BK = W.site(500, 500)
+  local hal, halZ = W.npc("Hal", B, {prog = "NPCForest", skills = {farming = 1}})
+  local zoe, zoeZ = W.npc("Zoe", B, {skills = {farming = 6}})
+  local ivy, ivyZ = W.npc("Ivy", B, {prog = "NPCFish", skills = {farming = 2}})
+  local clear1 = W.zone(B, "fclear", 540, 440, 579, 469)            -- 40 x 30, about 75 tiles north-east
+  local plant1 = W.zone(B, "forest", 495, 495, 504, 504, {name = "Orchard"})
+  local yard1 = W.zone(B, "fyard", 470, 500, 474, 509)
+  local fish1 = W.zone(B, "fish", 500, 560, 520, 570)
+  local field1 = W.zone(B, "farm", 480, 480, 489, 489)
+  -- a pen is a group of the game's animal zones, led by a zone key; one with no name of its own is named by that key
+  B.animals = {{lead = "520_480_0", name = "Goat pen", dist = 31}, {lead = "505_505_0", name = "505_505_0", dist = 4}}
+  B.wlists = {w1 = {no = 1, d = {{x = 1}, {x = 2}, {x = 3}}}}
+  hal.forester = {s = BK, c = clear1.fid}
+  ivy.fishSite = BK
+  zoe.farm = {s = BK, z = {[field1.fid] = true}}
+  zoe.livestock = {s = BK, all = true}
+  local v = M.workAreas(P)
+  local keys = {}
+  for _, k in ipairs(v.kinds or {}) do keys[#keys + 1] = k.key end
+  expect("B the kinds in order: clear, plant, yard, fish, farm, pen, water", table.concat(keys, ",") == "clear,plant,yard,fish,farm,pen,water",
+    table.concat(keys, ","))
+  expect("B the base with the crew, named", v.sk == BK and #v.bases == 1 and v.bases[1].name == "Base 1" and v.bases[1].n == 3 and v.why == nil)
+  local kc, kp, ky, kf, kfa, kpen, kw = kindOf(v, "clear"), kindOf(v, "plant"), kindOf(v, "yard"), kindOf(v, "fish"), kindOf(v, "farm"),
+    kindOf(v, "pen"), kindOf(v, "water")
+  expect("B titles and draw buttons", kc.title == "Clear trees" and kc.draw.label == "Draw trees to clear" and kp.title == "Plant trees"
+    and kp.draw.label == "Draw where to plant" and ky.title == "Wood yard" and kf.draw.label == "Draw a fishing spot"
+    and kfa.draw.label == "Draw a farm field" and kpen.draw.label == "Animals tab (NPC Crew)" and kw.draw.label == "Water window (NPC Crew)")
+  expect("B Plant trees says it grows trees and does not clear them", kp.line:find("grows new trees", 1, true) ~= nil
+    and kp.line:find("does not cut down", 1, true) ~= nil, kp.line)
+  expect("B Wood yard says the logs stay there, nothing fetches them, and where logs go without one",
+    ky.shared == true and ky.line:find("logs stay there", 1, true) ~= nil and ky.line:find("nothing brings them", 1, true) ~= nil
+      and ky.line:find("drop crate", 1, true) ~= nil and ky.line:find("Empire storage", 1, true) ~= nil, ky.line)
+  expect("B Clear trees says it fells wild trees, not planted ones", kc.line:find("Fells the wild trees", 1, true) ~= nil, kc.line)
+  local a1 = kc.areas[1] or {}
+  expect("B a clear area: its name, size, where (no coordinates) and who works it", a1.id == clear1.fid and a1.name == "Clearing 1"
+    and a1.size == "40 x 30 tiles" and a1.where == "75 tiles north-east of the base" and has(a1.workers, "Hal") and #a1.workers == 1,
+    tostring(a1.name) .. " | " .. tostring(a1.size) .. " | " .. tostring(a1.where))
+  expect("B a plant area keeps its own name; nobody works it", kp.areas[1] and kp.areas[1].name == "Orchard"
+    and kp.areas[1].where == "At the base" and #kp.areas[1].workers == 0)
+  expect("B the wood yard: its foresters (logs from)", ky.areas[1] and ky.areas[1].name == "Wood yard 1" and has(ky.areas[1].workers, "Hal")
+    and ky.areas[1].where == "28 tiles west of the base", tostring(ky.areas[1] and ky.areas[1].where))
+  expect("B the fishing spot: its fisher, south; the crate note", kf.areas[1] and kf.areas[1].name == "Fishing spot 1"
+    and kf.areas[1].where == "66 tiles south of the base" and has(kf.areas[1].workers, "Ivy") and kf.note == "No fish crate set yet."
+    and kf.extra[1] and kf.extra[1].key == "crate", tostring(kf.areas[1] and kf.areas[1].where))
+  expect("B the field: its farmer", kfa.areas[1] and kfa.areas[1].name == "Field 1" and kfa.areas[1].size == "10 x 10 tiles"
+    and has(kfa.areas[1].workers, "Zoe"))
+  expect("B pens: the game's name or Pen n, how far, the keeper; no Delete", kpen.noDelete == true and kpen.areas[1].name == "Goat pen"
+    and kpen.areas[1].where == "31 tiles from the base" and has(kpen.areas[1].workers, "Zoe") and kpen.areas[2].name == "Pen 2"
+    and kpen.areas[2].where == "At the base")
+  expect("B water runs: the places to fill; the boil spot button", kw.areas[1] and kw.areas[1].name == "Water list 1"
+    and kw.areas[1].size == "3 places to fill" and #kw.areas[1].workers == 0 and kw.extra[1] and kw.extra[1].key == "boil")
+  local coords = false
+  for _, k in ipairs(v.kinds) do
+    for _, ar in ipairs(k.areas) do
+      for _, s in ipairs({ar.name, ar.size or "", ar.where or ""}) do if s:find("%d%d%d,") or s:find("540") or s:find("500,") then coords = true end end
+    end
+  end
+  expect("B no coordinates anywhere", not coords)
+  B.fishCrate = "bin:1"
+  expect("B the fish crate set: said", kindOf(M.workAreas(P), "fish").note == "The fish crate is set.")
+  -- two bases: the one with most crew first; a base asked for by key
+  local B2, BK2 = W.site(900, 900)
+  W.npc("Ned", B2)
+  local v2 = M.workAreas(P)
+  expect("B two bases: most crew first", #v2.bases == 2 and v2.bases[1].sk == BK and v2.bases[2].sk == BK2 and v2.sk == BK)
+  local v3 = M.workAreas(P, BK2)
+  expect("B a base asked for: its areas", v3.sk == BK2 and #kindOf(v3, "clear").areas == 0)
+  -- nobody at a base
+  local keepCrew = W.crew
+  W.crew = {}
+  local v4 = M.workAreas(P)
+  expect("B nobody at a base: said, every kind still listed", v4.sk == nil and type(v4.why) == "string"
+    and v4.why:find("No crew base yet", 1, true) == 1 and #v4.kinds == 7)
+  W.crew = keepCrew
+
+  -- ===== C. areaWorkers: best fit first =====
+  local bob, bobZ = W.npc("Bob", B, {prog = "NPCForest", skills = {farming = 0}})
+  local list = M.areaWorkers(P, BK, "clear", clear1.fid)
+  local names = {}
+  for _, c in ipairs(list) do names[#names + 1] = c.name end
+  expect("C clear: on it first, then the foresters, then by skill; only crew of that base", table.concat(names, ",") == "Hal,Bob,Zoe,Ivy",
+    table.concat(names, ","))
+  expect("C clear: why in plain words", list[1].why == "Works it now" and list[1].works == true and list[2].why == "Already a forester"
+    and list[3].why:find("Skill", 1, true) == 1)
+  local fl = M.areaWorkers(P, BK, "farm", field1.fid)
+  expect("C farm: the farmer first, then by farming skill", fl[1].name == "Zoe" and fl[1].works == true and fl[2].name == "Ivy", fl[2] and fl[2].name)
+  expect("C the wood yard has no worker pick", #M.areaWorkers(P, BK, "yard", yard1.fid) == 0)
+  W.MIDJOB.Bob = true
+  local bl = M.areaWorkers(P, BK, "clear", clear1.fid)
+  expect("C a busy member says so", bl[2].name == "Bob" and bl[2].busy == "in the middle of something", bl[2].busy)
+  W.MIDJOB = {}
+  bob.foreign = true
+  local nl = M.areaWorkers(P, BK, "clear", clear1.fid)
+  local hasBob = false
+  for _, c in ipairs(nl) do if c.name == "Bob" then hasBob = true end end
+  expect("C a member not yours to command is not offered", not hasBob)
+  bob.foreign = nil
+
+  -- ===== D. areaDraw: NPC Crew's own tool for each kind =====
+  local function draw(kind, prefer)
+    W.begins, W.opened = {}, {}
+    W.tool = nil
+    return M.areaDraw(P, BK, kind, prefer)
+  end
+  local d1, d2, d3 = draw("clear")
+  local bg = W.begins[1] or {}
+  expect("D clear: NPC Crew's forest tool, kind clear, that base, a forester holds it", d1 == true and d3 == "tool" and bg.tool == "forest"
+    and bg.kind == "clear" and bg.pl == P and type(bg.opts) == "table" and bg.opts.sk == BK and (bg.z == halZ or bg.z == bobZ), tostring(d2))
+  expect("D it says drag, then Finish", type(d2) == "string" and d2:find("Finish", 1, true) ~= nil, d2)
+  draw("plant")
+  expect("D plant: the forest tool, kind forest", (W.begins[1] or {}).kind == "forest")
+  draw("yard")
+  expect("D yard: the forest tool, kind yard", (W.begins[1] or {}).kind == "yard")
+  draw("clear", "u-Zoe")
+  expect("D the member King came from holds the tool", (W.begins[1] or {}).z == zoeZ)
+  local f1, _, f3 = draw("fish")
+  local bf = W.begins[1] or {}
+  expect("D fish: NPC Crew's area tool for fishing at that base", f1 == true and f3 == "tool" and bf.tool == "zone" and bf.site == B
+    and bf.kind == "fish" and type(bf.onDone) == "function")
+  draw("farm")
+  expect("D farm: the area tool for a field; no crop window", (W.begins[1] or {}).kind == "farm" and #W.opened == 0)
+  local p1, p2, p3 = draw("pen")
+  expect("D pen: NPC Crew's Animals tab, no tool, says the game's tool draws it", p1 == true and p3 == nil and #W.begins == 0
+    and W.opened[1] == "beacon " .. BK .. " animals" and tostring(p2):find("animal zone tool", 1, true) ~= nil, p2)
+  local w1, _, w3 = draw("water")
+  expect("D water: NPC Crew's water window for a member there, no tool", w1 == true and w3 == nil and #W.begins == 0
+    and (W.opened[1] or ""):find("water ", 1, true) == 1)
+  W.opened = {}
+  local e1 = M.areaExtra(P, BK, "fish", "crate")
+  local e2 = M.areaExtra(P, BK, "water", "boil")
+  expect("D the fish crate: NPC Crew's Fishing tab; the boil spot: its boil window", e1 == true and e2 == true
+    and W.opened[1] == "beacon " .. BK .. " fishing" and (W.opened[2] or ""):find("boil ", 1, true) == 1)
+  local savedWw = BanditsNPCWaterWindow
+  BanditsNPCWaterWindow = nil
+  local m1, m2 = draw("water")
+  expect("D NPC Crew's window missing: said plainly", m1 == false and m2 == "NPC Crew's water window isn't there.", m2)
+  BanditsNPCWaterWindow = savedWw
+  local u1 = draw("nonsense")
+  local o1, o2 = M.areaDraw(P, tk(1, 1), "clear")
+  expect("D an unknown kind or a base not loaded: said, no tool", u1 == false and o1 == false
+    and tostring(o2):find("isn't loaded", 1, true) ~= nil and #W.begins == 0)
+  W.tool = nil
+  M._flow = nil
+
+  -- ===== E. Finish and Esc: the window opens again =====
+  shows, dialogs = {}, {}
+  draw("clear")
+  NOW = NOW + 60000
+  local c1, c2 = W.finishForest(550, 420, 559, 429)
+  sh = lastShow()
+  expect("E Finish: NPC Crew's own commit (clear kind) answers as before", W.called("Hal:Commit fclear") or W.called("Bob:Commit fclear"))
+  expect("E Finish: the window opens on Clear trees, the new area picked, its worker pick open", c1 == true and #shows == 1
+    and sh.kind == "clear" and sh.sk == BK and sh.id == c2 and sh.pick == true and sh.ok == true
+    and sh.msg == "Clear trees drawn. Pick who works it.", tostring(sh.msg))
+  expect("E NPC Crew's \"start now?\" question is closed (King picks the worker in our tab)", dialogs[1] and dialogs[1].destroyed == true)
+  tick()
+  expect("E the tool's own close after Finish is not a cancel", #shows == 1 and M._flow == nil)
+  draw("plant")
+  W.finishForest(600, 600, 605, 605)
+  expect("E plant: the window on Plant trees with the pick open", lastShow().kind == "plant" and lastShow().pick == true)
+  draw("yard")
+  W.finishForest(470, 520, 474, 524)
+  expect("E yard: no worker pick (every forester stacks there), said", lastShow().kind == "yard" and lastShow().pick == false
+    and tostring(lastShow().msg):find("Every forester", 1, true) ~= nil)
+  -- out of the work range: said in plain words, no pick
+  draw("clear")
+  W.RANGE = {worst = 112, bad = {"far"}}
+  W.finishForest(620, 500, 640, 520)
+  sh = lastShow()
+  expect("E outside the work range: how far, the limit, no pick", sh.ok == false and sh.pick == false and type(sh.msg) == "string"
+    and sh.msg:find("112 tiles", 1, true) ~= nil and sh.msg:find("the limit is 75", 1, true) ~= nil, tostring(sh.msg))
+  W.RANGE = {}
+  -- NPC Crew's "too far" keeps its tool open (no answer yet); its refusal is said
+  draw("clear")
+  local before = #shows
+  W.COMMIT.code = "far"
+  W.finishForest(600, 500, 605, 505)
+  expect("E NPC Crew's tool stays open after its own \"too far\": the window waits", #shows == before)
+  W.COMMIT.code = "denied"
+  W.tool = W.begins[1]
+  W.finishForest(500, 500, 505, 505)
+  expect("E NPC Crew refuses the area: the window opens, the reason in plain words", #shows == before + 1
+    and lastShow().ok == false and tostring(lastShow().msg):find("not yours to command", 1, true) ~= nil, lastShow().msg)
+  W.COMMIT.code = nil
+  tick()
+  -- Esc: the window opens again on the next tick, saying nothing was drawn
+  draw("clear")
+  before = #shows
+  W.escape()
+  expect("E Esc: nothing until the tick (the tool's Finish also cancels first)", #shows == before)
+  tick()
+  expect("E Esc: the window opens again, Nothing drawn", #shows == before + 1 and lastShow().msg == "Nothing drawn."
+    and lastShow().kind == "clear" and M._flow == nil)
+  -- a draw that is not ours (no button, or long ago) goes through untouched
+  before = #shows
+  local nd = #dialogs
+  W.tool = {tool = "forest", z = halZ, kind = "clear", opts = {sk = BK}}
+  W.finishForest(700, 700, 705, 705)
+  expect("E a draw from NPC Crew's own window: its commit only, nothing of ours", #shows == before and dialogs[nd + 1]
+    and not dialogs[nd + 1].destroyed)
+  draw("clear")
+  NOW = NOW + 3600000
+  W.finishForest(710, 710, 715, 715)
+  tick()
+  expect("E a draw an hour after the button: not ours", #shows == before)
+  M._flow = nil
+  -- the area tool: Finish saves, cancels, then answers
+  draw("fish")
+  local fz = W.finishZone(500, 580, 510, 590)
+  tick()
+  sh = lastShow()
+  expect("E fish Finish: the window on Fishing spot, the new spot picked, the pick open; no Nothing drawn", sh.kind == "fish" and sh.pick == true
+    and sh.id ~= nil and sh.id == ("z" .. fz.parts[1].x1 .. "_" .. fz.parts[1].y1 .. "_0") and sh.msg == "Fishing spot drawn. Pick who works it."
+    and #shows == before + 1, tostring(sh.msg))
+  draw("farm")
+  local fa = W.finishZone(470, 470, 479, 479)
+  tick()
+  expect("E farm Finish: the window on Farm field with the new field", lastShow().kind == "farm" and lastShow().id == fa.fid and lastShow().pick == true
+    and #W.opened == 0)
+  draw("farm")
+  W.escape()
+  tick()
+  expect("E farm Esc: Nothing drawn", lastShow().msg == "Nothing drawn." and lastShow().kind == "farm")
+  -- an area tool answer with nothing new saved
+  draw("fish")
+  local t = W.tool
+  BanditsNPCZoneCursor.Cancel()
+  t.onDone(B, "fish")
+  tick()
+  expect("E the area tool saved nothing: said, no pick", lastShow().pick == false and tostring(lastShow().msg):find("Nothing new", 1, true) == 1)
+
+  -- ===== F. areaAssign: assign, then start, in NPC Crew's order =====
+  W.calls = {}
+  local g1, g2 = M.areaAssign(P, BK, "clear", clear1.fid, "u-Zoe", done)
+  expect("F clear: ForestAssign c, then RequestOrder, then ApplyOrder", g1 == true and W.at("Zoe:ForestAssign c " .. clear1.fid) > 0
+    and W.at("Zoe:ForestAssign c " .. clear1.fid) < W.at("Zoe:RequestOrder NPCForest")
+    and W.at("Zoe:RequestOrder NPCForest") < W.at("Zoe:ApplyOrder NPCForest") and W.prog(zoeZ) == "NPCForest", table.concat(W.calls, ","))
+  expect("F clear: the answer", g2 == "Zoe clears trees there now.", g2)
+  expect("F clear: saved (Persistence)", W.called("Zoe:Record empirejobs"))
+  local pl1 = kindOf(M.workAreas(P), "plant").areas[1]
+  W.calls = {}
+  M.areaAssign(P, BK, "plant", pl1.id, "u-Ivy", done)
+  expect("F plant: ForestAssign f", W.called("Ivy:ForestAssign f " .. pl1.id) and W.prog(ivyZ) == "NPCForest")
+  -- busy: NPC Crew asks first; the answer comes later
+  W.MIDJOB.Hal = true
+  W.calls, answers = {}, {}
+  local h1, h2 = M.areaAssign(P, BK, "clear", clear1.fid, "u-Hal", done)
+  expect("F busy: they have it, NPC Crew asks first (nothing started yet)", h1 == true and h2:find("NPC Crew asks", 1, true) ~= nil
+    and not W.called("Hal:ApplyOrder NPCForest") and #answers == 0, h2)
+  W.answerYes()
+  expect("F busy, answered yes: the later answer", #answers == 1 and answers[1].ok == true
+    and answers[1].msg:find("once they finish", 1, true) ~= nil, answers[1] and answers[1].msg)
+  W.MIDJOB = {}
+  -- NPC Crew refuses the area
+  W.COMMIT.assign = "notyourbase"
+  W.calls = {}
+  local q1, q2 = M.areaAssign(P, BK, "clear", clear1.fid, "u-Bob", done)
+  expect("F refused: the reason, nothing started", q1 == false and q2:find("not your base", 1, true) ~= nil
+    and not W.called("Bob:RequestOrder NPCForest"), q2)
+  W.COMMIT.assign = nil
+  W.calls = {}
+  local s1, s2 = M.areaAssign(P, BK, "fish", "z500_560_0", "u-Bob", done)
+  expect("F fish: OrderFish (a fisher works every spot of the base)", s1 == true and W.called("Bob:OrderFish") and W.prog(bobZ) == "NPCFish"
+    and s2 == "Bob fishes at this base now.", s2)
+  W.calls = {}
+  local fr1, fr2 = M.areaAssign(P, BK, "farm", field1.fid, "u-Ivy", done)
+  expect("F farm: RequestFarm for that field, started", fr1 == true and W.called("Ivy:RequestFarm " .. field1.fid)
+    and W.at("Ivy:RequestFarm " .. field1.fid) < W.at("Ivy:ApplyOrder NPCFarm") and ivy.farm.z[field1.fid] == true
+    and fr2 == "Ivy farms there now.", fr2)
+  W.calls = {}
+  local lv1 = M.areaAssign(P, BK, "pen", "520_480_0", "u-Hal", done)
+  expect("F pen: RequestLivestock for that pen", lv1 == true and W.called("Hal:RequestLivestock 520_480_0") and W.prog(halZ) == "NPCLivestock")
+  W.MIDJOB.Ivy = true
+  answers = {}
+  local fb1, fb2 = M.areaAssign(P, BK, "farm", field1.fid, "u-Ivy", done)
+  W.answerYes()
+  expect("F farm busy: asks first, then the answer", fb1 == true and fb2:find("NPC Crew asks", 1, true) ~= nil and #answers == 1
+    and answers[1].ok == true, fb2)
+  W.MIDJOB = {}
+  W.calls = {}
+  local wa1 = M.areaAssign(P, BK, "water", "w1", "u-Zoe", done)
+  expect("F water: WaterAssign, then OrderWater", wa1 == true and W.at("Zoe:WaterAssign w1") > 0
+    and W.at("Zoe:WaterAssign w1") < W.at("Zoe:OrderWater"))
+  local y1 = M.areaAssign(P, BK, "yard", yard1.fid, "u-Zoe", done)
+  local f9, f10 = M.areaAssign(P, BK, "clear", clear1.fid, "u-Nobody", done)
+  expect("F the yard takes nobody; a member not nearby is said", y1 == false and f9 == false and f10:find("isn't nearby", 1, true) ~= nil)
+
+  -- ===== G. areaDelete =====
+  W.calls = {}
+  local x1d, x2d = M.areaDelete(P, BK, "clear", clear1.fid)
+  expect("G clear: NPC Crew's forest delete, said", x1d == true and W.called("ForestZoneDelete " .. clear1.fid) and x2d == "Clearing 1 deleted.", x2d)
+  local still = false
+  for _, ar in ipairs(kindOf(M.workAreas(P), "clear").areas) do if ar.id == clear1.fid then still = true end end
+  expect("G ... and it is gone from the list", not still)
+  local fishId = kindOf(M.workAreas(P), "fish").areas[1].id
+  local fd = M.areaDelete(P, BK, "fish", fishId)
+  expect("G fish: Zones.Remove of that spot", fd == true and W.called("Zones.Remove fish " .. tostring(fish1.fid)))
+  local fdd = M.areaDelete(P, BK, "farm", field1.fid)
+  expect("G farm: Zones.Remove of that field (SiteRules.FarmZoneById)", fdd == true and W.called("Zones.Remove farm " .. field1.fid))
+  local wd = M.areaDelete(P, BK, "water", "w1")
+  expect("G water: WaterListDelete", wd == true and W.called("WaterListDelete w1"))
+  local pd1, pd2 = M.areaDelete(P, BK, "pen", "520_480_0")
+  expect("G pen: not here (the game's own tool)", pd1 == false and pd2:find("animal zone tool", 1, true) ~= nil)
+  local gd1, gd2 = M.areaDelete(P, BK, "clear", "nope")
+  expect("G an area already gone: said", gd1 == false and gd2 == "That area is gone already.")
+  -- the base's next step with no member in hand: nobody loaded, nothing (an entry out of range keeps its body in
+  -- NPC Crew's list; it is still not standing in the base)
   local col = BanditsNPC.Squad.Collect
-  BanditsNPC.Squad.Collect = function() return {{brain = kimZ.brain, zombie = kimZ, away = true}} end
-  expect("G nobody loaded at a base (out of range, even with a body): nothing", M.baseStep(P, nil, "animals") == nil)
+  BanditsNPC.Squad.Collect = function() return {{brain = hal, zombie = halZ, away = true}} end
+  expect("G nobody loaded at a base (out of range, even with a body): no step", M.baseStep(P, nil, "animals") == nil)
   BanditsNPC.Squad.Collect = col
+  W.crew = {}
+  expect("G nobody loaded at a base: no step", M.baseStep(P, nil, "animals") == nil)
+  expect("G one console line per area deleted", lastLine("work area deleted: Clear trees Clearing 1") ~= nil)
 end
 
 suite(SRC, realExpect)
@@ -322,28 +456,40 @@ suite(SRC, realExpect)
 -- ===================== mutations =====================
 local function probe(src)
   local bad = 0
-  local okR, err = pcall(suite, src, function(_, c) if not c then bad = bad + 1 end end)
+  local okR, err = pcall(suite, src, function(nm, c) if not c then bad = bad + 1 end end)
   return okR and bad == 0, err
 end
 realExpect("M the probe passes on the real source", probe(SRC) == true)
 local MUTANTS = {
-  {"the forest refusal loses its button", 'return false, "draw a forest zone", act("forest", a, ctx)', 'return false, "draw a forest zone"'},
+  {"the forest refusal loses its button", 'return false, "mark trees to clear", act("forest", a, ctx)', 'return false, "mark trees to clear"'},
+  {"the forester's button draws planting", 'SETUP.forest = route("clear", "Draw where to clear trees",', 'SETUP.forest = route("plant", "Draw where to clear trees",'},
+  {"a refusal button draws a field itself", 'SETUP.field = route("farm", "Draw a farm field",', 'SETUP.field = route("crop", "Draw a farm field",'},
   {"jobOpen drops the step", "act = ok and nxt or nil }", "act = nil }"},
   {"assignOne drops the step", 'tostring(r and r.why or "no reason given"), r and r.act or nil', 'tostring(r and r.why or "no reason given")'},
-  {"the tool opens without the base", 'C.Begin(player, z, "forest", { sk = c.sk })', 'C.Begin(player, z, "forest", {})'},
-  {"Finish doesn't give the area", 'pcall(function() okA, code = a.I.ForestAssign(z, fl.sk, "f", fid) end)', "okA = true"},
-  {"Finish doesn't start the job", 'pcall(a.I.SetOrder, z, "NPCForest")\n', "\n"},
-  {"a far area given anyway", "    if not okR then\n", "    if false then\n"},
+  {"clear drawn as planting", '{ key = "clear", title = "Clear trees", tool = "forest", cursor = "clear",', '{ key = "clear", title = "Clear trees", tool = "forest", cursor = "forest",'},
+  {"a clear area given in the plant slot", 'cursor = "clear", fz = "fclear", slot = "c",', 'cursor = "clear", fz = "fclear", slot = "f",'},
+  {"the tool opens without the base", "C.Begin(player, z, K.cursor, { sk = sk })", "C.Begin(player, z, K.cursor, {})"},
+  {"Finish doesn't open the window again", "local okD, err = pcall(forestDrawn, a2, fl, zombie, r2, asked)", "local okD, err = true, nil"},
   {"the start-now question left open", "for i = 1, #asked do", "for i = 1, 0 do"},
-  {"every forest draw counts as ours", "if not (fl and not extend and uidOf(b) == fl.uid and nowMs() - fl.t <= CFG.FLOW_MS) then",
+  {"every forest draw counts as ours", "if not (fl and fl.uid and not extend and uidOf(b) == fl.uid and nowMs() - fl.t <= CFG.FLOW_MS) then",
    "if not fl then"},
-  {"fishing: Finish doesn't give the job", 'local ok, ok2, msg, nxt = pcall(M.assignOne, player, z, "fish")',
-   'local ok, ok2, msg, nxt = true, true, "x"'},
+  {"a far area opens its pick", "        good = false\n", "\n"},
+  {"the yard gets a worker pick", "pick = good and not K.shared", "pick = good"},
+  {"Esc doesn't open the window", "        if fl then\n            later(function()", "        if false then\n            later(function()"},
+  {"Finish read as Esc", "                if M._flow ~= fl then return end\n", ""},
+  {"the area tool's answer never opens the window", "            showAreas(player, { sk = sk, kind = K.key, id = id, pick = id ~= nil,",
+   "            local _ = ({ sk = sk, kind = K.key, id = id, pick = id ~= nil,"},
+  {"assign doesn't start the job", "            pcall(I.ApplyOrder, z, K.prog)\n", "\n"},
+  {"assign skips NPC Crew's question", "        I.RequestOrder(z, K.prog, function()", "        (function(_, _, f) f() end)(z, K.prog, function()"},
+  {"fishing never sent", "pcall(function() ok = I.OrderFish(z, sk) and true or false end)", "ok = true"},
+  {"the water run never started", "        pcall(I.OrderWater, z)\n", "\n"},
+  {"delete does nothing", "pcall(function() ok, code = I.ForestZoneDelete(sk, hit.id) end)", "ok = true"},
+  {"the workers not best fit first", "        if x.works ~= y.works then return x.works end\n        if x.doing ~= y.doing then return x.doing end\n        return x.lv > y.lv",
+   "        return false"},
+  {"another base's crew offered", "        if home == sk and mine then", "        if mine then"},
+  {"the job called forestry again", 'word = "forester"', 'word = "forestry"'},
   {"the crate step opens the Animals tab", 'if not beaconTab(c, "storage") then return false, "NPC Crew\'s Storage tab didn\'t open" end\n        return true, "NPC Crew\'s Storage tab is open: press Set intake',
    'if not beaconTab(c, "animals") then return false, "NPC Crew\'s Storage tab didn\'t open" end\n        return true, "NPC Crew\'s Storage tab is open: press Set intake'},
-  {"the job called forestry again", 'word = "forester"', 'word = "forestry"'},
-  {"the base step skips the job's check", "            if not job then return act(setup, a, ctx) end\n            if not OPEN[job] then return nil end\n            local ok, yes, why, nxt = pcall(OPEN[job], a, ctx)",
-   "            if not job then return act(setup, a, ctx) end\n            if not OPEN[job] then return nil end\n            local ok, yes, why, nxt = true, false, \"x\", act(job, a, ctx)"},
   {"the base step takes a member out of range", "if z and not entries[i].away then site, sk = baseOf(a, z) end", "if z then site, sk = baseOf(a, z) end"},
 }
 for _, mu in ipairs(MUTANTS) do

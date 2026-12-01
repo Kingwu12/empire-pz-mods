@@ -889,8 +889,11 @@ function M.jobChoices(row)
         list[#list + 1] = { key = st, label = "Trade: " .. ((J.TRADE_WORD or {})[st] or st),
             tip = "Works a " .. ((J.BENCH_LABEL or {})[st] or "bench") .. " in the base (a free one, or one taken over)." }
     end
+    -- (1 Dec 2026) no sorting: King runs no sorter (63 CFG.MAX_SORTERS = 0), 79 files the crew's goods instead
     for _, job in ipairs(J.JOBS or {}) do
-        list[#list + 1] = { key = job.key, label = "Base job: " .. job.word, tip = "Leaves the bench and does " .. job.word .. "." }
+        if job.key ~= "haul" then
+            list[#list + 1] = { key = job.key, label = "Base job: " .. job.word, tip = "Leaves the bench and does " .. job.word .. "." }
+        end
     end
     if row then
         for _, c in ipairs(list) do if c.key == row.jobKey then c.current = true; c.label = c.label .. " (now)" end end
@@ -1141,6 +1144,24 @@ function M.runSetup(player, uid, nxt)
         return false, "NPC Crew's tool didn't open: " .. tostring(r1)
     end
     return r1 == true, tostring(r2 or ""), r3
+end
+
+-- (1 Dec 2026) the Work areas tab (78): 63's work areas, each call guarded (63 missing or failing: false and why)
+-- workAreas(player, sk) -> view; areaWorkers(player, sk, kind, id) -> list; areaDraw(player, sk, kind, prefer) ->
+-- ok, msg, "tool"; areaDelete(player, sk, kind, id) / areaExtra(player, sk, kind, key) -> ok, msg;
+-- areaAssign(player, sk, kind, id, uid, done) -> ok, msg (a later answer goes to done)
+for _, op in ipairs({ "workAreas", "areaWorkers", "areaDraw", "areaDelete", "areaAssign", "areaExtra" }) do
+    M[op] = function(...)
+        local J = Jobs()
+        if not isFn(J, op) then return false, "Crew auto jobs (63_CrewAutoJobs) isn't loaded" end
+        if mpClient() then return false, "Crew jobs work in single player only" end
+        local ok, r1, r2, r3 = pcall(J[op], ...)
+        if not ok then
+            print(TAG .. op .. " error: " .. tostring(r1))
+            return false, "could not do that: " .. tostring(r1)
+        end
+        return r1, r2, r3
+    end
 end
 
 -- ---------- 2b. data: production chains, what to bring back, rare finds, the stock table ----------
@@ -1840,7 +1861,7 @@ local function firstWords(s)
     return s ~= "" and s or nil
 end
 
--- what King can open for the slowest link: the Animals tab when dung holds it up; when logs do, a forest area for the
+-- what King can open for the slowest link: the Animals tab when dung holds it up; when logs do, trees to clear for the
 -- forester (their base has none), or the planner when nobody is a forester; the planner for a step nobody works
 local function stepFor(s, text, rows, player)
     local J = Jobs()
@@ -1855,7 +1876,7 @@ local function stepFor(s, text, rows, player)
         for _, r in ipairs(rows or {}) do
             if r.jobKey == "forest" and not r.away then
                 local a = base("forest")
-                if a then a.uid = r.uid; return a, "No forest area: " .. r.name .. " has nowhere to cut logs" end
+                if a then a.uid = r.uid; return a, "No trees marked to clear: " .. r.name .. " has nowhere to cut logs" end
                 return nil
             end
         end
