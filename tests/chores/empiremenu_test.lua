@@ -54,7 +54,7 @@ expect("Numpad 0 opens the menu", win and win:isVisible() and uiManager[win])
 expect("menu is centred and sized by its content", win.x > 300 and win.height > 300 and win.height < 900)
 local allOff = true
 for _, b in ipairs(win.buttons) do if b.enable then allOff = false end end
-expect("with no feature installed every button is greyed out", allOff and #win.buttons == 42)   -- 42 with Crew pipelines (1 Dec)
+expect("with no feature installed every button is greyed out", allOff and #win.buttons == 43)   -- 43 with Crew pipelines and Crew hands off (1 Dec)
 expect("horde nights button reads plainly with 74_HordeNight missing", btn(win, "Horde nights").title == "Horde nights")
 fire("OnKeyPressed", 82)
 expect("Numpad 0 again closes it", not win:isVisible() and not uiManager[win] and UI.instance == nil)
@@ -248,6 +248,32 @@ close()
 EmpireCrewWork = {openReport = rec("report"), ready = function() return true end}
 M.open(P); win = UI.instance
 expect("crew pipelines switch: greyed without the pipelines (an older 75)", btn(win, "Crew pipelines").enable == false)
+close()
+-- the Crew hands off switch (1 Dec 2026): right after Crew pipelines, same style; reads 79's automatic mode and flips it
+-- through EmpireQoL_CrewHandsOffToggle, the menu stays open; greyed without 79
+local handsOn = true
+EmpireCrewHandsOff = {isAuto = function() return handsOn end, toggleAuto = function() error("the global toggle is the door") end}
+function EmpireQoL_CrewHandsOffToggle(p) handsOn = not handsOn; calls[#calls + 1] = "hands:" .. tostring(handsOn) .. ":" .. tostring(p == P); return handsOn end
+M.open(P); win = UI.instance
+local handsBtn = btn(win, "Crew hands off")
+local pipeAt, handsAt = nil, nil
+for i, b in ipairs(win.buttons) do
+  if b.title:find("Crew pipelines", 1, true) then pipeAt = i end
+  if b.title:find("Crew hands off", 1, true) then handsAt = i end
+end
+expect("crew hands off switch: a switch right after Crew pipelines, same row style", handsBtn.kind == "switch" and pipeAt ~= nil
+  and handsAt == pipeAt + 1 and handsBtn.y < btn(win, "Sort the base").y and handsBtn.width == btn(win, "Crew pipelines").width)
+expect("crew hands off switch: ON, enabled, lit green, a plain tip", handsBtn.enable == true
+  and handsBtn.title:find("Crew hands off: ON", 1, true) ~= nil and handsBtn.backgroundColor == M.COLOURS.on
+  and handsBtn.tooltip:find("fridge", 1, true) ~= nil and not handsBtn.tooltip:find("79", 1, true), handsBtn.title)
+click(handsBtn)
+expect("crew hands off switch: a click turns it off through the toggle, the menu stays open", calls[#calls] == "hands:false:true"
+  and UI.instance ~= nil and btn(UI.instance, "Crew hands off").title:find("OFF", 1, true) ~= nil
+  and btn(UI.instance, "Crew hands off").backgroundColor ~= M.COLOURS.on)
+close()
+EmpireCrewHandsOff, EmpireQoL_CrewHandsOffToggle = nil, nil
+M.open(P); win = UI.instance
+expect("crew hands off switch: greyed without 79", btn(win, "Crew hands off").enable == false)
 close()
 
 -- 6. right-click entry; reopening leaves one window

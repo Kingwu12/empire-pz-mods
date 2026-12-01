@@ -9,8 +9,8 @@
 --   Numpad 0   opens / closes the Empire menu          Right-click the ground > "Empire: Menu"
 --
 --   SWITCHES (top strip, lit green when on, the menu stays open): Auto-chores, Crew auto jobs, Crew farm auto, Crew
---     pipelines, Horde nights, Base outline (one switch: was Show / Hide), Base yard (6 / 10 / 3 tiles / off), Easy
---     aim, Zombies attack walls.
+--     pipelines, Crew hands off, Horde nights, Base outline (one switch: was Show / Hide), Base yard (6 / 10 / 3 tiles /
+--     off), Easy aim, Zombies attack walls.
 --   ACTIONS in four columns (the menu closes and the action runs, unless it is a base-zone step):
 --     Base      Sort, Reorganize, Pack ammo, Storage overview, Base storage, Food store room, Set the base here /
 --               Add this area, Horde night tonight
@@ -27,9 +27,9 @@
 --   and short so it fits a 1080p screen without scrolling.
 --
 -- Everything it calls is a public entry the features already had: EmpireSortAll, EmpireBaseStorage,
--- EmpireAutoChores, EmpireZonesPaint, EmpireZones, EmpireCrewJobs, EmpireCrewFarmAuto, EmpireCrewWork, EmpireCheats,
--- EmpireVehicleCheck, EmpireFurniture, EmpireWaypoints, EmpireHordeNight and the EmpireQoL_* functions. A feature
--- that is not installed shows its button greyed out.
+-- EmpireAutoChores, EmpireZonesPaint, EmpireZones, EmpireCrewJobs, EmpireCrewFarmAuto, EmpireCrewWork, EmpireCrewHandsOff,
+-- EmpireCheats, EmpireVehicleCheck, EmpireFurniture, EmpireWaypoints, EmpireHordeNight and the EmpireQoL_* functions. A
+-- feature that is not installed shows its button greyed out.
 -- PERFORMANCE: nothing per frame; the window removes itself from the UI manager when closed.
 -- UNVERIFIED in game: the look (colours, tooltips, widths) has only been laid out in the mock test, never seen.
 
@@ -167,6 +167,14 @@ local SWITCHES = {
       ok = function() return EmpireCrewWork ~= nil and EmpireCrewWork.togglePipelines ~= nil and EmpireCrewWork.pipelinesOn ~= nil
           and (EmpireCrewWork.ready == nil or EmpireCrewWork.ready()) end,
       run = function(p) EmpireCrewWork.togglePipelines(p) end },
+    -- 1 Dec 2026: crew hands off (79_CrewHandsOff): the crew's goods filed into the Empire store, crates and pens set up
+    { label = "Crew hands off", on = function() return EmpireCrewHandsOff.isAuto() == true end,
+      tip = "ON: the crew's goods go into your storage (fresh food to the fridge, meat and fish to the freezer, the rest"
+          .. " to its tagged box), and each crew base gets its collection and manure crates, pen keepers, trough roles and"
+          .. " manure raking by itself. What you set by hand stays yours. OFF: the crew keep their goods in their own crates.",
+      ok = function() return EmpireCrewHandsOff ~= nil and EmpireCrewHandsOff.isAuto ~= nil
+          and type(EmpireQoL_CrewHandsOffToggle) == "function" end,
+      run = function(p) EmpireQoL_CrewHandsOffToggle(p) end },
     { label = function() return (hordeFull():gsub("%s*%(.*%)%s*$", "")) end,
       on = function() return hordeFull():find(": ON", 1, true) ~= nil end,
       tip = function()

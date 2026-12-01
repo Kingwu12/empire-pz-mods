@@ -913,8 +913,11 @@ function UI.buildDetail()
         win.addBox:initialise()
         self:addChild(win.addBox)
         win.addBtn = button(self, "Add line", UI.Window.onAdd, "Adds the picked line with its usual keep target (work lines first).")
+        -- a refusal's next step (63's OPEN action: "Draw a forest area" and the like), right under the job row
+        win.fixBtn = button(self, "Set it up", UI.Window.onFix, "Opens NPC Crew's own tool or window for it.")
+        win.fixBtn.backgroundColor = { r = C.on[1], g = C.on[2], b = C.on[3], a = 0.85 }
         self.widgets = { win.jobBox, win.assignBtn, win.keepEntry, win.keepBtn, win.upBtn, win.downBtn, win.removeBtn,
-                         win.addBox, win.addBtn }
+                         win.addBox, win.addBtn, win.fixBtn }
     end
 
     -- how much of her profile shows: the fullest first, then less until her standing order has room (short window or
@@ -950,6 +953,14 @@ function UI.buildDetail()
         local nLines = #(win.planRows or {})
         local lab = math.max(T.w(m.F, "Made today"), T.w(m.F, "Short of"), T.w(m.F, "Rare finds")) + 2 * G
         local made2 = r ~= nil and T.w(m.F, madeText(r)) > W - 2 * P - lab
+        -- a refusal's reason and its button: one row, or the reason on lines of its own above the button when narrow
+        local fixRow = win.fix ~= nil and win.msg ~= nil
+        local fixW, fixLines, fixH = 0, 0, 0
+        if fixRow then
+            fixW = math.min(T.w(m.F, win.fix.label or "Set it up") + 2 * m.pad, W - 2 * P)
+            if T.w(m.F, win.msg) > W - 2 * P - fixW - G then fixLines = #T.wrap(m.F, win.msg, W - 2 * P, 2) end
+            fixH = m.btnH + G + fixLines * line
+        end
         local L
         for i, lv in ipairs(LEVELS) do
             L = { level = i, needs = lv.needs, words = lv.words, trade = lv.trade, split = lv.split, short = lv.short,
@@ -959,10 +970,11 @@ function UI.buildDetail()
             L.S = clamp(math.min(L.lines - G, floor(W * 0.3)), m.lh * 2, 240)
             L.top = math.max(L.S, L.lines - G)
             L.infoN = (L.made2 and 2 or 1) + (lv.short and 1 or 0) + 1
-            L.msgOwn = lv.own and win.msg ~= nil
+            L.fixRow, L.fixW, L.fixLines, L.fixH = fixRow, fixW, fixLines, fixH
+            L.msgOwn = lv.own and win.msg ~= nil and not fixRow
             local listMin = math.max(1, math.min(nLines, lv.rows)) * rowH
             L.below = G + m.btnH + G + line + m.btnH + (L.msgOwn and (G + line) or 0) + P
-            L.need = P + L.top + G + L.infoN * tight + G + m.btnH + G + line + listMin + L.below
+            L.need = P + L.top + G + L.infoN * tight + G + m.btnH + G + fixH + line + listMin + L.below
             if L.need <= H then break end
         end
         L.rowH, L.line, L.tight, L.lab = rowH, line, tight, lab
@@ -1027,7 +1039,8 @@ function UI.buildDetail()
         local VH = L.VH
         L.infoY = P + L.top + G
         L.jobY = L.infoY + L.infoN * tight + G
-        L.titleY = L.jobY + m.btnH + G
+        L.fixY = L.jobY + m.btnH + G
+        L.titleY = L.fixY + (L.fixH or 0)
         L.listY = L.titleY + line
         -- the order list: only her lines (scrolling when there are more than fit), then the Add row right under them
         L.fit = math.max(1, floor((VH - L.below - L.listY) / rowH))
@@ -1065,6 +1078,14 @@ function UI.buildDetail()
         put(win.assignBtn, W - P - aw, L.jobY, aw, m.btnH)
         put(win.addBox, comboX, L.addY, comboW, m.btnH)
         put(win.addBtn, W - P - aw, L.addY, aw, m.btnH)
+        if L.fixRow then
+            win.fixBtn:setTitle(win.fix.label or "Set it up")
+            win.fixBtn.tooltip = win.fix.tip
+            if L.fixLines > 0 then put(win.fixBtn, P, L.fixY + L.fixLines * line, L.fixW, m.btnH)
+            else put(win.fixBtn, W - P - L.fixW, L.fixY, L.fixW, m.btnH) end
+        else
+            win.fixBtn:setVisible(false)
+        end
         self.lay = L
         return L
     end
@@ -1256,8 +1277,20 @@ function UI.buildDetail()
             self:text(ss, P, L.selY, pl and C.text or C.dim, m.F)
             if ss ~= sel then self:hit(P, L.selY, W - 2 * P, m.fh, "picked", nil, sel) end
         end
+        -- a refusal with a next step: the reason and its button, right under the job row
+        if L.fixRow then
+            local tip = win.msg .. (win.fix.tip and (". " .. win.fix.tip) or "")
+            if L.fixLines > 0 then
+                for i, s in ipairs(T.wrap(m.F, win.msg, W - 2 * P, 2)) do self:text(s, P, L.fixY + (i - 1) * L.line, C.bad, m.F) end
+                self:hit(P, L.fixY, W - 2 * P, L.fixLines * L.line, "msg", nil, tip)
+            else
+                local room = W - 2 * P - L.fixW - G
+                self:text(win.msg, P, L.fixY + floor((m.btnH - m.fh) / 2), C.bad, m.F)
+                self:hit(P, L.fixY, room, m.btnH, "msg", nil, tip)
+            end
+        end
         -- the last action's answer (on its own line, or over the picked line when the window is short)
-        if win.msg then
+        if win.msg and not L.fixRow then
             local s = T.fit(m.F, win.msg, W - 2 * P)
             self:text(s, P, L.msgY, win.msgOk and C.ok or C.bad, m.F)
             if s ~= win.msg then self:hit(P, L.msgY, W - 2 * P, m.fh, "msg", nil, win.msg) end
@@ -1423,7 +1456,9 @@ function UI.buildProd()
         local win = self.win
         local m = win.m
         local G = m.gap
-        local title = "Bring back (boosts output)"
+        local build = false
+        for _, it in ipairs(d.wanted or {}) do if it.build then build = true end end
+        local title = build and "Bring back or build (boosts output)" or "Bring back (boosts output)"
         self:text(T.fit(m.H, title, w), x, y, C.white, m.H)
         local sub = "The crew still work without it."
         local tx = x + T.w(m.H, title) + 2 * G
@@ -1459,7 +1494,7 @@ function UI.buildProd()
             local inner = cw - stripe - 2 * m.bp
             self:text(T.fit(m.F, it.name or it.label, inner), px + stripe + m.bp, py + m.bp, C.white, m.F)
             if it.examples then self:text(T.fit(m.F, it.examples, inner), px + stripe + m.bp, py + m.bp + m.fh + 2, C.dim, m.F) end
-            self:hit(px, py, cw, ch, "want", it, it.label .. (it.examples and (": " .. it.examples) or "")
+            self:hit(px, py, cw, ch, "want", it, (it.tip or (it.label .. (it.examples and (": " .. it.examples) or "")))
                 .. (it.feeds and (". Feeds " .. it.feeds) or "") .. ".")
         end
         if rest > 0 then
@@ -1694,9 +1729,12 @@ function UI.buildProd()
         local tx = x + m.bp
         local ly = y + m.bp + 3
         local step = m.fh + 2
-        self:text(T.fit(m.F, s.name or s.label, inner), tx, ly, bn and C.warn or C.white, m.F)
+        local nm = s.name or s.label
+        local uses = nm:find("%(uses%)%s*$") ~= nil
+        if T.w(m.F, nm) > inner then nm = nm:gsub("%s*%(.-%)%s*$", "") end
+        self:text(T.fit(m.F, nm, inner), tx, ly, bn and C.warn or C.white, m.F)
         ly = ly + step
-        -- what it is: stock, its stations, or who works it
+        -- what it is: stock (by the use for a drainable), its stations, or who works it
         local l2, c2
         if s.kind == "station" then
             if s.stations and s.stations.count > 0 then l2, c2 = floor(s.stations.count) .. " x " .. s.stations.label, C.text
@@ -1704,7 +1742,7 @@ function UI.buildProd()
         elseif s.kind == "work" then
             if #s.workers > 0 then l2, c2 = UI.namesText(s.workers, m, inner), C.text else l2, c2 = "no one on it", C.warn end
         else
-            l2, c2 = "in stock " .. (s.stock and T.num(s.stock) or "-"), s.stock and C.text or C.dim
+            l2, c2 = "in stock " .. (s.stock and (T.num(s.stock) .. (uses and " uses" or "")) or "-"), s.stock and C.text or C.dim
         end
         self:text(T.fit(m.F, l2, inner), tx, ly, c2, m.F)
         ly = ly + step
@@ -2110,7 +2148,8 @@ function UI.buildWindow()
         if not d.chains then d.fallback = safe("fallback chains", {}, M.fallbackChains, d.rows, d.econ, d.idx) or {} end
         d.wanted = safe("wanted", {}, M.wantedList, player) or {}
         d.finds = safe("finds", {}, M.finds, player) or {}
-        d.stock = safe("stock", {}, M.stockRows, d.chains, d.econ, d.idx) or {}
+        if not d.chains then d.at = safe("crew base", nil, M.crewBase) end
+        d.stock = safe("stock", {}, M.stockRows, d.chains, d.econ, d.idx, d.at) or {}
         d.today = safe("today", nil, M.today)
         self.data = d
         self.tileList = UI.tiles(d)
@@ -2167,7 +2206,7 @@ function UI.buildWindow()
     -- carries over (the picked line, the last answer, the Keep box, the list and profile scroll, the job boxes), so a
     -- Set keep or Take out click right after can never act on the new member's line by mistake
     function Win:selectionChanged()
-        self.msg = nil
+        self.msg, self.fix = nil, nil
         self.planSel = nil
         self.jobFor = nil
         if self.keepEntry then pcall(function() self.keepEntry:setText("") end) end
@@ -2216,8 +2255,10 @@ function UI.buildWindow()
         end
     end
 
-    function Win:say(ok, msg)
+    -- the last answer; a refusal may bring its next step (fix: 63's OPEN action), shown as a button by the message
+    function Win:say(ok, msg, fix)
         self.msg, self.msgOk = msg, ok and true or false
+        self.fix = (not ok) and type(fix) == "table" and type(fix.run) == "function" and fix or nil
     end
 
     local function selectedData(box)
@@ -2238,9 +2279,24 @@ function UI.buildWindow()
     function Win:onAssign()
         local key = selectedData(self.jobBox)
         if not (self.sel and key) then self:say(false, "Pick someone and a job first."); self.detail:build(); return end
-        local ok, msg = M.assign(player(self), self.sel, key)
-        self:say(ok, msg)
+        local ok, msg, fix = M.assign(player(self), self.sel, key)
+        self:say(ok, msg, fix)
         self.jobFor = nil
+        self:refresh(false)
+    end
+
+    -- the refusal's button: NPC Crew's own tool or window. A drag tool needs the world in view, so the window steps
+    -- aside; it opens again on that member with the answer when the tool is done (M.showSetup)
+    function Win:onFix()
+        local fix, uid = self.fix, self.sel
+        if not (fix and uid) then return end
+        local ok, msg, how = M.runSetup(player(self), uid, fix)
+        if ok and how == "tool" then
+            print(TAG .. tostring(msg))
+            self:close()
+            return
+        end
+        self:say(ok, msg, (not ok) and fix or nil)
         self:refresh(false)
     end
 
@@ -2329,6 +2385,23 @@ function UI.build()
         UI.Window = nil
         return false
     end
+    return true
+end
+
+-- the answer of a refusal's next step (76 setupDone): the window (open again if it stepped aside for a drag tool) on
+-- that member, with the answer and, when it failed, the button to try again
+function M.showSetup(player, uid, ok, msg, fix)
+    local win = UI.instance
+    if not win then
+        if not player then pcall(function() player = getSpecificPlayer(0) end) end
+        if not M.open(player) then return false end
+        win = UI.instance
+    end
+    if not win then return false end
+    if win.tab ~= "crew" then win:showTab("crew") end
+    win:select(uid)
+    win:say(ok, msg, fix)
+    win:refresh(false)
     return true
 end
 

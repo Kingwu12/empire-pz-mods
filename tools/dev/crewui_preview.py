@@ -51,6 +51,8 @@ PICKS = {
     "production_800x600_Medium_hard": "24-production-long-names-800x600-medium.png",
     "production_800x600_Large_error": "25-production-chains-error-800x600-large.png",
     "crew_800x600_Large_nocrew": "26-crew-empty-800x600-large.png",
+    "crew_1920x1080_Medium_demo_fix": "29-crew-refusal-button-1920x1080-medium.png",
+    "crew_800x600_Large_demo_fix": "30-crew-refusal-button-800x600-large.png",
 }
 # crops of her profile panel
 DETAILS = [

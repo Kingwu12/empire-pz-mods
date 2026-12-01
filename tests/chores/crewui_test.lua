@@ -777,6 +777,21 @@ for _, f in ipairs(FONTS) do
   end
 end
 
+-- a refusal with its next step: the reason and its button under the job row, at full HD and in narrow windows
+local FIXSIZES = {{"Small", 1920, 1080}, {"Medium", 1920, 1080}, {"Large", 1920, 1080}, {"Medium", 800, 600}, {"Large", 800, 600},
+  {"Large", 1280, 800}}
+for _, sc in ipairs(FIXSIZES) do
+  local name, p = runScene(sc[1], sc[2], sc[3], "demo", "crew", "fix", nil, function(win)
+    win:select("d7")
+    win.jobBox:clear(); win.jobBox:addOptionWithData("Base job: forester", "forest"); win.jobBox.selected = 1
+    win:say(false, "Sam Ortiz: draw a forest zone", {key = "forest", label = "Draw a forest area",
+      tip = "NPC Crew's forest tool: drag out the area, then press Finish.", run = function() end})
+    win.detail:build()
+  end)
+  expect("B " .. name .. ": the refusal and its button, clear of everything", #p == 0 and has("draw a forest zone")
+    and UI.instance and UI.instance.fixBtn.visible ~= false, table.concat(p, " | "))
+end
+
 -- the 3D portrait (NPC Crew's shared model): one square box in the detail panel, clear of text and buttons
 local PORT = nil
 BanditsNPC = {Portrait = {
@@ -870,7 +885,7 @@ local function reach(win)
     if det.sc == before then break end
   end
   for _, wd in ipairs(det.widgets) do
-    if not seen[wd] then out[#out + 1] = "never in view: " .. tostring(wd.title or wd.widget) end
+    if not seen[wd] and (wd ~= win.fixBtn or win.fix) then out[#out + 1] = "never in view: " .. tostring(wd.title or wd.widget) end
   end
   return out
 end
@@ -882,6 +897,11 @@ local E_EXTRA = {
      win.detail:build()
    end},
   {"orderEnd", function(win) for _ = 1, 50 do win.detail:onWheel(1, win.detail.lay.listY + 1 - (win.detail.sc or 0)) end end},
+  {"fix", function(win)
+     win:say(false, "Mia: draw a forest zone", { key = "forest", label = "Draw a forest area", tip = "NPC Crew's forest tool.",
+       run = function() return true, "", "tool" end })
+     win.detail:build()
+   end},
 }
 for _, sc in ipairs(SCALES) do
   fontScale(sc[2], sc[3])
@@ -1047,6 +1067,61 @@ do
   wh:close()
 end
 
+-- ===================== I. a refusal comes with its next step =====================
+-- King: "i can't even assign him the job beacuse it says to draw zones first.... the whole system is fucked". A refusal
+-- with a next step (63's OPEN action) shows its button right under the job row; the button runs it; a drag tool sends
+-- the window aside, and it opens again on that member with the answer (M.showSetup).
+local function sectionI(expect)
+  local function click(b) b.onclick(b.target, b) end
+  local wi = openScene("Medium", 1280, 800, "hard", "crew")
+  wi:select("u5")
+  local ACT = { key = "forest", label = "Draw a forest area", tip = "NPC Crew's forest tool.", run = function() end }
+  local realAssign, realRun = E.assign, E.runSetup
+  local RUNS, RUNR = {}, { true, "Drag out the forest area for Mia, then press Finish.", "tool" }
+  E.assign = function() return false, "Mia: draw a forest zone", ACT end
+  E.runSetup = function(pl, uid, act) RUNS[#RUNS + 1] = { pl, uid, act }; return RUNR[1], RUNR[2], RUNR[3] end
+  wi.jobBox:clear(); wi.jobBox:addOptionWithData("Forester", "forest"); wi.jobBox.selected = 1
+  wi:onAssign()
+  frame(wi)
+  local L = wi.detail.lay
+  local p = problems(wi, wi.crewView)
+  expect("I a refusal with a next step: its button shows under the job row with its own label",
+    wi.fix == ACT and wi.fixBtn.visible ~= false and wi.fixBtn.title == "Draw a forest area" and L.fixRow
+      and wi.fixBtn.y >= L.jobY + 1 and wi.fixBtn.y < L.titleY and #p == 0, table.concat(p, " | "))
+  expect("I the reason sits beside the button", has("Mia: draw a forest zone"))
+  -- the button runs the action for the selected member; a drag tool closes the window
+  click(wi.fixBtn)
+  expect("I the button runs the action for that member", #RUNS == 1 and RUNS[1][2] == "u5" and RUNS[1][3] == ACT)
+  expect("I a drag tool: the window steps aside", UI.instance == nil and wi.closed == true)
+  -- Finish: the window opens again on that member with the answer, no button
+  E.showSetup(nil, "u5", true, "Mia -> forester: works the new forest area")
+  local w2 = UI.instance
+  frame(w2)
+  expect("I the answer: the window opens again on that member, the answer in green, no button",
+    w2 ~= nil and w2.sel == "u5" and w2.msg == "Mia -> forester: works the new forest area" and w2.msgOk == true
+      and w2.fix == nil and w2.fixBtn.visible == false and has("Mia -> forester"))
+  -- a failed answer brings the button back (out of range)
+  E.showSetup(nil, "u5", false, "Mia: that forest area is outside the work range", ACT)
+  frame(w2)
+  expect("I a failed answer keeps the button to try again", UI.instance == w2 and w2.fix == ACT and w2.fixBtn.visible ~= false)
+  -- a window step (no drag tool): the answer, the window stays
+  RUNR = { true, "NPC Crew's Storage tab is open: press Set intake crate and click a crate, then press Assign again." }
+  click(w2.fixBtn)
+  expect("I a window step: the window stays with the answer and no button",
+    UI.instance == w2 and w2.msgOk == true and w2.fix == nil and #RUNS == 2)
+  RUNR = { false, "NPC Crew's forest tool isn't there" }
+  w2:say(false, "Mia: draw a forest zone", ACT)
+  click(w2.fixBtn)
+  expect("I the step failed: the reason, and the button stays", w2.msg == "NPC Crew's forest tool isn't there" and w2.fix == ACT)
+  w2:select("u3")
+  expect("I another member picked: no button", w2.fix == nil)
+  w2:say(false, "no zone", { label = "x" })
+  expect("I an answer with no runnable step shows no button", w2.fix == nil)
+  E.assign, E.runSetup = realAssign, realRun
+  w2:close()
+end
+sectionI(expect)
+
 -- ===================== D. mutations =====================
 local function probe(src, src2)
   local ok, res = pcall(function()
@@ -1098,6 +1173,40 @@ for _, mu in ipairs(MUTANTS) do
     expect("D mutation '" .. mu[1] .. "' is caught", res == false)
   end
 end
+-- the refusal's next step (section I) on a mutated window
+local function probeI(src)
+  local bad = 0
+  local ok, err = pcall(function()
+    if UI and UI.instance then UI.instance:close() end
+    EmpireCrewEconomy = nil
+    assert(load(SRC2, "76_CrewEconomy"))()
+    assert(load(src, "78_CrewEconomyUI"))()
+    E, UI = EmpireCrewEconomy, EmpireCrewEconomy.UI
+    sectionI(function(nm, c, dt) if not c then bad = bad + 1; if DEBUGI then realprint("I-probe: " .. nm .. " " .. tostring(dt)) end end end)
+  end)
+  if DEBUGI and not ok then realprint("I-probe error " .. tostring(err)) end
+  return ok and bad == 0
+end
+DEBUGI = true
+expect("D the section I probe passes on the real source", probeI(SRC) == true)
+DEBUGI = false
+local MUTANTS_I = {
+  {"the refusal's step dropped", "local ok, msg, fix = M.assign(player(self), self.sel, key)", "local ok, msg = M.assign(player(self), self.sel, key)"},
+  {"the button never shows", "if L.fixRow then\n            win.fixBtn:setTitle", "if false then\n            win.fixBtn:setTitle"},
+  {"a drag tool leaves the window over the world", "print(TAG .. tostring(msg))\n            self:close()", "print(TAG .. tostring(msg))"},
+  {"the answer doesn't open the window again", "if not M.open(player) then return false end", "if true then return false end"},
+  {"the answer on whoever was selected", "    win:select(uid)\n    win:say(ok, msg, fix)", "    win:say(ok, msg, fix)"},
+  {"a failed step drops the button", "self:say(ok, msg, (not ok) and fix or nil)", "self:say(ok, msg)"},
+}
+for _, mu in ipairs(MUTANTS_I) do
+  local a, b2 = SRC:find(mu[2], 1, true)
+  if not a then expect("D mutation '" .. mu[1] .. "' applies", false)
+  else expect("D mutation '" .. mu[1] .. "' is caught", probeI(SRC:sub(1, a - 1) .. mu[3] .. SRC:sub(b2 + 1)) == false) end
+end
+EmpireCrewEconomy = nil
+assert(load(SRC2, "76_CrewEconomy"))()
+assert(load(SRC, "78_CrewEconomyUI"))()
+E, UI = EmpireCrewEconomy, EmpireCrewEconomy.UI
 DUMP = wasDump
 
 realprint(string.format("%d checks, %d failed", n, fails))

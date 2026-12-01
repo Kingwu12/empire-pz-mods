@@ -65,7 +65,7 @@ local CFG = M.CFG
 
 -- NPC Crew programs: what the window calls them, and the base job key 63 uses for each
 local PROG_WORD = { NPCHaul = "sorting", NPCFarm = "farming", NPCLivestock = "animal keeping", NPCFish = "fishing",
-    NPCForest = "forestry", NPCWater = "water carrying", NPCGuard = "guarding", NPCCompanion = "following you",
+    NPCForest = "forester", NPCWater = "water carrying", NPCGuard = "guarding", NPCCompanion = "following you",
     NPCRelax = "relaxing", NPCStay = "staying put", NPCBoil = "boiling water", NPCRoutine = "eating or sleeping" }
 local PROG_JOB = { NPCHaul = "haul", NPCFarm = "farm", NPCLivestock = "livestock", NPCFish = "fish", NPCForest = "forest",
     NPCWater = "water" }
@@ -545,11 +545,140 @@ function M.pauseKind(code, rec, word)
     return "idle"
 end
 
+-- ---------- out of range (1 Dec 2026) ----------
+-- King: "in the crew economy it doesnt show all the crews beacuse it says not rendered in... its like they just disappear
+--        and gone... but also maybe we can jsut have all rendered when we are in base"
+-- The game only runs the world about 76 tiles around the player (NPC Crew's own measurement, BanditsNPCPersistence.lua
+-- :8606) and Lua cannot load a far cell, so a member posted further away has no body: Squad.Collect gives the roster
+-- entry (away, the saved brain). NPC Crew rebuilds a missing member at the post when the player is within 25 tiles of it
+-- (RESTORE_NEAR, :9347; always on since v3.9.17). So such a card shows all we know (the saved brain's trade and job, our
+-- skill, the last day's wellbeing, the books, the last status seen while loaded, where the post is) and orders for them
+-- wait in a queue until they load. Nothing here writes into the roster or its brains.
+CFG.NEAR = 25            -- NPC Crew's RESTORE_NEAR (tiles)
+CFG.MISSING_MS = 30000   -- that close and still not loaded after this long: "missing"
+CFG.QUEUE_MAX = 12       -- orders queued per member
+M.RANGE_TIP = "The game only runs the world about 70 tiles around you. They keep their job and show up again when you're near."
+M.MISSING = "Missing: NPC Crew brings them back at their post."
+
+-- where NPC Crew rebuilds a member: a downed member's bsDownAt, else entry.post (P.Record, BanditsNPCPersistence.lua
+-- :2852; the restore sweep reads the same). ModData.get, never getOrCreate: this file must not create NPC Crew's roster.
+local function postOf(uid)
+    local p = nil
+    pcall(function()
+        if ModData.exists and not ModData.exists("TrueCompanionsRoster") then return end
+        local r = ModData.get("TrueCompanionsRoster")
+        local e = type(r) == "table" and r[uid] or nil
+        if type(e) ~= "table" then return end
+        local d = e.bsDownAt
+        if type(d) == "table" and type(e.brain) == "table" and e.brain.downed and tonumber(d.x) and tonumber(d.y) then
+            p = { x = tonumber(d.x), y = tonumber(d.y) }
+        elseif type(e.post) == "table" and tonumber(e.post.x) and tonumber(e.post.y) then
+            p = { x = tonumber(e.post.x), y = tonumber(e.post.y) }
+        end
+    end)
+    return p
+end
+
+-- "north-east": eight directions (north is -y, east is +x)
+local function compass(dx, dy)
+    local ax, ay = math.abs(dx), math.abs(dy)
+    local ns, ew = (dy < 0) and "north" or "south", (dx > 0) and "east" or "west"
+    if ax > 2.414 * ay then return ew end
+    if ay > 2.414 * ax then return ns end
+    return ns .. "-" .. ew
+end
+
+-- "Out of range, 95 tiles north-east of you" (the distance and direction from the player to the post)
+function M.whereText(post, px, py)
+    if not (type(post) == "table" and tonumber(px) and tonumber(py)) then return "Out of range", nil end
+    local dx, dy = post.x - px, post.y - py
+    local d = floor(math.sqrt(dx * dx + dy * dy) + 0.5)
+    if d < 1 then return "Out of range, right where you stand", 0 end
+    return "Out of range, " .. d .. (d == 1 and " tile " or " tiles ") .. compass(dx, dy) .. " of you", d
+end
+
+local function playerXY()
+    local x, y = nil, nil
+    pcall(function() local p = getSpecificPlayer(0); x, y = p:getX(), p:getY() end)
+    return tonumber(x), tonumber(y)
+end
+
+-- since when (real ms) each member has been seen out of range, while the window reads the crew
+local AWAY = {}
+
+-- the queue: orders for a member out of range, applied when they load (ModData, so a reload keeps them)
+local function queueOf(uid, create)
+    local d = store()
+    if not (d and uid) then return nil end
+    if type(d.queue) ~= "table" then
+        if not create then return nil end
+        d.queue = {}
+    end
+    local q = d.queue[uid]
+    if type(q) ~= "table" and create then q = {}; d.queue[uid] = q end
+    return type(q) == "table" and q or nil
+end
+M.queueOf = queueOf
+
+local function opWord(op)
+    if op.op == "job" then return tostring(op.word or op.key) end
+    if op.op == "keep" then
+        return (tonumber(op.target) or 0) > 0 and ("keep " .. op.target .. " " .. op.name) or ("take out " .. op.name)
+    end
+    if op.op == "move" then return op.name .. ((tonumber(op.delta) or 0) < 0 and " up" or " down") end
+    return "?"
+end
+
+-- the queued orders in words ("Hunting, keep 3 Soup"), or nil
+function M.queuedText(uid)
+    local q = queueOf(uid, false)
+    if not (q and q[1]) then return nil end
+    local parts = {}
+    for i = 1, #q do parts[#parts + 1] = opWord(q[i]) end
+    return table.concat(parts, ", ")
+end
+
+-- adds an order to the queue: a new job replaces a queued job, a new keep for a line replaces its queued keep
+local function enqueue(uid, name, op)
+    local q = queueOf(uid, true)
+    if not q then return false, "could not queue it" end
+    for i = #q, 1, -1 do
+        local o = q[i]
+        if o.op == op.op and (op.op == "job" or (op.op == "keep" and o.name == op.name)) then table.remove(q, i) end
+    end
+    if #q >= CFG.QUEUE_MAX then return false, "the queue for " .. name .. " is full" end
+    q[#q + 1] = op
+    return true, "Queued for when " .. name .. " is back in range: " .. opWord(op)
+end
+
+-- the card of a member out of range: where the post is, "missing" when near it and still not back, the last status
+-- seen while loaded, the last wellbeing reading (while loaded, else 75's for the last day), the queued orders
+function M.awayRow(row, uid, m, d, today, px, py)
+    local where, dist = M.whereText(postOf(uid), px, py)
+    local now = nowMs()
+    AWAY[uid] = AWAY[uid] or now
+    row.where, row.dist, row.tip = where, dist, M.RANGE_TIP
+    if dist and dist <= CFG.NEAR and now - AWAY[uid] >= CFG.MISSING_MS then
+        row.status, row.missing, row.where = "missing", true, M.MISSING
+    end
+    local last = d and type(d.last) == "table" and d.last[uid] or nil
+    if type(last) == "table" and last.status then
+        row.lastText = M.cap(last.status) .. (last.day and (", " .. M.whenText(last.day, today)) or "")
+    end
+    if type(last) == "table" and tonumber(last.wb) then
+        row.wellbeing, row.why = tonumber(last.wb), tostring(last.why or "")
+    elseif type(m) == "table" and tonumber(m.wb) then
+        row.wellbeing, row.why = tonumber(m.wb), tostring(m.whyLong or m.why or "")
+    end
+    row.queued = M.queuedText(uid)
+end
+
 -- one row per crew member, by name
 function M.workerRows()
     local rows = {}
     local d, today = store(), curDay()
     local W, P = Work(), Prod()
+    local px, py = playerXY()
     for _, e in ipairs(entries()) do
         local b = liveBrain(e)
         local uid = b and uidOf(b) or nil
@@ -591,7 +720,7 @@ function M.workerRows()
             local PW = W and W.PAUSE or {}
             local NW = W and W.NPC_WORD or {}
             if not z then
-                row.status, row.kind = "away (not loaded)", "away"
+                row.status, row.kind = "out of range", "away"
             elseif b.downed then
                 row.status, row.kind = "unwell: downed", "unwell"
             elseif off then
@@ -614,7 +743,7 @@ function M.workerRows()
             else
                 row.status, row.kind = "no job (" .. row.job .. ")", "idle"
             end
-            if st and not row.bench and prog ~= "NPCWork" then row.status = row.status .. "; no bench" end
+            if z and st and not row.bench and prog ~= "NPCWork" then row.status = row.status .. "; no bench" end
             if z and raw == "NPCRoutine" and row.kind ~= "unwell" then
                 row.status, row.kind = "resting: eating or sleeping", "resting"
             end
@@ -630,6 +759,16 @@ function M.workerRows()
             local per = d and d.who[uid] or nil
             row.today = today and madeList(per, today, today) or {}
             row.week = today and madeList(per, today - CFG.DAYS + 1, today) or {}
+            if z then
+                AWAY[uid] = nil
+                -- what the card says once they are out of range
+                if d then
+                    if type(d.last) ~= "table" then d.last = {} end
+                    d.last[uid] = { status = row.status, kind = row.kind, day = today, wb = row.wellbeing, why = row.why }
+                end
+            else
+                M.awayRow(row, uid, m, d, today, px, py)
+            end
             local at = #rows + 1
             for i = 1, #rows do if row.name < rows[i].name then at = i; break end end
             table.insert(rows, at, row)
@@ -680,19 +819,32 @@ function M.jobChoices(row)
     return list
 end
 
--- a trade or base job for her through 63's assignOne (the "Give the crew jobs" doors). Returns ok, message.
+-- a job key in a word or two for the queue: "Hunting", "Sorting"
+function M.jobWord(key)
+    local J = Jobs() or {}
+    local w = (J.TRADE_WORD or {})[key]
+    if not w then
+        for _, job in ipairs(J.JOBS or {}) do if job.key == key then w = job.word end end
+    end
+    return M.cap(w or M.readable(key))
+end
+
+-- a trade or base job for them through 63's assignOne. Returns ok, message, and for a refusal its next step (63's
+-- OPEN action: a button on the card).
 function M.assign(player, uid, key)
     local J = Jobs()
     if not isFn(J, "assignOne") then return false, "Give the crew jobs (63_CrewAutoJobs) isn't loaded" end
     local z, b = find(uid)
     if not b then return false, "not in the crew any more" end
-    if not z then return false, tostring(b.fullname or "This crew member") .. " isn't loaded (too far away)" end
-    local ok, done, msg = pcall(J.assignOne, player, z, key)
+    if not z then return enqueue(uid, tostring(b.fullname or "This crew member"), { op = "job", key = key, word = M.jobWord(key) }) end
+    local ok, done, msg, nxt = pcall(J.assignOne, player, z, key)
     if not ok then
         print(TAG .. "assign error: " .. tostring(done))
         return false, "could not assign: " .. tostring(done)
     end
-    return done == true, tostring(msg or "")
+    msg = tostring(msg or "")
+    if done == true then return true, msg end
+    return false, msg, type(nxt) == "table" and nxt or nil
 end
 
 -- what base storage holds of an item (NPC Crew's own count, Production.StockOf :8378), read at most every STOCK_MS
@@ -707,6 +859,15 @@ local function stockOf(P, site, ft, z)
     return n
 end
 
+-- her standing order; for a member out of range the saved brain's, read only (Production.Plan would write an empty one
+-- into a brain without one, BanditsNPCProduction.lua:6369)
+local function planRead(b, z)
+    if not z then return type(b.prodPlan) == "table" and b.prodPlan or {} end
+    local P, plan = Prod(), {}
+    pcall(function() plan = P.Plan(b) or {} end)
+    return type(plan) == "table" and plan or {}
+end
+
 -- her standing order as rows: name, keep target, in stock, work line or materials, points per batch, tier ok
 function M.planRows(uid)
     local z, b = find(uid)
@@ -715,8 +876,7 @@ function M.planRows(uid)
     if not isFn(P, "Plan") then return {}, "NPC Crew's standing orders aren't available" end
     local st = stationOf(b)
     if not st then return {}, "no trade" end
-    local plan = {}
-    pcall(function() plan = P.Plan(b) or {} end)
+    local plan = planRead(b, z)
     local W = Work()
     local site = nil
     if z then pcall(function() site = BanditsNPC.Haul.FindSite(z, 60) end) end
@@ -738,7 +898,7 @@ function M.planRows(uid)
                     local line = type(W.REG) == "table" and W.REG[st] and W.REG[st][e.name] or nil
                     if line and isFn(W, "costOf") then pcall(function() row.cost = W.costOf(line, r, 1) end) end
                 end
-                if site and isFn(P, "StockOf") then row.have = stockOf(P, site, r.output, z) end
+                if site then row.have = M.inStock(r.output, site, z, M.baseIndex()) end
             end
             rows[#rows + 1] = row
         end
@@ -748,7 +908,7 @@ end
 
 -- recipes of her trade not in her standing order yet: work lines first
 function M.lineChoices(uid)
-    local _, b = find(uid)
+    local z, b = find(uid)
     local P = Prod()
     local list = {}
     if not (b and P and type(P.Recipes) == "table") then return list end
@@ -756,7 +916,7 @@ function M.lineChoices(uid)
     local recipes = st and P.Recipes[st] or nil
     if type(recipes) ~= "table" then return list end
     local inPlan = {}
-    pcall(function() for _, e in ipairs(P.Plan(b) or {}) do if type(e) == "table" then inPlan[e.name] = true end end end)
+    for _, e in ipairs(planRead(b, z)) do if type(e) == "table" then inPlan[e.name] = true end end
     local W = Work()
     local work, mat = {}, {}
     for _, r in ipairs(recipes) do
@@ -771,18 +931,16 @@ function M.lineChoices(uid)
     return work
 end
 
-local function planIndex(b, name)
-    local P = Prod()
-    local plan = {}
-    pcall(function() plan = P.Plan(b) or {} end)
+local function planIndex(b, name, z)
+    local plan = planRead(b, z)
     for i = 1, #plan do if type(plan[i]) == "table" and plan[i].name == name then return i, plan end end
     return nil, plan
 end
 
+-- her body and brain (no body: out of range, the order is queued), or nil and the reason
 local function withBody(uid)
     local z, b = find(uid)
     if not b then return nil, nil, "not in the crew any more" end
-    if not z then return nil, nil, tostring(b.fullname or "This crew member") .. " isn't loaded (too far away)" end
     local P = Prod()
     if not (isFn(P, "SetPlanTarget") and isFn(P, "MovePlanItem") and isFn(P, "Plan")) then
         return nil, nil, "NPC Crew's standing orders aren't available"
@@ -797,8 +955,9 @@ end
 -- keep `target` in stock (0 or less takes the line out)
 function M.setTarget(uid, name, target)
     local z, b, why = withBody(uid)
-    if not z then return false, why end
+    if not b then return false, why end
     target = floor(tonumber(target) or 0)
+    if not z then return enqueue(uid, tostring(b.fullname or "This crew member"), { op = "keep", name = name, target = target }) end
     local ok, res = pcall(Prod().SetPlanTarget, z, name, target)
     if not ok then return false, "NPC Crew refused: " .. tostring(res) end
     if res ~= true then
@@ -810,11 +969,12 @@ end
 
 function M.moveLine(uid, name, delta)
     local z, b, why = withBody(uid)
-    if not z then return false, why end
-    local i, plan = planIndex(b, name)
+    if not b then return false, why end
+    local i, plan = planIndex(b, name, z)
     if not i then return false, name .. " isn't in the standing order" end
     local j = i + delta
     if j < 1 or j > #plan then return false, (delta < 0) and "already first" or "already last" end
+    if not z then return enqueue(uid, tostring(b.fullname or "This crew member"), { op = "move", name = name, delta = delta }) end
     local ok, res = pcall(Prod().MovePlanItem, z, i, delta)
     if not (ok and res ~= false) then return false, "NPC Crew didn't move it" end
     record(z)
@@ -824,8 +984,8 @@ end
 -- adds a line with its usual keep target (75's work-line keep, else 4 batches, 4-60)
 function M.addLine(uid, name)
     local z, b, why = withBody(uid)
-    if not z then return false, why end
-    if planIndex(b, name) then return false, name .. " is already in the standing order" end
+    if not b then return false, why end
+    if planIndex(b, name, z) then return false, name .. " is already in the standing order" end
     local st = stationOf(b)
     local P = Prod()
     local r = nil
@@ -840,6 +1000,68 @@ function M.addLine(uid, name)
         target = math.max(4, math.min(60, batch * 4))
     end
     return M.setTarget(uid, name, target)
+end
+
+-- the queued orders of every member who is loaded again, in the order given (one console line each). Called by the
+-- window's refresh and every ten game minutes. Returns how many members got theirs.
+function M.applyQueued(player)
+    local d = store()
+    if not (d and type(d.queue) == "table") then return 0 end
+    local any = false
+    for _ in pairs(d.queue) do any = true; break end
+    if not any then return 0 end
+    if not player then pcall(function() player = getSpecificPlayer(0) end) end
+    local n = 0
+    for _, e in ipairs(entries()) do
+        local b = liveBrain(e)
+        local uid = b and uidOf(b) or nil
+        local q = uid and d.queue[uid] or nil
+        if q and e.zombie and not e.away then
+            d.queue[uid] = nil
+            local said = {}
+            for _, op in ipairs(type(q) == "table" and q or {}) do
+                local ok, msg = false, nil
+                if op.op == "job" then ok, msg = M.assign(player, uid, op.key)
+                elseif op.op == "keep" then ok, msg = M.setTarget(uid, op.name, op.target)
+                elseif op.op == "move" then ok, msg = M.moveLine(uid, op.name, op.delta) end
+                said[#said + 1] = (ok and "" or "not done: ") .. tostring(msg or opWord(op))
+            end
+            print(TAG .. tostring(b.fullname or uid) .. " is back in range; queued orders: " .. table.concat(said, "; "))
+            n = n + 1
+        end
+    end
+    return n
+end
+
+-- ---------- 3b. the next step of a refusal (1 Dec 2026) ----------
+-- King: "i can't even assign him the job beacuse it says to draw zones first.... the whole system is fucked"
+-- A base job 63 refuses for want of an area, a list or a crate comes back with its next step (63's OPEN.*: an action
+-- { key, label, tip, run }) that opens NPC Crew's own tool or window for it. The window shows it as a button on the
+-- card. A drag tool needs the world in view, so the window steps aside and opens again with the answer (setupDone).
+
+-- the answer of a step: one console line, and the window (78) shows it on the member's card
+function M.setupDone(uid, player, ok, msg, nxt)
+    print(TAG .. tostring(msg))
+    M.lastSetup = { uid = uid, ok = ok and true or false, msg = msg, fix = nxt }
+    if isFn(M, "showSetup") then pcall(M.showSetup, player, uid, ok, msg, nxt) end
+    return ok
+end
+
+-- runs a refusal's next step (its button) for that member. Returns ok, message, and "tool" when a drag tool started.
+function M.runSetup(player, uid, nxt)
+    if not (type(nxt) == "table" and isFn(nxt, "run")) then return false, "nothing to set up" end
+    if mpClient() then return false, "Crew jobs work in single player only" end
+    local z, b = find(uid)
+    if not b then return false, "not in the crew any more" end
+    if not z then return false, tostring(b.fullname or "This crew member") .. " is out of range: go near them first" end
+    if not player then pcall(function() player = getSpecificPlayer(0) end) end
+    local function done(ok, msg, again) return M.setupDone(uid, player, ok, msg, again) end
+    local ok, r1, r2, r3 = pcall(nxt.run, player, z, done)
+    if not ok then
+        print(TAG .. "setup error: " .. tostring(r1))
+        return false, "NPC Crew's tool didn't open: " .. tostring(r1)
+    end
+    return r1 == true, tostring(r2 or ""), r3
 end
 
 -- ---------- 2b. data: production chains, what to bring back, rare finds, the stock table ----------
@@ -895,6 +1117,134 @@ function M.shortName(label)
     end
     if best then return (s:sub(1, best - 1):gsub("%s+$", "")) end
     return s
+end
+
+-- ---------- in stock anywhere in the base (1 Dec 2026) ----------
+-- King: "they just put things whereever appropraite best... like if food or meat needs fridge it puts into fridge
+-- space... and all these storage shows int he crew UI too economy". Crew hands off (79) files the crew's goods out of
+-- their crates into the Empire boxes (fridge, freezer, tagged boxes). Three counts each see part of the base: NPC Crew's
+-- StockOf (crew bins, drop crates, crew bags, goods in flight), 75's chain stock (the boxes inside the crew's base area)
+-- and the Empire base index (31: every Empire box, fridges and freezers too, but no job crate and, while 79 files, no
+-- drop crate). A good counts once wherever it sits: the first count plus what the index holds in the boxes that count
+-- did not see. A box is told by its NPC Crew crate key (75's contKey: Storage.AddressOf + BinKey); a box NPC Crew
+-- claims for any job, and every drop crate, is one StockOf counts.
+local function boxKey(c)
+    local seen = READ and READ.boxKeys
+    if seen and seen[c] ~= nil then return seen[c] or nil end
+    local k = nil
+    local W = Work()
+    if W and isFn(W, "contKey") then
+        pcall(function() k = W.contKey(c) end)
+    else
+        pcall(function()
+            local St = BanditsNPC.Storage
+            local ad = St.AddressOf(c)
+            if type(ad) == "table" and ad.x ~= nil then k = St.BinKey(ad.x, ad.y, ad.z or 0, ad.idx or 1) end
+        end)
+    end
+    k = type(k) == "string" and k or nil
+    if READ then READ.boxKeys = READ.boxKeys or {}; READ.boxKeys[c] = k or false end
+    return k
+end
+
+-- the crate keys NPC Crew's StockOf counts at a crew base: every box it claims and the drop crates
+local function crewKeys(site)
+    local sk = tostring(site.x) .. "," .. tostring(site.y) .. "," .. tostring(site.z or 0)
+    local cache = READ and READ.crewKeys
+    if cache and cache[sk] then return cache[sk] end
+    local set = {}
+    local St = type(BanditsNPC) == "table" and BanditsNPC.Storage or nil
+    if isFn(St, "ClaimedBins") then
+        pcall(function() for k in pairs(St.ClaimedBins(site.x, site.y, site.z or 0) or {}) do set[k] = true end end)
+    end
+    if isFn(St, "Data") then
+        pcall(function()
+            local d = St.Data(site) or {}
+            for _, f in ipairs({ "intake", "fishCrate", "yieldCrate" }) do if type(d[f]) == "string" then set[d[f]] = true end end
+            if type(d.intakes) == "table" then for k in pairs(d.intakes) do set[k] = true end end
+        end)
+    end
+    if READ then READ.crewKeys = READ.crewKeys or {}; READ.crewKeys[sk] = set end
+    return set
+end
+
+-- what the base index holds of these items ({ ft, per }) in the boxes whose keys are not in `seen`
+local function extraIn(idx, items, seen)
+    local bt = type(idx) == "table" and type(idx.byType) == "table" and idx.byType or nil
+    if not bt then return 0 end
+    local n = 0
+    for _, a in ipairs(items) do
+        local rec = bt[a.ft]
+        if type(rec) == "table" and type(rec.containers) == "table" then
+            local each = type(rec.seenC) == "table" and rec.seenC or nil
+            for _, c in ipairs(rec.containers) do
+                local k = boxKey(c)
+                if not (k and seen[k]) then
+                    local h = (each and num(each[c])) or ((not each and #rec.containers == 1) and num(rec.count)) or 0
+                    n = n + h * (num(a.per) or 1)
+                end
+            end
+        end
+    end
+    return n
+end
+
+-- how many of an item the base holds, wherever it sits: NPC Crew's count at the crew base plus the Empire boxes it does
+-- not see. No crew base: the base index alone. nil when neither can say.
+function M.inStock(ft, site, z, idx)
+    local P = Prod()
+    local crew = (site and isFn(P, "StockOf")) and stockOf(P, site, ft, z) or nil
+    local rec = type(idx) == "table" and type(idx.byType) == "table" and idx.byType[ft] or nil
+    if not site then return type(rec) == "table" and num(rec.count) or nil end
+    if type(rec) ~= "table" then return crew end
+    local ok, extra = pcall(extraIn, idx, { { ft = ft, per = 1 } }, crewKeys(site))
+    return (crew or 0) + (ok and extra or 0)
+end
+
+-- the crate keys of the boxes 75's chain stock counted (its busiest base: the one chainStatus reads), or nil
+local function chainKeys()
+    if READ and READ.chainKeys ~= nil then return READ.chainKeys or nil end
+    local W = Work()
+    local set = nil
+    pcall(function()
+        local best = nil
+        for _, bc in pairs(W._bc or {}) do
+            if type(bc) == "table" and bc.zone and type(bc.list) == "table" and (not best or #bc.list > #best.list) then
+                best = bc
+            end
+        end
+        if best then
+            set = {}
+            for _, s in ipairs(best.list) do if type(s) == "table" and s.key then set[s.key] = true end end
+        end
+    end)
+    if READ then READ.chainKeys = set or false end
+    return set
+end
+
+-- each good stage's stock plus what the Empire base holds of it in boxes 75 did not read. A drainable good (75 counts
+-- it by the use, the index by the item) is left as 75 counted it.
+local function addBaseStock(chains)
+    local W = Work()
+    local idx = M.baseIndex()
+    local seen = chainKeys()
+    if not (idx and seen and W and isFn(W, "goodOf")) then return end
+    for _, c in ipairs(chains) do
+        for _, s in ipairs(c.stages) do
+            if (s.kind == "good" or s.kind == "loot") and s.stock ~= nil then
+                local items, plain = {}, true
+                pcall(function()
+                    for _, a in ipairs(W.goodOf(s.key) or {}) do
+                        if a.uses then plain = false elseif type(a.ft) == "string" then items[#items + 1] = a end
+                    end
+                end)
+                if plain and #items > 0 then
+                    local ok, extra = pcall(extraIn, idx, items, seen)
+                    if ok then s.stock = s.stock + extra end
+                end
+            end
+        end
+    end
 end
 
 local KINDS = { good = true, work = true, station = true, loot = true }
@@ -976,6 +1326,8 @@ function M.chains(player)
         sayOnce("clean|" .. tostring(list), "chainStatus gave something unreadable: " .. tostring(list))
         return nil, "error", tostring(list)
     end
+    local okB, err = pcall(addBaseStock, list)
+    if not okB then sayOnce("bstock|" .. tostring(err), "base stock for the chains failed: " .. tostring(err)) end
     return list, "on"
 end
 
@@ -991,6 +1343,31 @@ local function countIn(idx, ft)
     local bt = type(idx) == "table" and type(idx.byType) == "table" and idx.byType or nil
     local rec = bt and bt[ft] or nil
     return type(rec) == "table" and num(rec.count) or nil
+end
+
+-- a good's stock for the Stock tab with no chains: wherever it sits in the base (M.inStock) at the crew base `at`
+-- ({ site, z }, M.crewBase), or the base index alone when there is none
+local function stockAt(at, ft, idx)
+    if type(at) == "table" and at.site then
+        local ok, n = pcall(M.inStock, ft, at.site, at.z, idx)
+        if ok then return n end
+    end
+    return countIn(idx, ft)
+end
+
+-- the crew base the window counts stock at: the first loaded crew member's ({ site, z }), or nil
+function M.crewBase()
+    local H = type(BanditsNPC) == "table" and BanditsNPC.Haul or nil
+    if not isFn(H, "FindSite") then return nil end
+    for _, e in ipairs(entries()) do
+        local z = (e.zombie and not e.away) and e.zombie or nil
+        if z then
+            local site = nil
+            pcall(function() site = H.FindSite(z, 60) end)
+            if type(site) == "table" then return { site = site, z = z } end
+        end
+    end
+    return nil
 end
 
 -- with no chains: today's from-nothing work, one chain per trade (who works it, then each good and how many a day)
@@ -1023,11 +1400,36 @@ function M.fallbackChains(rows, econ, idx)
     return out
 end
 
+-- 1 Dec 2026: a card is two short lines, so 75's longer sentences come back as words that fit one each. A station to
+-- build ("build a furnace (a primitive one will do) in the base") reads "Build a furnace" over "a primitive one will
+-- do"; NPC Crew's manure crate and raking read what to do, and that crew hands off (79) does it when it is on. The
+-- whole sentence stays in the tip.
+local MANURE = {
+    ["Manure crate"] = { "Set a manure crate", "a composter works, Animals tab", "crew hands off sets one soon" },
+    ["Manure raking"] = { "Turn on manure raking", "in the Animals tab", "crew hands off turns it on soon" },
+}
 local function cleanWanted(w)
     local u = num(w.urgency) or 0
     if u < 0 then u = 0 elseif u > 1 then u = 1 end
     local label = M.plain(w.label, w.key) or "Something"
-    return { label = label, name = M.shortName(label), examples = str(w.examples), feeds = str(w.feeds), urgency = u }
+    local out = { label = label, name = M.shortName(label), examples = str(w.examples), feeds = str(w.feeds), urgency = u }
+    local thing = out.examples and out.examples:match("^[Bb]uild (.+) in the base$")
+    if thing then
+        local hint = thing:match("%((.-)%)%s*$")
+        thing = thing:gsub("%s*%(.-%)%s*$", "")
+        local name, rest = thing:match("^(.-), (.+)$")
+        out.build, out.tip = true, cap(out.examples)
+        out.name = "Build " .. (name or thing)
+        out.examples = hint or (rest and ("or a " .. rest)) or nil
+    elseif MANURE[label] then
+        local hands = false
+        local H = EmpireCrewHandsOff
+        if isFn(H, "filing") then pcall(function() hands = H.filing() == true end) end
+        local t = MANURE[label]
+        out.tip = label .. ": " .. tostring(out.examples or "")
+        out.name, out.examples = t[1], hands and t[3] or t[2]
+    end
+    return out
 end
 
 -- what the crew want brought back (75's wanted(); most urgent first, at most 8): {} when there is none
@@ -1140,6 +1542,13 @@ function M.memberInfo(row, chains, finds)
     if info.short[1] and (kind == "working" or kind == "idle" or kind == "short") then
         kind, text = "short", "short: " .. info.short[1].why
     end
+    -- out of range: where they are (or "Missing"), what they last did, the orders waiting for them
+    if row.away then
+        kind, text = row.missing and "missing" or "away", row.where or "Out of range"
+        info.tip = row.tip
+        info.last = row.lastText
+        info.queued = row.queued and ("Queued: " .. row.queued .. " (when back in range)") or nil
+    end
     info.kind, info.text = kind, cap(text)
     return info
 end
@@ -1172,7 +1581,7 @@ end
 
 -- one row per good: { label, group = raw | goods | loot, stock (or nil), made, used, net (a day), daysLeft (or nil:
 -- not running out) }. From the chains (a good in two chains is one row) or, with none, from the books.
-function M.stockRows(chains, econ, idx)
+function M.stockRows(chains, econ, idx, at)
     local rows, by = {}, {}
     local function get(key, label, group)
         local r = by[key]
@@ -1202,13 +1611,13 @@ function M.stockRows(chains, econ, idx)
         for _, o in ipairs(econ.outputs or {}) do
             local r = get(o.ft, o.label, "goods")
             r.made = r.made + (num(o.avg or o.today) or 0)
-            if r.stock == nil then r.stock = countIn(idx, o.ft) end
+            if r.stock == nil then r.stock = stockAt(at, o.ft, idx) end
         end
         for _, e in ipairs(econ.inputs or {}) do
             if e.kind ~= "water" and e.ft ~= "?" then
                 local r = get(e.ft, e.label, "raw")
                 r.used = r.used + (num(e.avg or e.today) or 0)
-                if r.stock == nil then r.stock = countIn(idx, e.ft) end
+                if r.stock == nil then r.stock = stockAt(at, e.ft, idx) end
             end
         end
     end
@@ -1229,7 +1638,7 @@ end
 local function headerLines(t)
     local f = t.food or {}
     local l1 = "Crew " .. t.crew .. ":  " .. t.working .. " working,  " .. t.idle .. " idle,  " .. t.unwell .. " unwell"
-        .. ((t.away or 0) > 0 and (",  " .. t.away .. " away") or "")
+        .. ((t.away or 0) > 0 and (",  " .. t.away .. " out of range") or "")
     local food = "Food: " .. (f.today or 0) .. " meals today"
         .. (f.avg and (", " .. fmt1(f.avg) .. " a day (7-day)") or "")
         .. (f.stock and (",  " .. f.stock .. " food items in storage") or ",  storage not read yet")
@@ -1264,6 +1673,11 @@ if not M._hooked and type(Events) == "table" then
             if d and today then dayRec(d, today); M.prune(today) end
         end)
         if not ok then return end
+    end) end)
+    -- orders queued for a member out of range go out when they are back
+    pcall(function() Events.EveryTenMinutes.Add(function()
+        if mpClient() then return end
+        pcall(M.applyQueued)
     end) end)
 end
 print("[EmpireQoL] Crew economy: " .. #hooked .. " NPC Crew calls counted (meals, drinks)"

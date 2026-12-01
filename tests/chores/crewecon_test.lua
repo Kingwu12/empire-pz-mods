@@ -415,7 +415,7 @@ expect("E Ruby: idle, points spent; made 10 x 7.62x51 today", by.Ruby.kind == "i
   and by.Ruby.today[1].n == 10 and by.Ruby.tier == 3, by.Ruby.status)
 expect("E Charles: unwell, starving", by.Charles.kind == "unwell" and by.Charles.status == "unwell: starving", by.Charles.status)
 expect("E Hal: sorting counts as working", by.Hal.job == "sorting" and by.Hal.kind == "working" and by.Hal.jobKey == "haul", by.Hal.job)
-expect("E Zoe: away (not loaded)", by.Zoe.kind == "away" and by.Zoe.away)
+expect("E Zoe: out of range", by.Zoe.kind == "away" and by.Zoe.away and by.Zoe.status == "out of range", by.Zoe.status)
 expect("E Nora: hunter with no bench, relaxing", by.Nora.kind == "idle" and by.Nora.status == "no job (relaxing); no bench", by.Nora.status)
 ruby.prodPause = "done"
 expect("E NPC Crew's own pause words ('shelves full')", E.workerRows()[5].status == "shelves full", E.workerRows()[5].status)
@@ -424,7 +424,7 @@ expect("E a meal break resolves to the job she goes back to", by.Mia and E.worke
 local tot = E.totals(rows, E.economy(7))
 expect("E totals: 6 crew, 2 working, 2 idle, 1 unwell, 1 away", tot.crew == 6 and tot.working == 2 and tot.idle == 2 and tot.unwell == 1 and tot.away == 1)
 h1, hf, h3 = E.headerLines(tot)
-expect("E header line 1", h1 == "Crew 6:  2 working,  2 idle,  1 unwell,  1 away", h1)
+expect("E header line 1", h1 == "Crew 6:  2 working,  2 idle,  1 unwell,  1 out of range", h1)
 expect("E header food line", hf == "Food: 1 meals today, 3.5 a day (7-day),  14 food items in storage = about 4 days", hf)
 expect("E header top goods and water", h3 == "Top goods a day: 30 5.56 Round,  2 Bandage,  1 Venison     Water: 2 drinks today, 4 a day", h3)
 
@@ -463,7 +463,34 @@ okA, msgA = E.assign(PLAYER, "u-mia", "cooking")
 expect("G a refusal comes back as the reason", okA == false and msgA:find("middle of a craft", 1, true) ~= nil, msgA)
 local before = #assignCalls
 okA, msgA = E.assign(PLAYER, "u-zoe", "haul")
-expect("G an away worker: a reason, 63 not called", okA == false and msgA == "Zoe isn't loaded (too far away)" and #assignCalls == before, msgA)
+expect("G a member out of range: the job is queued, 63 not called", okA == true and msgA == "Queued for when Zoe is back in range: Sorting"
+  and #assignCalls == before, msgA)
+E.state().queue = nil
+-- a refusal with a next step (63's OPEN action): it comes back to the window as the third value
+local ACT
+ACT = {key = "forest", label = "Draw a forest area", tip = "the tool", run = function(pl, zz, done)
+  ACT.ran = {pl, zz}; done(true, "Mia -> forester: works the new forest area"); return true, "Drag it out", "tool" end}
+assignReply = function() return false, "Mia: draw a forest zone", ACT end
+local okN, msgN, actN = E.assign(PLAYER, "u-mia", "forest")
+expect("G a refusal with a next step: the reason and the step come back", okN == false and msgN == "Mia: draw a forest zone" and actN == ACT, msgN)
+assignReply = function() return false, "Mia: NPC Crew refused sorting (busy)" end
+okN, msgN, actN = E.assign(PLAYER, "u-mia", "haul")
+expect("G a refusal with no next step: no button", okN == false and actN == nil)
+local shown = {}
+E.showSetup = function(pl, uid, ok, msg, nxt) shown[#shown + 1] = {uid = uid, ok = ok, msg = msg, nxt = nxt} end
+local r1, r2, r3 = E.runSetup(PLAYER, "u-mia", ACT)
+expect("G the button runs the step for that member's body", r1 == true and r2 == "Drag it out" and r3 == "tool"
+  and ACT.ran and ACT.ran[1] == PLAYER and ACT.ran[2] == crew[1].z, tostring(r1) .. " " .. tostring(r2))
+expect("G the step's answer reaches the window and the console", shown[1] and shown[1].uid == "u-mia" and shown[1].ok == true
+  and shown[1].msg == "Mia -> forester: works the new forest area" and lastLine("Mia -> forester") ~= nil)
+r1, r2 = E.runSetup(PLAYER, "u-zoe", ACT)
+expect("G the step for a member out of range: said, nothing run", r1 == false and r2 == "Zoe is out of range: go near them first", r2)
+r1, r2 = E.runSetup(PLAYER, "u-mia", {label = "x"})
+expect("G no step to run: said", r1 == false and r2 == "nothing to set up")
+ACT.run = function() error("tool broke") end
+r1, r2 = E.runSetup(PLAYER, "u-mia", ACT)
+expect("G a broken tool: a reason, no error", r1 == false and r2:find("didn't open", 1, true) ~= nil, r2)
+E.showSetup = nil
 assignReply = function() error("63 broke") end
 okA, msgA = E.assign(PLAYER, "u-mia", "haul")
 expect("G an error in 63 becomes a reason", okA == false and msgA:find("could not assign", 1, true) == 1, msgA)
@@ -502,7 +529,8 @@ okH, msgH = E.setTarget("u-mia", "x", 0)
 expect("H take a line out", okH and #mia.prodPlan == 2 and msgH == "x taken out")
 expect("H changes are saved (RecordSoon)", #recorded >= 3)
 okH, msgH = E.setTarget("u-zoe", "Soup", 3)
-expect("H away worker: the reason", okH == false and msgH == "Zoe isn't loaded (too far away)")
+expect("H a member out of range: the keep is queued", okH == true and msgH == "Queued for when Zoe is back in range: keep 3 Soup", msgH)
+E.state().queue = nil
 -- 75's keep target failing: the Add button still adds the line, with the usual 4 batches
 BanditsNPC.Production.PlanMax = function() return 8 end
 mia.prodPlan = {{name = "5.56x45mm (Marz)", target = 1}}
@@ -638,6 +666,106 @@ end
 expect("J no game named in 76 or 78", named == nil, named)
 expect("J the header says the references are internal", SRC:find("internal only", 1, true) and SRC2:find("internal only", 1, true))
 
+-- ===================== L. in stock anywhere in the base (1 Dec 2026) =====================
+-- King: "they just put things whereever appropraite best... like if food or meat needs fridge it puts into fridge
+-- space... and all these storage shows int he crew UI too economy". Crew hands off files the crew's goods out of their
+-- crates into Empire boxes. NPC Crew's StockOf (crew bins and drop crates), 75's chain stock (the crew area's boxes)
+-- and the Empire base index (every Empire box, fridges and freezers too) each see part of the base: a good counts once
+-- wherever it sits, a box both sides see once.
+local function box(key) return {key = key, ad = key and {x = tonumber(key:match("^(%-?%d+)")), y = 0, z = 0, idx = 1} or nil} end
+local function bins(claims, data)
+  BanditsNPC.Storage.AddressOf = function(c) return c.ad end
+  BanditsNPC.Storage.BinKey = function(x, y, zz, i) return x .. ":" .. y .. ":" .. zz .. ":" .. i end
+  BanditsNPC.Storage.ClaimedBins = function(x, y, zz) return claims end
+  BanditsNPC.Storage.Data = function(site) return data end
+end
+local function index(byType)
+  EmpireBaseCache = {peek = function() return {byType = byType} end, getNear = function() return {byType = byType} end}
+end
+reset()
+E = EmpireCrewEconomy
+local crewBin, freezer, intake, fishC = box("1:0:0:1"), box("2:0:0:1"), box("3:0:0:1"), box("4:0:0:1")
+bins({["1:0:0:1"] = "bin"}, {intake = "3:0:0:1", fishCrate = "4:0:0:1"})
+-- StockOf sees the crew bin (120 rounds); the base index sees that bin too, a freezer with 30 and the collection and
+-- fish crates (hands off is off, so they are plain storage to the index) with 5 and 2
+index({["SWMG.556x45_Bullet"] = {count = 157, containers = {crewBin, freezer, intake, fishC},
+  seenC = {[crewBin] = 120, [freezer] = 30, [intake] = 5, [fishC] = 2}}})
+pr = E.planRows("u-mia")
+expect("L her line's stock counts the freezer the goods were filed into, each box once", pr[1].have == 150,
+  pr[1] and pr[1].have)
+-- hands off on: the index skips the drop crates; a box StockOf does not count (a fridge) still adds, the crew bin never
+index({["SWMG.556x45_Bullet"] = {count = 150, containers = {crewBin, freezer}, seenC = {[crewBin] = 120, [freezer] = 30}},
+  ["Base.Venison"] = {count = 9, containers = {freezer}, seenC = {[freezer] = 9}}})
+NOW = NOW + 10000
+stock["Base.Venison"] = 4
+local rowsL = E.stockRows(nil, {outputs = {{ft = "Base.Venison", label = "Venison", avg = 2}}, inputs = {}},
+  E.baseIndex(), {site = SITE, z = crew[1].z})
+expect("L the Stock tab without chains: crew crates plus the freezer", rowsL[1] and rowsL[1].stock == 13, rowsL[1] and rowsL[1].stock)
+local rowsL0 = E.stockRows(nil, {outputs = {{ft = "Base.Venison", label = "Venison", avg = 2}}, inputs = {}}, E.baseIndex())
+expect("L ... and with no crew base known, the base index alone", rowsL0[1] and rowsL0[1].stock == 9, rowsL0[1] and rowsL0[1].stock)
+-- the chains: 75 counted the boxes in the crew area (the crew bin); a freezer outside it adds, a drainable good is
+-- left as 75 counted it (by the use)
+local nitreBox = box("5:0:0:1")
+index({["ammomaker.Nitre"] = {count = 17, containers = {crewBin, nitreBox}, seenC = {[crewBin] = 10, [nitreBox] = 7}},
+  ["ammomaker.GunPowderGrains"] = {count = 3, containers = {nitreBox}, seenC = {[nitreBox] = 3}}})
+EmpireCrewWork.pipelinesOn = function() return true end
+EmpireCrewWork.contKey = function(c) local ad = c.ad; return ad and (ad.x .. ":0:0:1") or nil end
+EmpireCrewWork._bc = {["1:2:0"] = {zone = {}, list = {{key = "1:0:0:1"}}}, ["9:9:0"] = {zone = nil, list = {}}}
+EmpireCrewWork.goodOf = function(key)
+  if key == "nitre" then return {{ft = "ammomaker.Nitre", per = 1, uses = false}} end
+  if key == "grains" then return {{ft = "ammomaker.GunPowderGrains", per = 1, uses = true}} end
+  return {{ft = key, per = 1, uses = false}}
+end
+EmpireCrewWork.chainStatus = function() return {{key = "gunpowder", label = "Gunpowder", stages = {
+  {key = "nitre", label = "Nitre", kind = "good", stock = 10},
+  {key = "kiln", label = "Charcoal kiln", kind = "station", stations = {label = "Charcoal pit or kiln", count = 0},
+   short = "needs a charcoal pit or kiln in the base"},
+  {key = "grains", label = "Gunpowder (grains)", kind = "work", stock = 40}}}} end
+local chL = E.chains(PLAYER)
+expect("L a chain stage counts the base boxes 75 did not read", chL and chL[1].stages[1].stock == 17, chL and chL[1].stages[1].stock)
+expect("L ... a drainable stage (counted by the use) stays as 75 counted it", chL and chL[1].stages[3].stock == 40)
+EmpireCrewWork._bc = nil
+chL = E.chains(PLAYER)
+expect("L ... and with 75's base unread, its own count", chL and chL[1].stages[1].stock == 10)
+-- nothing of this may break the window: a broken index or crate lookup leaves NPC Crew's count
+BanditsNPC.Storage.AddressOf = function() error("crate lookup broke") end
+EmpireCrewWork.contKey = nil
+index({["SWMG.556x45_Bullet"] = {count = 150, containers = {crewBin, freezer}, seenC = {[crewBin] = 120, [freezer] = 30}}})
+NOW = NOW + 10000
+local okL, prL = pcall(E.planRows, "u-mia")
+expect("L a failing crate lookup: no error, a number", okL and type(prL[1].have) == "number", tostring(prL))
+
+-- ===================== M. what to build, in plain words (1 Dec 2026) =====================
+-- 75's wanted() lists the stations a chain needs ("build a furnace (a primitive one will do) in the base") and NPC
+-- Crew's manure crate and raking. A card is two short lines: each comes back as words that fit one.
+reset()
+E = EmpireCrewEconomy
+local handsAuto = false
+EmpireCrewHandsOff = {filing = function() return handsAuto end, isAuto = function() return handsAuto end}
+EmpireCrewWork.wanted = function() return {
+  {label = "Furnace", examples = "build a furnace (a primitive one will do) in the base", feeds = "Bullet heads", urgency = 1},
+  {label = "Charcoal kiln", examples = "build a charcoal pit, dome kiln or charcoal burner in the base",
+   feeds = "Charcoal -> gunpowder, bullet heads, casings", urgency = 0.85},
+  {label = "Manure crate", examples = "place a manure crate (a composter works) and set it in the beacon's Animals tab",
+   feeds = "Animal dung -> nitre beds -> nitre", urgency = 0.95},
+  {label = "Manure raking", examples = "turn on manure raking in NPC Crew's Animals tab", feeds = "Animal dung", urgency = 0.75},
+  {label = "Cookware", examples = "pots, pans, kettles", feeds = "Scrap metal", urgency = 0.5}} end
+local wl = E.wantedList(PLAYER)
+expect("M a station to build reads 'Build a furnace', with the hint and what it feeds kept", wl[1].build == true
+  and wl[1].name == "Build a furnace" and wl[1].examples == "a primitive one will do" and wl[1].feeds == "Bullet heads",
+  wl[1].name .. " / " .. tostring(wl[1].examples))
+expect("M a long station name: the first one, the rest under it", wl[2].build and wl[2].name == "Build a charcoal pit"
+  and wl[2].examples == "or a dome kiln or charcoal burner", wl[2].name .. " / " .. tostring(wl[2].examples))
+expect("M the manure crate: what to do, where", wl[3].name == "Set a manure crate" and wl[3].examples == "a composter works, Animals tab"
+  and wl[3].tip:find("beacon's Animals tab", 1, true) ~= nil, wl[3].name .. " / " .. tostring(wl[3].examples))
+expect("M manure raking: what to do", wl[4].name == "Turn on manure raking" and wl[4].examples == "in the Animals tab")
+expect("M loot stays as it was", wl[5].name == "Cookware" and wl[5].examples == "pots, pans, kettles" and not wl[5].build)
+handsAuto = true
+wl = E.wantedList(PLAYER)
+expect("M with crew hands off on: it sets the crate and raking by itself, and the card says so",
+  wl[3].examples == "crew hands off sets one soon" and wl[4].examples == "crew hands off turns it on soon", wl[3].examples)
+EmpireCrewHandsOff = nil
+
 -- ===================== K. mutations =====================
 local function probe(src, src2)
   local ok, res = pcall(function()
@@ -675,6 +803,38 @@ local function probe(src, src2)
   return ok and res
 end
 expect("K the mutation probe passes on the real source", probe(SRC) == true)
+-- the stock probe: section L's scene in one go
+local function probeStock(src)
+  local ok, res = pcall(function()
+    reset(src)
+    local Em = EmpireCrewEconomy
+    local cb, fz, ik, fc, nb = box("1:0:0:1"), box("2:0:0:1"), box("3:0:0:1"), box("4:0:0:1"), box("5:0:0:1")
+    bins({["1:0:0:1"] = "bin"}, {intake = "3:0:0:1", fishCrate = "4:0:0:1"})
+    index({["SWMG.556x45_Bullet"] = {count = 157, containers = {cb, fz, ik, fc}, seenC = {[cb] = 120, [fz] = 30, [ik] = 5, [fc] = 2}},
+      ["Base.Venison"] = {count = 9, containers = {fz}, seenC = {[fz] = 9}},
+      ["ammomaker.Nitre"] = {count = 17, containers = {cb, nb}, seenC = {[cb] = 10, [nb] = 7}},
+      ["ammomaker.GunPowderGrains"] = {count = 3, containers = {nb}, seenC = {[nb] = 3}}})
+    if Em.planRows("u-mia")[1].have ~= 150 then return false end
+    stock["Base.Venison"] = 4
+    local r = Em.stockRows(nil, {outputs = {{ft = "Base.Venison", label = "Venison", avg = 2}}, inputs = {}}, Em.baseIndex(),
+      {site = SITE, z = crew[1].z})
+    if not (r[1] and r[1].stock == 13) then return false end
+    local W = EmpireCrewWork
+    W.pipelinesOn = function() return true end
+    W.contKey = function(c) local ad = c.ad; return ad and (ad.x .. ":0:0:1") or nil end
+    W._bc = {k = {zone = {}, list = {{key = "1:0:0:1"}}}}
+    W.goodOf = function(key)
+      if key == "grains" then return {{ft = "ammomaker.GunPowderGrains", per = 1, uses = true}} end
+      return {{ft = "ammomaker.Nitre", per = 1, uses = false}}
+    end
+    W.chainStatus = function() return {{key = "g", label = "G", stages = {{key = "nitre", label = "Nitre", kind = "good", stock = 10},
+      {key = "grains", label = "Grains", kind = "good", stock = 40}}}} end
+    local ch = Em.chains(PLAYER)
+    return ch ~= nil and ch[1].stages[1].stock == 17 and ch[1].stages[2].stock == 40
+  end)
+  return ok and res
+end
+expect("K the stock probe passes on the real source", probeStock(SRC) == true)
 local MUTANTS = {
   {"a refused meal is booked", "        if ate(r1) then\n", "        if true then\n"},
   {"a meal whose item wasn't seen goes uncounted", 'if #ctx.fts == 0 then M.noteAte(b, "?") end', ""},
@@ -683,6 +843,13 @@ local MUTANTS = {
   {"assign hands 63 the brain, not her body", "pcall(J.assignOne, player, z, key)", "pcall(J.assignOne, player, b, key)"},
   {"the window reads its data every frame", "return gm - win.lastGm >= CFG.REFRESH_MIN or gm < win.lastGm", "return true", 2},
   {"a tab switch shows stale data", "if opening then self:rebuild() else self:refresh(false) end", "self:rebuild()", 2},
+  {"a box both counts see is counted twice", "if not (k and seen[k]) then", "if true then", 3},
+  {"the drop crates are not NPC Crew's", '{ "intake", "fishCrate", "yieldCrate" }', '{ "yieldCrate" }', 3},
+  {"her line's stock is NPC Crew's alone", "row.have = M.inStock(r.output, site, z, M.baseIndex())",
+   "row.have = M.inStock(r.output, site, z, nil)", 3},
+  {"the Stock tab ignores the crew base", "if type(at) == \"table\" and at.site then", "if false then", 3},
+  {"the chain stages read only 75's boxes", "local okB, err = pcall(addBaseStock, list)", "local okB, err = true, nil", 3},
+  {"a drainable is counted by the item", "if a.uses then plain = false elseif", "if false then elseif", 3},
 }
 for _, mu in ipairs(MUTANTS) do
   local base = (mu[4] == 2) and SRC2 or SRC
@@ -690,7 +857,8 @@ for _, mu in ipairs(MUTANTS) do
   if not a then expect("K mutation '" .. mu[1] .. "' applies", false)
   else
     local m = base:sub(1, a - 1) .. mu[3] .. base:sub(b2 + 1)
-    local res = (mu[4] == 2) and probe(SRC, m) or probe(m, SRC2)
+    local res
+    if mu[4] == 2 then res = probe(SRC, m) elseif mu[4] == 3 then res = probeStock(m) else res = probe(m, SRC2) end
     expect("K mutation '" .. mu[1] .. "' is caught", res == false)
   end
 end

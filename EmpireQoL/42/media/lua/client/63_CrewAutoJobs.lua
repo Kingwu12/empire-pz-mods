@@ -100,7 +100,7 @@ local JOBS = {
     { key = "farm",      word = "farming",        skill = "farming",    prog = "NPCFarm" },
     { key = "livestock", word = "animal keeping", skill = "animalcare", prog = "NPCLivestock" },
     { key = "fish",      word = "fishing",        skill = "fishing",    prog = "NPCFish" },
-    { key = "forest",    word = "forestry",       skill = "strength",   prog = "NPCForest" },
+    { key = "forest",    word = "forester",       skill = "strength",   prog = "NPCForest" },
     { key = "water",     word = "water carrying", skill = "fitness",    prog = "NPCWater" },
 }
 M.JOBS = JOBS
@@ -694,15 +694,25 @@ end
 -- ---------- base jobs ----------
 -- OPEN[job](a, ctx) -> true when this base can run the job now, else false + what would set it up
 local OPEN = {}
+-- (1 Dec 2026) a refusal comes with its next step, OPEN's third value: an action { key, label, tip, sk,
+-- run = function(player, z, done) } that opens NPC Crew's own tool or window for it (SETUP, after the OPEN functions)
+local SETUP = {}
+local function act(key, a, ctx)
+    local s = SETUP[key]
+    if not s then return nil end
+    local site, sk = ctx.site, ctx.sk
+    return { key = key, label = s.label, tip = s.tip, sk = sk,
+             run = function(player, z, done) return s.run(a, { site = site, sk = sk }, player, z, done) end }
+end
 function OPEN.haul(a, ctx)
     local H, St = a.B.Haul, a.B.Storage
     if not (isFn(a.I, "OrderHaul") and isFn(H, "Enabled") and isFn(St, "Data") and isFn(St, "BinsFor")) then return false end
     if not H.Enabled() then return false, "switch the crew storage system on" end
     local s = St.Data(ctx.site)
     if not (type(s) == "table" and (type(s.intake) == "string" or hasAny(s.intakes))) then
-        return false, "set a collection crate"
+        return false, "set a collection crate", act("crate", a, ctx)
     end
-    if #(St.BinsFor(ctx.site) or {}) == 0 then return false, "label some storage boxes" end
+    if #(St.BinsFor(ctx.site) or {}) == 0 then return false, "label some storage boxes", act("boxes", a, ctx) end
     return true
 end
 function OPEN.farm(a, ctx)
@@ -710,12 +720,12 @@ function OPEN.farm(a, ctx)
     if not (isFn(a.I, "OrderFarm") and isFn(Fm, "Fields") and isFn(Fm, "Rule")) then return false end
     if isFn(a.B, "FarmerEnabled") and not a.B.FarmerEnabled() then return false end
     local fields = Fm.Fields(ctx.site) or {}
-    if #fields == 0 then return false, "draw a farm field" end
+    if #fields == 0 then return false, "draw a farm field", act("field", a, ctx) end
     for i = 1, #fields do
         local crop = Fm.Rule(ctx.sk, fields[i].fid, "crop")
         if crop and crop ~= "" then return true end
     end
-    return false, "pick a crop for a farm field"
+    return false, "pick a crop for a farm field", act("crop", a, ctx)
 end
 function OPEN.livestock(a, ctx)
     local Lv = a.B.Livestock
@@ -723,13 +733,13 @@ function OPEN.livestock(a, ctx)
     if isFn(a.B, "KeeperEnabled") and not a.B.KeeperEnabled() then return false end
     local list = Lv.ZonesOfSite(ctx.site)
     if type(list) == "table" and #list > 0 then return true end
-    return false, "draw an animal zone"
+    return false, "draw an animal zone", act("animals", a, ctx)
 end
 function OPEN.fish(a, ctx)
     local F = a.B.Fishing
     if not (isFn(a.I, "OrderFish") and isFn(F, "ZoneOf")) then return false end
     if F.ZoneOf(ctx.site) then return true end
-    return false, "draw a fishing zone"
+    return false, "draw a fishing zone", act("fish", a, ctx)
 end
 function OPEN.forest(a, ctx)
     local FZ = a.B.ForestZones
@@ -739,7 +749,7 @@ function OPEN.forest(a, ctx)
     local clear = FZ.ZonesOf(ctx.site, FZ.KIND_CLEAR or "fclear") or {}
     ctx.forest = { f = plant[1] and plant[1].fid or nil, c = clear[1] and clear[1].fid or nil }
     if ctx.forest.f or ctx.forest.c then return true end
-    return false, "draw a forest zone"
+    return false, "draw a forest zone", act("forest", a, ctx)
 end
 function OPEN.water(a, ctx)
     local WL = a.B.WaterLists
@@ -753,8 +763,225 @@ function OPEN.water(a, ctx)
             return true
         end
     end
-    return false, "make a water list"
+    return false, "make a water list", act("water", a, ctx)
 end
+
+-- ---------- the next step of a refusal (1 Dec 2026) ----------
+-- King: "if i do talk to crew member it brings up the default crew UI thing which doesnt have the forester job... and
+--        even inside our own empire UI menu it isn't called forester its called forestry and also i can't even assign
+--        him the job beacuse it says to draw zones first.... the whole system is fucked"
+-- Each step opens NPC Crew's own tool or window, for that base (and member):
+--   forest   BanditsNPCForestCursor.Begin(player, zombie, "forest", { sk }) (client/BanditsNPCForestCursor.lua:692; the
+--            Forester window's Draw, BanditsNPCForesterWindow.lua:1253). Its Finish saves through
+--            Interact.CommitForestZone (client/BanditsNPCInteract.lua:7115; true and the new area's id), wrapped while
+--            our draw is open: then NPC Crew's own range check (Forestry.RangeCheck, as the commit does at :7218), then
+--            Interact.ForestAssign(z, sk, "f", id) (:7246) and SetOrder(z, "NPCForest") (GIVE.forest's door). The
+--            commit's own "start now?" question (askStartWorking) is closed once the job runs.
+--   fish     BanditsNPCZoneCursor.Begin(player, site, "fish", onDone) (client/BanditsNPCZoneCursor.lua:1047; the Fishing
+--            tab's Draw, BanditsNPCFishingPanel.lua:687); on Finish the member gets the job (assignOne).
+--   field    the same tool with "farm" (the Fields tab's Draw); on Finish NPC Crew's crop window opens for the new field.
+--   crop     BanditsNPCFarmCropWindow.Open(sk, fid) (the Fields tab's "Choose crop...") for the first field without one.
+--   water    BanditsNPCWaterWindow.OpenFor(zombie) (the Talk-to window's water button).
+--   animals  the beacon window's Animals tab (BanditsNPCBeaconWindow.OpenForSite, :3650): NPC Crew has no tool of its
+--            own, the zone is drawn with the game's animal zone tool, which that tab lists.
+--   crate / boxes  the beacon window's Storage tab ("Set intake crate", the area and crate buttons; its pickers are
+--            local to that panel).
+-- run(player, z, done) returns ok, message, and "tool" when a drag tool started (the world must be in view); a tool's
+-- answer comes later through done(ok, message, action).
+CFG.FLOW_MS = 600000     -- a forest area finished this long after the button still counts as ours
+
+local function nowMs()
+    local t = 0
+    pcall(function() t = getTimestampMs() end)
+    return tonumber(t) or 0
+end
+
+-- a loaded crew member standing in that base (the forest tool needs one)
+local function memberAt(a, sk)
+    local entries = {}
+    pcall(function() entries = a.Q.Collect(nil) or {} end)
+    for i = 1, #entries do
+        local e = entries[i]
+        if e.zombie and not e.away then
+            local _, k = baseOf(a, e.zombie)
+            if k == sk then return e.zombie end
+        end
+    end
+    return nil
+end
+
+local function nameOf(z)
+    local n = nil
+    pcall(function() n = BanditBrain.Get(z).fullname end)
+    return tostring(n or "This crew member")
+end
+
+local FAR_KEEP = { far = true, level = true, unknown = true }   -- the forest tool stays open after these (:630)
+local CODE_WORD = { denied = "not yours to command", nobase = "no base", notyourbase = "not your base",
+    nozone = "the area is gone", many = "too many areas", unknown = "NPC Crew is still loading", level = "not on one floor" }
+
+-- Finish on our forest draw: within their work range? then the area is theirs and the job starts
+local function forestDone(a, fl, z, fid, asked)
+    local B = a.B
+    local FZ, F = B.ForestZones, B.Forestry
+    local again = act("forest", a, { site = fl.site, sk = fl.sk })
+    local okR, worst, bad = true, nil, nil
+    pcall(function()
+        local zn = FZ.ZoneById(fl.sk, fid)
+        if zn and isFn(F, "RangeCheck") then okR, worst, bad = F.RangeCheck(z, FZ.Rect(zn), FZ.Site(fl.sk)) end
+    end)
+    if not okR then
+        if bad == "no base" then return fl.done(false, fl.name .. " has no base yet: set a beacon, then draw the area.") end
+        local lim = (type(B.Schedule) == "table" and tonumber(B.Schedule.HOME_RANGE)) or 75
+        return fl.done(false, fl.name .. ": that forest area is outside the work range (its far corner is "
+            .. tostring(worst or "?") .. " tiles from the base, the limit is " .. lim .. "). Draw one closer to the base.", again)
+    end
+    local okA, code = false, nil
+    pcall(function() okA, code = a.I.ForestAssign(z, fl.sk, "f", fid) end)
+    if not okA then
+        return fl.done(false, fl.name .. ": NPC Crew didn't give them the forest area ("
+            .. tostring(CODE_WORD[code or ""] or code or "no reason given") .. ")", again)
+    end
+    pcall(a.I.SetOrder, z, "NPCForest")
+    pcall(function() B.Persistence.RecordSoon(z, "empirejobs") end)
+    if progOf(z) ~= "NPCForest" then
+        return fl.done(false, fl.name .. ": the forest area is theirs, but the job didn't start. Pick Forester and press"
+            .. " Assign.")
+    end
+    for i = 1, #asked do
+        local d = asked[i]
+        pcall(function() if isFn(d, "destroy") then d:destroy() else d:removeFromUIManager() end end)
+    end
+    print(LOG .. fl.name .. " -> forester (a new forest area)")
+    return fl.done(true, fl.name .. " -> forester: works the new forest area")
+end
+
+-- NPC Crew's forest commit, wrapped once: a Finish on the draw our button started gives the member the area
+local function wrapCommit(a)
+    local I = a.I
+    if not isFn(I, "CommitForestZone") then return false end
+    if M._commitW and I.CommitForestZone == M._commitW then return true end
+    local orig = I.CommitForestZone
+    local function commit(zombie, x1, y1, x2, y2, zz, extend, opts)
+        local fl, b = M._flow, nil
+        pcall(function() b = BanditBrain.Get(zombie) end)
+        if not (fl and not extend and uidOf(b) == fl.uid and nowMs() - fl.t <= CFG.FLOW_MS) then
+            return orig(zombie, x1, y1, x2, y2, zz, extend, opts)
+        end
+        -- the question NPC Crew asks inside the commit ("start now?"), caught to close it once the job runs
+        local asked, MD = {}, ISModalDialog
+        local newD = type(MD) == "table" and MD.new or nil
+        if newD then MD.new = function(...) local o = newD(...); asked[#asked + 1] = o; return o end end
+        local ok, r1, r2, r3 = pcall(orig, zombie, x1, y1, x2, y2, zz, extend, opts)
+        if newD then MD.new = newD end
+        if not ok then error(r1, 0) end
+        local a2 = jobApi()
+        if a2 and r1 == true and type(r2) == "string" then
+            M._flow = nil
+            local okD, err = pcall(forestDone, a2, fl, zombie, r2, asked)
+            if not okD then print(LOG .. "forest area error: " .. tostring(err)) end
+        elseif a2 and r1 == false and not FAR_KEEP[r2 or ""] then
+            M._flow = nil
+            fl.done(false, fl.name .. ": NPC Crew didn't save the forest area ("
+                .. tostring(CODE_WORD[r2 or ""] or r2 or "no reason given") .. ")", act("forest", a2, fl))
+        end
+        return r1, r2, r3
+    end
+    M._commitW = commit
+    I.CommitForestZone = commit
+    return true
+end
+
+local function noop() end
+
+SETUP.forest = { label = "Draw a forest area",
+    tip = "NPC Crew's forest tool: drag out the area, then press Finish. They get it and start right away.",
+    run = function(a, c, player, z, done)
+        local C = BanditsNPCForestCursor
+        z = z or memberAt(a, c.sk)
+        if not z then return false, "No crew member is in this base to work it." end
+        if not (isFn(C, "Begin") and wrapCommit(a)) then return false, "NPC Crew's forest tool isn't there" end
+        local b = nil
+        pcall(function() b = BanditBrain.Get(z) end)
+        M._flow = { uid = uidOf(b), name = nameOf(z), sk = c.sk, site = c.site, t = nowMs(), done = done or noop }
+        C.Begin(player, z, "forest", { sk = c.sk })
+        return true, "Drag out the forest area for " .. nameOf(z) .. ", then press Finish.", "tool"
+    end }
+SETUP.fish = { label = "Draw a fishing area",
+    tip = "NPC Crew's area tool: drag over water, then press Finish. They start fishing right away.",
+    run = function(a, c, player, z, done)
+        local C = BanditsNPCZoneCursor
+        if not isFn(C, "Begin") then return false, "NPC Crew's area tool isn't there" end
+        C.Begin(player, c.site, "fish", function()
+            if not z then return (done or noop)(true, "Fishing area drawn.") end
+            local ok, ok2, msg, nxt = pcall(M.assignOne, player, z, "fish")
+            ;(done or noop)(ok and ok2 == true, ok and msg or tostring(ok2), ok and nxt or nil)
+        end)
+        return true, "Drag out the fishing area over water, then press Finish.", "tool"
+    end }
+SETUP.field = { label = "Draw a farm field",
+    tip = "NPC Crew's area tool: drag out the field, then press Finish; its crop comes next.",
+    run = function(a, c, player, z, done)
+        local C, Fm = BanditsNPCZoneCursor, a.B.Farm
+        if not (isFn(C, "Begin") and isFn(Fm, "Fields")) then return false, "NPC Crew's area tool isn't there" end
+        local before = {}
+        pcall(function() for _, f in ipairs(Fm.Fields(c.site) or {}) do before[tostring(f.fid)] = true end end)
+        C.Begin(player, c.site, "farm", function(site)
+            local fid = nil
+            pcall(function() for _, f in ipairs(Fm.Fields(site or c.site) or {}) do if not before[tostring(f.fid)] then fid = f.fid end end end)
+            local CW = BanditsNPCFarmCropWindow
+            if not (fid and isFn(CW, "Open")) then
+                return (done or noop)(false, "No new field was saved. Draw it again.", act("field", a, c))
+            end
+            ;(done or noop)(true, "Field drawn. Pick its crop in NPC Crew's window, then press Assign again.")
+            pcall(CW.Open, c.sk, fid)
+        end, {})
+        return true, "Drag out the farm field, then press Finish. Its crop comes next.", "tool"
+    end }
+SETUP.crop = { label = "Pick a crop", tip = "NPC Crew's crop window, for the first field without a crop.",
+    run = function(a, c)
+        local Fm, CW = a.B.Farm, BanditsNPCFarmCropWindow
+        if not (isFn(CW, "Open") and isFn(Fm, "Fields") and isFn(Fm, "Rule")) then return false, "NPC Crew's crop window isn't there" end
+        local fid = nil
+        for _, f in ipairs(Fm.Fields(c.site) or {}) do
+            local crop = Fm.Rule(c.sk, f.fid, "crop")
+            if not fid and not (crop and crop ~= "") then fid = f.fid end
+        end
+        if not fid then return false, "Every field has a crop now: press Assign again." end
+        CW.Open(c.sk, fid)
+        return true, "NPC Crew's crop window is open: pick a crop, then press Assign again."
+    end }
+SETUP.water = { label = "Make a water list", tip = "NPC Crew's water window: a new list and the places to fill.",
+    run = function(a, c, player, z)
+        local Ww = BanditsNPCWaterWindow
+        z = z or memberAt(a, c.sk)
+        if not (z and isFn(Ww, "OpenFor")) then return false, "NPC Crew's water window isn't there" end
+        Ww.OpenFor(z)
+        return true, "NPC Crew's water window is open: make a new list and add the places to fill, then press Assign again."
+    end }
+local function beaconTab(c, tab)
+    local Bw = BanditsNPCBeaconWindow
+    return isFn(Bw, "OpenForSite") and Bw.OpenForSite(c.sk, tab) ~= nil
+end
+SETUP.animals = { label = "Open the Animals tab",
+    tip = "Animal zones are drawn with the game's own animal zone tool; NPC Crew's Animals tab lists them.",
+    run = function(a, c)
+        if not beaconTab(c, "animals") then return false, "NPC Crew's Animals tab didn't open" end
+        return true, "NPC Crew's Animals tab is open. Draw the zone with the game's animal zone tool; it shows there."
+            .. " Then press Assign again."
+    end }
+SETUP.crate = { label = "Set a collection crate", tip = "NPC Crew's Storage tab: Set intake crate, then click a crate.",
+    run = function(a, c)
+        if not beaconTab(c, "storage") then return false, "NPC Crew's Storage tab didn't open" end
+        return true, "NPC Crew's Storage tab is open: press Set intake crate and click a crate, then press Assign again."
+    end }
+SETUP.boxes = { label = "Label storage boxes",
+    tip = "NPC Crew's Storage tab: draw an area for a kind of goods, or Assign a single crate.",
+    run = function(a, c)
+        if not beaconTab(c, "storage") then return false, "NPC Crew's Storage tab didn't open" end
+        return true, "NPC Crew's Storage tab is open: draw an area for a kind of goods, or press Assign a single crate."
+            .. " Then press Assign again."
+    end }
 
 -- GIVE[job](a, ctx, zombie) -> ok, code. ok nil = the door returns nothing; her program then says if it worked.
 local GIVE = {}
@@ -787,9 +1014,9 @@ end
 local function jobOpen(a, ctx, job)
     local c = ctx.open[job.key]
     if c == nil then
-        local ok, yes, why = pcall(OPEN[job.key], a, ctx)
+        local ok, yes, why, nxt = pcall(OPEN[job.key], a, ctx)
         if not ok then print(LOG .. job.word .. " check error: " .. tostring(yes)) end
-        c = { ok = ok and yes == true, why = ok and why or nil }
+        c = { ok = ok and yes == true, why = ok and why or nil, act = ok and nxt or nil }
         ctx.open[job.key] = c
     end
     return c.ok
@@ -1134,7 +1361,8 @@ M.TRADE_WORD, M.BENCH_LABEL = TRADE_WORD, BENCH
 -- Gives one crew member a trade (a station type) or a base job (a JOBS key) through the doors "Give the crew jobs"
 -- uses: a new trade first goes through NPC Crew's own profession switch (Production.SwitchTrade, the survivor
 -- window's profession list), then giveTrade (bench, takeover of a parked bench, crate, standing order, Auto); a base
--- job goes through jobOpen + tryPair. The same console lines and halo as the pass. Returns ok, message.
+-- job goes through jobOpen + tryPair. The same console lines and halo as the pass. Returns ok, message, and for a
+-- refusal its next step (the OPEN action), when it has one.
 function M.assignOne(player, z, key)
     if mpClient() then return false, "Crew jobs work in single player only" end
     local a, why = jobApi()
@@ -1187,14 +1415,15 @@ function M.assignOne(player, z, key)
             tryPair(a, ctx, job, m, out)
         else
             local c = ctx.open[job.key] or {}
-            out.idle[#out.idle + 1] = { uid = m.uid, name = name, why = c.why or (job.word .. " isn't available at this base") }
+            out.idle[#out.idle + 1] = { uid = m.uid, name = name, why = c.why or (job.word .. " isn't available at this base"),
+                                        act = c.act }
         end
     end
     report(player, out, false)
     local g = out.given[1]
     if g then return true, name .. " -> " .. g.word .. (g.detail and (" (" .. g.detail .. ")") or "") end
     local r = out.refused[1] or out.idle[1]
-    return false, name .. ": " .. tostring(r and r.why or "no reason given")
+    return false, name .. ": " .. tostring(r and r.why or "no reason given"), r and r.act or nil
 end
 
 -- ---------- the pass ----------
