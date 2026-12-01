@@ -846,7 +846,13 @@ deleted. It drives NPC Crew's own tools and doors; nothing of ours goes into NPC
 - **Wood yard:** no worker; every forester ties logs in fours (2 ropes) and stacks them there, the logs of Clear trees
   areas too (82_CrewWoodYard, below), and the logs stay on the ground (nothing brings them into storage). With no yard, a
   planting forester's logs go to the drop crate and into Empire storage; logs cut in a Clear trees area stay where they
-  fell. The Clear trees and Wood yard kinds carry a note when logs wait, rope is short or the yard is full.
+  fell. The Wood yard kind always says how full it is ("Wood yard: 12 of 40 spots used.") and why a tile takes no
+  bundle; the Clear trees and Wood yard kinds also say when logs wait or rope is short.
+- **Forest areas near the base only (85_CrewNearBase, 2 Dec 2026).** A planting or clearing area with a corner more than
+  60 tiles past the base area and more than 75 tiles from the beacon shows "too far out, the foresters skip it" after
+  its distance, and Who works it refuses it ("That area is too far from the base: foresters work only near it. Draw one
+  nearer."). Assign all, Give a job, Best jobs and the hourly pass give only near ones (63 OPEN.forest); a base whose
+  forest areas all lie far out refuses with "no clearing near the base: draw one in Work areas".
 - A base job refused for want of an area (a forester with no clearing, a fisher with no spot...) gets a button that opens
   this tab on that kind, with that member first. A forester with no area gets "Draw where to clear trees".
 - Sorting is no longer offered in the job box (79 files the crew's goods).
@@ -897,8 +903,26 @@ crate. No rope in Empire storage: one console line, a note under Wood yard in Wo
 The rope run rides on 63's hourly pass, so it needs the Empire menu's "Crew auto jobs" switch (on by default); with it
 off and logs waiting for rope, the note and the card say so.
 
+**How full (2 Dec 2026).** King: "it says wood yard is full even when i had a decent sized area drawn". The cause, from
+the code: NPC Crew's F.FreeYardTile (Forestry.lua:1688) offers a tile only when its square is loaded, so with King more
+than about 70 tiles from the yard every tile reads as no room, and 82 took "no free tile" for "full" (Lucy Price,
+f:38472, 120 logs left as King walked off; Charles Davis, f:42500, about 175 tiles from the yard). Now one look at every
+tile (M.census) counts the yard's spots (NPC Crew's 2 bundles a tile, F.YARD_PER_TILE, on every tile a bundle can stand
+on) and the bundles on them, and sorts out the tiles that take none: not loaded (too far from King to count), drawn
+upstairs with no floor there (the forest tool takes the floor King stands on, ForestCursor.lua:375), a tree, a wall or no
+floor, covered (NPC Crew's weight rule: logs or other things lie there, F.YARD_WEIGHT). A yard is full only when every
+tile is loaded and none has room. Out of sight is not full: one "out of sight" line per forester, the carrying waits, no
+full note and no card, and a full mark from before is dropped. The Wood yard line in Work areas always counts: "Wood
+yard: 12 of 40 spots used." plus a sentence for each kind of tile that takes no bundle, and "It is full: ..." only when it
+is. Ruled out: the 2-a-tile capacity (it is NPC Crew's own, and the yard held 1 bundle all night: rope was short), a
+different yard (FZ.Yards gives the base's yards and any one with room is used), bundles against loose logs (only
+bundles fill a spot; loose logs lying in the yard make a tile covered), the collection crate (it is in the base).
+
 **Situations.** Yard full: the bundle in hand goes to the collection crate (NPC Crew's rule), no more carrying
-starts, a note and a Needs you card ask for a bigger or second yard. Yard too far: NPC Crew refuses it when drawn. Two
+starts, a note and a Needs you card ask for a bigger or second yard (no tile can take one: "draw it again on open
+ground"; tiles covered: "clear what lies there"). Yard out of sight: nothing is carried until King is near enough for
+it to load. Yard too far: NPC Crew refuses it when drawn. A finished clearing far out from the base (85's rule) is
+forgotten with one line and its logs stay where they lie; no rope is asked for it. Two
 foresters: both carry the base's areas; NPC Crew's claims split the tiles; rope notes are kept per forester. No axe:
 carrying needs none. Unloaded part: the area is kept until it has loaded and is empty. Save and reload mid-haul: the
 finished areas are in ModData; spells and notes are worked out afresh; a bundle in the bag is still carried to the yard.
@@ -908,14 +932,16 @@ yard."); a spell started or ended with the reason; per batch, at most every 30 g
 yard: 3 bundles (12 logs) stacked in the wood yard, 10 logs left there (Hal). Short: nothing."; an area done or given
 up; rope short. 69 adds "[EmpireWoodYard] Hal: 6 ropes from Crate at 6120,5230 for the wood yard (2 ropes tie 4 logs)".
 
-Single player only. Tests: woodyard_test (13 scenarios on an NPC Crew forester stand-in, 13 mutations), crewtools_test
-SC.rope (69's rope run, 5 mutations).
+Single player only. Tests: woodyard_test (16 scenarios on an NPC Crew forester stand-in, 22 mutations; sight is
+Lucy's case, census the tile kinds, farpatch Charles's far clearing), crewtools_test SC.rope (69's rope run, 5
+mutations).
 
 **Not checked in the game yet (Wood yard).** All of it against NPC Crew 3.14.93.1 in a real save: Bandits looking
 `ZombiePrograms.NPCForest.Main` up on every call; NPC Crew's job in a carry area with wild trees still standing (the
 stand-in walks its control flow, not its walking, claims or timing); a forester on a shift plan with a forest block
 (Schedule.Apply reads the areas itself); walking times with bundles to a far yard; old clear areas made before this
-version (spells only, no memory until they finish under 82).
+version (spells only, no memory until they finish under 82); the census against the real engine's squares (an upstairs
+yard: a square with no floor, or no square at all; the weight rule on a real yard).
 
 ## Sleep and beds (81_CrewSleep, 1 Dec 2026)
 
@@ -1129,7 +1155,8 @@ Crew's own doors. Console lines are tagged `[EmpireCrewPresence]`.
 
 **THE RULE, said twice (King, 1 Dec 2026, and again 2 Dec 2026: "and many npc are missing didn't we say we fix
 this").** Every crew member is in the world and where their job is whenever King is in the base. No member is left
-missing, and no member wanders far from the base without being sent. King, 2 Dec 2026, about a forester found about 190
+missing, and no member wanders far from the base without being sent (85_CrewNearBase, below: foresters work only near
+the base, a far member is reported and brought back). King, 2 Dec 2026, about a forester found about 190
 tiles west of the base: "i never sent hm out? he is the forester wtf?". A fix here is not done until King's console
 after a real session shows it: no "not rebuilt at their post" giving up after 5 tries, and no member whose post sits
 far outside the base unless King sent them. On 2 Dec the 1 Dec fix failed in the real game: NPC Crew refused every
@@ -1162,6 +1189,69 @@ each, then gave up.
 - `crewpresence_test.lua` (90 checks, 13 mutations). Not checked in the game: that a body rebuilt past 25 tiles never
   meets a second copy from Bandits' population (NPC Crew's copy net is made for this, and Bring here already rebuilds
   at any distance); that EmpireBases and NPC Crew's AtBase agree on where the base is; the 30 s and 20 s waits.
+
+## Crew near the base (85_CrewNearBase, 2 Dec 2026)
+
+King, 2 Dec 2026: "like i just had charles davis crew like so far away from the base wtf? i never sent hm out? he is the
+forester wtf?" Charles Davis's post was 5905,5300,0, 197 tiles from King at 6097,5259 (f:50896); at f:1 it was 6014,5270
+(26 tiles past the base's west edge) and he was felling a big Clearing 1 (160 logs on the ground).
+
+**Why, from the code (NPC Crew 3.14.93.1).**
+- *Which area a forester resolves to:* ForestZones.Work (ForestZones.lua:430-533), read at call time by the forester
+  (Forestry.lua:803 workOf, F.Zone and F.ClearZone), its windows, its shift plan and 82: the shift block's planting area,
+  else the assignment (brain.forester f/c at its base), else the old legacy rectangles on the brain. No distance check.
+- *Whether a forester path walks far:* yes. clearFell (ForestJob.lua:4078) walks to the nearest wild tree in the clearing,
+  wherever it lies; drawing a far area only warns (Interact.lua:7219); old legacy rectangles within 150 tiles of a beacon
+  are moved into base areas (FZ.MIG_RANGE, ForestZones.lua:45), so an old far one can be a "Clearing N". 82 carried the
+  logs of every finished clearing it remembered, near or far.
+- *The rope run and the collection crate:* no. 69's rope run moves rope from base storage into the bag through NPC
+  Crew's item move (69_CrewRestock.lua:896 ropesInto, Storage.MoveItem), no walking and no job change; NPC Crew's own rope
+  trip and the collection crate are the base's (Base.SiteFor).
+- *Assign all, the hourly pass, Best jobs, Give a job:* yes, before this fix. All of them go through 63's OPEN.forest
+  (63_CrewAutoJobs.lua:763), which gave the base's first planting and clearing areas with no distance check; Give a job
+  (82_CrewPresence) sends the member to relax and then runs that pass; Best jobs (80) reads OPEN and assigns through
+  assignOne.
+
+**What (single player only, NPC Crew's own doors).**
+1. **Near.** A rectangle is near a base when every corner lies inside its base area or at most 60 tiles past its edge,
+   or within 75 tiles of its beacon (NPC Crew's own Schedule.HOME_RANGE, Schedule.lua:1491). Bases are NPC Crew's sites
+   with a base area. No base area anywhere: everything counts as near (nothing changes).
+2. **NPC Crew's answer.** ForestZones.Work is wrapped: a far planting or clearing area is dropped from the answer, one
+   console line per member and area. Nothing left: why = "far", and NPC Crew's own "no area" stop (ForestJob.lua:3484
+   noZone: stand still, say it once) says "No clearing near the base: draw one in Work areas."
+3. **Home.** A loaded forester whose answer is "far" is sent to relax at the base (Interact.SendHome, :5911), at most
+   once a game hour; mid-batch NPC Crew does it after the batch; not while 82 has the forester carrying logs. The crew
+   window row says "needs you: no clearing near the base: draw one in Work areas" (EmpireCrewWork.statusOf, read by
+   76 for every row) until a near area exists.
+4. **Far members.** While King is in an Empire base, a member whose body or post is not near any base gets one console
+   line per far spell: name, where, how far, how far from King, job, and why if known. One with no body, a base job
+   (forestry, relaxing, a bench, boiling, sorting), more than 25 tiles from King, far for a real minute, with King awake,
+   on foot and NPC Crew past its warmup, is brought back next to King through NPC Crew's Bring here
+   (Persistence.Unstuck, :10012), 2 tries a session a minute apart. Followers, loot and corpse runs, Stay and Guard,
+   fishing, farming, animals and water runs are only reported.
+5. **63, 82, Work areas.** 63's OPEN.forest gives only near areas and says "no clearing near the base: draw one in
+   Work areas" when all are far; Who works it refuses a far area; Work areas marks it "too far out, the foresters skip
+   it". 82 forgets far finished clearings. 80's to-do for that refusal: "Draw a clearing near <base> (the ones there are
+   too far out)".
+
+**Lifecycle.** King away from the base: nothing is said or moved. Reload: the wraps are put on NPC Crew's fresh tables
+once (the 30 s start wait, then every game minute). Night (NPCRoutine): not sent again; the note stays. A clearing
+finished or deleted: NPC Crew's own "gone" answer, nothing of ours. Assign all: only near areas. Yard full, no rope, axe
+broken: 82 and NPC Crew as before (a forester carrying logs is never sent home).
+
+**Console.** `[EmpireCrewNear]`: "Charles Davis: Clearing 1 (5890,5290 to 5920,5310) lies 150 tiles past the base (60 at
+most): skipped, foresters work only near the base."; "Charles Davis is far from the base: post 5905,5300,0, 135 tiles
+past the base, 196 from you (not in the world); job: forestry; why: their area Clearing 1 lies out there (skipped
+now)."; "Charles Davis: brought back next to you (NPC Crew's Bring here) from 5905,5300,0; job kept: forestry."; "Charles
+Davis (forester): no clearing or planting area near the base (...): sent to relax at the base. Draw one near the base in
+Work areas."
+
+Tests: crewnear_test (6 scenarios, 33 mutations; charles is the mock of King's case), crewjobs_test section 17,
+crewsetup_test F (Who works it, the Work areas word).
+
+**Not checked in the game yet (near the base).** The 60-tile edge against King's real Clearing 1 (a clearing that
+reaches far out is skipped whole: redraw it nearer); Bring here of a far member with no body landing next to King with
+the job kept; NPC Crew's forester standing still on "far" and then relaxing at the base; that 76's row shows the words.
 
 ## Stuck, downed and tool-less crew (76 statusOf, 83_CrewHelpUp, 80 to-dos; 1 Dec 2026)
 

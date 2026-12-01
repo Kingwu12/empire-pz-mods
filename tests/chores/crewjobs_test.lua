@@ -764,6 +764,49 @@ expect("base read first: nothing given until 75's read of the member's base is i
 expect("base read first: the read's tick has spent its share, the pass starts on the next tick", rd.waitTick)
 expect("base read first: then the pass runs and gives the job", rd.after)
 
+-- 17. (2 Dec 2026) Charles, the forester found far from the base: a forester is given only areas near the base
+--     (85_CrewNearBase's EmpireCrewNear.areaNear). The first near area of each kind, never a far one; a base whose
+--     forest areas all lie far out refuses with plain words and the Work areas button; without 85, as before
+local function nearScene()
+  local J = EmpireCrewJobs
+  local r = {}
+  reset()
+  EmpireCrewNear = {areaNear = function(site, zn) return zn.far ~= true end}
+  local S1 = site(100, 100, {storage = FULL.storage, bins = FULL.bins,
+    forest = {forest = {{fid = "T9", far = true}}, fclear = {{fid = "C9", far = true}, {fid = "C2"}}}})
+  local ned, nedZ = npc("Ned", {site = S1})
+  local ok1 = J.assignOne(P, nedZ, "forest")
+  r.near = ok1 == true and called("Ned:ForestAssign c C2") and not called("Ned:ForestAssign f T9")
+    and not called("Ned:ForestAssign c C9") and prog(ned) == "NPCForest"
+  reset()
+  local S2 = site(100, 100, {storage = FULL.storage, bins = FULL.bins,
+    forest = {forest = {{fid = "T9", far = true}}, fclear = {{fid = "C9", far = true}}}})
+  local fay2, fay2Z = npc("Fay", {site = S2})
+  local ok2, msg2, act2 = J.assignOne(P, fay2Z, "forest")
+  r.msg = msg2
+  r.refuse = ok2 == false and msg2 == "Fay: no clearing near the base: draw one in Work areas" and type(act2) == "table"
+    and act2.areas == "clear" and #calls == 0
+  EmpireCrewNear = nil
+  reset()
+  local S3 = site(100, 100, {storage = FULL.storage, bins = FULL.bins,
+    forest = {forest = {{fid = "T9", far = true}}, fclear = {{fid = "C9", far = true}}}})
+  local gus, gusZ = npc("Gus", {site = S3})
+  local ok3 = J.assignOne(P, gusZ, "forest")
+  r.open = ok3 == true and called("Gus:ForestAssign f T9") and called("Gus:ForestAssign c C9")
+  EmpireCrewNear = {areaNear = function() error("boom") end}
+  reset()
+  local S4 = site(100, 100, {storage = FULL.storage, bins = FULL.bins, forest = {fclear = {{fid = "C9"}}}})
+  local hal4, hal4Z = npc("Hal", {site = S4})
+  r.err = J.assignOne(P, hal4Z, "forest") == true and called("Hal:ForestAssign c C9")
+  EmpireCrewNear = nil
+  return r
+end
+local ns = nearScene()
+expect("near only: the near clearing given, never the far planting area or the far first clearing", ns.near)
+expect("near only: every forest area far out: the refusal says so, with the Work areas button, nothing given", ns.refuse, ns.msg)
+expect("near only: without 85 every area counts (as before)", ns.open)
+expect("near only: an error in 85's rule counts the area as near", ns.err)
+
 -- mutants: each must make a check above fail
 local function mutate(old, new)
   local a, b = SRC:find(old, 1, true)
@@ -782,6 +825,12 @@ local MU = {
   {"rests every hour while asleep (loses the job)",
     "    if lastRun == nil or now < lastRun or now - lastRun >= CFG.SLEEP_EVERY then return false end\n", "",
     function(r) return r.first and r.caught end},
+  {"a far forest area given", "    local p, c = nearForest(ctx.site, plant), nearForest(ctx.site, clear)",
+    "    local p, c = plant[1], clear[1]", function(r) return r.near end, nil, nearScene},
+  {"all far: the old 'mark trees' words", "    if plant[1] or clear[1] then return false, NO_NEAR_FOREST, act(\"forest\", a, ctx) end\n", "",
+    function(r) return r.refuse end, nil, nearScene},
+  {"without 85 nothing is near", "    if not isFn(N, \"areaNear\") then return true end", "    if not isFn(N, \"areaNear\") then return false end",
+    function(r) return r.open end, nil, nearScene},
   {"the pass does not wait for the base read", "    if not isFn(W, \"afterReads\") then jobRun(job, true); return end",
     "    if true then jobRun(job, true); return end", function(r) return r.before end, nil, readScene},
 }

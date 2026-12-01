@@ -1110,6 +1110,7 @@ local NEED_TEXT = {
     ["draw a fishing zone"] = "Draw a fishing zone for %s",
     ["draw a forest zone"] = "Draw a forest area for %s",
     ["mark trees to clear"] = "Mark trees to clear for %s",   -- 63 since 1 Dec 2026 (the Work areas tab, Clear trees)
+    ["no clearing near the base: draw one in Work areas"] = "Draw a clearing near %s (the ones there are too far out)",   -- 63/85, 2 Dec 2026
     ["make a water list"] = "Make a water list for %s",
     ["set a collection crate"] = "Set a collection crate within 45 tiles of the beacon of %s",   -- St.INTAKE_RANGE :3364
     ["label some storage boxes"] = "Label some storage boxes in %s",

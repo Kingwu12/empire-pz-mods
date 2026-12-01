@@ -224,6 +224,24 @@ Your calls: the crew's base should be the base you defined, it should reach some
 - **Your bed is yours.** The bed you sleep in becomes yours and the crew keeps off it. Sleep in another bed and that one is yours instead. Right-click a bed: "Empire: My bed (crew keep off)" marks it, "Empire: Let the crew use this bed" shares it. A crew member you gave your bed in the crew's window loses it and takes a free bed, so put enough beds in the crew quarters.
 - **Not seen in play yet.** The `[EmpireCrewBase]`, `[EmpireCrewFarm]` and `[EmpireKingsBed]` lines in console.txt say what happened each time.
 
+## Foresters stay near the base, and the wood yard says how full it is (2 Dec)
+
+You said: "i just had charles davis crew like so far away from the base wtf? i never sent hm out? he is the forester wtf?" and "it says wood yard is full even when i had a decent sized area drawn".
+
+Why it happened:
+- **Charles:** NPC Crew lets a forester work any clearing, however far, and our crew jobs gave a forester the base's first clearing without looking where it was. His post ended up at 5905,5300, about 190 tiles west of the base.
+- **The full yard:** the game only keeps the world loaded about 70 tiles around you. When you walked away, NPC Crew saw no room on yard tiles that weren't loaded, and we said "the wood yard is full".
+
+What you see now:
+- **Foresters only work clearings and planting areas in the base or up to 60 tiles past its edge** (or 75 tiles from the beacon). A farther one says "too far out, the foresters skip it" in Work areas, and nobody is given it.
+- **A forester with no clearing near the base goes to relax at the base.** His row in the crew window says "needs you: no clearing near the base: draw one in Work areas".
+- **A crew member found far out while you're in the base** is named in the console with where they are, their job and why. One with a base job and no body there is brought back next to you after a minute (NPC Crew's own Bring here, twice at most).
+- **The Wood yard line counts:** "Wood yard: 12 of 40 spots used." It also says which tiles take no bundle and why (too far from you to count, drawn upstairs, a tree or a wall, things lying there). It says full only when it is.
+
+What you do: if a clearing reads "too far out", draw one nearer the base. If the yard says some tiles were drawn upstairs, draw it again standing on the ground floor.
+
+Console lines start with `[EmpireCrewNear]` and `[EmpireWoodYard]`. Not seen in play yet: the 60-tile limit against your real Clearing 1 (if it reaches far out, the whole of it is skipped and you redraw it nearer), and Bring here of a far member.
+
 ## The hourly stutter, while you sleep or fast-forward too (2 Dec)
 
 Your 2 Dec console log timed the hourly work at 450-580 ms most game hours (867 ms at worst), so every game hour froze the game for about half a second, most of all while you slept or fast-forwarded. Three files read your base storage each hour, each in a single frame: the crew's auto jobs (424 ms, mostly the restock reading the base), the crew pipelines (about 250 ms) and the auto label. The solar base check took about 50 ms every ten game minutes.

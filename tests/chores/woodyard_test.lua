@@ -44,12 +44,18 @@ Events = {OnGameStart = {Add = function() end}, EveryHours = {Add = function() e
 local function list(t) return {size = function() return #t end, get = function(_, i) return t[i + 1] end} end
 local function item(ft) local it = {ft = ft}; function it:getFullType() return self.ft end; return it end
 
--- the ground: items per tile, trees, tiles not loaded
+-- the ground: items per tile, trees, tiles not loaded; for the yard's room: a standing tree or a wall on a tile, a tile
+-- too heavy for a bundle (F.YARD_WEIGHT), an upper floor that has a floor there
 local ground, trees, unloaded, sqCalls = {}, {}, {}, 0
+local standing, walls, heavy, upper = {}, {}, {}, {}
 local function k2(x, y) return x .. "," .. y end
 local function drop(x, y, ft, k) ground[k2(x, y)] = ground[k2(x, y)] or {}; for _ = 1, (k or 1) do table.insert(ground[k2(x, y)], item(ft)) end end
-local function cellSq(x, y)
-  local sq = {x = x, y = y}
+local function cellSq(x, y, z)
+  local sq = {x = x, y = y, z = z or 0}
+  function sq:TreatAsSolidFloor() return true end
+  function sq:isSolid() return walls[k2(self.x, self.y)] == true end
+  function sq:isSolidTrans() return false end
+  function sq:getTree() return standing[k2(self.x, self.y)] and {} or nil end
   function sq:getWorldObjects()
     local out = {}
     for _, it in ipairs(ground[k2(self.x, self.y)] or {}) do out[#out + 1] = {getItem = function() return it end} end
@@ -58,7 +64,9 @@ local function cellSq(x, y)
   return sq
 end
 function getCell() return {getGridSquare = function(_, x, y, z) sqCalls = sqCalls + 1
-  if unloaded[k2(x, y)] then return nil end return cellSq(x, y) end} end
+  if unloaded[k2(x, y)] then return nil end
+  if (z or 0) > 0 and not upper[k2(x, y)] then return nil end              -- an upper floor exists only where built
+  return cellSq(x, y, z) end} end
 local function countIn(r, ft)
   local c = 0
   for y = r.y1, r.y2 do for x = r.x1, r.x2 do
@@ -118,11 +126,15 @@ local function buildNC()
     return out
   end
   function F.IsFullGrown(t) return t.planted == true and t.grown == true end
-  function F.FreeYardTile(r)
+  F.YARD_PER_TILE = YARD_CAP
+  function F.FreeYardTile(r)                                           -- Forestry.lua:1688: loaded, floor, no wall/tree, room
     for y = r.y1, r.y2 do for x = r.x1, r.x2 do
-      local c = 0
-      for _, it in ipairs(ground[k2(x, y)] or {}) do if it.ft == "Base.LogStacks4" then c = c + 1 end end
-      if c < YARD_CAP then return {x = x, y = y} end
+      local k = k2(x, y)
+      if not (unloaded[k] or ((r.z or 0) > 0 and not upper[k]) or standing[k] or walls[k] or heavy[k]) then
+        local c = 0
+        for _, it in ipairs(ground[k2(x, y)] or {}) do if it.ft == "Base.LogStacks4" then c = c + 1 end end
+        if c < YARD_CAP then return {x = x, y = y} end
+      end
     end end
     return nil
   end
@@ -277,6 +289,8 @@ local function load82()
 end
 local function reset()
   lines, ground, trees, unloaded, zones, intake, acts, crew = {}, {}, {}, {}, {}, {}, {}, {}
+  standing, walls, heavy, upper = {}, {}, {}, {}
+  EmpireCrewNear = nil
   ncStore.ropes, md, mp, YARD_CAP, sqCalls = 0, {}, false, 1, 0
   EmpireCrewJobs = nil
   load82()
@@ -335,7 +349,8 @@ function SC.lake()
   ok = chk("lake: progress lines say what was stacked", lastLine("-> wood yard:") ~= nil
     and lastLine("bundles (") ~= nil) and ok
   ok = chk("lake: no she/her, no error in the console", noShe() and linesWith("error") == 0) and ok
-  ok = chk("lake: nothing left to note", M.kindNote(SK, "clear") == nil and M.kindNote(SK, "yard") == nil and #M.kingNeeds() == 0) and ok
+  ok = chk("lake: nothing left to note but how full the yard is", M.kindNote(SK, "clear") == nil
+    and M.kindNote(SK, "yard") == "Wood yard: 10 of 25 spots used." and #M.kingNeeds() == 0, M.kindNote(SK, "yard")) and ok
   return ok
 end
 
@@ -377,8 +392,8 @@ function SC.norope()
   ok = chk("no rope: the 12 logs stay in the field, none in the collection crate", countIn(R, "Base.Log") == 12
     and intakeN("Base.Log") == 0 and actsOf("tie") == 0) and ok
   ok = chk("no rope: one console line", linesWith("[EmpireWoodYard] Hal: 12 logs wait to be tied but there is no rope (2 ropes per 4 logs).") == 1) and ok
-  ok = chk("no rope: the Wood yard note", M.kindNote(SK, "yard") == "The wood yard needs rope to tie logs: 2 ropes per 4 logs"
-    .. " (12 logs waiting).", M.kindNote(SK, "yard")) and ok
+  ok = chk("no rope: the Wood yard note", M.kindNote(SK, "yard") == "Wood yard: 0 of 25 spots used. The wood yard needs rope to"
+    .. " tie logs: 2 ropes per 4 logs (12 logs waiting).", M.kindNote(SK, "yard")) and ok
   ok = chk("no rope: 6 ropes asked of 69", M.ropeWant(z, b) == 6) and ok
   ok = chk("no rope, Crew auto jobs on: no card yet (69 looks on the hour)", #M.kingNeeds() == 0) and ok
   EmpireCrewJobs = {isAuto = function() return false end}
@@ -393,8 +408,9 @@ function SC.norope()
   M.ropeResult(SK, b, 0, "no rope in Empire storage")
   ok = chk("no rope in Empire storage: said once", #lines == 1 and lines[1] == "[EmpireWoodYard] Hal: no rope in Empire storage."
     .. " The wood yard needs rope to tie logs: 2 ropes per 4 logs (12 logs waiting).", lines[1]) and ok
-  ok = chk("no rope in Empire storage: the note asks for it", M.kindNote(SK, "yard") == "The wood yard needs rope to tie logs:"
-    .. " 2 ropes per 4 logs (12 logs waiting). There is none in Empire storage: put some there and the crew take it on the hour.") and ok
+  ok = chk("no rope in Empire storage: the note asks for it", M.kindNote(SK, "yard") == "Wood yard: 0 of 25 spots used. The wood"
+    .. " yard needs rope to tie logs: 2 ropes per 4 logs (12 logs waiting). There is none in Empire storage: put some there and"
+    .. " the crew take it on the hour.") and ok
   local kn = M.kingNeeds()
   ok = chk("no rope in Empire storage: one Needs you card", #kn == 1 and kn[1].text == "No rope for the wood yard: put rope in"
     .. " Empire storage (2 ropes tie 4 logs, 12 logs waiting).", kn[1] and kn[1].text) and ok
@@ -418,7 +434,8 @@ function SC.norope()
   tick(60, function() return patchesLeft() == 0 end)
   ok = chk("rope in the bag: 3 bundles in the yard, the area done", countIn(Y, "Base.LogStacks4") == 3 and patchesLeft() == 0
     and intakeN("Base.Log") == 0) and ok
-  ok = chk("rope in the bag: the notes and the card are gone", M.kindNote(SK, "yard") == nil and #M.kingNeeds() == 0) and ok
+  ok = chk("rope in the bag: the rope note and the card are gone", M.kindNote(SK, "yard") == "Wood yard: 3 of 25 spots used."
+    and #M.kingNeeds() == 0, M.kindNote(SK, "yard")) and ok
   ok = chk("no rope: no she/her in the console", noShe()) and ok
   return ok
 end
@@ -436,9 +453,11 @@ function SC.full()
   ok = chk("full: 2 bundles stacked, 8 logs wait in the field, nothing in the collection crate",
     countIn(Y, "Base.LogStacks4") == 2 and countIn(R, "Base.Log") == 8 and #intake == 0 and bagN(z, "Base.LogStacks4") == 0,
     countIn(Y, "Base.LogStacks4") .. "/" .. countIn(R, "Base.Log") .. "/" .. #intake) and ok
-  ok = chk("full: one console line", linesWith("[EmpireWoodYard] Hal: the wood yard is full;") == 1) and ok
-  ok = chk("full: the Wood yard note and a Needs you card", (M.kindNote(SK, "yard") or ""):find("The wood yard is full", 1, true) ~= nil
-    and #M.kingNeeds() == 1 and M.kingNeeds()[1].text == "The wood yard is full: draw a bigger wood yard or another one.") and ok
+  ok = chk("full: one console line, with the count", linesWith("[EmpireWoodYard] Hal: the wood yard is full (2 of 2 spots used);") == 1) and ok
+  ok = chk("full: the Wood yard note and a Needs you card", M.kindNote(SK, "yard") == "Wood yard: 2 of 2 spots used. It is full: the"
+    .. " logs wait where they were cut. Draw a bigger yard or another one."
+    and #M.kingNeeds() == 1 and M.kingNeeds()[1].text == "The wood yard is full (2 of 2 spots used): draw a bigger wood yard or"
+    .. " another one.", M.kindNote(SK, "yard")) and ok
   local Y2 = zone("fyard", "Y2", "Wood yard 2", 95, 90, 96, 90)
   tick(80, function() return patchesLeft() == 0 end)
   ok = chk("a second yard: the other 2 bundles go there, the area done, the card gone", countIn(Y2, "Base.LogStacks4") == 2
@@ -619,8 +638,129 @@ function SC.cost()
   return ok
 end
 
+-- 14. Lucy's case (2 Dec 2026, f:38472): King walks away from the base, the wood yard's tiles stop loading, and a
+--     forester with logs to carry read "the wood yard is full" (NPC Crew's F.FreeYardTile finds no room on a tile that
+--     isn't loaded). Now: no full line, note or card (an old full mark is dropped), one "out of sight" line; the yard
+--     loads again and the carrying goes on
+function SC.sight()
+  reset()
+  local Y = zone("fyard", "Y1", "Wood yard 1", 90, 90, 94, 94)
+  local R = patch("C9", "Clearing 9", 120, 100, 123, 102)
+  drop(120, 100, "Base.Log", 6); drop(122, 101, "Base.Log", 6)
+  for y = 90, 94 do for x = 90, 94 do unloaded[k2(x, y)] = true end end
+  local z, b = npc("Hal", {ropes = 10})
+  tick(40)
+  local ok = true
+  ok = chk("sight: no 'full' line, one 'out of sight' line", linesWith("the wood yard is full") == 0
+    and linesWith("[EmpireWoodYard] Hal: the wood yard is out of sight (25 tiles not loaded: you are too far from it); the"
+      .. " carrying waits until it is in sight. Not a full yard.") == 1, lastLine("Hal:")) and ok
+  ok = chk("sight: the 12 logs wait in the field, nothing to the collection crate", countIn(R, "Base.Log") == 12 and #intake == 0) and ok
+  ok = chk("sight: the Wood yard note says it can't be counted from here", M.kindNote(SK, "yard") == "Wood yard: too far from"
+    .. " you to count. Go near it to see how full it is.", M.kindNote(SK, "yard")) and ok
+  M._state.full[SK] = {at = 0}                                   -- a full mark from before (the old rule, or a reload)
+  ok = chk("sight: no Needs you card, the old full mark dropped", #M.kingNeeds() == 0 and M._state.full[SK] == nil) and ok
+  for y = 90, 94 do for x = 90, 91 do unloaded[k2(x, y)] = nil; drop(x, y, "Base.LogStacks4") end end
+  gmin = gmin + 5
+  ok = chk("sight, half loaded and that half taken: the note counts what it sees", M.kindNote(SK, "yard") == "Wood yard: 10 of"
+    .. " 10 spots used. 15 tiles are too far from you to count.", M.kindNote(SK, "yard")) and ok
+  tick(20)
+  ok = chk("sight, half loaded: still no full line or card", linesWith("the wood yard is full") == 0 and #M.kingNeeds() == 0) and ok
+  unloaded = {}
+  tick(120, function() return patchesLeft() == 0 end)
+  ok = chk("in sight: 3 more bundles stacked, the area done, never a full line", countIn(Y, "Base.LogStacks4") == 13
+    and patchesLeft() == 0 and #intake == 0 and linesWith("the wood yard is full") == 0, countIn(Y, "Base.LogStacks4")) and ok
+  ok = chk("sight: no she/her", noShe()) and ok
+  return ok
+end
+
+-- 15. what a drawn yard really holds (King, 2 Dec: "it says wood yard is full even when i had a decent sized area
+--     drawn"): every tile is counted, and the note says plainly what keeps a tile from taking a bundle
+function SC.census()
+  reset()
+  YARD_CAP = 2; NC.F.YARD_PER_TILE = 2                                      -- NPC Crew's real 2 bundles a tile
+  local Y = zone("fyard", "Y1", "Wood yard 1", 90, 90, 93, 91)              -- 8 tiles
+  standing[k2(90, 90)] = true; walls[k2(91, 90)] = true                     -- a tree, a wall
+  heavy[k2(92, 90)] = true                                                  -- too much lies there (F.YARD_WEIGHT)
+  unloaded[k2(93, 91)] = true                                               -- not loaded
+  drop(90, 91, "Base.LogStacks4"); drop(91, 91, "Base.LogStacks4", 2)
+  local c = M.census({NC.FZ.Rect(Y)})
+  local ok = true
+  ok = chk("census: 8 tiles, 10 spots, 3 used, 5 free, 2 blocked, 1 covered, 1 unseen", c.tiles == 8 and c.spots == 10
+    and c.used == 3 and c.free == 5 and c.blocked == 2 and c.covered == 1 and c.unseen == 1 and c.air == 0 and c.bundles == 3,
+    c.tiles .. "/" .. c.spots .. "/" .. c.used .. "/" .. c.free .. "/" .. c.blocked .. "/" .. c.covered .. "/" .. c.unseen) and ok
+  ok = chk("census: the note says each", M.kindNote(SK, "yard") == "Wood yard: 3 of 10 spots used. 1 tile is too far from you"
+    .. " to count. 2 tiles have a tree, a wall or no floor. 1 tile is covered (logs or other things lie there): clear it to"
+    .. " make room.", M.kindNote(SK, "yard")) and ok
+
+  -- a yard drawn while standing upstairs: its tiles are on floor 1, where nothing was built
+  reset()
+  local U = zone("fyard", "Y1", "Wood yard 1", 90, 90, 93, 90)
+  U.z = 1
+  local R = patch("C9", "Clearing 9", 120, 100, 123, 102)
+  drop(120, 100, "Base.Log", 8)
+  local z = npc("Hal", {ropes = 4})
+  tick(30)
+  ok = chk("upstairs: the note says why and what to do", M.kindNote(SK, "yard") == "Wood yard: no tile in it can take a"
+    .. " bundle. 4 tiles are drawn upstairs where there is no floor: draw the yard again while standing on the ground floor.",
+    M.kindNote(SK, "yard")) and ok
+  ok = chk("upstairs: one console line, the logs wait", linesWith("[EmpireWoodYard] Hal: the wood yard has no tile a bundle can"
+    .. " stand on; bundles go to the collection crate until it has room.") == 1 and countIn(R, "Base.Log") == 8 and #intake == 0,
+    lastLine("Hal:")) and ok
+  local kn = M.kingNeeds()
+  ok = chk("upstairs: the card", #kn == 1 and kn[1].text == "The wood yard has no tile a bundle can stand on: draw it again while"
+    .. " standing on the ground floor.", kn[1] and kn[1].text) and ok
+  U.z = 0                                                                   -- King draws it again on the ground
+  tick(60, function() return patchesLeft() == 0 end)
+  ok = chk("upstairs, drawn again on the ground: 2 bundles stacked, the card gone", countIn(U, "Base.LogStacks4") == 2
+    and patchesLeft() == 0 and #M.kingNeeds() == 0) and ok
+
+  -- a yard with things lying on every tile: room, but covered
+  reset()
+  local V = zone("fyard", "Y1", "Wood yard 1", 90, 90, 91, 90)
+  heavy[k2(90, 90)] = true; heavy[k2(91, 90)] = true
+  patch("C9", "Clearing 9", 120, 100, 123, 102)
+  drop(120, 100, "Base.Log", 8)
+  npc("Hal", {ropes = 4})
+  tick(30)
+  ok = chk("covered: the console line says why", linesWith("[EmpireWoodYard] Hal: the wood yard has no free spot (0 of 2 spots"
+    .. " used, 2 tiles covered by things lying there); bundles go to the collection crate until it has room.") == 1,
+    lastLine("Hal:")) and ok
+  ok = chk("covered: the note", M.kindNote(SK, "yard") == "Wood yard: 0 of 2 spots used. 2 tiles are covered (logs or other"
+    .. " things lie there): clear them to make room.", M.kindNote(SK, "yard")) and ok
+  kn = M.kingNeeds()
+  ok = chk("covered: the card", #kn == 1 and kn[1].text == "The wood yard has no free spot (0 of 2 spots used, 2 tiles covered by"
+    .. " things lying there): clear what lies there, or draw a bigger wood yard.", kn[1] and kn[1].text) and ok
+  heavy = {}
+  tick(60, function() return patchesLeft() == 0 end)
+  ok = chk("covered, cleared: 2 bundles stacked, the card gone", countIn(V, "Base.LogStacks4") == 2 and patchesLeft() == 0
+    and #M.kingNeeds() == 0) and ok
+  return ok
+end
+
+-- 16. Charles's case (2 Dec 2026): a cleared area far out from the base is no reason to walk out there. With 85's rule
+--     (EmpireCrewNear) it is forgotten with one line, its logs stay, no rope is asked for it, a near one is still carried
+function SC.farpatch()
+  reset()
+  EmpireCrewNear = {rectNear = function(r) if r.x1 >= 300 then return false, 180 end return true, 0 end}
+  local Y = zone("fyard", "Y1", "Wood yard 1", 90, 90, 94, 94)
+  local FR = patch("C7", "Clearing 1", 300, 100, 303, 102)
+  drop(300, 100, "Base.Log", 12)
+  patch("C9", "Clearing 9", 120, 100, 123, 102)
+  drop(120, 100, "Base.Log", 8)
+  local z, b = npc("Hal", {ropes = 0})
+  local ok = true
+  ok = chk("far patch: rope asked only for the near area's 8 logs", M.ropeWant(z, b) == 4, M.ropeWant(z, b)) and ok
+  bagPut(z, "Base.Rope", 4)
+  tick(80, function() return patchesLeft() == 0 end)
+  ok = chk("far patch: forgotten with one line", linesWith("[EmpireWoodYard] Clearing 1 lies 180 tiles past the base, too far"
+    .. " for the foresters: forgotten, its logs stay where they lie.") == 1, lastLine("Clearing 1")) and ok
+  ok = chk("far patch: its 12 logs stay, never carried; the near area's 2 bundles stacked", countIn(FR, "Base.Log") == 12
+    and linesWith("carrying the logs of Clearing 1") == 0 and countIn(Y, "Base.LogStacks4") == 2 and patchesLeft() == 0) and ok
+  return ok
+end
+
 local ORDER = {"lake", "noyard", "norope", "full", "two", "unloaded", "reload", "deleted", "planter", "noaxe", "spellrope", "mp",
-  "cost"}
+  "cost", "sight", "census", "farpatch"}
 for _, k in ipairs(ORDER) do
   local okS, e = pcall(SC[k])
   if not okS then expect("scenario " .. k .. " runs", false, e) end
@@ -648,11 +788,23 @@ local MUTANTS = {
   {"no rope said every hour", "norope", {{"    if r.empty then return end\n", ""}}},
   {"an unloaded part dropped", "unloaded", {{"if not logsLeft and s.unloaded == 0 and", "if not logsLeft and"}}},
   {"no MP pass-through", "mp", {{"if mp() then return orig(bandit, ...) end", ""}}},
-  {"a full yard not noted", "full", {{"if logsLeft and not free then anyFull = true end", ""}}},
+  {"a full yard not noted", "full", {{"if logsLeft and not free and not sight then anyFull = true end", ""}}},
   {"another planting area's rectangle used", "planter", {{"if sameRect(Z.Rect(zn), r) then same = true end", ""}}},
   {"no scan reuse", "cost", {{"    if not c or now < c.at or (now - c.at) >= CFG.SCAN_MS then return false end",
     "    if true then return false end"}}},
   {"a scan kept through fast-forward", "cost", {{"(gm - (c.gm or 0)) < CFG.SCAN_GAME_MIN", "true"}}},
+  {"a yard out of sight read as full", "sight", {{"local sight = (not free) and (yl.unseen or 0) > 0", "local sight = false"}}},
+  {"an old full card kept while the yard is out of sight", "sight", {{"if not c or c.free > 0 or c.unseen > 0 then", "if not c then"}}},
+  {"a tile not loaded counted as room", "sight", {{"if ground then res.air = res.air + 1 else res.unseen = res.unseen + 1 end",
+    "if ground then res.air = res.air + 1 else res.free = res.free + 1 end"}}},
+  {"a yard drawn upstairs read as out of sight", "census", {{"if ground then res.air = res.air + 1 else res.unseen = res.unseen + 1 end",
+    "res.unseen = res.unseen + 1"}}},
+  {"a covered tile counted as room", "census", {{"if room then res.free = res.free + (per - n) else res.covered = res.covered + 1 end",
+    "res.free = res.free + (per - n)"}}},
+  {"a tree or wall counted as room", "census", {{"elseif not floorOk or solid then", "elseif not floorOk then"}}},
+  {"room words: no tile and covered said as full", "census", {{"    if c and (c.spots or 0) == 0 then\n", "    if false then\n"}}},
+  {"a far finished area carried", "farpatch", {{"        if not near then\n", "        if false then\n"}}},
+  {"rope asked for a far area", "farpatch", {{"if patchNear(p, fo.s) then logs", "if true then logs"}}},
 }
 for _, mu in ipairs(MUTANTS) do
   local src, applied = SRC, true
