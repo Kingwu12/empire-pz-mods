@@ -131,13 +131,13 @@ M.CFG = {
         -- hunter
         ["Hunt Venison"] = 3, ["Hunt Beef"] = 2, ["Hunt Rabbit"] = 4, ["Hunt Deer Hide"] = 1, ["Hunt Bones"] = 3,
         -- mechanic
-        ["Salvage Scrap Metal"] = 20, ["Salvage Sheet Metal"] = 3, ["Salvage Engine Parts"] = 2,
+        ["Salvage Scrap Metal"] = 20, ["Salvage Sheet Metal"] = 3, ["Salvage Engine Parts"] = 2, ["Salvage Screws"] = 15,
         -- carpenter
         ["Salvage Planks"] = 20, ["Salvage Nails"] = 50,
         -- medicine and science
         ["Scavenge Bandages"] = 10, ["Scavenge Painkillers"] = 2, ["Scavenge Antibiotics"] = 1, ["Scavenge Gunpowder"] = 3,
         -- electronics
-        ["Salvage Batteries"] = 3, ["Salvage Electronics Scrap"] = 10,
+        ["Salvage Batteries"] = 3, ["Salvage Electronics Scrap"] = 10, ["Salvage Electric Wire"] = 4,
         -- tailoring
         ["Scavenge Thread"] = 15, ["Scavenge Leather Strips"] = 10, ["Scavenge Ripped Sheets"] = 10,
         -- smithing
@@ -164,10 +164,12 @@ M.LINES = {
     { st = "mechanical",  name = "Salvage Scrap Metal",       out = "Base.ScrapMetal",       n = 10, word = "scrap metal", keep = 200 },
     { st = "mechanical",  name = "Salvage Sheet Metal",       out = "Base.SmallSheetMetal",  n = 1,  word = "sheet metal", keep = 20 },
     { st = "mechanical",  name = "Salvage Engine Parts",      out = "Base.EngineParts",      n = 1,  word = "engine parts", keep = 20 },
+    { st = "mechanical",  name = "Salvage Screws",            out = "Base.Screws",           n = 5,  word = "screws", keep = 100 },
     { st = "carpentry",   name = "Salvage Planks",            out = "Base.Plank",            n = 5,  word = "planks", keep = 100 },
     { st = "carpentry",   name = "Salvage Nails",             out = "Base.Nails",            n = 10, word = "nails", keep = 500 },
     { st = "electronics", name = "Salvage Batteries",         out = "Base.Battery",          n = 1,  word = "batteries", keep = 20 },
     { st = "electronics", name = "Salvage Electronics Scrap", out = "Base.ElectronicsScrap", n = 5,  word = "electronics scrap", keep = 50 },
+    { st = "electronics", name = "Salvage Electric Wire",     out = "Base.ElectricWire",     n = 2,  word = "electric wire", keep = 40 },
     { st = "tailoring",   name = "Scavenge Thread",           out = "Base.Thread",           n = 5,  word = "thread", keep = 50 },
     { st = "tailoring",   name = "Scavenge Leather Strips",   out = "Base.LeatherStrips",    n = 5,  word = "leather strips", keep = 50 },
     { st = "tailoring",   name = "Scavenge Ripped Sheets",    out = "Base.RippedSheets",     n = 5,  word = "ripped sheets", keep = 50 },
@@ -544,8 +546,12 @@ do
 local PC = {
     SEED_RESERVE = 20,   -- seeds kept per crop for sowing (a seed packet counts as SEED_PACKET)
     SEED_PACKET = 5,
-    FEEDER_DAY = 20,     -- seeds per feeder per day at most
-    FEEDER_HOLD = 6,     -- seeds in one feeder at once at most
+    FEEDER_DAY = 10,     -- droppings' worth fed to one feeder per day at most (a seed is one, a 0.1 kg insect five)
+    FEEDER_HOLD = 6,     -- seeds and insects in one feeder at once at most
+    SEED_KG = 0.02,      -- Ammo Maker: one dropping per 20 g of seed or insect
+    INSECT_KEEP = 10,    -- insects kept back for bait and food
+    FERT_KEEP = 16,      -- fertilizer uses kept back for the farm (two bags)
+    STATION_SQUARES = 20000,   -- squares read per base per game hour looking for furnaces, forges and kilns
     BED_HOLD = 20,       -- dung and plants in one nitre bed at once at most
     BREAK_SHARE = 0.5,   -- breaking junk down: a bonus of up to this share of her day's points (not taken from her runs)
     BREAK_COST = 0.5,    -- bonus points per junk item
@@ -577,6 +583,7 @@ local function pl(st, name, out, n, word, keep, rate, o)
     end
 end
 pl(CHEM, "Make Nitre", AMP .. "Nitre", 20, "nitre", 60, 40, { good = "nitre", chain = "powder" })
+pl(CHEM, "Nitre from Fertilizer", AMP .. "Nitre", 2, "nitre", 60, 20, { good = "nitre", chain = "powder" })
 pl(CHEM, "Grind Charcoal", AMP .. "CharcoalPowder", 80, "charcoal powder", 40, 800, { good = "charpowder", chain = "powder" })
 pl(CHEM, "Extract Sulfur", AMP .. "Sulfur", 10, "sulfur", 20, 40, { good = "sulfur", chain = "powder" })
 pl(CHEM, "Make Potash", AMP .. "Potash", 5, "potash", 10, 20, { good = "potash", chain = "primer" })
@@ -607,35 +614,45 @@ for _, s in ipairs({ "S", "M", "L" }) do
 end
 pl("smithing", "Smith Scrap Salvage", "Base.ScrapMetal", 5, "scrap metal", 200, 10, { kind = "fallback", good = "scrap" })
 pl("reloading", "Pick Up Spent Brass", AMP .. "RecBrass", 2, "brass", 50, 6, { kind = "fallback", good = "brass" })
+-- the from-nothing trickle: powder pulled from old shells, fireworks and flares, a few rounds' worth a day
+pl(CHEM, "Scrounge Gunpowder", AMP .. "GunPowderGrains", 3, "gunpowder", 10, 5, { kind = "fallback", good = "grains" })
 pl("carpentry", "Cut Planks", "Base.Plank", 6, "planks", 100, 40, { good = "planks", chain = "always" })
 pl("carpentry", "Dig Clay", "Base.Clay", 5, "clay", 20, 20, { kind = "forage", good = "clay" })
 local LINE = {}
 for _, l in ipairs(M.PIPE_LINES) do LINE[l.name] = l end
 
--- the trade's fallback when her maker lines are short (a from-nothing line of her own trade)
-M.FALLBACK = { smithing = "Smith Scrap Salvage", reloading = "Pick Up Spent Brass", chemistry = "Scavenge Painkillers",
-    science = "Scavenge Painkillers", carpentry = "Salvage Planks" }
+-- the trade's fallback when her maker lines are short (a from-nothing line of her own trade; a list: the first one this
+-- game has). The chemist's is the gunpowder trickle, so ammo never stops; painkillers without Ammo Maker.
+M.FALLBACK = { smithing = "Smith Scrap Salvage", reloading = "Pick Up Spent Brass",
+    chemistry = { "Scrounge Gunpowder", "Scavenge Painkillers" }, science = { "Scrounge Gunpowder", "Scavenge Painkillers" },
+    carpentry = "Salvage Planks" }
 -- scavenge lines: from nothing at the full rate, rare finds, junk breakdown on top (the mechanic's are her car salvage run)
 M.SCAV = { ["Salvage Scrap Metal"] = true, ["Salvage Sheet Metal"] = true, ["Salvage Engine Parts"] = true,
     ["Salvage Planks"] = true, ["Salvage Nails"] = true, ["Salvage Batteries"] = true, ["Salvage Electronics Scrap"] = true,
     ["Scavenge Thread"] = true, ["Scavenge Leather Strips"] = true, ["Scavenge Ripped Sheets"] = true,
-    ["Scavenge Bandages"] = true, ["Scavenge Painkillers"] = true, ["Scavenge Antibiotics"] = true }
--- a maker line's rate while it takes its inputs (the parts are in hand, so faster than from nothing)
+    ["Scavenge Bandages"] = true, ["Scavenge Painkillers"] = true, ["Scavenge Antibiotics"] = true,
+    ["Salvage Screws"] = true, ["Salvage Electric Wire"] = true }
+-- a maker line's rate while it takes its inputs, where it differs from CFG.RATES. King (1 Dec 2026): "i think we dont
+-- need ammo crafting to be super fast... like we want realistic... in apocalypse ammo is prbably hard to craft anyways".
+-- So the reloader loads at the same pace as before pipelines (5.56: 40 rounds per 10 points, about one gunpowder batch
+-- of Ammo Maker's a day for a skilled reloader on a good bench), and a can of gunpowder (2.5 batches) costs the chemist
+-- 5 points (under a skill-1 day, so a new chemist can still afford one). Nitre sets the real pace: docs/CREW-WORK.md
+-- "How fast".
 CFG.PIPE_RATES = {
-    ["9x19mm (Marz)"] = 120, [".38 Special (Marz)"] = 120,
-    [".45 ACP (Marz)"] = 80, [".44 Magnum (Marz)"] = 80, [".357 Magnum (Marz)"] = 80, [".50 AE (Marz)"] = 80,
-    ["12ga Buckshot (Marz)"] = 60, ["12ga Slugs (Marz)"] = 60,
-    ["5.56x45mm (Marz)"] = 80, [".223 Remington (Marz)"] = 80, ["7.62x39mm (Marz)"] = 80,
-    ["5.45x39mm (Marz)"] = 80, ["9x39mm (Marz)"] = 80, [".30-30 (Marz)"] = 80,
-    ["7.62x51mm (Marz)"] = 50, [".308 Winchester (Marz)"] = 50, [".30-06 Springfield (Marz)"] = 50,
-    ["7.62x54mmR (Marz)"] = 50, [".45-70 Government (Marz)"] = 50,
     ["Scavenge Gunpowder"] = 2,
 }
 
 -- goods: a key and the items that count for it (per: units one item, or one use of a drainable, gives)
 local function A(ft, per, uses) return { ft = ft, per = per or 1, uses = uses == true } end
 local GOODS = {
+    -- Ammo Maker's nitre extraction takes chicken and turkey dung with the bird droppings (its item list, by name)
     droppings = { label = "bird droppings", A(AMP .. "BirdExcrement"), A("Base.Dung_Chicken"), A("Base.Dung_Turkey") },
+    -- the dung its nitre beds take (its list, by name: cow 0.8 nitre, pig 0.7, sheep and deer 0.5, rabbit and raccoon
+    -- 0.3, mouse and rat 0.1); the manure crate counts as base storage
+    dung = { label = "animal dung", A("Base.Dung_Cow"), A("Base.Dung_Pig"), A("Base.Dung_Sheep"), A("Base.Dung_Deer"),
+        A("Base.Dung_Rabbit"), A("Base.Dung_Raccoon"), A("Base.Dung_Mouse"), A("Base.Dung_Rat") },
+    -- fertilizer by the use (a bag has 8); FERT_KEEP uses stay for the farm, none from a "never salvage" container
+    fertilizer = { label = "fertilizer", keep = PC.FERT_KEEP, guard = true, A("Base.Fertilizer", 1, true) },
     filterpaper = { label = "filter paper", A(AMP .. "FilterPaper") },
     sheets = { label = "ripped sheets", A("Base.RippedSheets") },
     charcoal = { label = "charcoal", A("Base.Charcoal"), A("Base.CharcoalCrafted"), A("Base.Coke") },
@@ -666,13 +683,24 @@ local GOODS = {
 }
 M.GOODS = GOODS
 local USES = {}
+local GUARD = {}      -- items of a guarded good: never from a "never salvage" container
 local OUT_GOOD = {}   -- an item -> the good it is booked under
 for key, g in pairs(GOODS) do
     for _, a in ipairs(g) do
         if a.uses then USES[a.ft] = true end
+        if g.guard then GUARD[a.ft] = true end
         if OUT_GOOD[a.ft] == nil then OUT_GOOD[a.ft] = key end
     end
 end
+-- the insects Ammo Maker's bird feeder takes: vanilla B42's FoodType = Insect items (scripts/generated/items/food.txt)
+local INSECT = {}
+for _, s in ipairs({ "AmericanLadyCaterpillar", "BandedWoolyBearCaterpillar", "Centipede", "Centipede2", "Cockroach",
+        "Cricket", "Grasshopper", "Maggots", "Millipede", "Millipede2", "MonarchCaterpillar", "Pillbug", "SawflyLarva",
+        "SilkMothCaterpillar", "Slug", "Slug2", "Snail", "SwallowtailCaterpillar", "Termites", "Worm" }) do
+    INSECT["Base." .. s] = true
+end
+M.INSECT = INSECT
+
 -- units one new item of a made good gives (a can of gunpowder: 10 uses of 700 grains; compound and cups: 1000 uses)
 local OUT_PER = { ["Base.GunPowder"] = 7000, [AMP .. "GunPowderGrains"] = 100, [AMP .. "PrimerCompound"] = 1000,
     [AMP .. "PrimerCupsS"] = 1000, [AMP .. "PrimerCupsM"] = 1000, [AMP .. "PrimerCupsL"] = 1000 }
@@ -680,23 +708,29 @@ local OUT_PER = { ["Base.GunPowder"] = 7000, [AMP .. "GunPowderGrains"] = 100, [
 -- maker inputs per batch of the line's own size (scaled when NPC Crew's output multiplier changes the batch)
 local IN = {
     ["Make Nitre"] = { { "droppings", 100 }, { "filterpaper", 2 }, { "sheets", 2 } },
+    -- a bag (8 uses) gives 2 nitre: NPC Crew's farmer makes a bag from 2 cow dung (or 3 pig, 4 sheep), which a nitre
+    -- bed would turn into 1.6-2.1 nitre, so fertilizer gives about what its dung would have and never beats the beds
+    ["Nitre from Fertilizer"] = { { "fertilizer", 8 }, { "filterpaper", 1 } },
     ["Grind Charcoal"] = { { "charcoal", 1 } },
     ["Extract Sulfur"] = { { "stones", 6 } },
     ["Scavenge Gunpowder"] = { { "nitre", 38 }, { "charpowder", 8 }, { "sulfur", 5 } },   -- 2.5 x MakeGunpowder: a full can
     ["Make Potash"] = { { "woodash", 5 }, { "filterpaper", 2 }, { "sheets", 2 } },
     ["Make Potassium Chlorate"] = { { "salt", 3 }, { "potash", 5 }, station = "electro" },
     ["Make Primer Compound"] = { { "kclo3", 2 }, { "stibnite", 1 }, { "tincan", 1 } },
-    ["Burn Charcoal"] = { { "logs", 2 }, by = { { AMP .. "WoodAsh", 2 } } },
+    ["Burn Charcoal"] = { { "logs", 2 }, by = { { AMP .. "WoodAsh", 2 } }, station = "kiln" },
     ["Cut Small Sheets"] = { { "sheetmetal", 1 } },
     ["Smith Nails"] = { { "scrap", 3 } }, ["Smith Metal Bars"] = { { "scrap", 3 } }, ["Smith Metal Pipes"] = { { "scrap", 2 } },
     ["Cut Planks"] = { { "logs", 2 } },
 }
 for _, l in ipairs(M.PIPE_LINES) do
-    if l.good == "heads" then IN[l.name] = { { "scrap", 1 }, { "charcoal", 1 } }
+    -- the station each takes (Ammo Maker's recipes): heads a furnace, brass sheet a forge, straight casings and hulls
+    -- a Forge, bottleneck casings the Advanced Forge
+    if l.good == "heads" then IN[l.name] = { { "scrap", 1 }, { "charcoal", 1 }, station = "furnace" }
     elseif l.good == "casings" then
         IN[l.name] = l.name:find("Hulls", 1, true) and { { "brass", 2 }, { "charcoal", 2 }, { "plastic", 1 } }
             or { { "brass", 2 }, { "charcoal", 2 } }
-    elseif l.good == "cups" then IN[l.name] = { { "brass", 1 } }
+        IN[l.name].station = l.name:find("Bottleneck", 1, true) and "aforge" or "forge"
+    elseif l.good == "cups" then IN[l.name] = { { "brass", 1 }, station = "pforge" }
     elseif l.good == "primers" then
         IN[l.name] = { { "cups" .. l.size, 100 }, { "compound", ({ S = 100, M = 200, L = 400 })[l.size] } }
     end
@@ -999,6 +1033,94 @@ local function powered(p)
     return on
 end
 
+-- ---------- workstations in the base: furnaces, forges, charcoal kilns ----------
+-- Vanilla B42 entities (scripts/generated/entities/blacksmith/workstations), each found by a sprite no other vanilla
+-- entity uses (one tile per built station), and what each counts as. The Forge and the Advanced Forge also do what the
+-- smaller ones do. The primitive forge's east face starts on an anvil tile, so its second tile (crafted_01_62) is used.
+local STATION_SPRITE = {}
+local function stn(kinds, list) for _, s in ipairs(list) do STATION_SPRITE[s] = kinds end end
+stn({ furnace = true }, { "crafted_01_112", "crafted_01_113" })                     -- Primitive_Furnace
+stn({ furnace = true }, { "crafted_01_16", "crafted_01_33" })                       -- Smelting_Furnace
+stn({ furnace = true }, { "crafted_02_11" })                                        -- Blast_Furnace
+stn({ pforge = true }, { "crafted_01_61", "crafted_01_62" })                        -- Forge_Primitive_Forge
+stn({ pforge = true, forge = true }, { "crafted_01_42", "crafted_01_54" })          -- Forge
+stn({ pforge = true, forge = true, aforge = true }, { "crafted_02_25", "crafted_02_26" })   -- Advanced_Forge
+stn({ kiln = true }, { "crafted_01_126", "crafted_01_81", "crafted_01_98",          -- Charcoal_Pit, Dome_Kiln,
+    "crafted_02_48", "crafted_02_49", "crafted_02_50", "crafted_02_51" })           -- the four charcoal burners
+M.STATION_SPRITE = STATION_SPRITE
+-- what a line needs: the words said when the base has none
+M.STATION = {
+    furnace = { word = "a furnace", label = "Furnace", what = "a furnace (a primitive one will do)", feeds = "Bullet heads" },
+    pforge = { word = "a forge", label = "Forge", what = "a forge (a primitive one will do)", feeds = "Brass sheet -> primer cups" },
+    forge = { word = "a Forge", label = "Forge", what = "a Forge (the primitive forge can't form casings)",
+        feeds = "Casings and shotgun hulls" },
+    aforge = { word = "an Advanced Forge", label = "Advanced Forge", what = "an Advanced Forge (a Forge with large bellows)",
+        feeds = "Rifle casings" },
+    kiln = { word = "a charcoal pit or kiln", label = "Charcoal kiln", what = "a charcoal pit, dome kiln or charcoal burner",
+        feeds = "Charcoal -> gunpowder, bullet heads, casings" },
+    electro = { word = "an Electrolysis Setup", label = "Electrolysis Setup", what = "an Electrolysis Setup with power",
+        feeds = "Potassium chlorate -> primers" },
+}
+
+local STN = {}   -- by site key: { hour, n = { kind = count } }; one read of the base's squares per game hour
+M._stn = STN
+local stnCount = nil
+local function stnSquare(sq)   -- in pcall: counts the stations standing on one square
+    local objs = sq:getObjects()
+    for j = 0, objs:size() - 1 do
+        local o = objs:get(j)
+        local sp = o and o:getSprite()
+        local kinds = sp and STATION_SPRITE[tostring(sp:getName())]
+        if kinds then for k in pairs(kinds) do stnCount[k] = (stnCount[k] or 0) + 1 end end
+    end
+end
+local function stnScan(zone, levels, cell)   -- in pcall; false when the area was larger than STATION_SQUARES
+    local left, multi, seen = PC.STATION_SQUARES, #zone.parts > 1, {}
+    for _, z in ipairs(levels) do
+        for _, p in ipairs(zone.parts) do
+            for x = tonumber(p.x1) or 0, tonumber(p.x2) or -1 do
+                for y = tonumber(p.y1) or 0, tonumber(p.y2) or -1 do
+                    local k = multi and (x .. "," .. y .. "," .. z) or nil
+                    if not (k and seen[k]) then
+                        if k then seen[k] = true end
+                        left = left - 1
+                        if left < 0 then return false end
+                        local sq = cell:getGridSquare(x, y, z)
+                        if sq then pcall(stnSquare, sq) end
+                    end
+                end
+            end
+        end
+    end
+    return true
+end
+local function stationsOf(bc)
+    local now = hourNow()
+    local c = STN[bc.key]
+    if c and c.hour == now then return c.n end
+    local n = {}
+    STN[bc.key] = { hour = now, n = n }
+    local zone = bc.zone
+    if type(zone) ~= "table" or type(zone.parts) ~= "table" then return n end
+    local levels = { tonumber(zone.z) or 0 }
+    pcall(function()
+        local zl = BanditsNPC.Zones.ZLevels(zone)
+        if type(zl) == "table" and #zl > 0 then levels = zl end
+    end)
+    local cell = nil
+    pcall(function() cell = getCell() end)
+    if not cell then return n end
+    stnCount = n
+    local ok, all = pcall(stnScan, zone, levels, cell)
+    stnCount = nil
+    if ok and all == false then
+        sayOnce("pipestn|" .. bc.key, "the base area is larger than " .. PC.STATION_SQUARES
+            .. " squares: furnaces, forges and kilns are looked for in the first " .. PC.STATION_SQUARES)
+    end
+    return n
+end
+M.stationsOf = stationsOf
+
 local BC = {}          -- base caches by site key, read again at most once a game hour (or after a change)
 M._bc = BC
 local classify         -- below
@@ -1009,7 +1131,7 @@ local function scanBase(site, player)
     local St, Base, Z = B and B.Storage, B and B.Base, B and B.Zones
     local P = pipeData() or { marks = {} }
     local bc = { site = site, key = siteKey(site), hour = hourNow(), list = {}, byType = {}, junk = {}, seeds = {},
-        reads = 0, feeders = {}, beds = {}, electro = {}, powered = 0, need = {}, reloaders = 0 }
+        insects = {}, reads = 0, feeders = {}, beds = {}, electro = {}, powered = 0, need = {}, reloaders = 0, st = {} }
     BC[bc.key] = bc
     pcall(function() bc.zone = Base.Zone(site) end)
     if not bc.zone then return bc end
@@ -1064,9 +1186,12 @@ local function scanBase(site, player)
         if carried then return end
         local ct = ""
         pcall(function() ct = tostring(c:getType() or "") end)
-        if AM_CONT[ct] or ct:lower():find("compost", 1, true) then return end
         local key = contKey(c)
         if not key or seen[key] then return end
+        -- a composter is never storage, unless it is NPC Crew's manure crate: then only its dung is read
+        local compost = ct:lower():find("compost", 1, true) ~= nil
+        local dungOnly = compost and key == data.dungCrate
+        if AM_CONT[ct] or (compost and not dungOnly) then return end
         seen[key] = true
         if crates[key] or orders[key] ~= nil or manual[key] == false then return end
         local role = claims[key]
@@ -1077,7 +1202,7 @@ local function scanBase(site, player)
         local trough = false
         pcall(function() trough = isFn(St, "IsTroughObject") and St.IsTroughObject(c:getParent()) == true end)
         if trough then return end
-        local src = { c = c, key = key, keep = P.marks[key] == "keep", bin = P.marks[key] == "bin" }
+        local src = { c = c, key = key, keep = P.marks[key] == "keep", bin = P.marks[key] == "bin", dungOnly = dungOnly }
         bc.list[#bc.list + 1] = src
         local items = itemsOfC(c)
         for i = 1, #items do
@@ -1085,12 +1210,14 @@ local function scanBase(site, player)
             bc.reads = bc.reads + 1
             local it = items[i]
             local ft = ftOf(it)
-            if ft and not favourite(it) then
+            -- a guarded good (fertilizer) and insects are never taken from a "never salvage" container
+            if ft and not favourite(it) and not (src.keep and GUARD[ft]) and not (src.dungOnly and not ft:find("^Base%.Dung_")) then
                 local e = bc.byType[ft]
                 if not e then e = { n = 0, items = 0, refs = {} }; bc.byType[ft] = e end
                 local u = USES[ft] and usesOf(it) or 1
                 e.n, e.items = e.n + u, e.items + 1
                 e.refs[#e.refs + 1] = { s = src, it = it, u = u }
+                if INSECT[ft] and not src.keep then bc.insects[#bc.insects + 1] = { s = src, it = it, ft = ft } end
                 local cls = classify(it, ft, src)
                 if cls then bc.junk[#bc.junk + 1] = { s = src, it = it, ft = ft, cls = cls } end
                 -- seeds: loose seeds may feed the birds; packets only count toward the sowing reserve
@@ -1147,10 +1274,13 @@ local function scanBase(site, player)
             end
         end
     end
+    bc.dungKey = type(data.dungCrate) == "string" and data.dungCrate or nil   -- NPC Crew's manure crate (set in the Animals tab)
     bc.feeders = amPlaces(bc.zone, "ammoMakerBirdFeeder", "ammomaker_BirdFeeder")
     bc.beds = amPlaces(bc.zone, "ammoMakerNitreBeds", "ammomaker_NitreBed")
     bc.electro = amPlaces(bc.zone, "ammoMakerElectrolysisSetups", "ammomaker_ElectrolysisSetup")
     for _, p in ipairs(bc.electro) do if powered(p) then bc.powered = bc.powered + 1 end end
+    bc.st = stationsOf(bc)
+    bc.manure = M.manureOf(bc)
     if bc.reads >= PC.MAX_ITEMS then sayOnce("pipereads|" .. bc.key, "base storage holds more than " .. PC.MAX_ITEMS
         .. " items: the crew pipelines read the first " .. PC.MAX_ITEMS .. " each hour") end
     return bc
@@ -1315,14 +1445,19 @@ end
 local function canMake(bc, name, count)
     local ins = inputsFor(name, count)
     if not ins then return true end
-    if ins.station == "electro" and (bc.powered or 0) < 1 then
+    local need = ins.station
+    if need == "electro" and (bc.powered or 0) < 1 then
         return false, (#bc.electro > 0) and "the Electrolysis Setup has no power" or "build an Electrolysis Setup (needs power)", "electro"
+    elseif need and need ~= "electro" and M.STATION[need] and ((bc.st or {})[need] or 0) < 1 then
+        return false, "needs " .. M.STATION[need].word .. " in the base", need
     end
     for i = 1, #ins do
         local key, n = ins[i][1], ins[i][2]
-        local h = haveOf(bc, key)
+        local g = goodOf(key)
+        local h = haveOf(bc, key) - (g.keep or 0)   -- a reserve (fertilizer for the farm) is never taken
         if h + EPS < n then
-            return false, "short of " .. goodOf(key).label .. " (needs " .. fmt1(n) .. ", base has " .. fmt1(floor(h + EPS)) .. ")", groupOf(key)
+            return false, "short of " .. g.label .. " (needs " .. fmt1(n) .. ", base has " .. fmt1(math.max(0, floor(h + EPS)))
+                .. (g.keep and (" over the " .. g.keep .. " kept") or "") .. ")", groupOf(key)
         end
     end
     return true
@@ -1689,7 +1824,7 @@ end
 -- heavy-duty, sport); Old / Normal / Modern the quality. Common parts weigh most; doors, hoods, windshields least.
 M.CAR_PARTS = {   -- one, many, weight, { { item, weight } }, typed
     { "a tyre", "tyres", 20, { { "Base.OldTire", 4 }, { "Base.NormalTire", 4 }, { "Base.ModernTire", 1 } }, true },
-    { "a battery", "batteries", 10, { { "Base.CarBattery", 1 } }, true },
+    { "a car battery", "car batteries", 16, { { "Base.CarBattery", 1 } }, true },   -- every wreck has one: solar banks
     { "brakes", "brakes", 14, { { "Base.OldBrake", 4 }, { "Base.NormalBrake", 4 }, { "Base.ModernBrake", 1 } }, true },
     { "suspension", "suspension", 12, { { "Base.NormalSuspension", 4 }, { "Base.ModernSuspension", 1 } }, true },
     { "a muffler", "mufflers", 10, { { "Base.OldCarMuffler", 4 }, { "Base.NormalCarMuffler", 4 }, { "Base.ModernCarMuffler", 1 } }, true },
@@ -1858,24 +1993,32 @@ function M.keepBirds(bc, today)
         P.feed[f.key] = rec
         local inside = 0
         for _, it in ipairs(itemsOfC(f.c)) do
-            if hasTag(it, "base:isseed") or shortOf(ftOf(it) or ""):find("Seed", 1, true) then inside = inside + 1 end
+            local ft = ftOf(it) or ""
+            if INSECT[ft] or hasTag(it, "base:isseed") or shortOf(ft):find("Seed", 1, true) then inside = inside + 1 end
         end
-        local want = math.min(PC.FEEDER_HOLD - inside, PC.FEEDER_DAY - rec.n)
-        -- spare seeds only: each crop keeps SEED_RESERVE for sowing; the crop with the most to spare goes first
-        while want > 0 do
+        -- the starter, not the main source: spare seeds (each crop keeps SEED_RESERVE for sowing, packets are never
+        -- opened; the crop with the most to spare goes first), then insects over INSECT_KEEP; FEEDER_DAY droppings'
+        -- worth a day (Ammo Maker: one dropping per 20 g)
+        while inside < PC.FEEDER_HOLD and rec.n < PC.FEEDER_DAY do
             local best, bestSpare = nil, 0
             for _, s in pairs(bc.seeds) do
                 local spare = math.min(#s.loose, s.units - PC.SEED_RESERVE)
                 if spare > bestSpare then best, bestSpare = s, spare end
             end
-            if not best then break end
-            local r = table.remove(best.loose)
-            best.units = best.units - 1
+            local r, kind = nil, "seeds"
+            if best then
+                r = table.remove(best.loose)
+                best.units = best.units - 1
+            elseif #bc.insects > PC.INSECT_KEEP then
+                r, kind = table.remove(bc.insects), "insects"
+            end
+            if not r then break end
             if stillIn(r.s.c, r.it) and moveItem(r.s.c, f.c, r.it, r.ft) then
                 local e = bc.byType[r.ft]
                 if e then e.n, e.items = e.n - 1, e.items - 1 end
-                rec.n, fed, want = rec.n + 1, fed + 1, want - 1
-                book("seeds", 0, 1)
+                rec.n = rec.n + math.max(1, floor(weightOf(r.it) / PC.SEED_KG + 0.5))
+                fed, inside = fed + 1, inside + 1
+                book(kind, 0, 1)
             end
         end
     end
@@ -1904,8 +2047,40 @@ function M.keepBeds(bc)
     return put, got
 end
 
+-- ---------- manure raking: NPC Crew's animal keeper rakes dung into the manure crate, the nitre beds take it there ----------
+-- Read only (79_CrewHandsOff.lua owns NPC Crew's livestock settings): the Animals tab rule "manure" (off by default) and
+-- the manure crate set there (within 45 tiles of the beacon; a composter works). The crate is read by its key, inside the
+-- base area or not. Raking also needs a rake, which NPC Crew's keeper asks for herself.
+local function livestockApi()
+    local L = BanditsNPC and BanditsNPC.Livestock
+    if type(L) == "table" and isFn(L, "Rule") then return L end
+    return nil
+end
+-- { crate = set?, rake = on in any of the base's animal zones? } or nil without NPC Crew's animal keeper
+function M.manureOf(bc)
+    local Lv = livestockApi()
+    if not (Lv and bc) then return nil end
+    local rake = false
+    pcall(function()
+        local groups = isFn(Lv, "ZonesOfSite") and Lv.ZonesOfSite(bc.key) or nil
+        if type(groups) == "table" and #groups > 0 then
+            for _, g in ipairs(groups) do if Lv.Rule(bc.key, g.lead, "manure") == true then rake = true end end
+        else
+            rake = Lv.Rule(bc.key, "def", "manure") == true
+        end
+    end)
+    return { crate = bc.dungKey ~= nil, rake = rake }
+end
+local function manureShort(mn)   -- what the base lacks for raked dung, or nil
+    if not mn then return nil end
+    if not mn.crate then return "place a manure crate (a composter works) and set it in the beacon's Animals tab" end
+    if not mn.rake then return "turn on manure raking in NPC Crew's Animals tab" end
+    return nil
+end
+M.manureShort = manureShort
+
 -- ---------- the hourly pass (75's tick calls it while pipelines are on) ----------
-local KEEPERS = { NPCHaul = true, NPCFarm = true }
+local KEEPERS = { NPCHaul = true, NPCFarm = true, NPCLivestock = true }   -- the sorter, the farmer, the animal keeper
 function M.pipeHour(entries, today, hour, player)
     if not M.pipelinesOn() then return end
     local bases, order = {}, {}
@@ -1957,6 +2132,11 @@ function M.pipeCharge(brain, job, zombie, st, line, m, count, cost, today)
     if line.pipe then
         used = M.pipeTake(zombie, job.name, count)
         if m.shortLine == job.name then m.short, m.shortKey, m.shortLine = nil, nil, nil end
+        if type(m.shortAll) == "table" then
+            local gone = {}
+            for k, x in pairs(m.shortAll) do if type(x) ~= "table" or x.line == job.name then gone[#gone + 1] = k end end
+            for _, k in ipairs(gone) do m.shortAll[k] = nil end
+        end
     end
     local ft = job.output
     if AMMO[job.name] then book("rounds", count, 0)
@@ -2014,6 +2194,7 @@ function M.setPipelines(on)
     if d then d.pipes = on end
     M.registerAll()
     for k in pairs(BC) do BC[k] = nil end
+    for k in pairs(STN) do STN[k] = nil end
     print(TAG .. "crew pipelines " .. (on and "on (makers take their inputs from base storage)"
         or "off (every work line makes its goods from nothing, as before)"))
     return on
@@ -2057,8 +2238,8 @@ local function stageStock(bc, s)
         for _, j in ipairs(bc.junk) do if j.cls.cls == s.loot then n = n + 1 end end
         return n
     end
-    if s.key == "seeds" then
-        local n = 0
+    if s.key == "seeds" then   -- spare seeds and spare insects
+        local n = math.max(0, #bc.insects - PC.INSECT_KEEP)
         for _, sd in pairs(bc.seeds) do n = n + math.max(0, math.min(#sd.loose, sd.units - PC.SEED_RESERVE)) end
         return n
     end
@@ -2072,13 +2253,19 @@ local function stageStock(bc, s)
 end
 
 local CHAINS = {
+    -- nitre comes from several places and none is endless alone: animal dung in the nitre beds (the main one), spare
+    -- seeds and insects in the bird feeders (the starter), fertilizer at the chemist. So no single one of them (alt) is
+    -- the bottleneck; nitre is, and its advice says which source to add next.
     { key = "gunpowder", label = "Gunpowder", stages = {
-        { key = "seeds", label = "Spare seeds", kind = "loot" },
-        { key = "feeders", label = "Bird feeders", kind = "station", station = "feeders", word = "Bird feeder" },
-        { key = "droppings", label = "Bird droppings", kind = "good", good = "droppings" },
-        { key = "beds", label = "Nitre beds", kind = "station", station = "beds", word = "Nitre bed" },
+        { key = "dung", label = "Animal dung", kind = "loot", good = "dung", alt = true },
+        { key = "beds", label = "Nitre beds", kind = "station", station = "beds", word = "Nitre bed", alt = true },
+        { key = "seeds", label = "Spare seeds and insects", kind = "loot", alt = true },
+        { key = "feeders", label = "Bird feeders", kind = "station", station = "feeders", word = "Bird feeder", alt = true },
+        { key = "droppings", label = "Bird droppings", kind = "good", good = "droppings", alt = true },
+        { key = "fertilizer", label = "Fertilizer (uses)", kind = "loot", good = "fertilizer", alt = true },
         { key = "filterpaper", label = "Filter paper", kind = "good", good = "filterpaper" },
         { key = "nitre", label = "Nitre", kind = "work", good = "nitre", sts = CHEM },
+        { key = "kiln", label = "Charcoal kiln", kind = "station", station = "kiln", word = "Charcoal pit or kiln" },
         { key = "charcoal", label = "Charcoal", kind = "work", good = "charcoal", sts = { "smithing" } },
         { key = "charpowder", label = "Charcoal powder", kind = "work", good = "charpowder", sts = CHEM },
         { key = "stones", label = "Stones", kind = "work", good = "stones", sts = CHEM },
@@ -2087,8 +2274,10 @@ local CHAINS = {
     { key = "ammo", label = "Ammunition", stages = {
         { key = "grains", label = "Gunpowder (grains)", kind = "good", good = "grains" },
         { key = "scrap", label = "Scrap metal", kind = "good", good = "scrap" },
+        { key = "furnace", label = "Furnace", kind = "station", station = "furnace", word = "Furnace" },
         { key = "heads", label = "Bullet heads", kind = "work", group = "heads", sts = { "smithing" } },
         { key = "brass", label = "Brass", kind = "good", good = "brass" },
+        { key = "forge", label = "Forge", kind = "station", station = "forge", word = "Forge" },
         { key = "casings", label = "Casings", kind = "work", group = "casings", sts = { "smithing" } },
         { key = "primers", label = "Primers", kind = "work", group = "primers", sts = { "reloading" }, primers = true },
         { key = "rounds", label = "Rounds", kind = "work", sts = { "reloading" } } } },
@@ -2101,6 +2290,7 @@ local CHAINS = {
         { key = "stibnite", label = "Stibnite", kind = "good", good = "stibnite" },
         { key = "tincan", label = "Empty tin cans", kind = "loot", good = "tincan" },
         { key = "compound", label = "Primer compound (uses)", kind = "work", good = "compound", sts = CHEM },
+        { key = "pforge", label = "Forge (brass sheet)", kind = "station", station = "pforge", word = "Forge" },
         { key = "cups", label = "Primer cups (uses)", kind = "work", group = "cups", sts = { "smithing" } },
         { key = "primers", label = "Primers", kind = "work", group = "primers", sts = { "reloading" } } } },
     { key = "salvage", label = "Salvage", stages = {
@@ -2136,10 +2326,13 @@ local CHAINS = {
 M.CHAINS = CHAINS
 
 local ADVICE = {
-    seeds = "Bring seeds: spare seeds feed the birds (each crop keeps 20 for sowing).",
-    feeders = "Build a bird feeder in the base: its droppings are the main source of nitre.",
-    droppings = "Nitre is the limit: add a bird feeder or a nitre bed, or bring more seeds.",
-    nitre = "Nitre is the limit: add a bird feeder or a nitre bed, or bring more seeds and animal dung.",
+    dung = "Keep animals: their dung (the manure crate counts) goes to the nitre beds, the main source of nitre.",
+    beds = "Build a nitre bed in the base: animal dung turns into nitre in it.",
+    seeds = "Bring seeds and insects: spare ones feed the birds (each crop keeps 20 for sowing).",
+    feeders = "Build a bird feeder in the base: a slow start for nitre while the animals come.",
+    droppings = "Bring seeds and insects for the bird feeders.",
+    fertilizer = "Bring fertilizer: the chemist gets a little nitre from it (two bags stay for the farm).",
+    nitre = "Nitre is the limit: more animals and another nitre bed; spare seeds in a bird feeder and fertilizer help.",
     filterpaper = "Bring books, magazines or newspapers: the chemist pulps them into filter paper.",
     sheets = "Bring clothing: it is ripped into sheets.",
     charcoal = "Bring logs: the smith burns them into charcoal.",
@@ -2157,6 +2350,11 @@ local ADVICE = {
     potash = "Potash needs wood ash, filter paper and ripped sheets.",
     salt = "Bring salt.",
     electro = "Build an Electrolysis Setup in the base and give it power.",
+    furnace = "Build a furnace in the base (a primitive one will do): the smith casts bullet heads in it.",
+    forge = "Build a Forge in the base: the smith forms casings and shotgun hulls there.",
+    aforge = "Build an Advanced Forge (a Forge with large bellows): rifle casings need it.",
+    pforge = "Build a forge in the base (a primitive one will do): the smith makes brass sheet for primer cups there.",
+    kiln = "Build a charcoal pit, a dome kiln or a charcoal burner: the smith burns charcoal in it.",
     kclo3 = "Bring salt and keep the Electrolysis Setup powered.",
     stibnite = "Stibnite is rare: the medic finds some while scavenging, and you can bring any you find.",
     tincan = "Bring empty tin cans.",
@@ -2189,8 +2387,8 @@ local function anyBase()
     return best
 end
 
--- what a maker is short of now, by group: said within the last 12 game hours (a maker out of points keeps her last
--- short) and not covered since (the base now has what she needed)
+-- what a maker is short of now, by group: said within the last day (a maker checks a line again when she can afford it,
+-- often once a day) and not covered since (the base now has what she needed)
 local function shortsByGroup()
     local d = store()
     local out = {}
@@ -2198,15 +2396,67 @@ local function shortsByGroup()
     local now = hourNow()
     local bc = anyBase()
     for _, m in pairs(d.members) do
-        if type(m) == "table" and m.shortKey and m.short and (tonumber(m.shortHour) or -99) >= now - 12 then
-            local need, have = tonumber(tostring(m.short):match("needs (%d+)")), nil
-            if need and bc then pcall(function() have = tonumber(haveOf(bc, m.shortKey)) end) end
-            if not (need and have and have >= need) then out[m.shortKey] = out[m.shortKey] or m.short end
+        if type(m) == "table" and (type(m.shortAll) == "table" or (tonumber(m.shortHour) or -99) >= now - 12) then
+            local list = {}
+            if type(m.shortAll) == "table" then
+                for k, x in pairs(m.shortAll) do
+                    if type(x) == "table" and x.why and (tonumber(x.hour) or tonumber(m.shortHour) or -99) >= now - 24 then list[#list + 1] = { k, x.why } end
+                end
+            elseif m.shortKey and m.short then
+                list[1] = { m.shortKey, m.short }
+            end
+            for _, e in ipairs(list) do
+                local key, why = e[1], tostring(e[2])
+                local need, have = tonumber(why:match("needs (%d+)")), nil
+                if need and bc then pcall(function() have = tonumber(haveOf(bc, key)) - (goodOf(key).keep or 0) end) end
+                local built = M.STATION[key] and bc and ((bc.st or {})[key] or 0) > 0
+                if not (built or (need and have and have >= need)) then out[key] = out[key] or why end
+            end
         end
     end
     return out
 end
 M.shortsByGroup = shortsByGroup
+
+-- the kind of station a chain stage needs and the base lacks, or nil. The Forge stage asks what the reloaders' calibres
+-- need (bottleneck casings: the Advanced Forge; straight ones and hulls: a Forge). Said once a maker hit it or the
+-- base has a reloader (the chain is in use).
+local function stationShort(bc, s, shorts)
+    if not bc then return nil end
+    local kinds = { s.station }
+    if s.station == "forge" then
+        local want = {}
+        for ft in pairs(bc.need) do
+            local sh = shortOf(ft)
+            if sh:find("^ammomaker_CasingBottleneck") then want.aforge = true
+            elseif sh:find("^ammomaker_CasingStraight") or sh:find("^ammomaker_Hull") then want.forge = true end
+        end
+        kinds = {}   -- the Advanced Forge first: the bigger build is the one to name
+        if want.aforge then kinds[#kinds + 1] = "aforge" end
+        if want.forge then kinds[#kinds + 1] = "forge" end
+    end
+    for _, k in ipairs(kinds) do
+        if ((bc.st or {})[k] or 0) < 1 and (shorts[k] or (bc.reloaders or 0) > 0) then return k end
+    end
+    return nil
+end
+
+-- which nitre source to add next
+local function nitreAdvice(bc)
+    if bc and #bc.beds == 0 then
+        return "Nitre is the limit: build a nitre bed and keep animals -- their dung (the manure crate counts) is the main"
+            .. " source. A bird feeder with spare seeds gets you started."
+    end
+    if bc and haveOf(bc, "dung") < 1 then
+        local ms = manureShort(bc.manure)
+        if ms then return "Nitre is the limit: the nitre beds need animal dung -- " .. ms .. "." end
+        return "Nitre is the limit: the nitre beds need animal dung -- keep cows, pigs or sheep (the manure crate counts)."
+            .. " Spare seeds in a bird feeder and fertilizer help."
+    end
+    return ADVICE.nitre
+end
+
+local AM_LIST = { feeders = true, beds = true, electro = true }
 
 function M.chainStatus(player)
     if not M.pipelinesOn() then return nil end
@@ -2215,9 +2465,11 @@ function M.chainStatus(player)
     local out = {}
     for _, ch in ipairs(CHAINS) do
         if not ch.primers or M.primersOn() then
-            -- the bottleneck: the first stage, upstream first, that a maker is short of, or a raw stage (one nobody on
-            -- the crew makes) with under 3 days of stock at the last 7 days' use. A short further down is its symptom.
+            -- the bottleneck: a missing station first (nothing moves without it), else the first stage, upstream first,
+            -- that a maker is short of, or a raw stage (one nobody on the crew makes) with under 3 days of stock at the
+            -- last 7 days' use. A short further down is its symptom. The nitre sources (alt) are never it alone.
             local c = { key = ch.key, label = ch.label, stages = {}, bottleneck = nil, advice = nil }
+            local stnNeck, stnAdv, neck, adv = nil, nil, nil, nil
             for _, s in ipairs(ch.stages) do
                 if not s.primers or M.primersOn() then
                     local grp = s.group or (s.loot and ("loot:" .. s.loot)) or (s.good and groupOf(s.good)) or s.key
@@ -2225,21 +2477,31 @@ function M.chainStatus(player)
                     local st = { key = s.key, label = s.label, kind = s.kind, stock = stageStock(bc, s),
                         madePerDay = made, usedPerDay = used, workers = workersOf(s.sts), stations = nil, short = shorts[grp] }
                     if s.station then
-                        st.stations = { label = s.word, count = bc and #bc[s.station] or 0 }
+                        local n = 0
+                        if bc then n = AM_LIST[s.station] and #bc[s.station] or ((bc.st or {})[s.station] or 0) end
+                        st.stations = { label = s.word, count = n }
                         st.stock = nil
                         if s.station == "electro" then
                             if not bc or #bc.electro == 0 then st.short = "build an Electrolysis Setup (needs power)"
                             elseif (bc.powered or 0) < 1 then st.short = "the Electrolysis Setup has no power" end
-                        elseif s.station == "feeders" and (not bc or #bc.feeders == 0) then
-                            st.short = "no bird feeder in the base"
+                        elseif not AM_LIST[s.station] then
+                            local k = stationShort(bc, s, shorts)
+                            st.short = k and ("needs " .. M.STATION[k].word .. " in the base") or nil
+                            if k and not stnNeck then stnNeck, stnAdv = s.key, ADVICE[k] end
                         end
+                        if s.station == "electro" and st.short and not stnNeck then stnNeck, stnAdv = s.key, ADVICE.electro end
+                    end
+                    -- raked dung: say what NPC Crew's Animals tab still lacks while the base is low on dung
+                    if s.key == "dung" and bc and not st.short and haveOf(bc, "dung") < PC.BED_HOLD then
+                        st.short = manureShort(bc.manure)
                     end
                     c.stages[#c.stages + 1] = st
                     local low = s.kind ~= "work" and st.stock and used > EPS and st.stock / used < 3
-                    if not c.bottleneck and (st.short or low) then c.bottleneck = s.key end
+                    if not neck and not s.alt and (st.short or low) then neck, adv = s.key, ADVICE[s.key] end
                 end
             end
-            c.advice = c.bottleneck and ADVICE[c.bottleneck] or nil
+            c.bottleneck, c.advice = stnNeck or neck, stnAdv or adv
+            if c.bottleneck == "nitre" then c.advice = nitreAdvice(bc) end
             out[#out + 1] = c
         end
     end
@@ -2251,8 +2513,9 @@ local WANT = {
     { label = "Brass", examples = "trophies, padlocks, medals, spent casings", feeds = "Brass -> casings and primer cups", goods = { "brass", "casings", "cups" }, keep = 50 },
     { label = "Paper", examples = "books, magazines, newspapers, notebooks", feeds = "Filter paper -> nitre and potash", goods = { "filterpaper" }, keep = 20 },
     { label = "Clothing", examples = "t-shirts, jeans, leather jackets", feeds = "Ripped sheets -> nitre, potash, bandages", goods = { "sheets" }, keep = 50 },
-    { label = "Seeds", examples = "any crop seeds", feeds = "Bird feeders -> droppings -> nitre", goods = { "seeds", "droppings", "nitre", "grains" }, keep = 40 },
-    { label = "Animal dung", examples = "dung from the animal pens", feeds = "Nitre beds -> nitre", goods = { "dung", "nitre" }, keep = 60 },
+    { label = "Animal dung", examples = "dung from the pens (the manure crate counts): cow, pig, sheep, deer", feeds = "Nitre beds -> nitre", goods = { "dung", "nitre" }, keep = 60 },
+    { label = "Seeds and insects", examples = "spare crop seeds, crickets, grasshoppers", feeds = "Bird feeders -> droppings -> nitre", goods = { "seeds", "droppings", "nitre", "grains" }, keep = 40 },
+    { label = "Fertilizer", examples = "fertilizer bags (two stay for the farm)", feeds = "A little nitre", goods = { "fertilizer", "nitre" }, keep = 32 },
     { label = "Logs", examples = "logs", feeds = "Charcoal and planks", goods = { "logs", "charcoal", "charpowder", "planks" }, keep = 20 },
     { label = "Stones", examples = "stones", feeds = "Sulfur -> gunpowder", goods = { "stones", "sulfur" }, keep = 12 },
     { label = "Electronics", examples = "radios, TVs, cameras, flashlights", feeds = "Electronics scrap, wire, batteries", goods = { "Base.ElectronicsScrap" }, keep = 50 },
@@ -2268,7 +2531,7 @@ function M.wanted(player)
     if not M.pipelinesOn() then return out end
     local bc = anyBase()
     local shorts = shortsByGroup()
-    local necks = {}
+    local necks, seenStn = {}, {}
     for _, c in ipairs(M.chainStatus(player) or {}) do if c.bottleneck then necks[c.bottleneck] = true end end
     for _, w in ipairs(WANT) do
         if not w.primers or M.primersOn() then
@@ -2278,7 +2541,7 @@ function M.wanted(player)
                 if shorts[groupOf(g)] then u = math.max(u, 0.8) end
             end
             local main = w.goods[1]
-            if bc and main ~= "dung" then
+            if bc then
                 local stock = (main == "seeds") and (stageStock(bc, { key = "seeds" }) or 0) or haveOf(bc, main)
                 u = math.max(u, 0.6 * math.max(0, 1 - (tonumber(stock) or 0) / w.keep))
             end
@@ -2289,6 +2552,33 @@ function M.wanted(player)
                 table.insert(out, at, e)
             end
         end
+    end
+    -- a station a chain needs and the base lacks: build it (the bottleneck first)
+    for _, c in ipairs(M.chainStatus(player) or {}) do
+        for _, st in ipairs(c.stages) do
+            local k = st.kind == "station" and st.short and st.short:match("^needs (.+) in the base$")
+            local kind = nil
+            if k then for key, d in pairs(M.STATION) do if d.word == k then kind = key end end end
+            if st.key == "electro" and st.short then kind = "electro" end
+            local d = kind and M.STATION[kind]
+            if d and not seenStn[kind] then
+                seenStn[kind] = true
+                local e = { label = d.label, examples = "build " .. d.what .. " in the base", feeds = d.feeds,
+                    urgency = (c.bottleneck == st.key) and 1 or 0.85 }
+                local at = #out + 1
+                for i = 1, #out do if e.urgency > out[i].urgency then at = i; break end end
+                table.insert(out, at, e)
+            end
+        end
+    end
+    -- NPC Crew's manure raking (dung is the main nitre source): the crate or the switch the Animals tab still lacks
+    local ms = (bc and haveOf(bc, "dung") < PC.BED_HOLD) and manureShort(bc.manure) or nil
+    if ms then
+        local e = { label = bc.manure.crate and "Manure raking" or "Manure crate", examples = ms,
+            feeds = "Animal dung -> nitre beds -> nitre", urgency = necks.nitre and 0.95 or 0.75 }
+        local at = #out + 1
+        for i = 1, #out do if e.urgency > out[i].urgency then at = i; break end end
+        table.insert(out, at, e)
     end
     while #out > PC.WANTED do table.remove(out) end
     return out
@@ -2450,6 +2740,17 @@ local function hiddenOpen(P, zombie, st, hidden)
     return false
 end
 
+-- her trade's fallback line: the first of M.FALLBACK[st] this game has (name, line, recipe), or nil
+local function fallbackOf(st)
+    local fb = M.FALLBACK[st]
+    for _, nm in ipairs(type(fb) == "table" and fb or { fb }) do
+        local fl, fr = lineOf(st, nm)
+        if fl and not (fl.only and not fl.live) then return nm, fl, fr end
+    end
+    return nil
+end
+M.fallbackOf = fallbackOf
+
 function M.wrapPick(orig)
     local function pick(zombie, brain, ...)
         if M._inPick or type(brain) ~= "table" or type(brain.prodPlan) ~= "table" or #brain.prodPlan == 0 then
@@ -2485,7 +2786,7 @@ function M.wrapPick(orig)
         local start = 1
         local last = m and m.last
         for k = 1, #work do if work[k].name == last then start = k + 1 end end
-        local view, hidden, shorts, wi, checked = {}, {}, {}, 0, false
+        local view, hidden, shorts, wi, checked, seen = {}, {}, {}, 0, false, {}
         local spend = m and tonumber(m.bal) or 0
         for i = 1, #full do
             local e = full[i]
@@ -2499,6 +2800,7 @@ function M.wrapPick(orig)
                     hidden[#hidden + 1] = w
                 elseif L.line.pipe and bc then
                     checked = true
+                    seen[w.name] = true
                     local ok, why, key = M.canMake(bc, w.name, batchOf(L.r, 1))
                     if ok then view[#view + 1] = w
                     elseif hiddenOpen(Prod(), zombie, st, { w }) then shorts[#shorts + 1] = { e = w, why = why, key = key } end
@@ -2512,7 +2814,20 @@ function M.wrapPick(orig)
         if m and pipes and checked then   -- out of points or paused: her last short stays for the window
             local s = shorts[1]
             m.short, m.shortKey, m.shortLine = s and s.why, s and s.key, s and s.e.name
-            if s then m.shortHour = M._pipe.hourNow() end
+            local now = M._pipe.hourNow()
+            if s then m.shortHour = now end
+            -- every short she hit in the last day, for the window's chains (the first one is the status line's): a line
+            -- checked again replaces what it said before; a line she cannot afford again until tomorrow keeps it
+            local all, gone, any = type(m.shortAll) == "table" and m.shortAll or {}, {}, false
+            for k, x in pairs(all) do
+                if type(x) ~= "table" or seen[x.line or ""] or (tonumber(x.hour) or -99) < now - 24 then gone[#gone + 1] = k end
+            end
+            for _, k in ipairs(gone) do all[k] = nil end
+            for _, x in ipairs(shorts) do
+                if x.key and not (all[x.key] and all[x.key].hour == now) then all[x.key] = { why = x.why, line = x.e.name, hour = now } end
+            end
+            for _ in pairs(all) do any = true; break end
+            m.shortAll = any and all or nil
         end
         local r1, r2, r3, r4 = nil, nil, nil, nil
         if #view > 0 then
@@ -2532,10 +2847,8 @@ function M.wrapPick(orig)
         end
         -- short of inputs for a line under its target: her trade's fallback line (from nothing), else "short of materials"
         if #shorts > 0 and not code and r2 ~= "unsure" then
-            local fbName = M.FALLBACK[st]
-            local fl, fr = nil, nil
-            if fbName then fl, fr = lineOf(st, fbName) end
-            if fl and not (fl.only and not fl.live) and costOf(fl, fr, 1) <= spend + EPS then
+            local fbName, fl, fr = fallbackOf(st)
+            if fl and costOf(fl, fr, 1) <= spend + EPS then
                 local entry = nil
                 for i = 1, #plan do if type(plan[i]) == "table" and plan[i].name == fbName then entry = plan[i] end end
                 entry = entry or { name = fbName, target = M.keepOf(st, fbName) or 20 }
@@ -2664,6 +2977,7 @@ function M.wrapStatus(orig)
         if p and atWork and brain.prodAuto and not (brain.prodJob and brain.prodJob ~= false) and not brain.prodDrop then
             if brain.prodPause == "workshort" then
                 local m = M.pipeMember(brain)
+                if m and m.short and M.STATION[m.shortKey or ""] then return (m.short:gsub("^%l", string.upper)) .. "." end
                 if m and m.short then return "Short of materials -- " .. m.short .. "." end
             end
             return p.text

@@ -41,7 +41,7 @@ for _, ft in ipairs({"SWMG.9x19_Bullet", "SWMG.38_Bullet", "SWMG.45_Bullet", "SW
   "SWMG.3006_Bullet", "SWMG.762x54_Bullet",
   "Base.Venison", "Base.Beef", "Base.Rabbitmeat", "Base.DeerLeather_Fur", "Base.AnimalBone", "Base.ScrapMetal",
   "Base.SmallSheetMetal", "Base.Plank", "Base.Nails", "Base.Bandage", "Base.Pills", "Base.Antibiotics", "Base.GunPowder",
-  "Base.Battery", "Base.ElectronicsScrap", "Base.Thread", "Base.LeatherStrips", "Base.RippedSheets", "Base.MetalBar",
+  "Base.Battery", "Base.ElectronicsScrap", "Base.Screws", "Base.ElectricWire", "Base.Thread", "Base.LeatherStrips", "Base.RippedSheets", "Base.MetalBar",
   "Base.MetalPipe"}) do SCRIPTS[ft] = true end    -- no Base.EngineParts, no 9x39 / .45-70: "not in this game"
 function getScriptManager() return {FindItem = function(_, ft) return SCRIPTS[ft] and {ft = ft} or nil end} end
 
@@ -282,8 +282,9 @@ local hunt = Prod.Recipes.hunting
 expect("A hunter: 5 work lines after Smoked Jerky, no inputs, tier 1", #hunt == 6 and hunt[1].name == "Smoked Jerky"
   and hunt[2].name == "Hunt Venison" and hunt[2].output == "Base.Venison" and hunt[6].name == "Hunt Bones"
   and (function() for i = 2, 6 do for _ in pairs(hunt[i].inputs) do return false end if hunt[i].minTier ~= 1 then return false end end return true end)())
-expect("A mechanic: engine parts not in this game, the other two added",
-  #Prod.Recipes.mechanical == 3 and byName(Prod.Recipes.mechanical, "Salvage Engine Parts") == nil)
+expect("A mechanic: engine parts not in this game, the other three added (screws too)",
+  #Prod.Recipes.mechanical == 4 and byName(Prod.Recipes.mechanical, "Salvage Engine Parts") == nil
+  and byName(Prod.Recipes.mechanical, "Salvage Screws").output == "Base.Screws")
 expect("A medicine and science both get the four scavenge lines", #Prod.Recipes.science == 5 and #Prod.Recipes.chemistry == 5
   and byName(Prod.Recipes.science, "Scavenge Gunpowder").output == "Base.GunPowder")
 expect("A cooking untouched, no electronics station: nothing made up", #Prod.Recipes.cooking == 1 and Prod.Recipes.electronics == nil)
@@ -299,7 +300,7 @@ end
 for st, reg in pairs(M.REG) do for nm, l in pairs(reg) do if not (l.rate > 0) then allRated = false end end end
 expect("A every work line makes a good that exists, has a rate, a name of 30 characters or fewer", allExist and allRated and allShort)
 expect("A one load line", countLines("[EmpireQoL] Crew work days: ") == 1
-  and lastLine("[EmpireQoL] Crew work days: added 23 work lines (3 not in this game, 0 already there); 45 work lines on daily work points") ~= nil, lastLine("Crew work days"))
+  and lastLine("[EmpireQoL] Crew work days: added 24 work lines (4 not in this game, 0 already there); 47 work lines on daily work points") ~= nil, lastLine("Crew work days"))
 expect("A PlanRowsMax memo cleared once", invalidated >= 1)
 expect("A gate in: PickNext, TakeInputs, Start and StatusText wrapped, ready", Prod.PickNext ~= origPick and M.ready() == true
   and M._w.TakeInputs == Prod.TakeInputs and M._w.Start == Prod.Start and M._w.StatusText == Prod.StatusText)
@@ -312,7 +313,7 @@ local pick1 = Prod.PickNext
 E._builtin = nil
 assert(load(SRC, "75_CrewWork"))()
 expect("A a second load adds nothing and wraps nothing twice", Prod.PickNext == pick1 and #Prod.Recipes.hunting == 6
-  and lastLine("added 0 work lines (3 not in this game, 23 already there)") ~= nil)
+  and lastLine("added 0 work lines (4 not in this game, 24 already there)") ~= nil)
 expect("A one hourly hook", #(handlers.EveryHours or {}) == 1)
 
 -- =========================== B. work points ===========================
@@ -633,7 +634,7 @@ expect("H no TakeInputs to wrap: every work line put out of reach (tier 99), van
   byName(Prod.Recipes.reloading, "5.56x45mm (Marz)").minTier == 99 and byName(Prod.Recipes.hunting, "Hunt Venison").minTier == 99
   and Prod.Recipes.reloading[1].minTier == 1 and Prod.Recipes.hunting[1].minTier == 1 and M.ready() == false)
 -- 40 work lines + 3 pipeline lines whose goods exist here (Smith Scrap Salvage, Cut Small Sheets, Cut Planks)
-expect("H ... and says so", lastLine("no work-point gate (NPC Crew has no PickNext / TakeInputs): 43 work lines blocked") ~= nil
+expect("H ... and says so", lastLine("no work-point gate (NPC Crew has no PickNext / TakeInputs): 44 work lines blocked") ~= nil
   and lastLine("-- NOT gated: NPC Crew has no PickNext / TakeInputs") ~= nil, lastLine("work lines blocked"))
 
 -- =========================== I. the source ===========================

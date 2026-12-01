@@ -16,6 +16,12 @@ produce and what they produce".
 Later the same day King asked for real supply chains (the crew pipelines below), and: "we have so much steel sheet but
 a lot of crafting need small version of it... how do we do it?"
 
+That evening, on the pace: "i think we dont need ammo crafting to be super fast... like we want realistic... in
+apocalypse ammo is prbably hard to craft anyways... but also we can't have just seeds funneling th whole thing... maybe
+i think priority then is bird hosue for slow ammo to get it started but mainly a animal farm so droppings happen", "yes
+this is good.. .realistic and fun challenging", and on power: "for fuel thats why we have solar panels which is also a
+big project since we need a lot of pannels and batteries... which is a lot of scrap...". See "How fast, and why".
+
 Files: `EmpireQoL/.../client/75_CrewWork.lua` (work days and pipelines), `76_CrewEconomy.lua` (the window and its
 books), `62_CrewReloader.lua` (the reloader's lines), `63_CrewAutoJobs.lua` (work lines first, one-worker assign),
 `69_CrewRestock.lua` (no restock for a work line), `21_EmpireMenu.lua` (the "Crew pipelines" switch),
@@ -55,14 +61,33 @@ Details the coordinator's version did not fix:
   `player` argument is accepted and not used.
 - **stock.** `nil` on a station stage. On "Spare seeds" it counts seeds above each crop's sowing reserve. On a loot stage
   it counts the junk of that kind in base storage.
-- **short.** A maker's short counts for 12 game hours, or until base storage covers it. Station stages say "no bird
-  feeder in the base", "build an Electrolysis Setup (needs power)" or "the Electrolysis Setup has no power".
-- **bottleneck.** The first stage, upstream first, that either a maker is short of, or is raw (good, loot) with under 3
-  days of stock at the 7-day use. A short further down the chain is a symptom, so the upstream cause wins.
+- **short.** Every short a maker hit counts for a day (24 game hours: a maker checks a line again only when she can
+  afford it, often once a day), until base storage covers it, or until the station is built. A line checked again
+  replaces what it said before. Station stages say "needs a furnace in the base", "needs an Advanced Forge in the base",
+  "needs a charcoal pit or kiln in the base", "build an Electrolysis Setup (needs power)" or "the Electrolysis Setup has
+  no power". The Animal dung stage, while the base is low on dung, says what NPC Crew's Animals tab still lacks: "place a
+  manure crate (a composter works) and set it in the beacon's Animals tab" or "turn on manure raking in NPC Crew's
+  Animals tab".
+- **Stage keys.** Gunpowder: dung, beds, seeds, feeders, droppings, fertilizer, filterpaper, nitre, kiln, charcoal,
+  charpowder, stones, sulfur, grains. Ammunition: grains, scrap, furnace, heads, brass, forge, casings, primers (Primers
+  on), rounds. Primers: woodash, potash, salt, electro, kclo3, stibnite, tincan, compound, pforge, cups, primers.
+- **bottleneck.** A missing station first (nothing moves without it). Else the first stage, upstream first, that either
+  a maker is short of, or is raw (good, loot) with under 3 days of stock at the 7-day use. A short further down the
+  chain is a symptom, so the upstream cause wins. The nitre sources (dung, beds, seeds, feeders, droppings, fertilizer)
+  are never the bottleneck alone: nitre is, and its advice names the source to add next (no nitre bed: build one and
+  keep animals; beds but no dung: the manure crate or raking NPC Crew still lacks, else keep animals).
 - **wanted urgency.** 1.0 when the entry's first good is a chain's bottleneck. 0.9 when another of its goods is. 0.8 when
   a maker is short of one of its goods. Else up to 0.6 as base stock falls under its keep level (cookware 200 scrap,
   brass 50, paper 20, clothing 50, seeds 40, logs 20, stones 12, electronics 50, sheet metal 10; salt 6 and tin cans 4
-  only with Primers on). Under 0.05 is left out. Animal dung has no stock level, so it shows only through nitre.
+  only with Primers on). Under 0.05 is left out. Animal dung (keep 60) and fertilizer (keep 32 uses) count too.
+  Then a station a chain lacks ("Furnace", "Forge", "Advanced Forge", "Charcoal kiln", "Electrolysis Setup";
+  examples "build a furnace (a primitive one will do) in the base"): 1.0 when it is the bottleneck, else 0.85. Then, while
+  the base is low on dung, "Manure crate" or "Manure raking" (examples: the words above): 0.95 while nitre is the
+  bottleneck, else 0.75.
+- **More on EmpireCrewWork** (for tests and the window): `STATION` (kind -> word, label, what, feeds), `STATION_SPRITE`,
+  `stationsOf(bc)`, `manureOf(bc)` (`{ crate, rake }` or nil without NPC Crew's animal keeper), `manureShort(mn)`,
+  `FALLBACK` (a trade's fallback line, or a list: the first one this game has), `fallbackOf(st)`, and each maker's
+  `shortAll` (`{ [stage key] = { why, line, hour } }`) next to `short` / `shortKey`.
 
 ## Crew pipelines in short
 
@@ -73,8 +98,10 @@ ON:
   batch. Work points still cap how many batches a day.
 - **Finders** (mechanic, electronics, tailoring, carpenter salvage, medicine scavenging) still bring goods from nothing
   at the full rate. Each scavenge day they roll for a rare find. On top they break junk down as a bonus.
-- **Keepers**: a sorter or farmer on duty feeds spare seeds to Ammo Maker's bird feeders and dung to its nitre beds, and
-  brings the droppings and nitre back.
+- **Keepers**: a sorter, farmer or animal keeper on duty feeds spare seeds and insects to Ammo Maker's bird feeders and
+  animal dung to its nitre beds, and brings the droppings and nitre back.
+- **Stations**: heads need a furnace, casings a Forge (rifle casings the Advanced Forge), primer cups any forge, charcoal
+  a charcoal pit or kiln, all in the base area. See "Workstations".
 
 OFF: every line works exactly as before the pipelines. Nothing is taken from storage. A pipeline line started by hand is
 refused with "Crew pipelines are off -- turn them on in the Empire menu first."
@@ -93,38 +120,40 @@ Points per batch = batch size x 10 / rate. A skill-1 worker with wellbeing 1 has
 | Line | Takes from base storage | Makes | Points |
 |---|---|---|---|
 | Make Nitre | 100 bird droppings (or chicken or turkey dung), 2 filter paper, 2 ripped sheets | 20 nitre | 5 |
+| Nitre from Fertilizer | 8 fertilizer uses (a bag) over the 16 kept for the farm, 1 filter paper | 2 nitre | 1 |
 | Grind Charcoal | 1 charcoal | 80 charcoal powder | 1 |
 | Gather Stones | nothing | 6 stones | 2 |
 | Extract Sulfur | 6 stones | 10 sulfur | 2.5 |
-| Scavenge Gunpowder | 38 nitre, 8 charcoal powder, 5 sulfur | 1 full can (7000 grains) | 5 |
+| Scavenge Gunpowder | 38 nitre, 8 charcoal powder, 5 sulfur | 1 full can (7000 grains, 140 rounds of 5.56) | 5 |
 | Make Potash (Primers on) | 5 wood ash, 2 filter paper, 2 ripped sheets | 5 potash | 2.5 |
 | Make Potassium Chlorate (Primers on) | 3 salt, 5 potash, a powered Electrolysis Setup | 2 potassium chlorate | 2.5 |
 | Find Stibnite (Primers on) | nothing | 1 stibnite | 5 |
 | Make Primer Compound (Primers on) | 2 potassium chlorate, 1 stibnite, 1 empty tin can | 1 compound (1000 uses) | 2.5 |
-| Fallback: Scavenge Painkillers | nothing | 1 painkillers | 5 |
+| Fallback: Scrounge Gunpowder (Ammo Maker); Scavenge Painkillers without it | nothing | 300 grains (6 rounds of 5.56); 1 painkillers | 6; 5 |
 
 **Smith**
 
-| Line | Takes | Makes | Points |
-|---|---|---|---|
-| Burn Charcoal | 2 logs | 12 charcoal, plus 2 wood ash | 2 |
-| Cast Rifle Heads (S) | 1 scrap metal, 1 charcoal | 100 heads | 5 |
-| Other heads (rifle M, pistol S / M / L, buckshot, slugs) | 1 scrap metal, 1 charcoal | 50 / 100 / 50 / 25 / 3 / 35 | 5 |
-| Form Casings (each kind) | 2 brass, 2 charcoal | 10 to 50 casings (25 for 5.56) | 2.5 |
-| Form Hulls (Shotgun) | 2 brass, 2 charcoal, 1 plastic | 20 hulls | 2.5 |
-| Punch Primer Cups S / M / L (Primers on) | 1 brass | 1 cup piece (1000 uses) | 2.5 |
-| Cut Small Sheets | 1 sheet metal | 4 small sheet metal | 1 |
-| Smith Nails | 3 scrap metal | 10 nails | 2 |
-| Smith Metal Bars | 3 scrap metal | 1 metal bar | 3.3 |
-| Smith Metal Pipes | 2 scrap metal | 1 metal pipe | 5 |
-| Fallback: Smith Scrap Salvage | nothing | 5 scrap metal | 5 |
+| Line | Takes | Station in the base | Makes | Points |
+|---|---|---|---|---|
+| Burn Charcoal | 2 logs | charcoal pit or kiln | 12 charcoal, plus 2 wood ash | 2 |
+| Cast Rifle Heads (S) | 1 scrap metal, 1 charcoal | furnace | 100 heads | 5 |
+| Other heads (rifle M, pistol S / M / L, buckshot, slugs) | 1 scrap metal, 1 charcoal | furnace | 50 / 100 / 50 / 25 / 3 / 35 | 5 |
+| Form Casings (Bottleneck S / M / MRim: rifle) | 2 brass, 2 charcoal | Advanced Forge | 25 / 15 / 12 casings (25 for 5.56) | 2.5 |
+| Form Casings (Straight: pistol) | 2 brass, 2 charcoal | Forge or Advanced Forge | 10 to 50 casings | 2.5 |
+| Form Hulls (Shotgun) | 2 brass, 2 charcoal, 1 plastic | Forge or Advanced Forge | 20 hulls | 2.5 |
+| Punch Primer Cups S / M / L (Primers on) | 1 brass | any forge | 1 cup piece (1000 uses) | 2.5 |
+| Cut Small Sheets | 1 sheet metal | none | 4 small sheet metal | 1 |
+| Smith Nails | 3 scrap metal | none | 10 nails | 2 |
+| Smith Metal Bars | 3 scrap metal | none | 1 metal bar | 3.3 |
+| Smith Metal Pipes | 2 scrap metal | none | 1 metal pipe | 5 |
+| Fallback: Smith Scrap Salvage | nothing | none | 5 scrap metal | 5 |
 
 **Reloader**
 
 | Line | Takes | Makes | Points |
 |---|---|---|---|
-| Each Marz calibre | 10 x its grains, 10 heads, 10 casings (and 10 primers with Primers on) | 10 rounds | 0.8 to 2 |
-| 5.56x45mm | 500 grains, 10 rifle heads (S), 10 casings (BottleneckS) | 10 rounds | 1.25 |
+| Each Marz calibre | 10 x its grains, 10 heads, 10 casings (and 10 primers with Primers on) | 10 rounds | 1.7 to 4 (as before pipelines) |
+| 5.56x45mm | 500 grains, 10 rifle heads (S), 10 casings (BottleneckS) | 10 rounds | 2.5 |
 | Make Primers S / M / L (Primers on) | 100 cup uses, 100 / 200 / 400 compound uses | 100 primers | 2 |
 | Fallback: Pick Up Spent Brass | nothing | 2 brass | 3.3 |
 
@@ -143,15 +172,19 @@ keep level (for example Make Nitre 60, Burn Charcoal 40, Make Primers 300). Cut 
 (keep 100) are offered only while the base has their input, so a smith with no sheet metal is not "short".
 
 **Short of an input.** She runs her trade's fallback line. Her status says what is short, for example "Short of nitre
-(needs 38, base has 4) -- painkillers instead". When the fallback is also at its keep level she stops with "Short of
+(needs 38, base has 4) -- gunpowder instead" (the chemist's fallback is the gunpowder trickle; painkillers without Ammo
+Maker). A missing station reads the same way: "Needs a furnace in the base -- scrap metal instead". When the fallback is also at its keep level she stops with "Short of
 materials -- short of sheet metal (needs 1, base has 0)." Starting a batch by hand in the window gives as many batches as
 storage has parts for, or says why it can't.
 
 ## Finders: scavenging, car salvage and rare finds
 
-- Finders bring goods from nothing at the full rate, as before.
+- Finders bring goods from nothing at the full rate, as before. New scavenge lines for the solar build (lots of panels
+  and batteries, which is a lot of scrap): **Salvage Screws** (mechanic, 15 screws per 10 points, keep 100) and
+  **Salvage Electric Wire** (electronics, 4 per 10 points, keep 40). They roll for rare finds like the other runs.
 - **The mechanic's run is a car salvage run.** She brings 1-2 real car parts per 10 points, on top of her goods.
-  Common parts come most (tyres, brakes, suspension, batteries, mufflers). Doors, hoods and windshields are rare. The
+  Common parts come most (tyres, car batteries, brakes, suspension, mufflers). A car battery is the second most common
+  part (every wreck has one): they are the solar banks. Doors, hoods and windshields are rare. The
   number at the end of a part's name is the car type: 1 normal (most), 2 heavy-duty, 3 sports. There are no spark plugs
   in B42.22. Parts that are not in the game are skipped. Her status: "Out on a car salvage run (back with tyres, a
   battery, scrap metal)".
@@ -180,34 +213,99 @@ storage has parts for, or says why it can't.
 - **Skill books:** one library copy of each stays. A spare is read before it is pulped: +1 level for that trade's
   worker, at most +5. Pipelines off: no study bonus.
 
-## Bird feeders and nitre beds
+## Nitre: where it comes from
 
-- Hourly, while the base is loaded, when someone is on sorter (NPCHaul) or farmer (NPCFarm) duty there.
-- Feeders get spare seeds: each crop keeps 20 for sowing, and a seed packet counts as 5. At most 6 in a feeder at once
-  and 20 a feeder a day. Droppings and feathers come back to base storage.
-- Nitre beds get animal dung, nettles and comfrey (20 at once). The nitre comes back.
+Nitre is what sets the pace of gunpowder, and so of ammo. No single source is enough alone, in this order:
+
+1. **Animal dung in the nitre beds: the main source.** Hourly, while the base is loaded and someone is on sorter
+   (NPCHaul), farmer (NPCFarm) or animal keeper (NPCLivestock) duty there, the nitre beds get animal dung, nettles and
+   comfrey from base storage (20 at once) and the nitre comes back. Ammo Maker's bed turns a cow dung into 0.8 nitre
+   after 7 days (pig 0.7, sheep and deer 0.5, rabbit 0.3). Dung comes from NPC Crew's animal keeper raking it into the
+   manure crate. 75 only reads NPC Crew's livestock settings; 79_CrewHandsOff.lua sets them (raking on, the crate,
+   trough roles, the keeper's zone). Until then the dung stage and wanted() say what is missing in plain words.
+2. **Bird feeders: the starter.** Spare seeds (each crop keeps 20 for sowing; a seed packet counts as 5 and is never
+   opened), then insects over 10 kept back for bait and food (crickets, grasshoppers, worms... vanilla's insect food).
+   Ammo Maker gives a dropping per 20 g, so a seed is one dropping and a 0.1 kg cricket five. At most 6 in a feeder at
+   once and 10 droppings' worth a feeder a day. Droppings and feathers come back to base storage.
+3. **Fertilizer, a little.** The chemist's Nitre from Fertilizer takes a bag (8 uses) and makes 2 nitre. Why 2: NPC
+   Crew's farmer makes a bag from 2 cow dung (or 3 pig, 4 sheep), which a nitre bed would turn into 1.6-2.1 nitre, so a bag
+   gives about what its dung would have and never beats the beds. Two bags (16 uses) stay for the farm, and none is
+   taken from a "never salvage" container.
+4. **The trickle, from nothing.** When the chemist is short of everything she runs Scrounge Gunpowder: 300 grains (6
+   rounds of 5.56) for 6 points, powder pulled from old shells, fireworks and flares. Ammo never stops, but it crawls.
+
+**The manure crate.** It does not have to be inside the Empire base area. The scan reads it by NPC Crew's own key (the
+crate set in the beacon's Animals tab), wherever it stands; NPC Crew itself only lets it be set within 45 tiles of the
+beacon. A composter works: only its animal dung is read (a composter is otherwise never storage). The nitre beds and the
+bird feeders do have to be inside the base area.
+
+## Workstations
+
+The smith needs real vanilla stations in the base area, found by their sprites once a game hour (cached, at most 20000
+squares read per base):
+
+| Station | Counts as | Lets the smith |
+|---|---|---|
+| Primitive furnace, smelting furnace, blast furnace | furnace | cast bullet heads |
+| Primitive forge | forge | punch primer cups |
+| Forge | forge, Forge | also form straight casings and shotgun hulls |
+| Advanced Forge | forge, Forge, Advanced Forge | also form rifle (bottleneck) casings |
+| Charcoal pit, dome kiln, charcoal burners | kiln | burn charcoal |
+
+Why the Advanced Forge for rifle casings: drawing a bottleneck case is the hardest brass work in the chain, and the
+Advanced Forge (a Forge with large bellows) is vanilla's top forge, a real project. Pistol casings and hulls take the
+plain Forge. Without the station the line is skipped (her fallback runs), the chain card names the station, and wanted()
+lists it ("build an Advanced Forge (a Forge with large bellows) in the base").
+
+## How fast, and why
+
+King wanted ammo slow and realistic, with animals as the engine and bird feeders only to get started. The numbers:
+
+- The reloader loads at the pace she had before pipelines: 5.56 at 40 rounds per 10 points (10 rounds cost 2.5).
+  Before this change pipelines doubled it (80 per 10 points).
+- A can of gunpowder (Scavenge Gunpowder: 38 nitre, 8 charcoal powder, 5 sulfur, 140 rounds of 5.56) costs the chemist
+  5 points: under a skill-1 day (6.6), so a new chemist can still afford one. It was 10.
+- Nitre sets the pace. A can needs 38 nitre, so 140 rounds of 5.56 need 38 nitre: 1 nitre is about 3.7 rounds.
+  - 2 bird feeders on spare seeds: about 4 nitre a day, about 15 rounds a day.
+  - A well-run farm (4 nitre beds fed 12 cow dung a day, 2 feeders, a bag of fertilizer a day): about 15 nitre a day,
+    about 56 rounds of 5.56 a day. That is King's "realistic and fun challenging" target: one good farm, one belt of
+    rifle ammo a day.
+  - The trickle adds 3-9 rounds a day.
+- A new crew on a good farm is held by the reloader's points (about 30 rounds a day), so skill, beds, food and bench
+  tiers matter too.
 
 ## The 14-day balance run (crewpipes_test.lua)
 
-Crew: a sorter, a farmer, a chemist, a smith and a reloader. Skill 1, wellbeing 1, tier-1 benches: 6.6 points a day
-each. The farm brings 50 seeds a day. Start: 100 brass, 30 scrap, 40 logs, 30 filter paper, 30 ripped sheets, 60 seeds,
-no nitre.
+Crew: a sorter, a farmer, a chemist, a smith and a reloader. A new crew: skill 1, wellbeing 1, tier-1 benches, 6.6 points
+a day each. A skilled crew: own beds, affinity 50, tier-2 benches and 5 studied levels (13.8 points a day). The base has
+a furnace, an Advanced Forge and a charcoal pit. The farm brings a few more seeds a day than the feeders take. Start: 100
+brass, 30 scrap, 40 logs, 30 filter paper, 30 ripped sheets, 60 seeds, no nitre.
 
-| Setup | Rounds of 5.56 a day (14 days) | Days 8-14 | Nitre supply a day (days 8-14) | Rounds that nitre supports | Bottleneck |
-|---|---|---|---|---|---|
-| 2 feeders | 20.0 | 21.4 | 8.0 | 29.5 | droppings |
-| 3 feeders | 30.0 | 40.0 | 10.0 | 36.8 | seeds |
-| 2 feeders + nitre bed (5 cow dung a day) | 20.0 | 21.4 | 10.3 | 37.9 | droppings |
-| 2 feeders, Primers on | 20.0 | 40.0 | 8.0 | 29.5 | droppings |
+After the 1 Dec evening change (rounds of 5.56 a day):
 
-- The first rounds come on day 7: it takes 6 days to build the first 38 nitre from nothing.
-- Rounds come in bursts. A can is 140 rounds of 5.56, and the reloader carries up to 10 points, so she loads most of a
-  can in a day. 2 feeders, by day: 0 0 0 0 0 0 130 10 0 0 0 130 10 0.
-- The steady number is the nitre supply: 2 feeders support about 30 rounds a day. A third feeder raises it to about 37,
-  until the farm's 50 seeds a day run out. A nitre bed adds about 2 nitre a day once its first dung turns on day 8.
-- Advice at 2 feeders: "Nitre is the limit: add a bird feeder or a nitre bed, or bring more seeds." Wanted: seeds first.
-- Mechanic alone, 14 days: 12.9 scrap and 0.8 car parts a day. With 30 junk a day: 16.6 scrap a day (5.1 junk broken down
-  a day), the same 0.8 car parts. Rare finds at skill 1: 0.42 a week (20 runs; 7 x 6% expected).
+| Setup | 14 days | Days 8-14 | Nitre a day (days 8-14) | Rounds that nitre supports | Trickle rounds a day | Bottleneck |
+|---|---|---|---|---|---|---|
+| Nothing built (the trickle only) | 5.0 | 5.7 | 0 | 0 | 6.9 | nitre |
+| 2 bird feeders | 12.9 | 22.9 | 4.0 | 14.7 | 4.3 | nitre |
+| Well run: 4 nitre beds fed 12 cow dung a day, 2 feeders, a bag of fertilizer a day, skilled crew | 34.3 | 60.0 | 15.1 | 55.8 | 8.6 | none |
+| The same farm, a new crew | 16.4 | 31.4 | 15.1 | 55.8 | 2.6 | none (the reloader's points) |
+| Well run, Primers on | 30.7 | 55.7 | 15.1 | 55.8 | 7.7 | none |
+
+Before it (pipelines doubled the reloader, feeders took 20 seeds a day, no beds fed in the run):
+
+| Setup | 14 days | Days 8-14 |
+|---|---|---|
+| 2 feeders | 20.0 | 21.4 |
+| 3 feeders | 30.0 | 40.0 |
+| 2 feeders + nitre bed (5 cow dung a day) | 20.0 | 21.4 |
+| 2 feeders, Primers on | 20.0 | 40.0 |
+
+- Rounds come in bursts: a can is 140 rounds of 5.56. 2 feeders, by day: 0 0 0 10 0 0 10 10 0 10 60 30 20 30. Well run:
+  0 0 10 20 10 0 20 90 60 20 90 50 60 50 (the beds' first dung turns on day 8).
+- Advice at 2 feeders: "Nitre is the limit: build a nitre bed and keep animals -- their dung (the manure crate counts)
+  is the main source. A bird feeder with spare seeds gets you started." Wanted: animal dung first.
+- Mechanic alone, 14 days: 12.9 scrap and 0.9 car parts a day. With 30 junk a day: 16.6 scrap a day (5.1 junk broken down
+  a day), the same 0.9 car parts. Rare finds at skill 1: 0.42 a week (20 runs; 7 x 6% expected).
 
 ## Ammo Maker's primers and the crew cap (77_HouseRules)
 
@@ -249,6 +347,8 @@ Split_Steel_Sheet_Into_Small_Sheets (a forge, Blacksmithing 3) or Cut_Steel_Shee
 | Smithing | Pipelines off: 50 nails, or 3 metal bars, or 2 metal pipes. On: the same from scrap metal |
 
 Unchanged (they already do real things in the world): cook, farmer, fisher, forester, water carrier, hauler, guard.
+The forester can work a planting area near the base (NPC Crew's own tree work), which is where the smith's logs for
+charcoal can come from.
 The old material lines stay in each trade's list for anyone who wants them, and they still use materials.
 
 ## How a day runs
@@ -303,8 +403,9 @@ books, so the first day shows today's numbers only.
 - A crew death is detected approximately: NPC Crew writes the same roster entry for a death and a dismissal, so a death
   counts when she was hurt or downed at the hour before, or the entry says died.
 - Pipelines: the reloader's fallback is "Pick Up Spent Brass" only. Taking apart calibres nobody uses was left out.
-- Pipelines: ammo lines run twice as fast while they take parts (5.56: 80 per 10 points, not 40). Scavenge Gunpowder
-  makes a whole can from its inputs (rate 2), not 3 cans from nothing.
+- Pipelines: ammo lines run at their old pace while they take parts (5.56: 40 per 10 points; they ran twice as fast
+  until King's 1 Dec evening call). Scavenge Gunpowder makes a whole can from its inputs for 5 points, not 3 cans from
+  nothing.
 
 ## Rules it keeps
 
@@ -335,3 +436,10 @@ books, so the first day shows today's numbers only.
   (about a dropping per seed from 5:00 to 21:00; dung turning to nitre after 7 days).
 - The balance numbers come from a mock with Ammo Maker played by the test. Watch the first real week: rounds per day,
   nitre per day, and whether the advice names the right thing.
+- Ammo Maker's nitre bed keeping its 7-day clock for dung already inside when more is topped up.
+- The station sprites of player-built furnaces, forges and kilns (read from vanilla's entity scripts, never seen on a
+  built one in the game), and whether NPC Crew's own smithing bench sits on a forge sprite.
+- The bird feeder taking an insect by weight (a cricket as five droppings), as Ammo Maker's data suggests.
+- The cost of the hourly station scan on a large base (capped at 20000 squares; a bigger base area says so once in the
+  console and only its first 20000 squares are looked at).
+- NPC Crew's livestock reads (the Animals tab rule "manure" per zone and the base default, the manure crate key).

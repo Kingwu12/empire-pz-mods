@@ -175,9 +175,16 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   its status, "short of materials", the reloader's grains (loose, then can uses, credit kept), fired casings, primers;
   without Ammo Maker and on an MP client; the car salvage run and rare finds; junk broken down as a bonus with the
   never-list, keep counts, never-salvage boxes and salvage bins; paper and skill books; feeders and beds only with a
-  sorter or farmer on duty, the seed reserve; the window contract (chainStatus, wanted, lineInputs, recentFinds). A
-  14-day run of a five-person crew prints the balance numbers (docs/CREW-WORK.md) and the mechanic with 0 vs 30 junk a
-  day (mutations: switch ignored, inputs not taken, no fallback, keep counts ignored, never-list dropped). About 30 s.
+  sorter, farmer or animal keeper on duty, the seed reserve, insects by weight over the 10 kept; the nitre sources
+  (fertilizer over the two bags kept, never from a never-salvage box; the manure crate read by its key outside the base,
+  a composter giving only its dung; NPC Crew's raking switch and crate only read, the words when either is missing; the
+  gunpowder trickle as the chemist's fallback); the smith's stations (furnace, forge, Forge, Advanced Forge, kiln by
+  sprite, read once an hour, the scan cap); every short a maker hit kept for a day; screws, wire and car batteries; the
+  window contract (chainStatus, wanted, lineInputs, recentFinds). A 14-day run of a five-person crew (nothing built, 2
+  feeders, a well-run farm with a skilled and a new crew, Primers on) prints the balance numbers (docs/CREW-WORK.md) and
+  the mechanic with 0 vs 30 junk a day (20 mutations, among them: switch ignored, inputs not taken, no fallback, the
+  trickle gone, stations ignored, the fertilizer reserve and guard, the dung-only composter, insect reserve and weight,
+  shorts forgotten or kept only 12 hours). About 40 s.
 - `crewecon_test.lua` (76_CrewEconomy): the Crew economy window. Meals booked by item from the TellServerRemoved inside
   NPC Crew's eat calls (a refused meal, a removal outside a meal, an unseen item), drinks from bottle and tap; batches
   booked per trade and per worker; economy: food / water / materials in, goods out per trade, net per item, today and the
