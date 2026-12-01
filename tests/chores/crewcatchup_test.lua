@@ -792,6 +792,25 @@ do
     and h.console:find("not made: venison (fresh: hunted only live)", 1, true) ~= nil, h.console)
 end
 
+-- =========================== Z. back at night: asleep on 81_CrewSleep's night plan ===========================
+-- NPC Crew's shift plan puts them in NPCRoutine (in bed) until 6:00; 81_CrewSleep.dayProg names the job they hold by day
+local function asleepRun(src, withSleep)
+  local r = scA({src = src, before = function(b)
+    b.program = {name = "NPCRoutine"}
+    if withSleep then EmpireCrewSleep = {dayProg = function(bb) return bb == b and "NPCWork" or nil end} end
+  end})
+  EmpireCrewSleep = nil
+  return r
+end
+do
+  local r = asleepRun(nil, true)
+  expect("Z back at night, asleep on the night plan: the days missed are settled", r.console ~= nil
+    and r.console:find("days 2-4 settled", 1, true) ~= nil and r.nails > 0, r.console)
+  local n = asleepRun(nil, false)
+  expect("Z the same without 81_CrewSleep: NPCRoutine is not a bench, nothing settled", n.console ~= nil
+    and n.console:find("nothing settled: not at a bench (NPCRoutine)", 1, true) ~= nil, n.console)
+end
+
 -- =========================== S. the sorter, hordes, the words ===========================
 do
   local r = scA({homeFor = function(_, conts) return conts[2] end})
@@ -861,6 +880,8 @@ expect("L mutation: the needs rate hard-coded, not read from NPC Crew -> the Rat
     src = mutate("local h, t = tonumber(N.Rate.hunger), tonumber(N.Rate.thirst)", "local h, t = 1.2, 2.0")}), "ate 2,"))
 local gm = goneRun(mutate("if not stillHere(job, here) then", "if false then"))
 expect("L mutation: the body not checked each tick -> the body-gone check fails", gm.after ~= gm.mid, gm.after .. " " .. gm.mid)
+expect("L mutation: the night plan's day job not read -> the back-at-night check fails",
+  not consoleHas(asleepRun(mutate('if isFn(EmpireCrewSleep, "dayProg") then', "if false then"), true), "days 2-4 settled"))
 expect("L mutation: 75's window row grants a member with no body -> the peek check fails",
   not consoleHas(peekRun(mutate("if today and m.day ~= today and not peek then", "if today and m.day ~= today then", SRC2)), "days 2-4 settled"))
 

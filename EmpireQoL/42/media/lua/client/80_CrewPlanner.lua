@@ -309,6 +309,7 @@ end
 -- the program they really hold: a meal or a knock-down resolves to the job they go back to (HoldsPost :6320,
 -- ResolvedProgram :6309), as 63 reads it
 local function jobName(a, brain)
+    local dp = isFn(EmpireCrewSleep, "dayProg") and EmpireCrewSleep.dayProg(brain) or nil; if dp then return dp end   -- asleep
     local name = nil
     if isFn(a.B, "HoldsPost") then
         local ok, _, n = pcall(a.B.HoldsPost, brain)
@@ -333,6 +334,7 @@ local function keptWhy(a, z)
     local why = nil
     pcall(function()
         if isFn(a.B, "MayCommand") and not a.B.MayCommand(z) then why = "not yours to command"; return end
+        if isFn(EmpireCrewSleep, "onPlan") and EmpireCrewSleep.onPlan(BanditBrain.Get(z)) then return end   -- 81's night plan
         if isFn(a.S, "IsOn") and a.S.IsOn(z) then why = "on a shift plan" end
     end)
     return why

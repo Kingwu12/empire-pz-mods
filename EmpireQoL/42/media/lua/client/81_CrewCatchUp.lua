@@ -813,7 +813,11 @@ M._tick = function() if onTick then onTick() end end
 -- base not found yet while the area loads)
 local function eligible(b, z, uid)
     local w, cu = W(), CU()
-    local prog = progOf(b)
+    -- asleep on 81_CrewSleep's night plan (NPC Crew's shift plan: NPCRoutine in bed until 6:00): the job they hold by
+    -- day, as 63 and 80 read it, so coming back at night still settles the days missed
+    local prog = nil
+    if isFn(EmpireCrewSleep, "dayProg") then pcall(function() prog = EmpireCrewSleep.dayProg(b) end) end
+    prog = prog or progOf(b)
     if prog == "NPCFish" then return "fishing (NPC Crew settles a fisher's missed casts itself)" end
     if not (prog == "NPCWork" or movedOff(uid, prog)) then return "not at a bench (" .. tostring(prog or "no job") .. ")" end
     if not w.isOn() then return "crew work days are off" end

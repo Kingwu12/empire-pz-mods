@@ -296,7 +296,8 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   line each (no line per kind of food), the chains starting in the top 60% with the first chain in view, every slow
   step red with a red border and its reason in red; net green / red; a kind tag on every stock row; "steady" and "-" for still and
   empty cells; with no crew one grey message, no profile and no "click a card". One 3D model for every member and window,
-  hidden on another tab and for an away member; no chain read per frame; the hover tip stays inside its panel. Fonts
+  hidden on another tab and for an away member; each card's "Sleeps in" line (81's bed, long and amber) in the busy
+  scenes; no chain read per frame; the hover tip stays inside its panel. Fonts
   10-15% wider (800x600, 1280x800) and a 2x font scale (1440x900, 1280x800, 800x600): the profile fits at every text
   size, a smaller one when needed and scrolling when not even Small fits, every box and button inside it and in view at
   some scroll position (the wheel and its bar scroll it, the wheel over a scrolling order list scrolls the list). The
@@ -344,7 +345,25 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   to-dos, to-dos unsorted, apply faked, no bench hand-over, morning moves all, away unmarked, pending never retried,
   kept planned, plan every frame, a heading alone at the bottom, no "more below" line, to-dos unwrapped). Scene T: a
   forest-area to-do carries 63's tool (OPEN's third value) and its Open button starts NPC Crew's forest cursor for that
-  site with the player (2 mutations: a bare-function-only Open, a to-do that drops its tool).
+  site with the player (2 mutations: a bare-function-only Open, a to-do that drops its tool). Scene 13 (1 Dec 2026): a
+  member asleep on 81's night plan (schedule on, in NPC Crew's routine) keeps their day job in the plan and is neither
+  "kept on a shift plan" nor "set by hand" (2 mutations: 80's keptWhy hook gone, jobName's sleeper line gone).
+- `crewsleep_test.lua` (81_CrewSleep + 63_CrewAutoJobs, 66_KingsBed; NPC Crew stand-in with 3.14.93's Schedule /
+  Squad / Base / Zones / Interact / Production signatures): sleep at night on NPC Crew's own shift plan and a crew bed
+  each. Night: from 22:00 a member on Auto gets the plan on (SetType to Sleep only where the hour is not Sleep, then
+  SetEnabled), goes to bed on their claimed bed, at 6:00 the shift wake fires and 81 switches the plan off, the order
+  and Auto come back, one console line each; no second switch-on that night; a member King switched off stays off. The
+  bench worker 63 marked "done for today" gets "going to bed" from busyWhy at 22:00 (63's hourly pass runs first) and
+  keeps the bench, and its move record survives the night. King's own plan (enabled by him, or his blocks) is never
+  touched; companions and guards off a plan are left out. Beds: one each, never two in one bed, never King's (66's
+  mark), crew quarters first, a hand-set bed kept and shown "(given by hand)", a bed someone is lying in not given out.
+  Changes: a bed picked up (the old scan skipped), King sleeping in a crew bed, a member dying or joining, a claim in
+  another base, an away member (no plan, not counted, bed kept). The Beds line per base ("Base 1: Beds: 1 of 3 crew
+  have a bed. Build or bring 2 more beds.") with its Crew quarters button; the card line ("average bed, crew
+  quarters"). The Work areas kind: draw (NPC Crew's zone tool, 81's kind and name), list, who sleeps there, delete.
+  Load checks: installs once (8 area kinds), no she/her, MP off. 8 mutations, each caught (63's bedtime line, 63's
+  sleeper line in tradePass, two in one bed, King's bed given, a picked-up bed given, the morning switch-off skipped,
+  King's plan taken over, Auto not restored).
 - `homebags_test.lua` (64_HomeBags + 13_AutoChores): what you take out of a kept bag goes back after two idle looks (not during
   a timed action, not from your hands, belt, worn or favourites), an ejected mag goes to the pouch holding that kind, a kept bag
   inside a plain backpack, a bag you moved it to on purpose makes it forget, full or refusing bags, the bag off you, the 2 s
