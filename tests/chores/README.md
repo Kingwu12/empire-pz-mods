@@ -339,6 +339,14 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   favourites; stops when the crate is full or at 40 items); idle workers ("done"/"nomats") go to a base job and come back
   when there is work; crew the player moved are never pulled back. Since 1 Dec: a work line (no inputs) is never restocked,
   "points spent" (75's workdone) sends her to a base job until tomorrow, "too hungry" keeps her at her bench.
+- `crewtools_test.lua` (69_CrewRestock's tools() + 63_CrewAutoJobs): a forester with no axe gets the nearest usable one
+  from an Empire box on the hourly pass (and a spade with a planting area, never with a clearing only), one of each, one
+  console line each, no halo; never from the NEVER list (ingredient crates, dung, order and bench crates, compost, stoves,
+  troughs, the player, bags, another crew member's bag, outside the base, favourites), never a broken or worn-out tool;
+  nothing when an axe is in a crew bin, the collection crate, the bag, the hand or the melee slot; the fisher's rod by
+  NPC Crew's rod test (never the broken stub, rod condition 0) and not when the fish crate has one; the farmer only for
+  "no bucket" / "no cutting tool" (no drinking water, no milk bucket); right after assignOne gives a job; MP, the bag
+  gate, a full bag, crew away / not yours / in a car do nothing; move refused or throwing loses nothing. 29 mutations.
 - `kat1_test.lua` (70_Kat1Suspension): KI5 General Fixes' MAN KAT1 anti-sinking patch runs at world load though its
   sandbox option is off in the save, whichever file hears the event first, patched once and never stacked, one console
   line with the suspension before and after; nothing without KI5 General Fixes or without the KAT1, a failing patch

@@ -20,6 +20,17 @@
 --   Fish and produce crates count as storage (NPC Crew counts them as stock too).
 --   Why this is needed: NPC Crew's own supply (the sorter's SupplyNeed) only fetches from labelled crew bins, so a hunter
 --   whose steaks sit in the kitchen fridge stands at her bench on "no materials" for ever.
+-- TOOLS (1 Dec 2026, EmpireCrewRestock.tools, called by 63's pass and right after 63 gives a base job, single player):
+--   King: "the entire empire storage is open for crew for appropriate things" (the forester Charles Davis said he had no
+--   axe while axes sat in the Empire boxes). A crew member on a base job whose own search finds no usable tool for it (her
+--   hand, her bag, NPC Crew's crew bins and collection crate for that job) gets ONE of each kind the job needs carried from
+--   BASE STORAGE (the same read and NEVER list as above) into her bag through NPC Crew's item move, nearest box first:
+--   forester: an axe when she has a forest or clearing area, a spade too when she has a planting area (NPC Crew's isAxe /
+--   isSpade); fisher: a rod (NPC Crew's rod test: rod tag, usable, rod condition above 0; the broken stub has no rod tag);
+--   farmer: only what NPC Crew's farmer status says she waits for ("no bucket", "no cutting tool", "no usable axe",
+--   "digging by hand"), by the farmer's own tests. Never a favourite, a broken or worn-out tool, or anything in someone's
+--   bag. Not before NPC Crew has matched her bag to its save (its own gate). One console line per tool:
+--   "[EmpireCrewTools] Charles Davis: Axe from Crate at 6120,5230". No halo.
 --
 -- DESIGN (references, internal only): haulers bringing ingredients to a bill's stockpile, supply
 --   lines feeding a workshop. Ours: no new walking, the hourly pass moves the goods straight into her crate through NPC
@@ -31,6 +42,9 @@
 -- UNVERIFIED in game: that St.MoveItem from a fridge into a crate keeps the item's freshness and counts as hers on
 --   the planner's next look; that EmpireSortAll.storage.list from the hourly pass sees the same boxes as the window;
 --   St.RoomFor asked with the worker as the character; the whole thing against NPC Crew 3.14.93.1 in a real save.
+--   Tools: St.MoveItem from a box into a crew member's bag and the job picking the tool up on its next look; Persistence's
+--   Reconciled / RestoreOpen answering as read; Farm.StatusOf still showing the wait reason at the hourly pass ("digging by
+--   hand" is a 15 s work step, so it is rarely seen then); BeaconRegistry.Sites() resolving the job's base key.
 
 EmpireCrewRestock = EmpireCrewRestock or {}
 local M = EmpireCrewRestock
@@ -71,6 +85,18 @@ local function api()
 end
 
 function M.ready() return api() ~= nil end
+
+-- the calls tools() and the base storage read need (no Production: a base-job worker has no standing order)
+local function storeApi()
+    local B = BanditsNPC
+    if type(B) ~= "table" then return nil, "NPC Crew isn't running" end
+    local St, Base, Z = B.Storage, B.Base, B.Zones
+    if not (isFn(B, "Usable") and isFn(St, "MoveItem") and isFn(St, "RoomFor") and isFn(St, "AddressOf")
+            and isFn(St, "BinKey") and isFn(Base, "Zone") and isFn(Z, "Contains")) then
+        return nil, "NPC Crew's storage calls aren't available"
+    end
+    return { B = B, St = St, H = B.Haul, Base = Base, Z = Z }
+end
 
 -- a container's crate key ("x:y:z:idx"), as NPC Crew writes it: St.AddressOf + St.BinKey (ForestJob.lua:848-849)
 local function keyOf(a, c)
@@ -133,8 +159,9 @@ end
 -- One per hourly pass or click: the crew list (for every ingredient crate, also of crew away from base) and the player.
 function M.newPass(player, entries)
     local a = api()
-    local rp = { a = a, player = player, crates = {}, bases = {} }
-    if not a then return rp end
+    local sa = a or storeApi()
+    local rp = { a = a, sa = sa, player = player, crates = {}, bases = {} }
+    if not sa then return rp end
     local function mark(k) if type(k) == "string" then rp.crates[k] = true end end
     for i = 1, #(entries or {}) do
         local b = entries[i] and entries[i].brain
@@ -152,8 +179,8 @@ end
 local function baseStore(rp, site, sk)
     local bs = rp.bases[sk]
     if bs then return bs end
-    local a = rp.a
-    bs = { list = {}, byType = {}, reads = 0 }
+    local a = rp.sa or rp.a
+    bs = { list = {}, byType = {}, all = {}, tools = {}, reads = 0 }
     rp.bases[sk] = bs
     local zone = nil
     pcall(function() zone = a.Base.Zone(site) end)                   -- Schedule.lua:1507
@@ -167,7 +194,7 @@ local function baseStore(rp, site, sk)
     local intakes = type(data.intakes) == "table" and data.intakes or {}
     local orders = type(data.orders) == "table" and data.orders or {}
     local seen = {}
-    local function add(c)
+    local function add(c, title)
         if not c or carried(c) then return end
         local key, ad = keyOf(a, c)
         if not key or seen[key] then return end
@@ -180,7 +207,7 @@ local function baseStore(rp, site, sk)
         local inside = false
         pcall(function() inside = a.Z.Contains(zone, ad.x + 0.5, ad.y + 0.5, ad.z or 0) == true end)   -- Schedule.lua:1710
         if not inside or notStorage(a, c) then return end
-        local src = { c = c, key = key, x = ad.x, y = ad.y, z = ad.z or 0 }
+        local src = { c = c, key = key, x = ad.x, y = ad.y, z = ad.z or 0, title = type(title) == "string" and title or nil }
         bs.list[#bs.list + 1] = src
         local items = itemsOf(c)
         for i = 1, #items do
@@ -191,7 +218,9 @@ local function baseStore(rp, site, sk)
             if ft and not favourite(it) then
                 local l = bs.byType[ft]
                 if not l then l = {}; bs.byType[ft] = l end
-                l[#l + 1] = { s = src, it = it }
+                local e = { s = src, it = it }
+                l[#l + 1] = e
+                bs.all[#bs.all + 1] = e                                     -- read order (tools: nearest, then first read)
             end
         end
     end
@@ -202,7 +231,7 @@ local function baseStore(rp, site, sk)
         if ok and type(rows) == "table" then
             for i = 1, #rows do
                 local row = rows[i]
-                if type(row) == "table" and row.c and row.kind ~= "compost" then add(row.c) end
+                if type(row) == "table" and row.c and row.kind ~= "compost" then add(row.c, row.title) end
             end
         elseif not ok then
             print(LOG .. "Empire storage list failed: " .. tostring(rows))
@@ -432,6 +461,314 @@ function M.fill(rp, z, b, site, sk)
     local parts = {}
     for i = 1, #gotOrder do parts[#parts + 1] = got[gotOrder[i]] .. " " .. gotOrder[i] end
     return moved, table.concat(parts, ", ") .. (full and " (crate full)" or "")
+end
+
+-- ---------- tools for crew on a base job (1 Dec 2026) ----------
+-- King: "the entire empire storage is open for crew for appropriate things". Charles Davis, a forester, stood on "I have
+-- no axe" while axes lay in the Empire base's boxes: NPC Crew's forester only looks in the labelled crew bins and the
+-- collection crate (ForestJob.lua:794 findInStore). One usable tool of each kind the job needs is carried from base
+-- storage (the same read and the same NEVER list as fill) into the worker's bag, only when NPC Crew's own search
+-- finds none on the worker or in its own store. Each kind's test is NPC Crew's own (file:line in 3.14.93.1).
+local TLOG = "[EmpireCrewTools] "
+
+local function hasTag(it, name)
+    local yes = false
+    pcall(function() yes = it:hasTag(ItemTag[name]) == true end)
+    return yes
+end
+
+local function usable(a, it)
+    local yes = false
+    pcall(function() yes = a.B.Usable(it) == true end)                                   -- BanditsNPC.lua:5991
+    return yes
+end
+
+-- a bucket in a milk run (Water.lua:419 milkMarked): never taken, as NPC Crew's own bucket grab skips it
+local function milkMarked(a, it)
+    local yes = false
+    pcall(function()
+        local WMm, Lv = a.B.WaterMove, a.B.Livestock
+        if isFn(WMm, "MilkItemOpen") and WMm.MilkItemOpen(it) then yes = true; return end
+        if isFn(Lv, "MilkMarked") and Lv.MilkMarked(it) then yes = true end
+    end)
+    return yes
+end
+
+-- kind -> ok(a) (NPC Crew has the calls the test needs), fits(a, it)
+local KINDS = {
+    -- the forester's axe and spade (ForestJob.lua:884 isAxe, :903 isSpade)
+    axe = { ok = function(a) return true end,
+            fits = function(a, it) return usable(a, it) and hasTag(it, "CHOP_TREE") end },
+    spade = { ok = function(a) return true end,
+              fits = function(a, it) return usable(a, it) and hasTag(it, "DIG_PLOW") end },
+    -- the fisher's rod (Fishing.lua:686 rodUsable, the test of RodInStore and FindRod): a rod tag (the broken stub has
+    -- none, Fishing.lua:287 IsRod), usable, rod condition above 0
+    rod = { ok = function(a) return isFn(a.B.Fishing, "IsRod") and isFn(a.B.Fishing, "RodCondition") end,
+            fits = function(a, it)
+                local Fi, yes = a.B.Fishing, false
+                pcall(function() yes = Fi.IsRod(it) == true and usable(a, it) and (tonumber(Fi.RodCondition(it)) or 0) > 0 end)
+                return yes
+            end },
+    -- the farmer's bucket or watering can (FarmJob.lua fetchStep: W.FindCarrierSource with JobKit.storeCarrierOk, then
+    -- W.FetchCarriers, Water.lua: IsCarrier :491, not milkMarked :419; empty or pure tainted water, LivestockJob.lua:893)
+    bucket = { ok = function(a)
+                   local Lv = a.B.Livestock
+                   return isFn(a.B.Water, "IsCarrier") and type(Lv) == "table" and isFn(Lv.JobKit, "storeCarrierOk")
+               end,
+               fits = function(a, it)
+                   local yes = false
+                   pcall(function()
+                       yes = a.B.Water.IsCarrier(it) == true and not milkMarked(a, it)
+                             and a.B.Livestock.JobKit.storeCarrierOk(it) == true and usable(a, it)
+                   end)
+                   return yes
+               end },
+    -- the farmer's digging, cutting and felling tools (Farm.lua:4744 IsDigTool, :5117 IsCutTool, :5371 FellToolOk)
+    dig = { ok = function(a) return isFn(a.B.Farm, "IsDigTool") end,
+            fits = function(a, it)
+                local yes = false
+                pcall(function() yes = a.B.Farm.IsDigTool(it) == true and usable(a, it) end)
+                return yes
+            end },
+    cut = { ok = function(a) return isFn(a.B.Farm, "IsCutTool") end,
+            fits = function(a, it)
+                local yes = false
+                pcall(function() yes = a.B.Farm.IsCutTool(it) == true and usable(a, it) end)
+                return yes
+            end },
+    fellaxe = { ok = function(a) return isFn(a.B.Farm, "FellToolOk") end,
+                fits = function(a, it)
+                    local yes = false
+                    pcall(function() yes = a.B.Farm.FellToolOk(it) == true end)
+                    return yes
+                end },
+}
+M.TOOL_KINDS = KINDS
+
+-- a top-level item of the worker's bag that passes the test (ForestJob.lua:1384 countIn, Fishing.lua:1388 FindRod)
+local function bagHas(a, z, fits)
+    local inv = nil
+    pcall(function() inv = z:getInventory() end)
+    if not inv then return false end
+    local items = itemsOf(inv)
+    for i = 1, #items do if fits(a, items[i]) then return true end end
+    return false
+end
+
+-- what the forester counts as "has one" (ForestJob.lua:931 useTool): the hand, the melee slot on the brain (a type string,
+-- probed at the brain's condition, :960-975), the bag
+local function holds(a, z, b, fits)
+    local held = nil
+    pcall(function() held = z:getPrimaryHandItem() end)
+    if held and fits(a, held) then return true end
+    local cur = type(b.weapons) == "table" and b.weapons.melee or nil
+    if type(cur) == "string" and cur ~= "" and cur ~= "Base.BareHands" then
+        local probe = nil
+        pcall(function() probe = BanditCompatibility.InstanceItem(cur) end)
+        if probe then
+            pcall(function()
+                local c = type(b.npcMeleeState) == "table" and b.npcMeleeState.c or nil
+                if c ~= nil then probe:setCondition(c) end
+            end)
+            if fits(a, probe) then return true end
+        end
+    end
+    return bagHas(a, z, fits)
+end
+
+-- the forester's own store (ForestJob.lua:794 findInStore): the crew bins of Base.SiteFor(her) and the collection crate
+local function forestStoreHas(a, z, fits)
+    local St, Base = a.St, a.B.Base
+    if not (isFn(Base, "SiteFor") and isFn(St, "BinsFor") and isFn(St, "ResolveBin")) then return false end
+    local site = nil
+    pcall(function() site = Base.SiteFor(z) end)
+    if type(site) ~= "table" then return false end
+    local keys = {}
+    pcall(function()
+        for _, k in ipairs(St.BinsFor(site) or {}) do keys[#keys + 1] = k end
+        local d = isFn(St, "Data") and St.Data(site) or nil
+        if type(d) == "table" and type(d.intake) == "string" then keys[#keys + 1] = d.intake end
+    end)
+    for i = 1, #keys do
+        local c = nil
+        pcall(function()
+            local k = keys[i]
+            if type(k) == "table" and k.x == nil then k = k.key end
+            if type(k) == "string" then k = isFn(St, "ParseKey") and St.ParseKey(k) or nil end
+            if k then c = St.ResolveBin(k) end
+        end)
+        if c then
+            local items = itemsOf(c)
+            for j = 1, #items do if fits(a, items[j]) then return true end end
+        end
+    end
+    return false
+end
+
+-- one NPC Crew call that answers "has one" or "its store has one"; nil when the call is missing
+local function asks(fn, ...)
+    if type(fn) ~= "function" then return nil end
+    local ok, r = pcall(fn, ...)
+    return ok and r ~= nil and r ~= false
+end
+
+-- the farmer's status (Farm.lua:2522 StatusOf; "in the bag or the base storage" is NPC Crew's own wording) -> the kind
+-- she waits for and her own bag search (Water.lua:754 Carriers, Farm.lua:4759 DigToolIn, :5133 CutToolIn, :5417 FellToolIn)
+local FARM_WAIT = { nocan = "bucket", handdig = "dig", nocuttool = "cut", nofelltool = "fellaxe" }
+
+-- the kinds this worker needs now, each { kind, has = she has one, store = NPC Crew's own store has one }
+local function needsOf(a, z, b, prog)
+    local out = {}
+    if prog == "NPCForest" then
+        -- the axe for felling (step 3) and the clear-fell; the spade only for planting (step 4, ForestJob.lua:4977). With
+        -- no area she is never asked for either ("nozone" before "noaxe", ForestJob.lua:3617).
+        local F = a.B.Forestry
+        local plant, clear = nil, nil
+        if isFn(F, "Zone") then pcall(function() plant = F.Zone(b) end) end                 -- Forestry.lua:1327
+        if isFn(F, "ClearZone") then pcall(function() clear = F.ClearZone(b) end) end       -- Forestry.lua:820
+        local want = {}
+        if plant or clear then want[#want + 1] = "axe" end
+        if plant then want[#want + 1] = "spade" end
+        for i = 1, #want do
+            local fits = KINDS[want[i]].fits
+            out[#out + 1] = { kind = want[i], has = holds(a, z, b, fits), store = forestStoreHas(a, z, fits) }
+        end
+    elseif prog == "NPCFish" then
+        -- Programs.lua:6588: FindRod (her bag), else RodInStore (fish crate, crew bins, collection crates)
+        local Fi = a.B.Fishing
+        local has = asks(Fi and Fi.FindRod, z)
+        if has == nil then has = bagHas(a, z, KINDS.rod.fits) end
+        out[#out + 1] = { kind = "rod", has = has, store = asks(Fi and Fi.RodInStore, z) == true }
+    elseif prog == "NPCFarm" then
+        local Fm, W = a.B.Farm, a.B.Water
+        if not isFn(Fm, "StatusOf") then return out end
+        local key = nil
+        pcall(function() key = Fm.StatusOf(b) end)
+        local kind = FARM_WAIT[key or ""]
+        if not kind then return out end
+        local uid = b.npcUid or b.id
+        local has = nil
+        if kind == "bucket" and isFn(W, "Carriers") then
+            pcall(function() has = #(W.Carriers(z) or {}) > 0 end)
+        elseif kind == "dig" then has = asks(Fm.DigToolIn, z, uid)
+        elseif kind == "cut" then has = asks(Fm.CutToolIn, z, uid)
+        elseif kind == "fellaxe" then has = asks(Fm.FellToolIn, z, uid) end
+        if has == nil then has = bagHas(a, z, KINDS[kind].fits) end
+        out[#out + 1] = { kind = kind, has = has, store = false }
+    end
+    return out
+end
+
+-- NPC Crew's bag gate (Programs.lua:5550 bagReconciled): nothing goes into a bag before Persistence has matched it to
+-- the saved manifest, else the next snapshot replaces the manifest and items are lost
+local function bagReady(a, z, b)
+    local Pp = a.B.Persistence
+    if not (isFn(Pp, "Reconciled") and isFn(Pp, "RestoreOpen")) then return true end
+    if type(b.npcUid) ~= "string" or b.npcUid == "" then return true end
+    local ok = false
+    pcall(function() ok = Pp.Reconciled(z) and not Pp.RestoreOpen(b.npcUid) end)
+    return ok == true
+end
+
+-- room in her bag the way the forester's fetch asks it (ForestJob.lua:2998 fetchInto): St.RoomFor, or what she carries
+-- plus the item within Haul.MaxCarry (else the bag's max weight, :2095)
+local function bagRoom(a, z, inv, it)
+    local room = false
+    pcall(function() room = a.St.RoomFor(inv, z, it) == true end)
+    if room then return true end
+    local cw, w, mw = 0, 0, 0
+    pcall(function() cw = tonumber(inv:getCapacityWeight()) or 0 end)
+    pcall(function() w = tonumber(it:getUnequippedWeight()) or 0 end)
+    if isFn(a.H, "MaxCarry") then pcall(function() mw = tonumber(a.H.MaxCarry(z)) or 0 end) end
+    if mw <= 0 then pcall(function() mw = tonumber(inv:getMaxWeight()) or 0 end) end
+    return mw > 0 and (cw + w) <= mw
+end
+
+local function label(it)
+    local s = nil
+    pcall(function() s = it:getDisplayName() end)
+    if type(s) ~= "string" or s == "" then s = shortName(fullType(it)) end
+    return s
+end
+
+local function placeOf(src)
+    local t = src.title
+    if type(t) ~= "string" or t == "" then
+        pcall(function() t = tostring(src.c:getType() or "") end)
+        if type(t) ~= "string" or t == "" then t = "storage" end
+        t = t:sub(1, 1):upper() .. t:sub(2)
+    end
+    return t .. " at " .. tostring(src.x) .. "," .. tostring(src.y)
+end
+
+-- One crew member on a base job (prog = her NPC Crew program: NPCForest, NPCFish or NPCFarm) at the crew base site / sk
+-- (the base of her job). For each kind she needs and has none of, with none in NPC Crew's own store either, the nearest
+-- usable one in base storage goes into her bag through NPC Crew's item move. One console line per tool.
+-- Returns the number moved and what ("Axe, Shovel"), or 0, nil, why.
+function M.tools(rp, z, b, prog, site, sk)
+    local mp = false
+    pcall(function() mp = isClient() == true end)
+    if mp then return 0, nil, "single player only" end
+    local a = rp and rp.sa
+    if not (a and isFn(a.B, "Usable")) then return 0, nil, "NPC Crew isn't ready" end
+    if not (z and type(b) == "table" and type(site) == "table" and sk) then return 0, nil, "no crew base" end
+    local ok, needs = pcall(needsOf, a, z, b, prog)
+    if not ok then return 0, nil, "error " .. tostring(needs) end
+    local want = {}
+    for i = 1, #needs do
+        local n = needs[i]
+        if not n.has and not n.store and KINDS[n.kind].ok(a) then want[#want + 1] = n.kind end
+    end
+    if #want == 0 then return 0 end
+    if not bagReady(a, z, b) then return 0, nil, "the bag isn't matched to its save yet" end
+    local inv = nil
+    pcall(function() inv = z:getInventory() end)
+    if not inv then return 0, nil, "no bag" end
+    local bs = baseStore(rp, site, sk)
+    local zx, zy, zz = 0, 0, 0
+    pcall(function() zx, zy, zz = z:getX(), z:getY(), z:getZ() or 0 end)
+    local name = tostring(b.fullname or "?")
+    local moved, got, why = 0, {}, "none in base storage"
+    for wi = 1, #want do
+        local kind = want[wi]
+        -- this base's candidates for the kind, read once per pass, nearest to her first (then in read order)
+        local list = bs.tools[kind]
+        if not list then
+            list = {}
+            for i = 1, #bs.all do
+                local e = bs.all[i]
+                if KINDS[kind].fits(a, e.it) then list[#list + 1] = { e = e, i = i } end
+            end
+            bs.tools[kind] = list
+        end
+        local order = {}
+        for i = 1, #list do order[i] = list[i] end
+        local function d(c) local s = c.e.s; return math.abs(s.x - zx) + math.abs(s.y - zy) + math.abs((s.z or 0) - zz) * 20 end
+        table.sort(order, function(p, q) local dp, dq = d(p), d(q); if dp ~= dq then return dp < dq end return p.i < q.i end)
+        for i = 1, #order do
+            local e = order[i].e
+            local there = false
+            if not e.used then pcall(function() there = e.s.c:contains(e.it) == true end) end   -- still in that box, not taken
+            if there and KINDS[kind].fits(a, e.it) then
+                if not bagRoom(a, z, inv, e.it) then
+                    why = "the bag is full"
+                else
+                    local okM, ok2 = pcall(a.St.MoveItem, e.s.c, inv, e.it)                    -- Storage.lua:557
+                    e.used = true
+                    if okM and ok2 then
+                        moved = moved + 1
+                        got[#got + 1] = label(e.it)
+                        print(TLOG .. name .. ": " .. label(e.it) .. " from " .. placeOf(e.s))
+                        break
+                    elseif not okM then
+                        print(TLOG .. name .. ": move error " .. tostring(ok2))
+                    end
+                end
+            end
+        end
+    end
+    if moved == 0 then return 0, nil, why end
+    return moved, table.concat(got, ", ")
 end
 
 print("[EmpireQoL] Crew restock loaded: workers on a standing order get their materials from base storage every hour")

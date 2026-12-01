@@ -459,6 +459,13 @@ books, so the first day shows today's numbers only.
   car parts and by-products are filed into base storage by their home, with room (see "Base storage").
 - Nothing runs every frame. Pipelines run hourly while the base is loaded. The window rebuilds at most once a second,
   and only while it is open.
+- Tools come from Empire storage (King: "the entire empire storage is open for crew for appropriate things"). A
+  forester, fisher or farmer whose own search finds no tool for the job (hand, bag, NPC Crew's crew bins and collection
+  crate) gets one usable tool of each kind carried from base storage into their bag, nearest box first: an axe (and a
+  spade with a planting area), a rod, or what the farmer's status says is missing (bucket, cutting tool, axe, digging
+  tool). Same base storage and NEVER list as the restock; never favourites, broken tools or anything in a bag. On the
+  hourly pass and right after a job is given (assign, Crew economy window, Best jobs). One console line per tool:
+  `[EmpireCrewTools] Charles Davis: Axe from Crate at 6120,5230`. `69_CrewRestock.lua` (tools), `crewtools_test.lua`.
 
 ## Best jobs (80_CrewPlanner)
 

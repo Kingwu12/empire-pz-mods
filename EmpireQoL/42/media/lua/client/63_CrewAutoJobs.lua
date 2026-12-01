@@ -37,6 +37,10 @@
 --   restocked, and once PickNext finds a line to make, Production.SetAuto puts her back at her bench. If the player
 --   gives her another job, or she leaves her standing order, our claim on her ends: she is never moved back. Nobody
 --   the player put on a job by hand is ever moved back, and a worker with no base job free stays at her bench.
+--   TOOLS (1 Dec 2026; every pass, and right after assignOne gives a base job, so also the Crew economy window and the
+--   Best jobs planner): every loaded crew member of yours on a forester, fisher or farmer job, not in a car, goes through
+--   69's EmpireCrewRestock.tools at the base of her job: no tool for it on her or in NPC Crew's own store -> one carried
+--   from base storage into her bag, one console line "[EmpireCrewTools] name: tool from box at x,y".
 --
 -- DESIGN: work priorities (every colonist with nothing to do takes the most needed job they are best at, each job
 --   staffed before any is doubled), and an unassigned settler walks to a free workstation and starts on it. Ours: one Empire menu button plus an hourly pass, NPC Crew's own
@@ -1175,22 +1179,75 @@ local function working(a, z, b)
     return busyWhy(a, z, b) ~= nil
 end
 
--- 69_CrewRestock: her crate topped up from base storage (one storage read per base per pass, shared by all workers)
-local function restock(pass, m)
+-- 69_CrewRestock's pass: one base storage read per base per pass, shared by the restock and the tools
+local function restockPass(pass)
     local R = EmpireCrewRestock
-    if not (isFn(R, "fill") and isFn(R, "newPass")) then return end
+    if not isFn(R, "newPass") then return nil end
     if pass.rp == nil then
         local ok, rp = pcall(R.newPass, pass.player, pass.entries)
         if not ok then print(LOG .. "restock error " .. tostring(rp)) end
         pass.rp = ok and rp or false
     end
-    if not pass.rp then return end
-    local ok, n, detail = pcall(R.fill, pass.rp, m.z, m.b, m.site, m.sk)
+    return pass.rp or nil
+end
+
+-- 69_CrewRestock: her crate topped up from base storage
+local function restock(pass, m)
+    local R = EmpireCrewRestock
+    if not isFn(R, "fill") then return end
+    local rp = restockPass(pass)
+    if not rp then return end
+    local ok, n, detail = pcall(R.fill, rp, m.z, m.b, m.site, m.sk)
     local list = pass.out.restocked
     if not ok then
         list[#list + 1] = { uid = m.uid, name = m.name, detail = "restock error " .. tostring(n) }
     elseif (tonumber(n) or 0) > 0 then
         list[#list + 1] = { uid = m.uid, name = m.name, detail = "restocked the crate: " .. tostring(detail) }
+    end
+end
+
+-- ---------- tools for crew on a base job (1 Dec 2026, 69's EmpireCrewRestock.tools) ----------
+-- King: "the entire empire storage is open for crew for appropriate things". A forester, fisher or farmer whose own
+-- search finds no tool for the job gets one carried from base storage into her bag (69 decides what and from where).
+local TOOL_JOB = { NPCForest = "forest", NPCFish = "fish", NPCFarm = "farm" }
+
+-- the base of her job (NPC Crew's assignment field, its key as BeaconRegistry.Sites() holds it), else the base she is in
+local function jobSite(a, job, b, z)
+    local sk = nil
+    pcall(function() sk = SITE_OF[job](b) end)
+    if type(sk) == "string" and isFn(a.R, "Sites") then
+        local site = nil
+        pcall(function() site = a.R.Sites()[sk] end)
+        if type(site) == "table" and site.x and site.y then return site, sk end
+    end
+    return baseOf(a, z)
+end
+
+local function toolsFor(a, pass, z, b, prog)
+    local R = EmpireCrewRestock
+    local job = TOOL_JOB[prog or ""]
+    if not (job and isFn(R, "tools")) then return end
+    local rp = restockPass(pass)
+    if not rp then return end
+    local site, sk = jobSite(a, job, b, z)
+    if not site then return end
+    local ok, err = pcall(R.tools, rp, z, b, prog, site, sk)
+    if not ok then print(LOG .. tostring(b.fullname or "?") .. ": tools error " .. tostring(err)) end
+end
+
+-- every loaded crew member of yours on a forester, fisher or farmer job, not in a car
+local function toolPass(a, pass)
+    for i = 1, #pass.entries do
+        local e = pass.entries[i]
+        local z = (e.zombie and not e.away) and e.zombie or nil
+        local b = z and liveBrain(e) or nil
+        local prog = b and jobName(a, b) or nil
+        if prog and TOOL_JOB[prog] then
+            local mine, inCar = false, false
+            pcall(function() mine = a.B.MayCommand(z) == true end)
+            pcall(function() inCar = z:getVehicle() ~= nil end)
+            if mine and not inCar then toolsFor(a, pass, z, b, prog) end
+        end
     end
 end
 
@@ -1437,6 +1494,7 @@ function M.assignOne(player, z, key)
         if not job then return false, "no such job: " .. tostring(key) end
         if jobOpen(a, ctx, job) then
             tryPair(a, ctx, job, m, out)
+            if m.done then toolsFor(a, pass, z, b, job.prog) end        -- her tool for the new job, from base storage
         else
             local c = ctx.open[job.key] or {}
             out.idle[#out.idle + 1] = { uid = m.uid, name = name, why = c.why or (job.word .. " isn't available at this base"),
@@ -1492,6 +1550,9 @@ function M.run(player, auto)
             runSite(a, ctx, sites[sk].list, out)
         end
     end
+    -- base-job crew with no tool for the job get one from base storage (also those given a job just now)
+    local okTl, errTl = pcall(toolPass, a, pass)
+    if not okTl then print(LOG .. "tools error: " .. tostring(errTl)) end
     report(player, out, auto)
     return out
 end
