@@ -4198,4 +4198,41 @@ function Storage.fixNoHome(player, cats, box)
     return true, box
 end
 
+-- The home a NEW item would be filed into among `conts` (a base's containers, in the caller's order): the box tagged
+-- for its category with the narrowest tag (PRIMARY first among equals), else furniture that takes it on its own (a
+-- wardrobe for clothes), else the first untagged box. Never a fridge, freezer, compost bin or placed can, never a box
+-- tagged only for other things, and only a box with room for it (effective capacity). nil when none has room.
+-- EmpireQoL's crew files what it makes and finds with this (75_CrewWork). Reads tags only; moves nothing.
+function Storage.homeFor(item, conts, player)
+    player = player or getSpecificPlayer(0)
+    if item == nil or type(conts) ~= "table" then return nil end
+    local cat = categoryOf(item)
+    local w = 0
+    pcall(function() w = item:getActualWeight() end)
+    w = safeNum(w, 0)
+    local best, bestRank, auto, plain = nil, nil, nil, nil
+    for _, c in ipairs(conts) do
+        local ct = containerType(c)
+        if not (isFridge(ct) or isFreezer(ct) or isComposter(ct) or ct:find("^placed:")) then
+            local used = 0
+            pcall(function() used = c:getCapacityWeight() end)
+            if capOf(c, player) - safeNum(used, 0) + 1e-6 >= w then
+                local set, wide = expandTag(readTagSet(c))
+                if set then
+                    local rank = tagRank({ tag = set, tagWide = wide }, cat)
+                    if rank then
+                        rank = rank * 2 - (isPrimaryCont(c) and 1 or 0)
+                        if not bestRank or rank < bestRank then best, bestRank = c, rank end
+                    end
+                else
+                    local aff = affinityOf(ct)
+                    if aff == cat then auto = auto or c
+                    elseif aff == nil then plain = plain or c end
+                end
+            end
+        end
+    end
+    return best or auto or plain
+end
+
 print("[EmpireSortAll] Smart Sort v19.11 loaded. CAN RESTOCK: placed cans now PULL matching stock from cabinets/shelves until full (PRIMARY-marked never raided). Denormal-weight crash fixed. CAPACITY FIX: all limits now use EFFECTIVE (trait-adjusted) capacity like vanilla - Organized +30% respected, shelves fill to true cap, shed pass no longer drains them. Deposits always drain (emergency overflow, self-heals); composter auto-detect; PRIMARY homes; stable consolidate. Numpad3 = sort + consolidate (Numpad4 retired).")

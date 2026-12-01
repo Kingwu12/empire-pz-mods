@@ -210,5 +210,50 @@ expect("9 a shelf tagged on one half before the fix: the other half reads that t
 -- a lone box (no sprite grid) is unaffected
 expect("9 a one-tile box still keeps its own tag only", tags["10|20|0|shelf"] == nil or tags["10|20|0|shelf"] ~= tags["30|40|0|shelves"])
 
+-- ================= 10. Storage.homeFor: where EmpireQoL's crew files a new item (1 Dec 2026) =================
+local x10 = 100
+local function box10(ctype, cap, used, tag, primary)
+  x10 = x10 + 1
+  local x = x10
+  local o = {md = {}, sq = {getX = function() return x end, getY = function() return 60 end, getZ = function() return 0 end}}
+  local c = {name = ctype .. x}
+  function c:getParent() return o end
+  function c:getType() return ctype end
+  function c:getEffectiveCapacity() return cap end
+  function c:getCapacityWeight() return used or 0 end
+  function o:getModData() return self.md end
+  function o:getSquare() return self.sq end
+  local key = x10 .. "|60|0|" .. ctype
+  if tag then tags[key] = tag end
+  if primary then prim[key] = true end
+  return c
+end
+local function item10(cat, w)
+  return setmetatable({}, {__index = function(_, k)
+    if k == "getDisplayCategory" then return function() return cat end end
+    if k == "getActualWeight" or k == "getWeight" then return function() return w end end
+    return function() return nil end end})
+end
+local H = EmpireSortAll.storage.homeFor
+local tyre, shirt = item10("VehicleMaintenance", 10), item10("Clothing", 0.5)
+local fridge = box10("fridge", 100)
+local full = box10("crate", 50, 45)
+local foodBox = box10("crate", 50, 0, "DryFood")
+local wide = box10("crate", 50, 0, "VehicleParts,Tools")
+local narrow = box10("crate", 50, 0, "VehicleParts")
+local plain = box10("crate", 50, 0)
+expect("10 homeFor: the box tagged for its kind, the narrowest tag first (not the fridge, a full box or the food box)",
+  H(tyre, {fridge, full, foodBox, wide, narrow, plain}, P) == narrow)
+local narrowP = box10("shelves", 50, 0, "VehicleParts", true)
+expect("10 homeFor: PRIMARY first among equal tags", H(tyre, {narrow, narrowP, plain}, P) == narrowP)
+local narrowFull = box10("crate", 50, 42, "VehicleParts")
+expect("10 homeFor: a tagged box without room is passed over for an untagged box with room",
+  H(tyre, {fridge, narrowFull, foodBox, plain}, P) == plain)
+expect("10 homeFor: no box with room (fridges and boxes tagged for other things never count): nil",
+  H(tyre, {fridge, box10("freezer", 100), full, foodBox, narrowFull, box10("composter", 100)}, P) == nil)
+local wardrobe = box10("wardrobe", 50, 0)
+expect("10 homeFor: furniture that takes the kind on its own (a wardrobe for clothes) before a plain box, never for a tyre",
+  H(shirt, {plain, wardrobe}, P) == wardrobe and H(tyre, {wardrobe, plain}, P) == plain)
+
 realprint(string.format("%d checks, %d failed", n, fails))
 if fails > 0 then os.exit(1) end
