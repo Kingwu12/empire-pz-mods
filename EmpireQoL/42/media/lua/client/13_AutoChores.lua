@@ -186,11 +186,14 @@ local function zombiesAround(player)
     return near
 end
 
-local function busy(player)
+-- sleepOk (2 Dec 2026): sleep does not count as busy, for work that needs no timed action of his (79 files the crew's
+-- crates while King sleeps). A vehicle, a timed action and zombies around still do.
+local function busy(player, sleepOk)
     if not player or player:isDead() then return true end
     local b = false
     pcall(function() b = player:isAsleep() end)
-    if b then return true end
+    if b and sleepOk ~= true then return true end
+    b = false
     pcall(function() b = player:getVehicle() ~= nil end)
     if b then return true end
     pcall(function()

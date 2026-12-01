@@ -208,8 +208,9 @@ local function labelRow(api, ctx, site, siteKey, row, res, byCat)
 end
 
 -- The shared pass. onlySite: label boxes of that crew base only (the button), else every box in any crew base area.
-local function labelPass(api, player, onlySite, onlyZone)
-    local St, R, Z = api.St, api.R, api.Z
+-- (labelBegin / labelOne / labelEnd: a box a step, so the hourly pass can run a slice per tick, 2 Dec 2026)
+local function labelBegin(api)
+    local St = api.St
     if EmpireSortConfig and type(EmpireSortConfig.crewClaimsChanged) == "function" then EmpireSortConfig.crewClaimsChanged() end
     local ctx = {
         jobRole = EmpireSortConfig and EmpireSortConfig.crewRoleOf,
@@ -218,20 +219,24 @@ local function labelPass(api, player, onlySite, onlyZone)
     }
     local res = { labelled = 0, already = 0, claimed = 0, nomatch = 0, clash = 0, refused = 0, outside = 0, tagged = 0,
                   untagged = 0, rows = 0 }
-    local byCat = {}
-    for _, row in ipairs(EmpireSortAll.storage.list(player)) do
-        if row.canTag ~= false and row.c then
-            res.rows = res.rows + 1
-            if row.tags then res.tagged = res.tagged + 1 end
-            local site, zone = onlySite, onlyZone
-            if not onlySite then site, zone = crewBaseAt(api, row.x, row.y, row.z) end
-            if not (site and zone and Z.Contains(zone, row.x + 0.5, row.y + 0.5, row.z)) then
-                res.outside = res.outside + 1
-            else
-                labelRow(api, ctx, site, R.KeyFor(site.x, site.y, site.z or 0), row, res, byCat)
-            end
+    return { api = api, ctx = ctx, res = res, byCat = {} }
+end
+local function labelOne(L, row, onlySite, onlyZone)
+    local api, res = L.api, L.res
+    if row.canTag ~= false and row.c then
+        res.rows = res.rows + 1
+        if row.tags then res.tagged = res.tagged + 1 end
+        local site, zone = onlySite, onlyZone
+        if not onlySite then site, zone = crewBaseAt(api, row.x, row.y, row.z) end
+        if not (site and zone and api.Z.Contains(zone, row.x + 0.5, row.y + 0.5, row.z)) then
+            res.outside = res.outside + 1
+        else
+            labelRow(api, L.ctx, site, api.R.KeyFor(site.x, site.y, site.z or 0), row, res, L.byCat)
         end
     end
+end
+local function labelEnd(L)
+    local res, byCat = L.res, L.byCat
     local parts = {}
     for _, cat in ipairs(CAT_ORDER) do if byCat[cat] then parts[#parts + 1] = cat .. " " .. byCat[cat] end end
     res.summary = string.format("labelled %d boxes for the crew (%s; %d had no Empire tag); already labelled %d, crew job or zone "
@@ -239,6 +244,11 @@ local function labelPass(api, player, onlySite, onlyZone)
         #parts > 0 and table.concat(parts, ", ") or "none", res.untagged, res.already, res.claimed, res.nomatch, res.clash,
         res.refused, res.outside)
     return res
+end
+local function labelPass(api, player, onlySite, onlyZone)
+    local L = labelBegin(api)
+    for _, row in ipairs(EmpireSortAll.storage.list(player)) do labelOne(L, row, onlySite, onlyZone) end
+    return labelEnd(L)
 end
 
 function EmpireCrewQoL.labelBoxes(player)
@@ -281,10 +291,132 @@ end
 -- and then every game hour. Nothing else changes: a box NPC Crew already labelled or excluded ("never touch"), its
 -- intake, order, fish, yield, manure and ingredient crates and crew-zone crates are left alone, and Empire Sort still
 -- sorts every labelled box (category bins stay normal storage, EmpireSortAll_Config CREW_SKIP_ROLES).
--- PERFORMANCE: one Storage overview read (EmpireSortAll.storage.list) a game hour, only when NPC Crew runs, on a single
--- player game, and with the player inside an Empire base (the list is empty elsewhere); writes only boxes that change.
--- One console line when it labels something.
+-- PERFORMANCE (2 Dec 2026): King's log had this pass (labelAll) among the slowest hourly lines: it read base storage
+-- itself (the sorter's list, a fresh sweep of the whole base, in one frame). It now takes the boxes from the crew
+-- pipelines' read of each crew base (75_CrewWork: one read a game hour, a slice per tick, shared with 63's job pass and
+-- 69's restock) and asks the sorter only what it knows of each box (Storage.rowOf, inside the box its list sweeps:
+-- Storage.sweepBox), then labels CFG.LABEL_SLICE_MS of boxes a tick. The same boxes as the sorter's list inside a crew
+-- base area, but for Ammo Maker's feeders, nitre beds and electrolysis setups, which the crew's read never counts as
+-- storage. While King sleeps or runs the game fast: every CFG.LABEL_SLEEP_EVERY game hours (a box placed meanwhile is
+-- labelled then). Only when NPC Crew runs, on a single player game; writes only boxes that change. One console line when
+-- it labels something. Without 75 or the sorter's rowOf (never in the game, same mods): the sorter's list, as before.
+-- The button (labelBoxes) still reads the sorter's list itself: King clicked, one frame.
 CFG.AUTO_LABEL = true
+CFG.LABEL_SLICE_MS = 4
+CFG.LABEL_SLEEP_EVERY = 3
+
+local function nowMs() local t = 0; pcall(function() t = getTimestampMs() end); return tonumber(t) or 0 end
+local function worldHour()
+    local w = 0
+    pcall(function() w = getGameTime():getWorldAgeHours() end)
+    return math.floor((tonumber(w) or 0) + 0.0001)
+end
+
+-- the auto label under way (EmpireCrewQoL._labelJob) and its tick handler, on only while one runs
+local labelTickOn, onLabelTick = false, nil
+local function labelDrop()
+    EmpireCrewQoL._labelJob = nil
+    if labelTickOn then
+        labelTickOn = false
+        pcall(function() Events.OnTick.Remove(onLabelTick) end)
+    end
+end
+local function labelSlice(L)
+    local t0 = nowMs()
+    local ES = EmpireSortAll
+    while L.i <= #L.q do
+        local q = L.q[L.i]
+        L.i = L.i + 1
+        local row = nil
+        pcall(function() row = ES.storage.rowOf(q.c, q.x, q.y, q.z) end)
+        if row then labelOne(L, row, q.site, q.zone) end
+        if nowMs() - t0 >= CFG.LABEL_SLICE_MS then return false end
+    end
+    local res = labelEnd(L)
+    EmpireCrewQoL._lastAuto = res
+    if res.labelled > 0 or res.refused > 0 then print(LOG .. "auto: " .. res.summary) end
+    return true
+end
+local function labelGo(L)
+    if EmpireCrewQoL._labelJob ~= L then return end
+    local ok, done = pcall(labelSlice, L)
+    if not ok then print(LOG .. "auto label failed: " .. tostring(done)) end
+    if not ok or done then labelDrop() end
+end
+onLabelTick = function()
+    local L = EmpireCrewQoL._labelJob
+    if not L then labelDrop(); return end
+    if L.q then labelGo(L) end
+end
+-- the boxes of the reads: each once, inside the sorter's sweep box, with the read's crew base
+local function labelQueue(L, reads)
+    local box, seen, q = L.box, {}, {}
+    for _, bc in pairs(type(reads) == "table" and reads or {}) do
+        if type(bc) == "table" and type(bc.list) == "table" and type(bc.site) == "table" and bc.zone then
+            for _, s in ipairs(bc.list) do
+                local x, y, z = tonumber(s.x), tonumber(s.y), tonumber(s.z) or 0
+                if s.c and type(s.key) == "string" and not seen[s.key] and x and y and x >= box[1] and x <= box[2]
+                    and y >= box[3] and y <= box[4] and z >= box[5] and z <= box[6] then
+                    seen[s.key] = true
+                    q[#q + 1] = { c = s.c, x = x, y = y, z = z, site = bc.site, zone = bc.zone }
+                end
+            end
+        end
+    end
+    return q
+end
+-- a crew base whose area reaches into the sweep box (a zone of parts; any other shape counts)
+local function zoneMeets(api, site, box)
+    local zone = nil
+    pcall(function() zone = api.Base.Zone(site) end)
+    if type(zone) ~= "table" then return false end
+    if type(zone.parts) ~= "table" then return true end
+    for _, p in ipairs(zone.parts) do
+        local x1, y1, x2, y2 = tonumber(p.x1), tonumber(p.y1), tonumber(p.x2), tonumber(p.y2)
+        if x1 and y1 and x2 and y2 and x1 <= box[2] and x2 >= box[1] and y1 <= box[4] and y2 >= box[3] then return true end
+    end
+    return false
+end
+local function labelFromReads(api, player)
+    local W, ES = EmpireCrewWork, EmpireSortAll
+    local now = worldHour()
+    local old = EmpireCrewQoL._labelJob
+    if old then
+        if now - (old.hour or now) < 3 and now >= (old.hour or now) then return nil end   -- still this hour's pass
+        labelDrop()
+    end
+    local box = nil
+    pcall(function() box = ES.storage.sweepBox(player) end)
+    if type(box) ~= "table" or not (box[1] and box[2] and box[3] and box[4] and box[5] and box[6]) then return nil end
+    local sites = {}
+    pcall(function()
+        for _, site in pairs(api.R.Sites() or {}) do
+            if type(site) == "table" and zoneMeets(api, site, box) then sites[#sites + 1] = site end
+        end
+    end)
+    local L = labelBegin(api)
+    L.box, L.hour, L.i = box, now, 1
+    EmpireCrewQoL._labelJob = L
+    local inHour = true
+    local ok, err = pcall(W.afterReads, sites, player, function(reads)
+        if EmpireCrewQoL._labelJob ~= L then return end
+        L.q = labelQueue(L, reads)
+        if inHour then labelGo(L) end          -- the reads were in already: the first slice now
+        if EmpireCrewQoL._labelJob ~= L then return end
+        if not (type(Events) == "table" and type(Events.OnTick) == "table" and isFn(Events.OnTick, "Add")) then
+            while EmpireCrewQoL._labelJob == L do labelGo(L) end
+            return
+        end
+        if not labelTickOn then
+            labelTickOn = true
+            pcall(function() Events.OnTick.Add(onLabelTick) end)
+        end
+    end)
+    inHour = false
+    if not ok then print(LOG .. "auto label failed: " .. tostring(err)); labelDrop() end
+    return nil
+end
+
 function EmpireCrewQoL.labelAll(player)
     if not CFG.AUTO_LABEL or isMP() then return nil end
     player = player or getSpecificPlayer(0)
@@ -292,13 +424,27 @@ function EmpireCrewQoL.labelAll(player)
     local api = storageApi()
     if not api then return nil end
     if not (EmpireSortAll and EmpireSortAll.storage and type(EmpireSortAll.storage.list) == "function") then return nil end
+    local W, ES = EmpireCrewWork, EmpireSortAll
+    if isFn(W, "afterReads") and isFn(ES.storage, "rowOf") and isFn(ES.storage, "sweepBox") then
+        return labelFromReads(api, player)   -- the result: EmpireCrewQoL._lastAuto once the pass is done
+    end
     local res = labelPass(api, player, nil, nil)
+    EmpireCrewQoL._lastAuto = res
     if res.labelled > 0 or res.refused > 0 then print(LOG .. "auto: " .. res.summary) end
     return res
 end
 
-local autoDone = false
+-- while King sleeps or runs the game fast (75_CrewWork's sleepy): every CFG.LABEL_SLEEP_EVERY game hours
+local autoDone, lastAuto = false, nil
 local function autoLabel()
+    local now = worldHour()
+    local W = EmpireCrewWork
+    if lastAuto ~= nil and now >= lastAuto and now - lastAuto < CFG.LABEL_SLEEP_EVERY and isFn(W, "sleepy") then
+        local sleepy = false
+        pcall(function() sleepy = W.sleepy(nil) == true end)
+        if sleepy then return end
+    end
+    lastAuto = now
     local ok, err = pcall(EmpireCrewQoL.labelAll)
     if not ok then print(LOG .. "auto label failed: " .. tostring(err)) end
 end

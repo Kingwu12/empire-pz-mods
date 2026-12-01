@@ -108,6 +108,18 @@ P.visible = 0
 doing = true; reset(); fire("EveryTenMinutes"); expect("busy action -> nothing", calls.loot==0 and calls.sort==0); doing=false
 P.veh = {}; reset(); fire("EveryTenMinutes"); expect("in vehicle -> nothing", calls.loot==0 and calls.sort==0); P.veh=nil
 P.asleep = true; reset(); fire("EveryTenMinutes"); expect("asleep -> nothing", calls.loot==0 and calls.sort==0); P.asleep=false
+-- 6b (2 Dec 2026) busy(p, true): sleep lets through work that needs no action of his (79 files the crew's crates);
+-- a vehicle or zombies around still count
+local function sleepOkReads()
+  local B = EmpireAutoChores.busy
+  P.asleep = true
+  local plain, ok = B(P), B(P, true)
+  P.veh = {}; local veh = B(P, true); P.veh = nil
+  P.visible = 2; local zed = B(P, true); P.visible = 0
+  P.asleep = false
+  return plain == true and ok == false and veh == true and zed == true
+end
+expect("asleep: busy for the chores, not with sleepOk; a vehicle or zombies still busy with it", sleepOkReads())
 -- 7 pack full stops loot until a sort
 base = nil; S.packFull=false; vac.full = true; vac.grabbed = 3; fire("OnZombieDead"); S.lastLootBeat = -99; reset(); fire("EveryTenMinutes")
 expect("full flag set", S.packFull == true)
@@ -357,6 +369,17 @@ do
   expect("the same slow chore 2 s later is not printed again", second == 1)
   expect("a 20 ms chore is silent", quick == 1)
   expect("after 10 s a slow chore is printed again", after == 2)
+end
+do
+  local from, to = "if b and sleepOk ~= true then return true end", "if b then return true end"
+  local a, b = SRC:find(from, 1, true)
+  local caught = false
+  if a then
+    assert(load(SRC:sub(1, a - 1) .. to .. SRC:sub(b + 1), "13_AutoChores"))()
+    caught = sleepOkReads() == false
+    assert(load(SRC, "13_AutoChores"))()
+  end
+  expect("mutation: sleep busy even with sleepOk -> the 6b check fails", caught)
 end
 print(string.format("%d checks, %d failed", n, fails))
 if fails > 0 then error("failures") end

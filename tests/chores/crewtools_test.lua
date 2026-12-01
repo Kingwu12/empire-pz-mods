@@ -675,7 +675,7 @@ local MUTANTS = {
   {"the farmer's status ignored", "69", "farmer", {{"local kind = FARM_WAIT[key or \"\"]", "local kind = \"bucket\""}}},
   {"no room check", "69", "room", {{"if not bagRoom(a, z, inv, e.it) then", "if false then"}}},
   {"carry limit not asked", "69", "room", {{"if isFn(a.H, \"MaxCarry\") then pcall(function() mw = tonumber(a.H.MaxCarry(z)) or 0 end) end", ""}}},
-  {"no tools on the hourly pass", "63", "forester", {{"local okTl, errTl = pcall(toolPass, a, pass)", "local okTl, errTl = true, nil"}}},
+  {"no tools on the hourly pass", "63", "forester", {{"local ok, err = pcall(toolOne, a, pass, e)", "local ok, err = true, nil"}}},
   {"no tools right after a job is given", "63", "assign", {{"if m.done then toolsFor(a, pass, z, b, job.prog) end", ""}}},
   {"someone else's crew served", "63", "skip", {{"if mine and not inCar then toolsFor", "if not inCar then toolsFor"}}},
   {"crew in a car served", "63", "skip", {{"if mine and not inCar then toolsFor", "if mine then toolsFor"}}},

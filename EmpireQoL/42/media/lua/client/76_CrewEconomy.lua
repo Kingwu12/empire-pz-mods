@@ -548,13 +548,39 @@ local function kcalIfEaten(it)
     pcall(function() k = tonumber(it:getCalories()) or 0 end)
     return (k > 0) and k or 0
 end
+M.kcalIfEaten = kcalIfEaten   -- 75_CrewWork's base read sums it per food type (e.kcal)
+
+-- (2 Dec 2026) the calories from 75_CrewWork's reads of the crew bases (one a game hour, a slice per tick; its read
+-- summed kcalIfEaten per food type), or nil when no read carries them yet. A few hundred types, no box walked.
+local function kcalFromReads()
+    local W = EmpireCrewWork
+    if not isFn(W, "storeList") then return nil end
+    local total, any = 0, false
+    for _, bc in ipairs(W.storeList() or {}) do
+        if type(bc) == "table" and bc.kcal == true and type(bc.byType) == "table" then
+            any = true
+            for ft, e in pairs(bc.byType) do
+                if type(e) == "table" and e.food then
+                    local r = type(e.refs) == "table" and e.refs[1] or nil
+                    local c = type(r) == "table" and type(r.s) == "table" and r.s.c or nil
+                    if crewEats(ft, { containers = { c } }) then total = total + (tonumber(e.kcal) or 0) end
+                end
+            end
+        end
+    end
+    return any and total or nil
+end
 
 -- the calories of the food the crew eat in the Empire base's storage (the same containers and kinds as foodStock, each
--- piece as it is now: half a pot counts half), or nil when storage isn't read yet. Kept STOCK_MS.
+-- piece as it is now: half a pot counts half), or nil when storage isn't read yet. Kept STOCK_MS. From 75_CrewWork's
+-- reads of the crew bases when there are any (as of the last read, at most a game hour old); else, the first seconds
+-- after loading or without 75, the base index's boxes walked as before.
 local KCAL = { at = nil, v = nil }
 function M.foodKcal(fresh)
     local now = nowMs()
     if not fresh and KCAL.at and now >= KCAL.at and now - KCAL.at < CFG.STOCK_MS then return KCAL.v end
+    local fromReads = kcalFromReads()
+    if fromReads then KCAL.at, KCAL.v = now, fromReads; return fromReads end
     local C = EmpireBaseCache
     if type(C) ~= "table" then return nil end
     local idx = nil

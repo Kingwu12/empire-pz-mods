@@ -12,7 +12,8 @@
 --      to the crew alone (EmpireSortAll_Config role "drop": the sorter never files INTO them, the base index skips them)
 --      and this file empties them into the right Empire home with the base sorter's own rules (EmpireSortAll.run,
 --      deposit only, the crates as sources): fresh food to the fridge, raw meat and fish to the freezer, the rest where
---      the sorter files it. Only while you stand in the Empire base (the sorter files into that base) and are not busy.
+--      the sorter files it. Only while you stand in the Empire base (the sorter files into that base) and are not busy
+--      (asleep is not busy here: the crates are filed while you sleep, 2 Dec 2026).
 --      Only a crate on a plain box is a drop crate (M.isDropBox): one you set by hand on a fridge, a tagged, PRIMARY or
 --      affinity box keeps its Empire job, stays in Sort all and the base index, and is never filed from here.
 --      STAYS where it is, because a crew job reads it there:
@@ -1052,9 +1053,11 @@ local function inRect(b, x, y)
     return type(b) == "table" and tonumber(b.x1) and x >= b.x1 and x <= b.x2 and y >= b.y1 and y <= b.y2
 end
 
+-- Asleep is not busy here (2 Dec 2026): filing is the sorter moving things between crates, no timed action of his, so
+-- the crew's crates are filed while King sleeps. A vehicle, a timed action or zombies around still wait.
 local function playerBusy(p)
     local b = false
-    if isFn(EmpireAutoChores, "busy") then pcall(function() b = EmpireAutoChores.busy(p) == true end) end
+    if isFn(EmpireAutoChores, "busy") then pcall(function() b = EmpireAutoChores.busy(p, true) == true end) end
     return b
 end
 

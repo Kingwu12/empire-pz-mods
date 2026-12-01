@@ -502,7 +502,19 @@ local function byName(list, nm) for _, r in ipairs(list or {}) do if r.name == n
 
 -- NPCWork's loop: pick, start, take, finish -- until PickNext says why not. TakeInputs false without a wait: the auto
 -- job is dropped and she picks again (NPC Crew's NPCWork)
+-- the base's read in first (a slice per tick since 2 Dec 2026: a worker picking before it is in gets no chain lines and
+-- picks again a moment later)
+local function settle(z)
+  M.baseFor(z)
+  for _ = 1, 100000 do
+    local any = false
+    for _ in pairs(M._reads) do any = true end
+    if not any then break end
+    fire("OnTick")
+  end
+end
 local function workRun(z, max)
+  settle(z)
   local b = z.brain
   local made = {}
   for _ = 1, (max or 40) do
@@ -521,7 +533,7 @@ local function workRun(z, max)
   return made, "max"
 end
 -- the base read anew (what the next game hour would read), for a test that changed storage by hand within the hour
-local function freshBase(z) for k in pairs(M._bc) do M._bc[k] = nil end; return M.baseFor(z) end
+local function freshBase(z) for k in pairs(M._bc) do M._bc[k] = nil end; settle(z); return M.baseFor(z) end
 -- the base read a slice per tick: ticks until no read is in progress (how many it took)
 local function reading() for _ in pairs(M._reads) do return true end return false end
 local function drain(max)

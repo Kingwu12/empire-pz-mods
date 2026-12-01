@@ -494,5 +494,100 @@ fireHour()
 expect("materials back: back at her bench", prog(wen) == "NPCWork")
 table.remove(Prod.Recipes.science)
 
+-- 10. (2 Dec 2026) King's log: base storage was read three times a game hour, each in one frame; this file's read (the
+--     sorter's list, a fresh sweep of the base, then every item) ran inside 63's hourly pass. Now it takes 75_CrewWork's
+--     read of the crew base (stand-in: storeOf returns a read built from the boxes; taken(bc, type) is how 75 hears a
+--     type was taken out) and never calls the sorter's list. Same restock as section 1.
+local function readOf(s, conts)
+  local bc = {key = "100,100,0", list = {}, byType = {}, zone = s.zone, reads = 0, refs = 0}
+  for _, c in ipairs(conts) do
+    local src = {c = c, key = key(c.x, c.y, 0, 1), x = c.x, y = c.y, z = 0}
+    bc.list[#bc.list + 1] = src
+    for _, it in ipairs(c.items) do
+      bc.reads, bc.refs = bc.reads + 1, bc.refs + 1
+      local e = bc.byType[it.ft] or {n = 0, items = 0, refs = {}}
+      bc.byType[it.ft] = e
+      e.n, e.items = e.n + 1, e.items + 1
+      e.refs[#e.refs + 1] = {s = src, it = it}
+    end
+  end
+  return bc
+end
+local function sharedScene()
+  reset()
+  local s = site(100, 100, {fishZone = {kind = "fish"}, bins = {{key = key(108, 100, 0, 1)}}})
+  local cr = cont("crate", 103, 100)
+  local fr = cont("fridge", 105, 100)
+  fill(fr, "Base.Steak", 7); fill(fr, "Base.Steak", 1, {fresh = false}); fill(fr, "Base.Steak", 1, {whole = false})
+  fill(fr, "Base.AnimalBone", 4)
+  local bn = fill(cont("crate", 108, 100), "Base.Salt", 5)
+  fill(bn, "Base.Hammer", 1, {fav = true}); fill(bn, "Base.BallPeenHammer", 1)
+  local far = fill(cont("fridge", 140, 100), "Base.Steak", 9)            -- outside the base zone: never taken from
+  local listCalls, took, asked, r = 0, {}, 0, {}
+  local bc = readOf(s, {fr, bn, far, cr})                                  -- her own crate is in 75's list too
+  local savedList = EmpireSortAll.storage.list
+  EmpireSortAll.storage.list = function(pl) listCalls = listCalls + 1; return rows end
+  EmpireCrewWork = {storeOf = function(st) asked = asked + 1; if r.noRead then return nil end return bc end,
+    taken = function(b, ft) took[ft] = (took[ft] or 0) + 1 end}
+  local hn = npc("Hana", {st = "hunting", crate = key(103, 100, 0, 1), site = s, skills = {fishing = 9},
+    plan = {HUNTER_PLAN[1], HUNTER_PLAN[2], {name = "Milk Cure", target = 2}}})
+  fireHour()
+  r.same = count(cr, "Base.Steak") == 6 and count(fr, "Base.Steak") == 3 and count(cr, "Base.Salt") == 3
+    and count(cr, "Base.AnimalBone") == 3 and count(cr, "Base.BallPeenHammer") == 1 and count(cr, "Base.Hammer") == 0
+    and #cr.items == 13 and count(far, "Base.Steak") == 9
+  r.line = lastLine("Crew jobs: Hana: restocked the crate: 3 Salt, 6 Steak, 3 AnimalBone, 1 BallPeenHammer") ~= nil
+  r.noList = listCalls == 0
+  r.took = took["Base.Steak"] == 1 and took["Base.Salt"] == 1 and took["Base.AnimalBone"] == 1
+    and took["Base.BallPeenHammer"] == 1
+  r.info = "items " .. #cr.items .. " list " .. listCalls .. " took " .. tostring(took["Base.Steak"])
+  -- the base's steaks used up, her crate emptied: the 9 in the fridge outside the base zone stay where they are
+  for i = #fr.items, 1, -1 do if fr.items[i].ft == "Base.Steak" then table.remove(fr.items, i) end end
+  cr.items = {}
+  bc = readOf(s, {fr, bn, far, cr})
+  fireHour()
+  r.zone = count(far, "Base.Steak") == 9 and asked >= 2
+  -- no read of the base since loading: this file's own read, as before (the sorter's list, once)
+  r.noRead, listCalls = true, 0
+  fill(fr, "Base.Steak", 6)
+  cr.items, md.EmpireCrewJobs, hn.program = {}, {}, {name = "NPCWork"}   -- back at her bench, short again
+  fireHour()
+  r.fallback = listCalls == 1
+  EmpireSortAll.storage.list = savedList
+  EmpireCrewWork = nil
+  return r
+end
+local sh = sharedScene()
+
+expect("75's read: the same restock as from the sorter's list (6 steak, 3 salt, 3 bones, the plain hammer)", sh.same)
+expect("75's read: the same console line", sh.line)
+expect("75's read: the sorter's list never called (no second read of the base)", sh.noList)
+expect("75's read: each type taken out told to 75 once (it checks those against the boxes)", sh.took)
+expect("75's read: a box outside the base zone in 75's list is never taken from", sh.zone)
+expect("75's read: no read of the base since loading, its own read as before", sh.fallback)
+local function reload(src69)
+  EmpireCrewRestock = nil
+  assert(load(src69, "69_CrewRestock"))()
+  R = EmpireCrewRestock
+end
+local SMU = {
+  {"69 reads storage itself again", "    bs = sharedStore(rp, site)\n    if bs then", "    bs = nil\n    if bs then",
+    function(x) return x.noList end},
+  {"75 not told what was taken", "            for ft in pairs(bs.took) do pcall(W.taken, bs.bc, ft) end\n", "",
+    function(x) return x.took end},
+  {"boxes outside the base zone taken from", "            if inside and listed then", "            if listed then",
+    function(x) return x.zone end},
+}
+for _, mu in ipairs(SMU) do
+  local a, b = SRC:find(mu[2], 1, true)
+  local ok = a ~= nil and SRC:find(mu[2], b + 1, true) == nil
+  expect("mutation '" .. mu[1] .. "' applies", ok)
+  if ok then
+    reload(SRC:sub(1, a - 1) .. mu[3] .. SRC:sub(b + 1))
+    local okR, x = pcall(sharedScene)
+    expect("mutation '" .. mu[1] .. "' caught", not (okR and mu[4](x)))
+  end
+end
+reload(SRC)
+
 realprint(string.format("%d checks, %d failed", n, fails))
 if fails > 0 then os.exit(1) end

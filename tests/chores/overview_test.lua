@@ -100,6 +100,7 @@ local function placedCan(x, y, cap)
   local c = cont("can", {cap = cap, ctype = "AmmoCan", allow = function(it) return it.p.getDisplayCategory == "Ammo" end})
   local canItem = obj({getType = "AmmoCan", getFullType = "Base.AmmoCan", getModData = {}, getInventory = c}, "InventoryContainer")
   sqAt(x, y, 0).wobjs[#sqAt(x, y, 0).wobjs + 1] = obj({getItem = canItem})
+  function c:getContainingItem() return canItem end   -- as in the game: a placed can's inventory belongs to the item
   WORLD.named.can = c
   return c
 end
@@ -409,6 +410,48 @@ do
   click(magsLeaf.visible and magsLeaf or weapons.btn)
   click(win.closeBtn)
 end
+
+-- ===================== rowOf and sweepBox read as the list reads (2 Dec 2026) =====================
+-- 54_CrewQoL's auto label now takes its boxes from the crew's base read and asks the sorter rowOf for each one inside
+-- sweepBox, in place of a second sweep through Storage.list. Every box must read the same both ways: kind, label,
+-- tags, whether it can be tagged (a placed ammo can: never), and lie inside the sweep box.
+local function tagKey(t) local k = {}; for c in pairs(t or {}) do k[#k + 1] = c end; table.sort(k); return table.concat(k, ",") end
+local function rowsAgree(St)
+  base()
+  local rows, box, bad = St.list(P), St.sweepBox(P), {}
+  if #rows ~= 5 then bad[#bad + 1] = #rows .. " rows" end
+  for _, r in ipairs(rows) do
+    local q = St.rowOf(r.c, r.x, r.y, r.z)
+    if not q then bad[#bad + 1] = r.c.name .. ": no row"
+    elseif q.kind ~= r.kind or q.tagText ~= r.tagText or q.canTag ~= r.canTag or tagKey(q.tags) ~= tagKey(r.tags) then
+      bad[#bad + 1] = r.c.name .. ": " .. tostring(q.kind) .. "/" .. tostring(q.tagText) .. "/" .. tostring(q.canTag)
+        .. " vs " .. tostring(r.kind) .. "/" .. tostring(r.tagText) .. "/" .. tostring(r.canTag)
+    end
+    if not (box and r.x >= box[1] and r.x <= box[2] and r.y >= box[3] and r.y <= box[4] and r.z >= box[5] and r.z <= box[6]) then
+      bad[#bad + 1] = r.c.name .. " outside the sweep box"
+    end
+  end
+  return #bad == 0, table.concat(bad, "; ")
+end
+local agree, why = rowsAgree(S)
+expect("rowOf reads every listed box as the list does (the placed ammo can: placed, cannot be tagged); all inside sweepBox",
+  agree, why)
+local MUTANTS_R = {
+  {"a placed can taggable through rowOf", "tagText = tagText, tags = nil, canTag = not st.placedAmmo }", "tagText = tagText, tags = nil, canTag = true }"},
+  {"rowOf blind to placed cans", "    if item ~= nil then\n        local t = \"\"", "    if false then\n        local t = \"\""},
+}
+for _, mu in ipairs(MUTANTS_R) do
+  local a, b = SRC:find(mu[2], 1, true)
+  if not a then expect("rowOf mutation '" .. mu[1] .. "' applies", false)
+  else
+    local okLoad = pcall(function() assert(load(SRC:sub(1, a - 1) .. mu[3] .. SRC:sub(b + 1), "EmpireSortAll_Client"))() end)
+    local caught = okLoad and (rowsAgree(EmpireSortAll.storage) == false)
+    expect("rowOf mutation '" .. mu[1] .. "' is caught", caught)
+  end
+end
+assert(load(SRC, "EmpireSortAll_Client"))()
+if type(SRC3) == "string" and #SRC3 > 0 then assert(load(SRC3, "EmpireSortAll_Config"))() end
+assert(load(SRC2, "EmpireSortAll_Overview"))()
 
 realPrint(string.format("%d checks, %d failed", n, fails))
 if fails > 0 then error(fails .. " checks failed") end
