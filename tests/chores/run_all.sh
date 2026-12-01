@@ -90,6 +90,7 @@ run basestorage $Q/52_BaseStorage.lua tests/chores/basestorage_test.lua $Q/19_Fi
 run loothaul    $Q/53_LootHaul.lua tests/chores/loothaul_test.lua
 run eventtimer  $Q/01_EventTimer.lua tests/chores/eventtimer_test.lua
 run carlag     $Q/03_CarLag.lua tests/chores/carlag_test.lua $Q/01_EventTimer.lua
+run cardoor    $Q/04_CarDoor.lua tests/chores/cardoor_test.lua
 # Needs the vanilla loot tables (not shipped here): VANILLA_ITEMS=<42.22.2>/media/lua/server/Items
 if [ -n "${VANILLA_ITEMS:-}" ]; then
   run stockpiles EmpireStockpiles/42/media/lua/server/Items/EmpireStockpiles.lua tests/chores/stockpiles_test.lua \
