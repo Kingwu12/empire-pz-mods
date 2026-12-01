@@ -270,8 +270,8 @@ expect("F food first: all kinds, meals from 76's count, its stock", mdl.free[1] 
   and mdl.free[1].label == "Food (all kinds)" and near(mdl.free[1].parts[1].v, 5) and mdl.free[1].stock == 40)
 local order = {}
 for _, r in ipairs(mdl.free) do order[#order + 1] = r.key end
-expect("F the order: food, then the food goods, water, fuel, the rest", table.concat(order, ",") == "food,Base.Bass,Base.Lollipop,water,Base.Log,Base.Nails",
-  table.concat(order, ","))
+expect("F the order: food, then the food goods, fuel, the rest; water is its own row, not one that comes in free",
+  table.concat(order, ",") == "food,Base.Bass,Base.Lollipop,Base.Log,Base.Nails" and mdl.water == by["water"], table.concat(order, ","))
 local bass = by["Base.Bass"]
 expect("F bass: 4 in, 3 eaten, 1 banked; building up (never red)", near(bass.inD, 4) and near(bass.outD, 3)
   and bass.parts[1].key == "eaten" and near(bass.parts[1].v, 3) and bass.parts[#bass.parts].key == "banked"
@@ -292,6 +292,22 @@ expect("F water in litres: carried 14.4 l (12 drinks of 1.2 l), 8.4 l drunk; no 
   near(water.inD, 14.4) and near(water.outD, 8.4) and water.state == nil
   and water.parts[1].key == "drunk" and near(water.parts[1].v, 8.4) and water.label == "Water (litres)",
   tostring(water.inD) .. " " .. tostring(water.outD))
+-- the one water figure (2 Dec 2026): 76's economy().water perDay is the row's a day, its today the litres drunk today
+local function wrow(w) return L.model(data({econ = {food = {avg = 5, today = 5, stock = 40}, water = w}})).water end
+local w1 = wrow({perDay = 24, today = 7.5, realistic = true, crew = 12, read = true, stockL = 60, daysLeft = 2.5})
+expect("F water: a day is 76's one figure (24 l, not the books' 8.4), today the litres drunk today, bar drunk the same",
+  w1 and near(w1.dayL, 24) and near(w1.outD, 24) and near(w1.todayL, 7.5) and near(w1.parts[1].v, 24) and near(w1.scale, 24)
+  and near(w1.inD, 14.4) and w1.src[1].label == "Carrying water", w1 and tostring(w1.dayL))
+expect("F water: 60 l stored, 2.5 days: amber (the Hands off card's 5 days), days kept", w1.state == "down" and w1.tone == "warn"
+  and w1.alarm and near(w1.days, 2.5) and near(w1.stock, 60))
+local w2 = wrow({perDay = 24, today = 7.5, realistic = true, crew = 12, read = true, stockL = 36, daysLeft = 1.5})
+expect("F water: 1.5 days: red (the Hands off card's 2 days)", w2.state == "short" and w2.tone == "bad")
+local w3 = wrow({perDay = 24, today = 7.5, realistic = true, crew = 12, read = true, stockL = 480, daysLeft = 20})
+expect("F water: 20 days: no alarm", w3.state == nil and not w3.alarm and near(w3.days, 20))
+local w4 = wrow({perDay = 24, today = 7.5, realistic = true, crew = 12, read = true, endless = true, endlessWhat = "taps",
+  stockL = 60, daysLeft = nil})
+expect("F water: running taps: no stock, no days, no alarm, endless", w4.endless and w4.stock == nil and w4.days == nil
+  and w4.state == nil and not w4.alarm and w4.tone == "ok")
 expect("F a bench good: Planks, Logs 4 -> 8, its stock", (function()
   for _, b in ipairs(mdl.bench) do
     if b.key == "Base.Plank" then return near(b.madeD, 8) and b.inputs[1].label == "Log" and near(b.inputs[1].v, 4) and b.stock == 30 end
@@ -491,7 +507,11 @@ DAY = 113
 week(113, 119, {dry = true})
 DAY = 120
 local m10 = L.model(data({today = 120}))
-expect("J water off: no water row comes in free, and nothing red about it", m10.byKey["water"] == nil)
+expect("J water off: no water row comes in free, the crew still drink (8.4 l a day), and nothing red about it", (function()
+  for _, r in ipairs(m10.free) do if r.key == "water" then return false end end
+  local w = m10.water
+  return w ~= nil and near(w.dayL, 8.4) and near(w.inD, 0) and w.state == nil and not w.alarm and #w.src == 0
+end)())
 -- 20 crew, 400 goods in the base: the snapshot keeps to the busiest 60
 reset()
 for k = 3, 9 do
@@ -543,6 +563,12 @@ local function probe(src)
     local fr = L.model(data({econ = {food = realFood()}})).byKey.food
     EmpireCrewHunger = keepH
     if not (fr and near(fr.meals.avg, 16) and fr.state == "short" and near(fr.days, 1.4)) then return false end
+    -- (f) water: 76's one figure is the row's a day, today the litres drunk, and never a row that comes in free
+    local mw = L.model(data({econ = {food = {avg = 5, today = 5, stock = 40}, water = {perDay = 24, today = 7.5,
+      realistic = true, crew = 12, read = true, stockL = 60, daysLeft = 2.5}}}))
+    local w = mw.water
+    if not (w and near(w.dayL, 24) and near(w.todayL, 7.5) and near(w.parts[1].v, 24)) then return false end
+    for _, r in ipairs(mw.free) do if r.key == "water" then return false end end
     return true
   end)
   return ok2 and res == true
@@ -558,6 +584,9 @@ local MUTANTS = {
   {"(e) realistic hunger: the food's days from the pieces, not 76's foodDays", "local days = real.days", "local days = row.days"},
   {"(e2) realistic hunger: 76's meal count, not the calories", "meals = { avg = meals(f.kcalAvg) or num(f.avg)",
    "meals = { avg = num(f.avg)"},
+  {"(f) the water row's a day from the books, not 76's one figure", "local dayL = num(w.perDay) or per(", "local dayL = nil or per("},
+  {"(f2) the water row's today what was carried, not drunk", "local todayL = num(w.today) or", "local todayL = (xt and freeOf(xt)) or"},
+  {"(f3) water back under what comes in free", 'if ft ~= "?" and ft ~= "water" and', 'if ft ~= "?" and'},
 }
 for _, mu in ipairs(MUTANTS) do
   local a, b2 = SRC:find(mu[2], 1, true)

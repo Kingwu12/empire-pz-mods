@@ -685,23 +685,28 @@ Empire menu > Crew economy. One wide window (1180 x 720), a header and two tabs.
     big crew with few here eats little. When that is why the food number is low, the line adds "Food: crew near you
     33% of the time." and its hover has the full reason (76's foodWhy and foodWords).
   - **Comes in free:** one row per good the crew gather or scavenge: fishing, logging (the forester and the wood
-    yard), farming, animals (eggs, milk), carrying water, and each salvage trade's finds ("Scavenged (salvage)"). Each
+    yard), farming, animals (eggs, milk), and each salvage trade's finds ("Scavenged (salvage)"). Each
     row: the good and where it comes from, how many a day (today small under it), a bar split by where it goes (eaten,
-    drunk, each bench in its own shade, banked), stock, and its state. Each bar is scaled to that good's own flow,
+    each bench in its own shade, banked), stock, and its state. Each bar is scaled to that good's own flow,
     never to the biggest good. An amber mark on the bar: more goes out than comes in, the rest comes out of stock.
     Order: "Food (all kinds)" first (eaten = 76's meal count, the number the header shows, and "13 meals a day" under
-    its name), then each food, water, fuel, then the rest by flow. Past 8 lines the rest fold into "and N more, all
+    its name), then each food, fuel, then the rest by flow. Past 8 lines the rest fold into "and N more, all
     building up" with **Show**; rows that are short or drawing down always stay, and a sweet found once folds before
     the logs do.
   - **States:** building up (green), steady (grey), drawing down with the days the stock lasts (amber), short at 3
     days or less (red). A surplus is never red. Days are counted only for food as a whole and for a good a bench or
     a job works: one food on its own never counts down, since the crew eat whatever food there is (a lollipop they
-    snack on shows "drawing down", never "used up in 2 days"; the Food row counts the days for all of it). Water (in
-    litres) has no state: taps, wells and rain are not counted in it; how long the stored water lasts is on the Hands
-    off tab (84_CrewThirst). A bench row's state is its own good's; the material that runs
+    snack on shows "drawing down", never "used up in 2 days"; the Food row counts the days for all of it). A bench row's state is its own good's; the material that runs
     down first is the coloured line under it, and that row moves to the top with a stripe in the material's colour.
     One wording per list: when one row's "drawing down, 12 days" does not fit the column, every row says "12 days
     left".
+  - **Water** (2 Dec 2026): its own section after Comes in free (water is drunk, not gathered for the benches), one
+    row "Water (litres)" (84_CrewLedger.waterRow) on the same columns: where it comes from ("from the taps", "from a
+    well", "from storage", and "Carrying water" when a member carries it), the litres the crew drink a day with today
+    small under it, a bar of what is drunk ("drunk 16 l"), the stored litres, and the state: "taps: endless" / "a well:
+    endless" (green), "3.3 days left" (amber under 5 days, red under 2: the Hands off card's FOOD_CARD_DAYS and
+    FOOD_RED_DAYS), "not read yet". Its hover: "The crew of 8 drink 16 l a day; 8 l so far today." plus the taps, the
+    stored litres and their days, and what the carriers bring in.
   - **Food under realistic hunger (84_CrewHunger):** the Food row's second line is the meals by calories, "16 meals a
     day (17,600 kcal)" or as much of it as fits (76's `kcalAvg` over `EmpireCrewHunger.meals`, 1,100 kcal a meal), and
     its days left are 76's `foodDays()` (the calories in storage over the whole crew's need, read once by 76's
@@ -868,10 +873,16 @@ read them.
 - **Books (76):** every drink (any member) is booked in litres: `noteDrank(brain, day, litres)` adds `r.water` (litres)
   and `r.wn` (drinks with litres). 76 holds its own drink count back while 84_CrewThirst's call runs (`_busy`), so a
   drink is booked once. A drink booked before this, or one whose litres could not be read, counts as 1.2 l (`litresOf`,
-  the unit 84_CrewLedger has always used). The header: "Water: 1.3 l today, 4.8 l a day"; the inputs row "Water
-  (litres)"; the "Water a day" tile in litres (its hover: the taps or well, or the stored litres and their days);
-  the ledger's water row in litres (gathered water is still kept
-  in drinks of 1.2 l and shown x 1.2).
+  the unit 84_CrewLedger has always used).
+- **One water figure** (2 Dec 2026, "what the windows say must match what the crew do"): `EmpireCrewEconomy.waterOf`
+  (76) makes the window's water once, in `economy().water`: `perDay` is 84_CrewThirst's model, the crew x 2 l (0 when
+  NeedsRateMult is 0), or without 84_CrewThirst the books' 7-day average (today's before a whole day); `today` is the
+  litres drunk so far today, from the books. Every place reads it: the "Water" tile ("16 l a day"; "taps: endless" or
+  "a well: endless" when they run, never a number that looks like stock; "needs off"; "not counted yet"; its hover:
+  "The crew of 8 drink 16 l a day; 8 l so far today." and the taps, or the stored litres and their days), the Hands off
+  card or line (the window hands it `econ.water`), the Economy tab's Water row, and 76's header text (not drawn; "Water: 8 l today,
+  16 l a day"). The water the carriers bring in is only in the row's "Carrying water" and its hover, never the a-day
+  figure. crewui_test section W draws both tabs from one state and checks the figure is the same in every place.
 - **How long the water lasts** (`EmpireCrewThirst.days()`): a tap on running water (getFluidAmount 10000, NPC Crew's
   W.ENDLESS_CAP, Water.lua:2136, :2242) or a well among the base's water spots: free and endless. Else the clean water
   in the base's water spots (NPC Crew's `SpotsCached(site).bathroom`, as last scanned, never a scan: barrels) plus
@@ -881,10 +892,10 @@ read them.
   (the pipe flag): after the shutoff it reports its leftover (20 / 20 / 100 l in NPC Crew's notes, Routine.lua:1775),
   and when plumbed the level of its barrel, and the two can't be told apart, so the card errs on fewer days; dirty
   water; a lake (tainted).
-- **Hands off water card (76):** right after the food. "Water for 3.3 days: 20 l stored, the crew of 3 drink 6 l a
+- **Hands off water card (76):** right after the food. "Water for 3.3 days: 53 l stored, the crew of 8 drink 16 l a
   day." Under 5 days it is a card that needs you (no button: only King can fill barrels or bring water); under 2 days
-  it is red. Nothing at all: "No water for the crew: none stored, no running tap or well; the crew of 3 drink 6 l a
-  day." (red). 5 days or more: a Water line, "for 26.6 days (160 l stored, the crew of 3 drink 6 l a day)". Taps:
+  it is red. Nothing at all: "No water for the crew: none stored, no running tap or well; the crew of 8 drink 16 l a
+  day." (red). 5 days or more: a Water line, "for 26.6 days (426 l stored, the crew of 8 drink 16 l a day)". Taps:
   "the taps run: free and endless"; a well: "a well: free and endless"; needs off: "NPC Crew's needs are off: the crew
   don't drink"; before 75's first read: "storage not read yet". The card's tip: "Each crew member drinks 2 l a day.
   Counted: clean water in the base's barrels and in water bottles in storage. Fill rain barrels or bring water. Taps on

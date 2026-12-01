@@ -76,7 +76,7 @@ PICKS = {
     "hands_800x600_Large_hard_end": "39-hands-off-long-names-scrolled-to-the-end.png",
     "hands_1280x800_Medium_nocrew": "40-hands-off-no-crew.png",
     # realistic water (84_CrewThirst, 2 Dec 2026): the red water card under the food card, the Water line under the
-    # Food line at large text, the taps line, the "Water a day" tile in litres
+    # Food line at large text, the taps line and tile, the Economy tab's Water row (one figure: 8 crew x 2 l = 16 l)
     "hands_1280x800_Medium_demo_water": "w1-hands-off-water-card-1280x800-medium.png",
     "hands_800x600_Large_demo_waterline": "w2-hands-off-water-line-800x600-large.png",
     "hands_1280x800_Medium_demo_taps": "w3-hands-off-taps-1280x800-medium.png",

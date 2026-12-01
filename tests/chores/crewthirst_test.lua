@@ -612,6 +612,23 @@ do
   expect("5 the economy's water: 1.34 l today, 2 drinks, 20 l stored, 3.3 days, realistic",
     near(w.today, 1.34) and w.drinks == 2 and near(w.stockL, 20) and near(w.daysLeft, 20 / 6) and w.realistic == true
     and near(w.needL, 6), w.today)
+  expect("5 the one water figure: perDay is the model's 6 l (3 crew x 2 l), not the books' 1.34 l", near(w.perDay, 6), w.perDay)
+  -- the window hands its economy() to Hands off: the card says the window's figure, never one of its own
+  local v = E.handsOff(PLAYER, {water = {realistic = true, crew = 3, perDay = 6, today = 1.34, read = true, stockL = 9,
+    daysLeft = 1.5}})
+  local c = waterNeed(v)
+  expect("5 the card from the window's water (9 l, 1.5 days), not a read of its own (20 l)", c and c.text
+    == "Water for 1.5 days: 9 l stored, the crew of 3 drink 6 l a day.", c and c.text)
+  local hl = select(3, E.headerLines({crew = 3, water = w}))
+  expect("5 the header line: today and the one figure", hl:find("Water: 1.3 l today, 6 l a day", 1, true) ~= nil, hl)
+end
+do
+  -- NPC Crew's needs off: perDay 0 (nobody drinks), not the books' last average
+  base({spots = {barrel(20)}, byType = {}, mult = 0})
+  local b = CREW[1].b
+  E.noteDrank(b, nil, 0.84)
+  local w = E.economy(7, true).water
+  expect("5 needs off: the one figure is 0 l a day", w.perDay == 0, w.perDay)
 end
 
 -- =========================== L. mutations (the checks catch a broken file) ===========================
@@ -761,6 +778,22 @@ expect("L mutation: the water card put first -> the after-the-food check fails",
   E.foodCard = function() return {need = {text = "Food for 1 day", key = "food"}} end
   local v = E.handsOff(PLAYER)
   return v.needs[1].key ~= "food"
+end)())
+expect("L mutation: the one water figure from the books, not the model -> the 6 l check fails", (function()
+  boot({src76 = mutate("if w.realistic and tonumber(w.crew) then w.perDay", "if false then w.perDay", SRC2)})
+  for i = 1, 3 do npc("M" .. i) end
+  local _, sp = place(21, 20, barrel(20)); SPOTS.home = {sp}
+  STORES[1] = {site = "home", water = true, byType = {}}
+  E.noteDrank(CREW[1].b, nil, 0.84)
+  return not near(E.economy(7, true).water.perDay, 6)
+end)())
+expect("L mutation: the water card reads its own water, not the window's -> the 9 l check fails", (function()
+  boot({src76 = mutate("if not (type(w) == \"table\" and w.realistic) then", "if true then", SRC2)})
+  for i = 1, 3 do npc("M" .. i) end
+  local _, sp = place(21, 20, barrel(20)); SPOTS.home = {sp}
+  STORES[1] = {site = "home", water = true, byType = {}}
+  local c = waterNeed(E.handsOff(PLAYER, {water = {realistic = true, crew = 3, perDay = 6, read = true, stockL = 9, daysLeft = 1.5}}))
+  return not (c and c.text:find("9 l stored", 1, true))
 end)())
 expect("L mutation: the console line every game start -> the once check fails", (function()
   boot({src = mutate("        if M._said then return end\n", "")})
