@@ -358,6 +358,16 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   identity check, someone else's crew ignored); one `[EmpireCrewAway]` line per change (went away with post, distance, loaded,
   in base; came back with time away), one "still missing" line after 3 checks at a loaded post in base; quiet without NPC
   Crew, on a client, or with a throwing cache. Not checked: that entry.post is filled on the real save.
+- `crewpresence_test.lua` (82_CrewPresence, SRC2 = 76 for its hook line): with King in the base, a member missing 30 s at a
+  loaded post inside the base and over 25 tiles away is rebuilt through NPC Crew's BeginRestore (old id parked first, one
+  line with name, post, distance), two a pass, five tries then one give-up line; left alone near (NPC Crew's own sweep),
+  outside the base, unloaded, follower, loot run, downed, taken at save, dismissed, not mine, riding, pending, warmup,
+  King outside, multiplayer; the 30 s start again after King leaves. Bring here: a worker set to follow goes back to the
+  job through SetAuto / ApplyOrder / SetOrder (Stay, no cursor) / SendHome once in a crew base and 20 s on, a Follow by
+  hand or another order keeps them as ordered, a rebuild by Bring here notes nothing, the note survives a reload. New
+  recruits (after this file came in) sent to relax after half an hour in a crew base, once; Follow by hand, any order,
+  out of the base or asleep handled. The window row: words and Give a job / Back to work buttons, 76's own bench step,
+  downed, workers and out-of-range rows untouched; no she or her. 13 mutations. Not checked: the real engine's rebuild.
 - `solarbase_test.lua` (73_SolarBase): a running battery bank on a painted base tile puts a generator position on every
   painted base tile (both floors, far pieces, not farm or outside tiles, never a square holding a generator); one ON line,
   no duplicates on later passes; bank stopped -> exactly our positions removed (engine and fuel-generator positions kept),

@@ -941,6 +941,7 @@ function M.workerRows()
                     if KIND_OK[kind] and not (kind == "idle" and row.kind ~= "idle") then row.kind = kind end
                 end
             end
+            if isFn(EmpireCrewPresence, "row") then pcall(EmpireCrewPresence.row, row, b, z, prog, raw) end   -- 82: Follow/Stay
             -- made today and in 7 days
             local per = d and d.who[uid] or nil
             row.today = today and madeList(per, today, today) or {}

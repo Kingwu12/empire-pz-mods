@@ -224,15 +224,16 @@ Your calls: the crew's base should be the base you defined, it should reach some
 - **Your bed is yours.** The bed you sleep in becomes yours and the crew keeps off it. Sleep in another bed and that one is yours instead. Right-click a bed: "Empire: My bed (crew keep off)" marks it, "Empire: Let the crew use this bed" shares it. A crew member you gave your bed in the crew's window loses it and takes a free bed, so put enough beds in the crew quarters.
 - **Not seen in play yet.** The `[EmpireCrewBase]`, `[EmpireCrewFarm]` and `[EmpireKingsBed]` lines in console.txt say what happened each time.
 
-## Why crew show as "away" (30 Nov, night)
+## Why crew show as "away" (30 Nov, night; fixed 1 Dec)
 
 You asked why survivors sometimes show "away" ("Out of range - waiting where you left them") when they never left the base.
 
-- **"Away" only means the game isn't running that crew member right now.** NPC Crew marks a card away whenever her body isn't loaded. Nobody is deleted: tonight's log has no crew removed.
+- **"Away" only means the game isn't running that crew member right now.** NPC Crew marks a card away whenever that member's body isn't loaded. Nobody is deleted: the 30 Nov log has no crew removed.
 - **When you're far away it's normal.** After a trip the base isn't loaded until you come back, so everyone there shows away for a moment.
-- **The case that looks like a bug:** if her body fails to load back in, NPC Crew rebuilds her at her post, but only when you are within 25 tiles of that post. Your base is about 87 by 72 tiles, so someone posted on the far side can stay missing while you're at the other end.
-- **What to do:** walk to where she was posted and wait about 10 seconds, or press "Bring here / unstick" on her card in the crew roster.
-- **To find the real cause:** our pack now writes one console line each time a crew member goes away or comes back (`[EmpireCrewAway]`): where her post is, how far you are, whether that spot is loaded, and whether you're in the base. It changes nothing in the game. I'll read these lines after you next play.
+- **The bug, now fixed:** when a body failed to load back in, NPC Crew only rebuilt that member at their post while you stood within 25 tiles of it, and your base is about 87 by 72 tiles. Your 1 Dec log showed it: posts 36 and 42 tiles from you stayed missing while the near ones came back. Now, while you are in the base, our pack rebuilds anyone whose post is in the base and loaded once they have been missing for 30 seconds, through NPC Crew's own rebuild.
+- **What you do now:** nothing. A post at the far edge of the base comes back once you are close enough for that spot to load. "Bring here / unstick" on a roster card still works, and a worker you bring over goes back to their job by themselves about 20 seconds after they reach the base. Press Follow on their card if you want them to keep following you.
+- **New recruits:** they follow you at first. After half an hour in the base they go relax there and the hourly job pass gives them a job. Press Follow on their card to keep one with you. In the Crew economy window, anyone following you or staying put says so, with a "Give a job" button.
+- **In console.txt:** `[EmpireCrewPresence]` lines say each rebuild (name, post, how far), each worker put back after Bring here and each recruit sent to relax. The `[EmpireCrewAway]` lines still say who went away and when they came back.
 
 ## Crew hands off: one store, crates set for you, animals set up (1 Dec, night)
 

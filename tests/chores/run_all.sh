@@ -78,6 +78,7 @@ run crewplanner $Q/80_CrewPlanner.lua tests/chores/crewplanner_test.lua $Q/63_Cr
 run kat1      $Q/70_Kat1Suspension.lua tests/chores/kat1_test.lua
 run solarconnect $Q/71_SolarMapBuildings.lua tests/chores/solarconnect_test.lua
 run crewaway   $Q/72_CrewAwayWatch.lua tests/chores/crewaway_test.lua
+run crewpresence $Q/82_CrewPresence.lua tests/chores/crewpresence_test.lua $Q/76_CrewEconomy.lua
 run solarbase  $Q/73_SolarBase.lua tests/chores/solarbase_test.lua
 run houserules $Q/77_HouseRules.lua tests/chores/houserules_test.lua
 run hordenight $Q/74_HordeNight.lua tests/chores/hordenight_test.lua
