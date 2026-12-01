@@ -388,6 +388,14 @@ local r0, w0 = Prod.PickNext(miaZ, mia)
 expect("C too hungry right now: no work line, 'too hungry to work'", r0 == nil and w0 == "workhungry")
 mia.prodPause = w0
 expect("C status: too hungry to work", Prod.StatusText(mia) == M.PAUSE.workhungry.text)
+-- 84_CrewThirst (2 Dec 2026): thirst has its own words, not "too hungry"
+mia.needs.hunger = 0; mia.needs.thirst = 92
+local r1, w1 = Prod.PickNext(miaZ, mia)
+expect("C too thirsty right now: no work line, 'too thirsty to work'", r1 == nil and w1 == "workthirsty", w1)
+mia.prodPause = w1
+expect("C status: too thirsty to work -- needs water first", Prod.StatusText(mia) == M.PAUSE.workthirsty.text
+  and M.PAUSE.workthirsty.text == "Too thirsty to work -- needs water first.")
+mia.needs.thirst = 0
 mia.needs.hunger = 0; mia.needs.fatigue = 95
 expect("C too tired right now: 'too tired to work'", select(2, Prod.PickNext(miaZ, mia)) == "worktired")
 mia.needs.fatigue = 0
@@ -675,7 +683,9 @@ local function miaDay2(src)
     b.prodPlan = {{name = "9x19mm (Marz)", target = 1000}}
     M.member(b, z).bal = 9
     if Prod.PickNext(z, b) ~= nil then return false end
-    b.needs.hunger = 0
+    b.needs.hunger, b.needs.thirst = 0, 95
+    if Prod.PickNext(z, b) ~= nil then return false end
+    b.needs.thirst = 0
     local okS = Prod.Start(z, "reloading", byName(Prod.Recipes.reloading, "9x19mm (Marz)"), 10)
     if not (okS and b.prodJob.qty == 3) then return false end
     b.prodJob.finishHour = W + 1
@@ -690,7 +700,8 @@ expect("J the mutation scenario passes on the real source", miaDay2(SRC) == true
 local MUT = {
   {"no points taken for a batch", "m.bal = (tonumber(m.bal) or 0) - cost", "m.bal = (tonumber(m.bal) or 0)"},
   {"no taking turns", "for k = 1, #work do if work[k].name == last then start = k + 1 end end", ""},
-  {"no hunger gate", "if nd.hunger >= CFG.STARVING or nd.thirst >= CFG.STARVING then return \"workhungry\" end", ""},
+  {"no hunger gate", "if nd.hunger >= CFG.STARVING then return \"workhungry\" end", ""},
+  {"no thirst gate", "if nd.thirst >= CFG.STARVING then return \"workthirsty\" end", ""},
   {"her plan not put back", "            brain.prodPlan = plan\n            M._inPick = false", "            M._inPick = false"},
   {"Produce not capped", "qty = math.min(math.max(1, floor(tonumber(qty) or 1)), can)", ""},
   {"a running batch charged again", "if waiting and job.finishHour ~= nil then", "if job and job.finishHour ~= nil then"},

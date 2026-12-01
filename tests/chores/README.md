@@ -296,6 +296,22 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   damage-check dice (condition with the fraction carried between trees, head condition breaking the axe, sharpness making
   more blows), Axeman, NoGearWear, a break mid-tree (the tree keeps its lost health; a spare from the bag finishes it).
   102 checks, 21 mutations.
+- `crewthirst_test.lua` (84_CrewThirst + 76_CrewEconomy; 2 Dec 2026): realistic water, 2 l a day, against a stand-in
+  of NPC Crew's Needs, Routine (DrinkInInventory, DrinkFromInventory with DRINK_SIP and DRINK_FLOOR, DrinkAt with its
+  vessel, well, tap and sink branches), Water and Base.SpotsCached. The numbers (166.7 a day, 0.012 l a point, 0.84 l
+  at 70), the console line once, one wrapper a call, multiplayer installs nothing. The rise: 83.3 in 12 hours at
+  NeedsRateMult 1 and 2.5 and NeedsFactor 0.6, off at 0, a follower who isn't recruited at NPC Crew's own 2.0, Rate put
+  back (also when Update throws). The bag: 0.84 l over two bottles in NPC Crew's order with its floor left, one drink
+  booked once in litres, a part when the bag runs dry (no loop), relaxing 0.48 l, a follower's own sip, points that
+  expire after 1 s, DRINK_SIP put back when NPC Crew throws. A spot: a barrel, a barrel's last 0.3 l (25 points, then
+  marked empty, no walk back), a running tap, a well, a sink plumbed to a barrel, a sink's leftover, a dry sink
+  ("empty": nothing booked), BanditBrain.Get throwing or no body. The stock: barrels plus 75's bottle litres; pipe-flag
+  fixtures, dirty and empty barrels left out; taps and wells endless; not read; needs off; a new base; counted at most
+  every 5 s. The Hands off card (line, amber, red, nothing, taps, well, needs off, not read; after the food) and 76's
+  economy water. 96 checks, 22 mutations (among them: NeedsRateMult or affinity not divided out, every follower at 2 l,
+  NPC Crew's sip kept, one bottle a drink, the measured litres ignored, a running tap giving nothing, an empty source
+  booked, 76 booking twice, taps counted as stored, pipe-flag fixtures or dirty water counted, the card at any days or
+  never red, the console every game start).
 - `crewui_test.lua` (78_CrewEconomyUI + 76_CrewEconomy, 63_CrewAutoJobs, npccrew_standin, 84_CrewLedger): the Crew
   economy window's layout. Every drawText / drawRect /
   drawRectBorder, button, box and the portrait recorded with its absolute rect, text measured as characters x a per-font

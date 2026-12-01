@@ -511,15 +511,19 @@ missed days are settled in one go when the body is back at the base.
   days 2-4 makes the same 120 nails and keeps the same 1.74 points as working those days live.
 - **Food and water:** the rates come from one function, `needRates` in 81. Hunger rises 140 a day, 84_CrewHunger's
   (`EmpireCrewHunger.dayRise()`, below; at NeedsRateMult 0 nothing). Without 84: NPC Crew's own 1.2 a game hour x
-  NeedsRateMult (28.8 a day at 1) and the old bill (one piece a meal, below). Thirst rises at NPC Crew's rate, read from
-  its own tables (Needs.Rate.thirst 2.0 a game hour in 3.14.93.1, x NeedsRateMult: 48 a day at 1; NPC Crew's needs not
-  readable: nothing charged). Every time hunger reaches NPC Crew's eat point for a worker (NeedsCritical 70) the member
+  NeedsRateMult (28.8 a day at 1) and the old bill (one piece a meal, below). Thirst rises 166.7 a day, 84_CrewThirst's
+  (`EmpireCrewThirst.dayRise()`, see Realistic water; at NeedsRateMult 0 nothing). Without 84_CrewThirst: NPC Crew's
+  rate, read from its own tables (Needs.Rate.thirst 2.0 a game hour in 3.14.93.1, x NeedsRateMult: 48 a day at 1; NPC
+  Crew's needs not readable: nothing charged). Every time hunger reaches NPC Crew's eat point for a worker (NeedsCritical 70) the member
   eats one meal out of base storage: piece after piece in NPC Crew's order (FoodRules: what the member may eat, the one
   that spoils first) until the calories cover the hunger (70 points is 1,100 kcal), at most 40 pieces; the last piece
   only in part when it holds more than is still needed (84's `eatPart`: the rest stays in the box, a pot of stew feeds
-  several meals); a piece with no calories is a full meal. That is 2 meals a day. A drink is one from a base water spot
-  (NPC Crew's own list: a lake or a well costs nothing, a barrel or a piped sink gives 1.2 l x thirst / 100), about
-  every 1.5 days at mult 1. No food or no water: the need keeps rising, and 75's rule takes the work (hungry or thirsty:
+  several meals); a piece with no calories is a full meal. That is 2 meals a day. Every time thirst reaches 70 the member
+  drinks at a base water spot (NPC Crew's own list, `SpotsCached(site).bathroom`, clean water only by its CleanWaterAt:
+  a running tap, a well or a lake costs nothing, a barrel or a sink gives NPC Crew's 1.2 l x thirst / 100, 0.84 l at
+  70). With 84_CrewThirst a drink takes off only the points its litres are worth (a barrel's last 0.3 l: 25 points)
+  and the member drinks again at the next spot: 2 l a day, about 2.4 drinks. (Until 2 Dec 2026 81 read a "water" list
+  NPC Crew doesn't have, so a member away never drank.) No food or no water: the need keeps rising, and 75's rule takes the work (hungry or thirsty:
   lower wellbeing; 90: no work that day). The brain's needs are not written back: the body comes back with the needs
   it had when it left.
 - **Goods** go into the box the sorter picks (75's homeFor over base storage, never a fridge). No box with room: that
@@ -669,7 +673,7 @@ Empire menu > Crew economy. One wide window (1180 x 720), a header and two tabs.
 - **Header:** crew count, how many are working, idle, unwell and away; meals eaten a day (7-day average, by calories
   with 84: "Food: 3 meals a day (7-day), food for about 1.4 days (6,120 kcal in storage)"), and how many days the food
   the crew may eat in base storage lasts the whole crew at 2 meals a day each (red under 3 days); the top three goods
-  per day; drinks of water. A "Work days: ON/OFF" switch at the right.
+  per day; the water drunk, in litres ("Water: 1.3 l today, 4.8 l a day"). A "Work days: ON/OFF" switch at the right.
 - **Workers tab:** one row per crew member: name, job (trade and bench tier, or base job), status (working on what, or
   idle / unwell / away and why: "points spent", "shelves full", "no materials", "short of materials", "starving", "no
   bench"...), trade skill and days to the next level, work points today and left, wellbeing with its reasons, and what
@@ -698,8 +702,9 @@ Empire menu > Crew economy. One wide window (1180 x 720), a header and two tabs.
   - **States:** building up (green), steady (grey), drawing down with the days the stock lasts (amber), short at 3
     days or less (red). A surplus is never red. Days are counted only for food as a whole and for a good a bench or
     a job works: one food on its own never counts down, since the crew eat whatever food there is (a lollipop they
-    snack on shows "drawing down", never "used up in 2 days"; the Food row counts the days for all of it). Water has
-    no state: wells, lakes and rain are not counted. A bench row's state is its own good's; the material that runs
+    snack on shows "drawing down", never "used up in 2 days"; the Food row counts the days for all of it). Water (in
+    litres) has no state: taps, wells and rain are not counted in it; how long the stored water lasts is on the Hands
+    off tab (84_CrewThirst). A bench row's state is its own good's; the material that runs
     down first is the coloured line under it, and that row moves to the top with a stripe in the material's colour.
     One wording per list: when one row's "drawing down, 12 days" does not fit the column, every row says "12 days
     left".
@@ -762,7 +767,7 @@ once which are on: "5 of 5 NPC Crew deliveries booked (catch, harvest, eggs, log
 | A fisher, farmer, animal keeper or forester putting a good into the fish, yield, intake or dung crate | `BanditsNPC.Storage.MoveItem` (Storage.lua:557); the crate's role from `Production.CrateRole` (Production.lua:6068) | that job's good, 1 per item moved. Tools, bags, vessels and seeds are not counted |
 | Fish the catch-up puts straight into the crate | `BanditsNPC.Fishing.Deposit` (Fishing.lua:2181) | fishing |
 | A bundle of logs stacked in the wood yard ("holzplatz") | `BanditsNPC.Persistence.Consumed` (ForestJob.lua:4574, :4613) | logging, each kind in the bundle. Covers the forester's own trip and the wood yard's carry spells (82) alike |
-| The water carrier filling a barrel; the animal keeper's milk barrel | `BanditsNPC.Water.PourInto` (Programs.lua:7609, Water.lua:3141) | water in drinks (NPC Crew's 1.2 l, Routine.lua:1848), measured in the barrel; milk in litres |
+| The water carrier filling a barrel; the animal keeper's milk barrel | `BanditsNPC.Water.PourInto` (Programs.lua:7609, Water.lua:3141) | water measured in the barrel, kept in drinks of NPC Crew's 1.2 l (Routine.lua:1847) and shown in litres; milk in litres |
 | Eggs put straight into the crate or left at its door | `BanditsNPC.Livestock.NestCollect` (LivestockEggs.lua:918) | animal keeping. Eggs carried in the bag are counted when they go into the crate |
 | A batch with no materials on a scavenging line (75's SCAV) | `EmpireCrewEconomy.noteJob`, wrapped (its body untouched) | scavenged, by trade |
 | A batch with materials | the same wrap | which trade used which material for what |
@@ -811,10 +816,7 @@ Crew's functions (nothing of NPC Crew is edited). All the numbers are in 84 (`DA
   food spot (Routine.IsDeadFood) until food is in it again (looked into at most every 5 s, 64 spots remembered).
 - **Hunger 100:** NPC Crew does nothing at 100 ("needs in this mod have NO mechanical consequence", Routine.lua). The
   profile says Hungry from 45 and Starving from 75; 75_CrewWork lowers wellbeing and gives no work points from 90.
-- **Thirst is not changed:** NPC Crew's 2.0 a game hour (48 a day at mult 1); a worker drinks at 70, about 0.69 drinks
-  a day (1.2 a day while relaxing at 40); each drink takes 100 off. A bag sip is 0.5 l, a tap or barrel 1.2 l x
-  thirst / 100 (0.84 l at 70): about 0.6 l a day. A realistic 2 l a day would be about 167 a day (6.9 an hour) with the
-  tap rule, about 2.4 drinks a day, with sips sized by thirst. Not built: King's call.
+- **Thirst:** realistic too since 2 Dec 2026, 2 l a day (84_CrewThirst, next section).
 - **Books (76):** each piece is booked with its calories (`noteAte(..., kcal)`), a part with its calories only. The
   food line reads "Food: N meals a day", with the calories in the hover. `M.economy().food` carries `kcalToday`,
   `kcalAvg`, `stockKcal`, `needKcal` and `crew`; `M.foodKcal()` is the calories of the food the crew may eat in base
@@ -834,6 +836,96 @@ Crew's functions (nothing of NPC Crew is edited). All the numbers are in 84 (`DA
   points until food is in storage again. The food card counts NPC Crew's own crew list (Squad.Collect).
 - Test: `tests/chores/crewhunger_test.lua` (83 checks, with mutations), plus the H section of `crewcatchup_test.lua`,
   the food line of `crewplanner_test.lua` and the food card of `crewui_test.lua`.
+
+## Realistic water: 2 l a day (84_CrewThirst, 2 Dec 2026)
+
+King: "yes make water realistic", done the way hunger was. NPC Crew 3.14.93.1 raises thirst 2.0 a game hour
+(shared/BanditsNPCNeeds.lua:34, x NeedsRateMult, x the affinity factor, :481-482), a member drinks at 70 (40 while
+relaxing, BanditsNPCRoutine.lua:685-695), and each drink takes 100 off whatever it held (BanditsNPCPrograms.lua:5155
+from the bag, :5261 at a water spot): about 0.6 l a day. 84_CrewThirst changes that for King's recruited crew only, by
+wrapping NPC Crew's functions (nothing of NPC Crew is edited). All the numbers are in 84_CrewThirst; 75, 76, 78 and 81
+read them.
+
+- **One number:** `DAY_LITRES = 2.0` a game day. NPC Crew's own litres for a thirst point: its drink at a source is
+  1.2 l at thirst 100 (Routine.lua:1847), 0.012 l a point (`L_PT`). Thirst rises 166.7 points a day (6.94 a game
+  hour); a drink at 70 is 0.84 l: about 2.4 drinks a day, one about every 10 hours. Relaxing (drink point 40): drinks of
+  0.48 l, more often, the same 2 l.
+- **The rise:** Needs.Update is wrapped; while it runs, `Rate.thirst` is set so the rise is 6.94 an hour whatever
+  NeedsRateMult and the affinity factor are (both divided out), then put back. NeedsRateMult 0 stays NPC Crew's "needs
+  off": nobody gets thirsty and the water card says so.
+- **A drink at a water spot:** Routine.DrinkAt already draws 1.2 l x thirst / 100 (Routine.lua:1847-1849) out of a
+  barrel (moveFluidToTemporaryContainer) or a sink (useFluid, :1785). The source is measured before and after; NPC
+  Crew's -100 right after it (Needs.Reduce, within 1 s) becomes the litres in points. A barrel with 0.3 l left gives
+  25 points and the member stays thirsty (45); NPC Crew's next pass finds the barrel empty (CleanWaterAt false,
+  MarkDeadWater for 2 minutes) and ends the routine, so nobody walks back to it. A tap on running water, a well and a
+  lake don't go down: there the litres NPC Crew asked for count.
+- **A drink from the bag:** Routine.DrinkFromInventory runs with `DRINK_SIP` set to the litres still needed (NPC Crew
+  reads it at call time, Routine.lua:1517, :1733), bottle after bottle in NPC Crew's own order (DrinkInInventory: the
+  least full first, :1702), at most 8 bottles, until the thirst is paid or the bag is dry. NPC Crew still leaves its
+  0.05 l in each bottle (`DRINK_FLOOR`, :1522). NPC Crew's -100 becomes the litres drunk in points.
+- **The water really leaves:** the barrel, the sink, the barrel a sink is plumbed to, the bottle. NPC Crew's own calls
+  take it out; nothing in 84_CrewThirst moves water.
+- **No water:** NPC Crew's own rules, unchanged, no penalty added. An empty source answers "empty" and is marked dead
+  for 2 minutes (Routine.lua:25-46); CleanWaterAt calls it "none" (:1605-1690), so it is not picked again. No clean
+  spot and a dry bag: NPC Crew's bark "I'm thirsty, but there's no clean water here and nothing to drink in my bag."
+  and no walk (:1117-1134). At thirst 100 NPC Crew does nothing ("needs in this mod have NO mechanical consequence",
+  :255-262). 75_CrewWork gives no work points from 90, now with its own words ("Too thirsty to work -- needs water
+  first.", 76: "resting: too thirsty to work, needs water"), about 13 hours after the last drink (45 hours before).
+- **Books (76):** every drink (any member) is booked in litres: `noteDrank(brain, day, litres)` adds `r.water` (litres)
+  and `r.wn` (drinks with litres). 76 holds its own drink count back while 84_CrewThirst's call runs (`_busy`), so a
+  drink is booked once. A drink booked before this, or one whose litres could not be read, counts as 1.2 l (`litresOf`,
+  the unit 84_CrewLedger has always used). The header: "Water: 1.3 l today, 4.8 l a day"; the inputs row "Water
+  (litres)"; the "Water a day" tile in litres (its hover: the taps or well, or the stored litres and their days);
+  the ledger's water row in litres (gathered water is still kept
+  in drinks of 1.2 l and shown x 1.2).
+- **How long the water lasts** (`EmpireCrewThirst.days()`): a tap on running water (getFluidAmount 10000, NPC Crew's
+  W.ENDLESS_CAP, Water.lua:2136, :2242) or a well among the base's water spots: free and endless. Else the clean water
+  in the base's water spots (NPC Crew's `SpotsCached(site).bathroom`, as last scanned, never a scan: barrels) plus
+  clean water in bottles in base storage (75_CrewWork's one storage read sums each type's litres, `e.water`, through
+  `EmpireCrewThirst.itemLitres`: Water or CarbonatedWater, clean by NPC Crew's FluidClean), over 2 l x the crew (NPC
+  Crew's Squad.Collect, the away members too). Counted again at most every 5 s. Not counted: a sink, toilet or bath
+  (the pipe flag): after the shutoff it reports its leftover (20 / 20 / 100 l in NPC Crew's notes, Routine.lua:1775),
+  and when plumbed the level of its barrel, and the two can't be told apart, so the card errs on fewer days; dirty
+  water; a lake (tainted).
+- **Hands off water card (76):** right after the food. "Water for 3.3 days: 20 l stored, the crew of 3 drink 6 l a
+  day." Under 5 days it is a card that needs you (no button: only King can fill barrels or bring water); under 2 days
+  it is red. Nothing at all: "No water for the crew: none stored, no running tap or well; the crew of 3 drink 6 l a
+  day." (red). 5 days or more: a Water line, "for 26.6 days (160 l stored, the crew of 3 drink 6 l a day)". Taps:
+  "the taps run: free and endless"; a well: "a well: free and endless"; needs off: "NPC Crew's needs are off: the crew
+  don't drink"; before 75's first read: "storage not read yet". The card's tip: "Each crew member drinks 2 l a day.
+  Counted: clean water in the base's barrels and in water bottles in storage. Fill rain barrels or bring water. Taps on
+  running water, or a well, are free and endless."
+- **Away (81):** the same: 166.7 a day, each drink at a base water spot paid by its litres (a barrel's last part pays
+  its points only, then the next spot), clean water only (NPC Crew's CleanWaterAt), booked in litres on its day.
+- **Multiplayer:** nothing is installed (the server moves the water).
+- **Console:** once a session, `[EmpireCrewThirst] realistic: 2 l a day, 6.94 a game hour, NeedsRateMult 1` (or
+  "NeedsRateMult 0: NPC Crew's needs are off, the crew never get thirsty"); a function it could not find is named on
+  the same line ("-- not found: ...").
+- **The day of a member (lifecycle):**
+  - King at the base, awake: thirst rises 6.94 an hour; a drink about every 10 hours at the nearest clean spot, or
+    from the bag.
+  - King asleep: the crew sleep 22:00-6:00 (81_CrewSleep). NPC Crew's Update runs while the bodies are loaded and
+    thirst keeps rising in bed (only fatigue stops): 8 hours add 55.6, so a member who lies down above 44 is at 100 by
+    morning (NPC Crew does nothing at 100; 75 gives no work points from 90 until the member drinks). Hunger works the
+    same way.
+  - King away (bodies unloaded): Update skips the time without a body; 81 charges the days when the body is back, by
+    litres from the base's water spots, never twice.
+  - A member with no body (away, a far post): the need is frozen; the card still counts the member, who drinks on
+    return.
+  - Reload: the hooks go on again at load (idempotent); a drink's points wait 1 s and are not saved; thirst is NPC
+    Crew's own saved need; the books are in ModData.
+  - Taps on vs off (King's save shuts water and power on day 120): before, a tap on running water is free and endless
+    and the card says so. After, the taps give their leftover and go dry; the card counts the barrels and bottles and
+    says how many days. Rain barrels are the long-term water.
+  - Barrels frozen in winter: NPC Crew has no frozen-water handling in its water code (Routine, Water); 84 counts a
+    barrel by its fluid amount. Not seen in the game whether B42 freezes a barrel or stops drinking from it.
+  - A new base with no water: no spots and no bottles: a red card "No water for the crew"; the crew drink from their
+    bags, then bark and stay thirsty, and do no work from 90.
+  - Fast-forward: the rise is per game hour (dtH), so it follows game time at any speed; drinks happen on NPC Crew's
+    routine passes.
+- Test: `tests/chores/crewthirst_test.lua` (96 checks, 22 mutations), plus the W section of `crewcatchup_test.lua`, the
+  water read in `crewpipes_test.lua`, the litres in `crewecon_test.lua` and `crewledger_test.lua`, the thirst gate in
+  `crewwork_test.lua` and the water card in `crewui_test.lua`.
 
 ## Work areas (63_CrewAutoJobs + 78, 1 Dec 2026)
 
@@ -1153,15 +1245,43 @@ tiles west of the base: "i never sent hm out? he is the forester wtf?". A fix he
 after a real session shows it: no "not rebuilt at their post" giving up after 5 tries, and no member whose post sits
 far outside the base unless King sent them. On 2 Dec the 1 Dec fix failed in the real game: NPC Crew refused every
 rebuild of members whose post was an upstairs bed (6116,5248,1, 6116,5250,1, 6083,5260,1), "no reason given", 5 tries
-each, then gave up.
+each, then gave up. The 2 Dec fix moves such a post to the nearest free floor beside it.
+A member who can't be brought back says so on their card, in plain words, with what King can do and a button that does
+it. Never a silent give-up.
 
 - **Missing at a loaded post.** NPC Crew rebuilds a missing member only when you stand within 25 tiles of their post
   (BanditsNPCPersistence.lua:9347 RESTORE_NEAR, a local in its sweep). While you are inside an Empire base, a member
   whose post is in that base, loaded, and more than 25 tiles from you is rebuilt after 30 real seconds missing: the
   sweep's own old-id parking, then P.BeginRestore (:5372), the same two steps as the roster card's "Bring here" for a
   member with no body. BeginRestore keeps its checks (warmup, already here, a neutral copy, a safe tile, the copy
-  net). Followers, downed, riding, taken at save and pending members are NPC Crew's. Two a pass, a pass at most every
-  5 s on EveryOneMinute, five tries a member a session.
+  net). Followers, downed, riding and pending members are NPC Crew's. Within 25 tiles, or taken at save (the sweep
+  builds those at any distance), the sweep goes first and ours tries only after 90 s missing. Two a pass, a pass at
+  most every 5 s on EveryOneMinute.
+- **Posts nobody can stand on (2 Dec).** King's 2 Dec console: six members posted on upstairs beds (6116,5248,1 three
+  of them, 6116,5250,1 two, 6083,5260,1 one) were refused five times each, "no reason given", while posts on open floor
+  came back. Root cause: NPC Crew writes the body's tile as the post (postFor, Persistence:776-805); a sleeper's
+  program is NPCStay with no stay spot, so the post becomes the bed tile when the cell unloads while they sleep.
+  BeginRestore builds only on Nav.IsSafeSquare (isFree(false) and a floor, BanditsNPCNav.lua:68), which a bed fails,
+  and its one fallback (vanilla AdjacentFreeTileFinder, closest to you) found nothing safe either, so it returned a
+  bare false (Persistence:5668-5677). Its own sweep fails the same way and stops after 30 tries (:9680, :9742). Now,
+  every pass (in the base or not, never in NPC Crew's warmup), a missing member whose loaded post is not free floor,
+  has someone standing on it, or is another missing member's post gets the nearest free floor within 4 tiles, walking
+  only between tiles you can step between (canReachTo: no wall, same level), each on a tile of their own, sorted by
+  id. The saved post is changed for good (it is ModData, so a reload keeps it), so NPC Crew's sweep and Bring here use
+  it too. One console line a move: old post, why, new post. Downed members' posts are left alone (83 and NPC Crew).
+  A member rebuilt beside their bed walks back into it from the sleep block (81 never writes posts; P.Record writes
+  the post again from the body while it is loaded).
+- **Not back: the reason, then one try a minute (2 Dec).** A refusal says NPC Crew's own answer and the plain words
+  ("a copy of them that left your crew stands there", "no free floor by their post", "NPC Crew could not make their
+  body"; an answer we don't know shows as NPC Crew said it). Five quick tries, one a pass; then one a minute while
+  King is in the base, never giving up. After the fifth, one line says so with what happens next, and the member's
+  card in the crew window (76's away card, wrapped from 82's install: no edit to 76) reads "Not back: <why>" with what
+  King can do and a **Bring here** button (NPC Crew's P.Unstuck: builds them next to King, job kept; works out of
+  range). A card with its own button (Help up) keeps it. A changed reason is said once; the same one isn't repeated.
+- **Bring here on a sleeper (2 Dec).** A member asleep in the sleep block of their shift plan (NPCRoutine to bed) who
+  is brought is noted "back to bed": 20 s after reaching the base at night, Schedule.ApplyBlock puts the sleep block
+  back (NPC Crew's own door). If the morning comes first, the note is dropped and their day block gives the job back.
+  The card says "back to bed once they stand in the base" with a **Back to bed** button.
 - **Bring here keeps the job.** NPC Crew's Bring here sets a member in the world to follow you (:10282). The file wraps
   P.Unstuck: a worker it turns into a follower goes back to the job once in a crew base (NPC Crew's AtBase) and 20 s
   on: Production.SetAuto for a bench, Interact.ApplyOrder for the other jobs, SetOrder for Stay and Guard (the saved
@@ -1178,9 +1298,14 @@ each, then gave up.
 - **Not covered:** a post in a cell that isn't loaded (it comes back when you get close enough), other bases than the one
   you stand in, members followed by hand on purpose. 80's plan never moves a member told to stay (shown "Staying put"
   under No change).
-- `crewpresence_test.lua` (90 checks, 13 mutations). Not checked in the game: that a body rebuilt past 25 tiles never
-  meets a second copy from Bandits' population (NPC Crew's copy net is made for this, and Bring here already rebuilds
-  at any distance); that EmpireBases and NPC Crew's AtBase agree on where the base is; the 30 s and 20 s waits.
+- `crewpresence_test.lua` (156 checks, 29 mutations; the 2 Dec bed case is section Q, King's upstairs as a mock with
+  walls, beds and a dresser, and its BeginRestore refuses an unsafe post with a bare false as the real one does).
+  `crewui_test.lua` draws the not-back card at four sizes (previews s1-s4 from `tools/dev/crewui_preview.py`). Not
+  checked in the game: that a body rebuilt past 25 tiles never meets a second copy from Bandits' population (NPC
+  Crew's copy net is made for this, and Bring here already rebuilds at any distance); that EmpireBases and NPC Crew's
+  AtBase agree on where the base is; the 30 s, 20 s and 90 s waits; that the game's canReachTo and isFree read beds,
+  walls and doors as the mock does; that BeginRestore accepts the moved tile; that a member rebuilt beside a bed
+  walks back into it at night.
 
 ## Stuck, downed and tool-less crew (76 statusOf, 83_CrewHelpUp, 80 to-dos; 1 Dec 2026)
 
@@ -1256,12 +1381,17 @@ doesn't stay in storage) is NPC Crew's, and which of our movers triggers it in t
   (a reload mid-settle); Squad.Collect's cost once a tick while a settle runs; NPC Crew's FoodRules, water spots
   (Base.SpotsCached right after a load), Water.IsVessel / IsEndless / HasFluid, moveFluidToTemporaryContainer, useFluid
   and IsoFlagType.waterPiped; Production.StockOf saying "not sure" while boxes load; the frame cost of the sorter's
-  homeFor and AddItem for a batch. Tainted water is drunk like clean water.
+  homeFor and AddItem for a batch. Away, only clean water is drunk (NPC Crew's CleanWaterAt).
 - 84_CrewHunger in the real game: that `Food:multiplyFoodValues` scales calories as well as hunger on a B42.22 food
   (read in NPC Crew's notes on the jar, not seen), and that a part-eaten bag piece comes back from ConsumedUse "h" after
   a reload with its calories; NPC Crew taking the "refused" end for an empty crate as its source says; the hooks
   firing in the live mod (NPC Crew called through its tables); NeedsRateMult read once a second (a sandbox change
   shows within a second); a member out of food staying hungry and kept from work at 90 as 75 says.
+- 84_CrewThirst in the real game: a tap on running water reporting 10000 and useFluid not lowering it, and a barrel
+  going down by what DrinkAt moved (NPC Crew's notes on the bytecode, Water.lua:2239-2242, not seen); NPC Crew reading
+  DRINK_SIP at call time and calling Needs.Reduce right after a drink (read in its source); the fluid type strings
+  "Water" and "CarbonatedWater" on a B42.22 bottle; SpotsCached holding the base's water spots after a load; a frozen
+  barrel in winter; the water card's days after the shutoff (sinks' leftovers are not counted).
 - The hourly cost (2 Dec 2026), which the mocks cannot measure: real getTimestampMs timings and Kahlua's speed, so the
   4 ms slices and the EventTimer numbers above are expected, not seen; a real base of 23000 items; `instanceof(item,
   "Food")` and 76's calories as 75 reads them (`foodKcal` from the reads, as of the last read); the sorter's `rowOf`
