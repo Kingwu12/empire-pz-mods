@@ -1337,7 +1337,8 @@ function UI.buildDetail()
         y = L.infoY
         local made = madeText(r)
         local n = self:infoLine(y, "Made today", made, #(r.today or {}) > 0 and C.text or C.dim,
-            "Today: " .. made .. ". This week: " .. ((#(r.week or {}) > 0) and M.madeText(r.week, 8) or "nothing") .. ".",
+            "Today: " .. made .. ". This week: " .. ((#(r.week or {}) > 0) and M.madeText(r.week, 8) or "nothing") .. "."
+                .. (r.caught and (" While you were away, " .. r.caught .. ".") or ""),
             L.made2 and 2 or 1)
         y = y + (n - 1) * m.fh + L.tight
         if L.short then

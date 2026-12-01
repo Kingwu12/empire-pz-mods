@@ -337,6 +337,29 @@ expect("C goods made booked per trade", day.made.reloading["SWMG.556x45_Bullet"]
 expect("C materials used booked", day.used["Base.Venison"] == 1)
 expect("C what each worker made", E.state().who["u-mia"]["10"]["SWMG.556x45_Bullet"] == 20)
 expect("C a job that isn't a table books nothing", E.noteJob(mia, nil, "reloading") == false)
+-- a day she was away (81_CrewCatchUp): books on that day, never on a day the books no longer keep or still to come
+E.noteJob(mia, {output = "SWMG.556x45_Bullet", count = 7, inputs = {}}, "reloading", nil, 8)
+E.noteAte(mia, "Base.CannedBeans", true, 8); E.noteDrank(mia, 8)
+local d8 = E.state().days["8"]
+expect("C a past day: the batch, the meal (an away meal) and the drink go to that day", d8 and d8.made.reloading["SWMG.556x45_Bullet"] == 7
+  and d8.ate["Base.CannedBeans"] == 1 and d8.ateAway == 1 and d8.drank == 1 and E.state().who["u-mia"]["8"]["SWMG.556x45_Bullet"] == 7
+  and day.made.reloading["SWMG.556x45_Bullet"] == 20)
+expect("C a day too old or still to come books nothing", E.noteAte(mia, "Base.CannedBeans", true, 2) == false
+  and E.noteDrank(mia, 11) == false and E.state().days["2"] == nil and E.state().days["11"] == nil)
+-- gathered goods (no inputs) by base job
+expect("C noteGathered: fish and water booked by job, and to the worker", E.noteGathered(mia, "fish", "Base.Bass", 3)
+  and E.noteGathered(mia, "fish", "Base.Bass", 2) and E.noteGathered(ruby, "water", "water", 4)
+  and day.got.fish["Base.Bass"] == 5 and day.got.water.water == 4 and E.state().who["u-mia"]["10"]["Base.Bass"] == 5
+  and E.state().who["u-ruby"]["10"].water == 4)
+local okG, resG = pcall(function()
+  return { E.noteGathered(nil, "fish", "Base.Bass", 3), E.noteGathered(mia, "fish", "Base.Bass", 0),
+    E.noteGathered(mia, "fish", "Base.Bass", -2), E.noteGathered(mia, "fish", "Base.Bass", "lots"),
+    E.noteGathered(mia, "fish", "Base.Bass", 0 / 0), E.noteGathered(mia, "fish", nil, 1), E.noteGathered({}, "fish", "Base.Bass", 1) }
+end)
+local allNo = okG
+for i = 1, 7 do if not okG or resG[i] ~= false then allNo = false end end
+expect("C noteGathered: no brain, a bad count or no item books nothing and throws nothing", allNo and day.got.fish["Base.Bass"] == 5,
+  tostring(resG))
 
 -- ===================== D. the economy: in, out, net, days of food =====================
 local function seedBooks()

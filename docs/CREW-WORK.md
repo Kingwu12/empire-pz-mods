@@ -420,6 +420,61 @@ The old material lines stay in each trade's list for anyone who wants them, and 
 - The "Work days: ON/OFF" switch in the Crew economy window (default ON; `EmpireCrewWork.toggle`). OFF hides every work
   line: no free goods.
 
+## While you're away (81_CrewCatchUp, 1 Dec 2026)
+
+King: "also teh crew away thing is kinda fucked beacuse they stop logging when im away... like do they still do the
+jbo? didnt we say we can fake it by sure we dont render it but it all calculates after them rendering in?"
+
+A crew member's body exists only while the base is loaded. Without a body NPC Crew runs nothing for that member: no
+bench, no needs (its needs stop without a body, shared/BanditsNPCNeeds.lua), and 75 grants no work points. Now the
+missed days are settled in one go when the body is back at the base.
+
+- **Which days:** game days strictly between the last day the member was loaded (81 stamps every loaded member every
+  ten minutes) and today, that 75 never granted (75 keeps the granted days, `m.gd`). The day they left and the day they
+  are back are live days. Away means no body (Squad.Collect gives no zombie), also while King stands in the base and
+  the post is too far for NPC Crew to rebuild the body (25 tiles).
+- **At most 7 days** (`CAP_DAYS`): 75's ledger and the window's averages are 7-day ones, and one settle stays small.
+- **Each day as live:** 75's own daily grant (`dayPoints`: skill, wellbeing, bench; starving, parched or exhausted: no
+  points), spent the way a live pick spends: the standing order and the trade's chain lines, a line only under its keep
+  target, a batch costs goods x 10 / rate, a pipeline line's inputs off base storage (75's canMake, liveCheck,
+  pipeCharge: the same takes as live), the trade's fallback line when short, at most 72 batches a day (24 h at 20
+  minutes a batch). What is left joins the balance (at most the carry cap). Skill grows as live. Tested: the smith away
+  days 2-4 makes the same 120 nails and keeps the same 1.74 points as working those days live.
+- **Food and water:** hunger and thirst rise at NPC Crew's rate, read from its own tables (Needs.Rate: 1.2 and 2.0 a
+  game hour in 3.14.93.1, x NeedsRateMult: 28.8 and 48 a day at 1; NPC Crew's needs not readable: nothing charged). The
+  bill is worked out in one function, `needRates` in 81: a more realistic food bill changes there. At NPC Crew's eat point for a worker (NeedsCritical 70) one food comes out of base storage
+  (NPC Crew's FoodRules: what the member may eat, the one that spoils first; a piece is a full meal) or one drink from
+  a base water spot (NPC Crew's own list: a lake or a well costs nothing, a barrel or a piped sink gives 1.2 l x thirst
+  / 100). At mult 1 that is a meal about every 2.4 days and a drink about every 1.5 days. NPC Crew's "about once a day"
+  is a relaxing member's (eat point 40). No food or no water: the need keeps rising, and 75's rule takes the work
+  (hungry or thirsty: lower wellbeing; 90: no work that day). The brain's needs are not written back: the body comes
+  back with the needs it had when it left.
+- **Goods** go into the box the sorter picks (75's homeFor over base storage, never a fridge). No box with room: that
+  line stops for the day ("room in base storage").
+- **The books (76):** each batch, meal and drink is booked on the day it was for (noteJob, noteAte and noteDrank take
+  the day), so the 7-day averages count those days. A meal is booked as an away meal (`noteAte(brain, ft, true, day)`:
+  also in `r.ateAway`), so the window's "meals a day each, near you" leaves it out. Members who are not settled (below) have nothing on those days.
+  `noteGathered(brain, jobKey, fullType, n, day)` books goods gathered for free by base job (water as "water", in
+  drinks); nothing settled here calls it yet.
+- **Never twice:** the member is stamped to today before anything is paid. The days to settle and the progress (the day
+  reached, the points left, what was made) are saved with the member's record and moved on a batch at a time, so a save
+  and a reload in the middle carry on. Settled days join the granted days, so no grant pays them again. 75 never grants
+  a member with no body (the crew window's row only peeks). A body gone again mid-settle stops it; the rest waits.
+- **Spread over ticks:** it waits for a base read started after the return (sliced), then does about 4 ms of work a
+  tick (at most 40 steps). Its OnTick handler is on only while a settle runs; a tick over 20 ms says so.
+- **What King sees:** one console line per member (`[EmpireCrewCatchUp] Sam Smith: 96 h away, days 2-4 settled, made
+  120 nails, ate 0, drank 0; short of: nothing`), one note over his head, "While you were away: Sam made 120 nails
+  (short of ...)" (3 names at most, then "N more worked (crew window)"), "While you were away: 2 horde nights came to
+  the base" when 74 ran any, and the settle in the crew window's Made today tip for a day.
+- **Not settled, and why:** fishing (NPC Crew settles a fisher's missed casts itself, Fishing.lua CatchUp); cook and
+  other NPC Crew material lines (their inputs come from the crate through NPC Crew's own take, with food ages and
+  tools); the hunter's fresh meat (it would be minted days late into a box that is not cold: "not made" on the
+  console); the forester, farmer and animal keeper (vanilla trees, crops and animals: no rate to copy, and the game
+  moves crops and animals on with the clock while unloaded); junk breakdown, bird feeders and nitre beds (hourly chores
+  of a loaded base); 63's base jobs. Nothing spawns: no zombie, no NPC, no raid. Singleplayer: a multiplayer client
+  does nothing.
+- Test: `tests/chores/crewcatchup_test.lua` (67 checks, 10 mutations).
+
 ## The Crew economy window (76_CrewEconomy)
 
 Empire menu > Crew economy. One wide window (1180 x 720), a header and two tabs.
@@ -765,3 +820,8 @@ doesn't stay in storage) is NPC Crew's, and which of our movers triggers it in t
 - EmpireSortAll's `Storage.homeFor` and vanilla's effective capacity choosing the box for a new item (tested against
   mocks), and NPC Crew dropping an auto job whose TakeInputs says no (read in its source).
 - NPC Crew's livestock reads (the Animals tab rule "manure" per zone and the base default, the manure crate key).
+- The catch-up (81) in the real game: that a save keeps the member's record and the base boxes from the same moment
+  (a reload mid-settle); Squad.Collect's cost once a tick while a settle runs; NPC Crew's FoodRules, water spots
+  (Base.SpotsCached right after a load), Water.IsVessel / IsEndless / HasFluid, moveFluidToTemporaryContainer, useFluid
+  and IsoFlagType.waterPiped; Production.StockOf saying "not sure" while boxes load; the frame cost of the sorter's
+  homeFor and AddItem for a batch. Tainted water is drunk like clean water.
