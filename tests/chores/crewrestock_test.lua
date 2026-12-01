@@ -136,6 +136,7 @@ end
 local pickCalls = 0
 function Prod.PickNext(z, b)
   pickCalls = pickCalls + 1
+  if b.workPause then return nil, b.workPause end      -- 75_CrewWork's gate (wrapPick): "workdone", "workhungry" ...
   local plan = Prod.Plan(b)
   if #plan == 0 then return nil, "noplan" end
   local crate, outstanding = Prod.CrateOf(b), false
@@ -461,6 +462,29 @@ local got8 = {}
 for _, l in ipairs(lines8) do got8[#got8 + 1] = l.name .. "=" .. l.target end
 expect("targets: painkillers 8 batches (16), antibiotics 8 (8), gunpowder 4 (8)",
   table.concat(got8, ",") == "Painkillers=16,Antibiotics=8,Gunpowder Batch=8")
+
+-- 9. (1 Dec 2026) crew work days: a work line (no inputs) is never restocked; her points spent -> a base job until
+--    tomorrow; too hungry -> she stays at her bench (NPC Crew's routine feeds her)
+reset()
+S = site(100, 100, {fishZone = {kind = "fish"}})
+crate = cont("crate", 103, 100)
+fridge = row(fill(cont("fridge", 105, 100), "Base.Disinfectant", 6), "fridge")
+Prod.Recipes.science[#Prod.Recipes.science + 1] = {name = "Painkillers (work)", output = "Base.Pills", outCount = 2, inputs = {}}
+local wen, wenZ = npc("Wen", {st = "science", crate = key(103, 100, 0, 1), plan = {{name = "Painkillers (work)", target = 20}}, site = S})
+wen.workPause = "workhungry"
+fireHour()
+expect("work line: nothing carried to her crate for a line with no inputs", #crate.items == 0 and count(fridge, "Base.Disinfectant") == 6)
+expect("too hungry: she stays at her bench", prog(wen) == "NPCWork" and not called("Wen:OrderFish"))
+wen.workPause = "workdone"
+fireHour()
+expect("points spent: she takes a base job (fishing), bench, crate and lines kept", prog(wen) == "NPCFish" and wen.prodAuto == true
+  and wen.prodCrate == key(103, 100, 0, 1) and wen.prodPlan[1].target == 20)
+expect("points spent: console says why",
+  lastLine("Wen -> fishing (her trade: done for today (work points spent), back to her bench tomorrow)") ~= nil)
+wen.workPause = nil
+fireHour()
+expect("next day, points back: back at her bench", prog(wen) == "NPCWork")
+table.remove(Prod.Recipes.science)
 
 realprint(string.format("%d checks, %d failed", n, fails))
 if fails > 0 then os.exit(1) end

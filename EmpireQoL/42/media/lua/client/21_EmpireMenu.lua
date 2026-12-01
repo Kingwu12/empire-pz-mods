@@ -14,7 +14,7 @@
 --   ACTIONS in four columns (the menu closes and the action runs, unless it is a base-zone step):
 --     Base      Sort, Reorganize, Pack ammo, Storage overview, Base storage, Food store room, Set the base here /
 --               Add this area, Horde night tonight
---     Crew      Give the crew jobs, Gear up, Label boxes, Crew area = Empire base, Crew report; You: Find an item,
+--     Crew      Give the crew jobs, Gear up, Label boxes, Crew area = Empire base, Crew economy; You: Find an item,
 --               Loot corpses, Top off mags
 --     Vehicle   Unload, Haul the building, Move the load, FIX, Quick repair, Quick replace, Unstick, Check, Delete
 --     Travel    Travel window, Save a waypoint, Home / Back; Cheats: Item list, Spawn vehicle, Spawn furniture,
@@ -240,7 +240,7 @@ local COLUMNS = {
         { label = "Crew area = Empire base", tip = "Redraws the crew's base area from your Empire base and its yard now.",
           ok = function() return has("EmpireQoL_CrewAutoBase") and EmpireCrewBase ~= nil and EmpireCrewBase.ready() end,
           run = function(p) EmpireQoL_CrewAutoBase(p) end },
-        { label = "Crew report", tip = "Each worker today: trade, skill, work done and how well they are doing.",
+        { label = "Crew economy", tip = "The crew economy window: who does which job (assign from the row), skill, wellbeing, what each makes, and the food the crew eats against what comes in.",
           ok = function() return EmpireCrewWork ~= nil and EmpireCrewWork.openReport ~= nil
               and (EmpireCrewWork.ready == nil or EmpireCrewWork.ready()) end,
           run = function(p) EmpireCrewWork.openReport(p) end },

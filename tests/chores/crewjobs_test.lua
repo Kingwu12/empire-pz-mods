@@ -5,7 +5,9 @@
 -- ForestAssign(z, sk, slot, fid) -> ok, code + SetOrder(z, "NPCForest"), WaterAssign(z, sk, lid) -> ok, code + OrderWater,
 -- Production.GetStationType / StationAtSpot / AssignStationAt(player, z, brain, st, p) (starts the crate cursor when she
 -- has no crate, like NPC Crew's NeedsCrate) / EnsureCrate / Plan / SetPlanTarget / SetAuto(z, true) -> ok, msg /
--- Recipes / OutputMintable / StationTier / BenchOwner / IsValidStationObject, Skills.Level, Persistence.RecordSoon.
+-- Recipes / OutputMintable / StationTier / BenchOwner / IsValidStationObject, Skills.Level, Persistence.RecordSoon;
+-- (1 Dec 2026) Production.SwitchTrade(z, Bandit.Expertise[name]) -> true | false, why (Production.lua:6855) for assignOne,
+-- and a stand-in EmpireCrewWork (75_CrewWork: isOn, isWorkLine, preferred, keepOf) for the work-line defaults.
 -- Run: NODE_PATH=$HOME/node_modules node tests/chores/runner.js EmpireQoL/42/media/lua/client/63_CrewAutoJobs.lua \
 --          tests/chores/crewjobs_test.lua
 local lines = {}
@@ -13,7 +15,8 @@ local realprint = print
 function print(...) local t = {}; for i = 1, select("#", ...) do t[#t + 1] = tostring((select(i, ...))) end; lines[#lines + 1] = table.concat(t, " ") end
 local function lastLine(pat) for i = #lines, 1, -1 do if lines[i]:find(pat, 1, true) then return lines[i] end end return nil end
 local n, fails = 0, 0
-local function expect(name, c) n = n + 1; if c then realprint("PASS " .. name) else fails = fails + 1; realprint("FAIL " .. name) end end
+local function expect(name, c, detail) n = n + 1; if c then realprint("PASS " .. name) else fails = fails + 1
+  realprint("FAIL " .. name .. (detail ~= nil and (" -- " .. tostring(detail)) or "")) end end
 local halos = {}
 HaloTextHelper = {addTextWithArrow = function(_, m, _, _, col) halos[#halos + 1] = {msg = m, col = col} end,
   getColorRed = function() return "red" end, getColorGreen = function() return "green" end}
@@ -277,7 +280,7 @@ EmpireQoL_CrewAutoJobs(P)
 local why = lastLine("Lucy") or ""
 expect("cook: her stove outside the crew area is named with its tile and the fix", prog(lucy) == "NPCRelax"
   and why:find("her cooking station at 300,300,0 is outside the crew's base area", 1, true) ~= nil
-  and why:find("Add this building / area to the base", 1, true) ~= nil and why:find("another base", 1, true) == nil)
+  and why:find("Base > Add this area to the base", 1, true) ~= nil and why:find("another base", 1, true) == nil)
 
 -- 3. base jobs go to the best skill for each
 reset()
@@ -488,6 +491,100 @@ local fos = npc("Fos", {site = S})
 EmpireQoL_CrewAutoJobs(P)
 expect("forester: plant zone assigned, then SetOrder NPCForest", called("Fos:ForestAssign f T1")
   and idxOf("Fos:SetOrder NPCForest") > idxOf("Fos:ForestAssign f T1") and prog(fos) == "NPCForest")
+
+-- 13. (1 Dec 2026) one worker, one job: the Crew economy window's Assign (assignOne) uses the same doors as the pass
+reset()
+S = site(100, 100, only({"storage", "bins", "fishZone"}))
+put(104, 100, 0, obj({md = {npcWorkstation = "reloading", npcWorkstationTier = 2, npcWorkstationGroup = "g1", npcWorkstationPrimary = true}}))
+crates[tk(104, 100, 0)] = "bin:105,100,0"
+Bandit = {Expertise = {Cook = 1, Reloader = 21, Hunter = 23}}
+local switched, switchReply = {}, nil
+Prod.SwitchTrade = function(z, id)   -- Production.lua:6855: true, or false + why (the survivor window's profession list)
+  switched[#switched + 1] = id
+  if switchReply then return false, switchReply end
+  for nm, v in pairs(Bandit.Expertise) do if v == id then z.brain.trade = nm end end
+  return true
+end
+local lena, lenaZ = npc("Lena", {trade = "Cook", site = S, prog = "NPCRelax"})
+local okA, msgA = M.assignOne(P, lenaZ, "reloading")
+expect("assign: a new trade goes through NPC Crew's profession switch first", switched[1] == 21 and lena.trade == "Reloader")
+expect("assign: then the bench chain of Give the crew jobs (bench, crate, lines, Auto)", lena.workstation and lena.workstation.x == 104
+  and lena.prodCrate == "bin:105,100,0" and lena.prodAuto == true and prog(lena) == "NPCWork" and planNames(lena) == "9mm Rounds=40")
+expect("assign: her answer, the console lines and the halo of the pass", okA == true
+  and msgA == "Lena -> reloading (reloading bench at 104,100,0, 1 standing-order lines)"
+  and lastLine("Crew jobs: Lena: trade changed to reloading (Crew economy window)") ~= nil
+  and lastLine("Crew jobs: Lena -> reloading (reloading bench at 104,100,0") ~= nil and lastHalo().msg == "Crew jobs: Lena reloading", msgA)
+local kit, kitZ = npc("Kit", {trade = "Cook", site = S})
+switchReply = "They are in the middle of a craft -- let them finish first."
+calls = {}
+okA, msgA = M.assignOne(P, kitZ, "reloading")
+expect("assign: NPC Crew's refusal comes back word for word, nothing else touched", okA == false
+  and msgA == "Kit: NPC Crew didn't change her trade (They are in the middle of a craft -- let them finish first.)"
+  and kit.trade == "Cook" and #calls == 0)
+switchReply = nil
+okA, msgA = M.assignOne(P, kitZ, "haul")
+expect("assign: a base job through the pass's order (sorting)", okA == true and prog(kit) == "NPCHaul" and called("Kit:OrderHaul")
+  and msgA:find("Kit -> sorting", 1, true) == 1)
+local rex, rexZ = npc("Rex", {trade = "Reloader", site = S})
+local nSwitch = #switched
+okA, msgA = M.assignOne(P, rexZ, "reloading")
+expect("assign: her own trade needs no switch; no free bench is said, not an error", okA == false and #switched == nSwitch
+  and msgA:find("Rex: ", 1, true) == 1 and rex.workstation == nil)
+local hux, huxZ = npc("Hux", {site = S}); hux.handover = true
+okA, msgA = M.assignOne(P, huxZ, "haul")
+expect("assign: busy (mid hand-over) is said", okA == false and msgA:find("Hux is ", 1, true) == 1)
+local far, farZ = npc("Far", {})
+okA, msgA = M.assignOne(P, farZ, "haul")
+expect("assign: outside a crew base is said", okA == false and msgA == "Far isn't in a crew base area")
+okA, msgA = M.assignOne(P, kitZ, "juggling")
+expect("assign: an unknown job is said", okA == false and msgA == "no such job: juggling")
+okA, msgA = M.assignOne(P, {brain = nil}, "haul")
+expect("assign: an unloaded body is said", okA == false and msgA == "she isn't loaded (too far away)")
+Prod.SwitchTrade = nil
+okA, msgA = M.assignOne(P, kitZ, "hunting")
+expect("assign: no profession switch in NPC Crew: said", okA == false and msgA == "NPC Crew can't change her trade here")
+mp = true
+okA, msgA = M.assignOne(P, kitZ, "haul")
+expect("assign: multiplayer refused", okA == false and msgA == "Crew jobs work in single player only")
+mp = false
+expect("assign: the window's trade list and words", #M.TRADES == 11 and M.TRADE_WORD.chemistry == "medicine" and M.BENCH_LABEL.reloading ~= nil)
+Bandit = nil
+
+-- 14. (1 Dec 2026) crew work days on: work lines first, the preferred calibres (5.56, 7.62x51) first with their keep
+--     targets; off: the old lines
+local savedRel = Prod.Recipes.reloading
+Prod.Recipes.reloading = {}
+for _, r in ipairs(savedRel) do Prod.Recipes.reloading[#Prod.Recipes.reloading + 1] = r end
+for _, r in ipairs({{name = "9x19mm (Marz)", output = "SWMG.9x19", outCount = 15, minTier = 1},
+    {name = "7.62x51mm (Marz)", output = "SWMG.762x51", outCount = 5, minTier = 3},
+    {name = "5.56x45mm (Marz)", output = "SWMG.556x45", outCount = 10, minTier = 1}}) do
+  Prod.Recipes.reloading[#Prod.Recipes.reloading + 1] = r end
+local workOn = true
+EmpireCrewWork = {isOn = function() return workOn end, isWorkLine = function(st, name) return name:find("(Marz)", 1, true) ~= nil end,
+  preferred = function(st) if st == "reloading" then return {"5.56x45mm (Marz)", "7.62x51mm (Marz)"} end return nil end,
+  keepOf = function(st, name) return ({["5.56x45mm (Marz)"] = 200, ["7.62x51mm (Marz)"] = 100})[name] end}
+local function benchSetup(tier)
+  reset()
+  S = site(100, 100)
+  put(104, 100, 0, obj({md = {npcWorkstation = "reloading", npcWorkstationTier = tier, npcWorkstationGroup = "g1", npcWorkstationPrimary = true}}))
+  crates[tk(104, 100, 0)] = "bin:105,100,0"
+end
+benchSetup(3)
+local pia = npc("Pia", {trade = "Reloader", site = S})
+EmpireQoL_CrewAutoJobs(P)
+expect("work days on, tier 3: 5.56 then 7.62x51 with their keep targets, then another work line",
+  planNames(pia) == "5.56x45mm (Marz)=200,7.62x51mm (Marz)=100,9x19mm (Marz)=60", planNames(pia))
+benchSetup(1)
+local pim = npc("Pim", {trade = "Reloader", site = S})
+EmpireQoL_CrewAutoJobs(P)
+expect("work days on, tier 1: no 7.62x51 (it needs the powered press)", planNames(pim) == "5.56x45mm (Marz)=200,9x19mm (Marz)=60", planNames(pim))
+workOn = false
+benchSetup(3)
+local pio = npc("Pio", {trade = "Reloader", site = S})
+EmpireQoL_CrewAutoJobs(P)
+expect("work days off: the old lines (calibres in use, materials)", planNames(pio) == "9mm Rounds=40", planNames(pio))
+EmpireCrewWork = nil
+Prod.Recipes.reloading = savedRel
 
 -- 12. NPC Crew missing
 local saved = BanditsNPC

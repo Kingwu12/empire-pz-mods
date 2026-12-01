@@ -19,9 +19,12 @@
 --      SupplyNeed), the recipe file (only changes are saved; appending at the end shifts no saved entry), and Production's
 --      optional-output answers (_optOn: OptionalOff drops recipe-file entries for a missing round instead of turning them
 --      into a broken own recipe; IsOptionalOutput lets a running batch give its ingredients back if the round is gone).
---      Cost and tier copy the vanilla line of the same calibre; other pistol and shotgun loads cost like .44 / shells
---      (tier 2), intermediate rifle rounds GunPowder 2 + ScrapMetal 1 for 6 (tier 2), full-power rifle rounds
---      GunPowder 3 + SmallSheetMetal 1 for 6 (tier 3). Names never change: a standing-order line is stored by name.
+--      Since 1 Dec 2026 (crew work days, 75_CrewWork) they are WORK LINES: no materials at all (King: "they use
+--      matierla to craft things instead of finding things"); each batch is paid for by the reloader's daily work points
+--      (75_CrewWork, rates in EmpireCrewWork.CFG.RATES). Pistol, shotgun and intermediate rifle rounds tier 1;
+--      full-power rifle rounds (7.62x51, .308, .30-06, 7.62x54R, .45-70) tier 3, the powered press. Until 30 Nov they
+--      cost gunpowder and scrap or sheet metal like the vanilla line of the same calibre. Names never change: a
+--      standing-order line is stored by name.
 --      Loaded twice, it adds nothing new. Never touches a vanilla line or a saved plan line. Multiplayer: no lines (the
 --      server's recipe list rules there, and a dedicated server never loads client files).
 --   2. STOCK: Production.StockOf is wrapped so that, for a round NPC Crew knows a box of (BanditsNPC.AMMO_BOXES; Guns of
@@ -31,7 +34,8 @@
 --      carried over. Every other type goes straight to NPC Crew. One answer for every reader (PickNext, SupplyNeed,
 --      the plan window, the Production tab), so the window shows the number the reloader acts on.
 --
--- DESIGN (references, internal only): Factorio's and RimWorld's "do until you have X" bills count every stack of the item
+-- DESIGN (references, internal only): State of Decay 2's and Fallout 4's daily facility output for the work lines;
+--   Factorio's and RimWorld's "do until you have X" bills count every stack of the item
 --   in storage, not only loose ones, and modded items join the same bill list as vanilla ones; NPC Crew's own optional
 --   recipe block (append a copy at the end when the item exists) is the pattern followed for the lines.
 -- PERFORMANCE: the lines are added once at load. Nothing runs per frame or on a timer. StockOf, which NPC Crew calls per
@@ -40,7 +44,8 @@
 --   kept until the next game start.
 -- UNVERIFIED in game: that client files load before OnGameBoot in 42.22 (they do in the jar's boot order; the console
 --   line at game start says if the lines went missing); the crafted SWMG rounds being filed into the ammo bin by the
---   crew sorter; the standing-order window's height with 27 reloader lines on a small screen.
+--   crew sorter; the standing-order window's height with 27 reloader lines on a small screen; a line King changed in
+--   NPC Crew's recipe editor before 1 Dec keeps his saved version (with gunpowder) and is then a material line.
 
 EmpireCrewReloader = EmpireCrewReloader or {}
 local R = EmpireCrewReloader
@@ -49,34 +54,34 @@ local LOG = "[EmpireQoL] Crew reloader: "
 local STATION = "reloading"
 local CARTON_BOXES = 12   -- boxes per carton: the number NPC Crew's own code uses (Interact SyncAmmo, AmmoPackOf)
 local CRATE_CARTONS = 4   -- cartons per Guns of Marz crate (its open-crate recipe; 60_CrewAmmo opens them the same way)
-local GP, SCRAP, SHEET = "Base.GunPowder", "Base.ScrapMetal", "Base.SmallSheetMetal"
 
 -- name: shown in the crew's recipe list and the key of a standing-order line (never rename one);
--- out: the Guns of Marz round; gp: gunpowder; metal: one of it; n: rounds per batch; time: raw hours (NPC Crew scales it); tier.
+-- out: the Guns of Marz round; n: rounds per batch; time: raw hours (NPC Crew scales it); tier: the bench it needs.
+-- No inputs: a batch costs work points (75_CrewWork), never materials.
 local LINES = {
-    -- pistol rounds (the first five copy the vanilla line of the same calibre exactly, .357 included: vanilla puts it at tier 3)
-    { name = "9x19mm (Marz)",              out = "SWMG.9x19_Bullet",            gp = 1, metal = SCRAP, n = 10, time = 1,   tier = 1 },
-    { name = ".38 Special (Marz)",         out = "SWMG.38_Bullet",              gp = 1, metal = SCRAP, n = 8,  time = 1,   tier = 1 },
-    { name = ".45 ACP (Marz)",             out = "SWMG.45_Bullet",              gp = 2, metal = SCRAP, n = 8,  time = 1,   tier = 2 },
-    { name = ".44 Magnum (Marz)",          out = "SWMG.44_Bullet",              gp = 2, metal = SCRAP, n = 6,  time = 1,   tier = 2 },
-    { name = ".357 Magnum (Marz)",         out = "SWMG.357_Bullet",             gp = 2, metal = SHEET, n = 6,  time = 1.5, tier = 3 },
-    { name = ".50 AE (Marz)",              out = "SWMG.50_Bullet",              gp = 2, metal = SCRAP, n = 5,  time = 1,   tier = 2 },
-    -- shotgun (buckshot copies vanilla's Shotgun Shells)
-    { name = "12ga Buckshot (Marz)",       out = "SWMG.12Gauge_Shell_Buckshot", gp = 2, metal = SCRAP, n = 6,  time = 1,   tier = 2 },
-    { name = "12ga Slugs (Marz)",          out = "SWMG.12Gauge_Shell_Slug",     gp = 2, metal = SCRAP, n = 6,  time = 1,   tier = 2 },
+    -- pistol rounds
+    { name = "9x19mm (Marz)",              out = "SWMG.9x19_Bullet",            n = 15, time = 1,   tier = 1 },
+    { name = ".38 Special (Marz)",         out = "SWMG.38_Bullet",              n = 15, time = 1,   tier = 1 },
+    { name = ".45 ACP (Marz)",             out = "SWMG.45_Bullet",              n = 10, time = 1,   tier = 1 },
+    { name = ".44 Magnum (Marz)",          out = "SWMG.44_Bullet",              n = 10, time = 1,   tier = 1 },
+    { name = ".357 Magnum (Marz)",         out = "SWMG.357_Bullet",             n = 10, time = 1,   tier = 1 },
+    { name = ".50 AE (Marz)",              out = "SWMG.50_Bullet",              n = 10, time = 1,   tier = 1 },
+    -- shotgun
+    { name = "12ga Buckshot (Marz)",       out = "SWMG.12Gauge_Shell_Buckshot", n = 6,  time = 1,   tier = 1 },
+    { name = "12ga Slugs (Marz)",          out = "SWMG.12Gauge_Shell_Slug",     n = 6,  time = 1,   tier = 1 },
     -- intermediate rifle rounds
-    { name = "5.56x45mm (Marz)",           out = "SWMG.556x45_Bullet",          gp = 2, metal = SCRAP, n = 6,  time = 1,   tier = 2 },
-    { name = ".223 Remington (Marz)",      out = "SWMG.223_Bullet",             gp = 2, metal = SCRAP, n = 6,  time = 1,   tier = 2 },
-    { name = "7.62x39mm (Marz)",           out = "SWMG.762x39_Bullet",          gp = 2, metal = SCRAP, n = 6,  time = 1,   tier = 2 },
-    { name = "5.45x39mm (Marz)",           out = "SWMG.545x39_Bullet",          gp = 2, metal = SCRAP, n = 6,  time = 1,   tier = 2 },
-    { name = "9x39mm (Marz)",              out = "SWMG.9x39_Bullet",            gp = 2, metal = SCRAP, n = 6,  time = 1,   tier = 2 },
-    { name = ".30-30 (Marz)",              out = "SWMG.3030_Bullet",            gp = 2, metal = SCRAP, n = 6,  time = 1,   tier = 2 },
-    -- full-power rifle rounds
-    { name = "7.62x51mm (Marz)",           out = "SWMG.762x51_Bullet",          gp = 3, metal = SHEET, n = 6,  time = 1.5, tier = 3 },
-    { name = ".308 Winchester (Marz)",     out = "SWMG.308_Bullet",             gp = 3, metal = SHEET, n = 6,  time = 1.5, tier = 3 },
-    { name = ".30-06 Springfield (Marz)",  out = "SWMG.3006_Bullet",            gp = 3, metal = SHEET, n = 6,  time = 1.5, tier = 3 },
-    { name = "7.62x54mmR (Marz)",          out = "SWMG.762x54_Bullet",          gp = 3, metal = SHEET, n = 6,  time = 1.5, tier = 3 },
-    { name = ".45-70 Government (Marz)",   out = "SWMG.4570_Bullet",            gp = 3, metal = SHEET, n = 6,  time = 1.5, tier = 3 },
+    { name = "5.56x45mm (Marz)",           out = "SWMG.556x45_Bullet",          n = 10, time = 1,   tier = 1 },
+    { name = ".223 Remington (Marz)",      out = "SWMG.223_Bullet",             n = 10, time = 1,   tier = 1 },
+    { name = "7.62x39mm (Marz)",           out = "SWMG.762x39_Bullet",          n = 10, time = 1,   tier = 1 },
+    { name = "5.45x39mm (Marz)",           out = "SWMG.545x39_Bullet",          n = 10, time = 1,   tier = 1 },
+    { name = "9x39mm (Marz)",              out = "SWMG.9x39_Bullet",            n = 10, time = 1,   tier = 1 },
+    { name = ".30-30 (Marz)",              out = "SWMG.3030_Bullet",            n = 10, time = 1,   tier = 1 },
+    -- full-power rifle rounds: the powered press (tier 3)
+    { name = "7.62x51mm (Marz)",           out = "SWMG.762x51_Bullet",          n = 5,  time = 1.5, tier = 3 },
+    { name = ".308 Winchester (Marz)",     out = "SWMG.308_Bullet",             n = 5,  time = 1.5, tier = 3 },
+    { name = ".30-06 Springfield (Marz)",  out = "SWMG.3006_Bullet",            n = 5,  time = 1.5, tier = 3 },
+    { name = "7.62x54mmR (Marz)",          out = "SWMG.762x54_Bullet",          n = 5,  time = 1.5, tier = 3 },
+    { name = ".45-70 Government (Marz)",   out = "SWMG.4570_Bullet",            n = 5,  time = 1.5, tier = 3 },
 }
 R.LINES = LINES
 R.STATION = STATION
@@ -95,12 +100,10 @@ local function itemExists(ft)
     return ok and r ~= nil
 end
 
--- a fresh recipe table in NPC Crew's format (its recipe editor edits the live catalogue in single player, so never share LINES)
+-- a fresh recipe table in NPC Crew's format (its recipe editor edits the live catalogue in single player, so never share LINES);
+-- no inputs: a work line (75_CrewWork gates it by her daily work points)
 local function recipeOf(l)
-    local inputs = {}
-    inputs[GP] = l.gp
-    inputs[l.metal] = 1
-    return { name = l.name, inputs = inputs, output = l.out, outCount = l.n, time = l.time, minTier = l.tier }
+    return { name = l.name, inputs = {}, output = l.out, outCount = l.n, time = l.time, minTier = l.tier }
 end
 R.recipeOf = recipeOf
 

@@ -290,7 +290,10 @@ local function wantsOf(a, z, b, crate, site)
         if type(e) == "table" and isFn(P, "IsBoilLine") then pcall(function() boil = P.IsBoilLine(e.name) == true end) end
         local r = nil
         if type(e) == "table" and not boil then pcall(function() r = P.RecipeByName(st, e.name) end) end   -- Production.lua:7144
-        if type(r) == "table" and type(r.inputs) == "table" and not (tier and (tonumber(r.minTier) or 1) > tier) then
+        -- 1 Dec 2026: a work line (no inputs, 75_CrewWork: paid by her work points) needs nothing from storage
+        local takesSome = false
+        if type(r) == "table" and type(r.inputs) == "table" then for _ in pairs(r.inputs) do takesSome = true; break end end
+        if takesSome and not (tier and (tonumber(r.minTier) or 1) > tier) then
             local have, unsure = 0, true
             pcall(function() have, unsure = P.StockOf(site, r.output, z) end)                -- Production.lua:7178
             local target = tonumber(e.target) or 0

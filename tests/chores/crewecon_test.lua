@@ -1,0 +1,610 @@
+-- Mock test for 76_CrewEconomy.lua (1 Dec 2026): the Crew economy window -- books, worker rows, economy sums, the
+-- controls and the window itself.
+-- NPC Crew is a stand-in with the installed mod's signatures (3.14.93.1): Routine.EatFromInventory / EatFromContainer
+-- (shared/BanditsNPCRoutine.lua:2298 / :2422 -- take one item, then Storage.TellServerRemoved(container, item), like
+-- :2353 / :2589), DrinkFromInventory (:1727) / DrinkAt (:1832, false + why or true), Squad.Collect -> {brain, zombie,
+-- away, name}, HoldsPost / ResolvedProgram (shared/BanditsNPC.lua:6308 / :6319), Production.GetStationType /
+-- StationTier / Plan / RecipeByName / StockOf / BatchOf / PlanMax, SetPlanTarget and MovePlanItem (copies of
+-- shared/BanditsNPCProduction.lua :6677 / :6703), Haul.FindSite, Persistence.RecordSoon.
+-- 75_CrewWork (EmpireCrewWork) and 63_CrewAutoJobs (EmpireCrewJobs) are stubs with their real export names; their own
+-- tests cover them. The window is built with mock vanilla widgets (ISCollapsableWindow, ISTabPanel, ISScrollingListBox,
+-- ISComboBox, ISButton, ISTextEntryBox, ISPanel) that keep the vanilla 42.22.2 call shapes.
+-- Run: NODE_PATH=$HOME/node_modules node tests/chores/runner.js EmpireQoL/42/media/lua/client/76_CrewEconomy.lua \
+--          tests/chores/crewecon_test.lua
+local lines = {}
+local realprint = print
+function print(...) local t = {}; for i = 1, select("#", ...) do t[#t + 1] = tostring((select(i, ...))) end; lines[#lines + 1] = table.concat(t, " ") end
+local function lastLine(pat) for i = #lines, 1, -1 do if lines[i]:find(pat, 1, true) then return lines[i] end end return nil end
+local n, fails = 0, 0
+local function expect(name, c, detail)
+  n = n + 1
+  if c then realprint("PASS " .. name) else fails = fails + 1; realprint("FAIL " .. name .. (detail ~= nil and (" -- " .. tostring(detail)) or "")) end
+end
+local function near(a, b) return type(a) == "number" and math.abs(a - b) < 1e-6 end
+local mp = false
+function isClient() return mp end
+local PLAYER = {getPlayerNum = function() return 0 end}
+function getSpecificPlayer() return PLAYER end
+function instanceof(o, cls) return type(o) == "table" and o.class == cls end
+local NOW = 100000
+function getTimestampMs() return NOW end
+
+-- ---- item names ----
+local NAMES = {["Base.CannedBeans"] = "Beans", ["Base.Soup"] = "Soup", ["Base.RippedSheets"] = "Ripped Sheets",
+  ["SWMG.556x45_Bullet"] = "5.56 Round", ["SWMG.762x51_Bullet"] = "7.62x51 Round", ["Base.Bandage"] = "Bandage",
+  ["Base.Venison"] = "Venison", ["Base.Nails"] = "Nails", ["Base.WaterBottle"] = "Water Bottle"}
+function getScriptManager() return {FindItem = function(_, ft)
+  if not NAMES[ft] then return nil end
+  return {getDisplayName = function() return NAMES[ft] end} end} end
+
+-- ---- save data, events ----
+local md, handlers
+ModData = {getOrCreate = function(k) md[k] = md[k] or {}; return md[k] end}
+Events = setmetatable({}, {__index = function(t, k)
+  local ev = {Add = function(f) handlers[k] = handlers[k] or {}; handlers[k][#handlers[k] + 1] = f end}
+  rawset(t, k, ev); return ev end})
+local function fire(ev) for _, f in ipairs(handlers[ev] or {}) do f() end end
+
+-- ---- 75 and 63 stubs ----
+local DAY = 10
+local members, wb, toggled
+local function newWork()
+  return {
+    today = function() return DAY end,
+    CFG = {DAYS_PER_LEVEL = 2},
+    TRADE = {reloading = "Reloading", hunting = "Hunting", chemistry = "Medicine", cooking = "Cooking"},
+    PAUSE = {workdone = {word = "points spent"}, workhungry = {word = "too hungry"}, worktired = {word = "too tired"},
+             workoff = {word = "work days off"}},
+    NPC_WORD = {done = "shelves full", nomats = "no materials"},
+    REG = {reloading = {["5.56x45mm (Marz)"] = {rate = 40}, ["7.62x51mm (Marz)"] = {rate = 25}}, hunting = {}},
+    isOn = function() return true end,
+    toggle = function() toggled = (toggled or 0) + 1 end,
+    member = function(b, z, create) local m = members[b.npcUid]; if not m and create then m = {pts = 0, bal = 0}; members[b.npcUid] = m end; return m end,
+    wellbeing = function(b) local w = wb[b.npcUid] or {1, "fed, rested"}; return w[1], w[2], w[3], {}, w[4] end,
+    isWorkLine = function(st, name) return st == "reloading" and (name == "5.56x45mm (Marz)" or name == "7.62x51mm (Marz)") end,
+    costOf = function(line, r, qty) return 10 / line.rate * 20 * qty end,
+    keepOf = function(st, name) if name == "7.62x51mm (Marz)" then return 60 end return nil end,
+  }
+end
+local assignCalls, assignReply
+local function newJobs()
+  return {
+    TRADES = {"reloading", "hunting", "cooking"},
+    TRADE_WORD = {reloading = "reloading", hunting = "hunting", cooking = "cooking", chemistry = "medicine"},
+    BENCH_LABEL = {reloading = "reloading bench", hunting = "butcher's table"},
+    JOBS = {{key = "haul", word = "sorting"}, {key = "farm", word = "farming"}},
+    assignOne = function(player, z, key)
+      assignCalls[#assignCalls + 1] = {player = player, z = z, key = key}
+      if type(assignReply) == "function" then return assignReply(player, z, key) end
+      return true, "ok"
+    end,
+  }
+end
+
+-- ---- NPC Crew stand-in ----
+local crew, removed, recorded, stock, collectCalls
+local SITE = {x = 1, y = 2, z = 0}
+local RECIPES = {
+  reloading = {
+    {name = "5.56x45mm (Marz)", output = "SWMG.556x45_Bullet", outCount = 20, inputs = {}, minTier = 1},
+    {name = "7.62x51mm (Marz)", output = "SWMG.762x51_Bullet", outCount = 10, inputs = {}, minTier = 3},
+    {name = "Pistol Ammo", output = "Base.Bullets9mm", outCount = 30, inputs = {["Base.GunPowder"] = 1}, minTier = 1},
+  },
+  hunting = {{name = "Smoked Jerky", output = "Base.Jerky", outCount = 2, inputs = {["Base.Venison"] = 1}}},
+}
+local function z(b) return {brain = b} end
+function newNPC()
+  local P = {}
+  P.Recipes = RECIPES
+  function P.GetStationType(b) return b.st end
+  function P.StationTier(b) return b.tier or 1 end
+  function P.Plan(b) if type(b.prodPlan) ~= "table" then b.prodPlan = {} end return b.prodPlan end
+  function P.RecipeByName(st, name) for _, r in ipairs(RECIPES[st] or {}) do if r.name == name then return r end end return nil end
+  function P.StockOf(site, ft) return stock[ft] or 0 end
+  function P.BatchOf(r, q) return (r.outCount or 1) * (q or 1) end
+  function P.PlanMax() return 3 end
+  function P.SetPlanTarget(zz, name, target)   -- shared/BanditsNPCProduction.lua:6677
+    local brain = BanditBrain.Get(zz)
+    if not (brain and name) then return false end
+    local plan = P.Plan(brain)
+    target = math.floor(tonumber(target) or 0)
+    for i = 1, #plan do
+      if plan[i] and plan[i].name == name then
+        if target <= 0 then table.remove(plan, i) else plan[i].target = target end
+        return true
+      end
+    end
+    if target <= 0 then return false end
+    if #plan >= P.PlanMax(P.GetStationType(brain)) then return false end
+    plan[#plan + 1] = {name = name, target = target}
+    return true
+  end
+  function P.MovePlanItem(zz, index, delta)   -- :6703
+    local brain = BanditBrain.Get(zz)
+    if not brain then return false end
+    local plan = P.Plan(brain)
+    local j = index + delta
+    if not (plan[index] and plan[j]) then return false end
+    plan[index], plan[j] = plan[j], plan[index]
+    return true
+  end
+  local B = {Production = P}
+  B.Squad = {Collect = function() collectCalls = collectCalls + 1; local out = {}
+    for _, e in ipairs(crew) do out[#out + 1] = {brain = e.b, zombie = e.z, away = e.z == nil, name = e.b.fullname} end
+    return out end}
+  B.TRANSIENT_PROGRAMS = {NPCRoutine = true}
+  function B.ResolvedProgram(b)
+    local name = type(b.program) == "table" and b.program.name or nil
+    if name and B.TRANSIENT_PROGRAMS[name] then return (b.jobBack and b.jobBack.name) or name end
+    return name
+  end
+  function B.HoldsPost(b) local name = B.ResolvedProgram(b); return name == "NPCWork", name end
+  B.Haul = {FindSite = function() return SITE end}
+  B.Persistence = {RecordSoon = function(zz, why) recorded[#recorded + 1] = why end}
+  -- the eat and drink calls: one item out of a container, then TellServerRemoved (Routine.lua:2353 / :2589)
+  local function takeOne(c)
+    local it = table.remove(c.items, 1)
+    if not it then return nil end
+    BanditsNPC.Storage.TellServerRemoved(c, it)
+    return it
+  end
+  B.Routine = {
+    EatFromInventory = function(zz) local it = takeOne(zz.inv or {items = {}}); return it and it.name or nil end,
+    EatFromContainer = function(sq, zz)
+      if sq.refuse then return false, "refused" end
+      if sq.silent then return true end            -- ate, but no removal seen
+      return takeOne(sq) ~= nil
+    end,
+    DrinkFromInventory = function(zz) return zz.bottle and "Water Bottle" or nil end,
+    DrinkAt = function(zz, sq) if sq.empty then return false, "empty" end return true end,
+  }
+  B.Storage = {TellServerRemoved = function(c, item) removed[#removed + 1] = item:getFullType() end}
+  return B
+end
+local function food(ft) return {class = "Food", name = NAMES[ft] or ft, getFullType = function() return ft end} end
+BanditBrain = {Get = function(zz) return type(zz) == "table" and zz.brain or nil end}
+
+-- ---- 31_BaseCache stub: 14 beans (food), 50 nails (not food) ----
+local cacheReads
+local function newCache()
+  local cBeans = {getFirstTypeRecurse = function(_, ft) return food(ft) end}
+  local cNails = {getFirstTypeRecurse = function(_, ft) return {class = "Item", getFullType = function() return ft end} end}
+  local idx = {byType = {["Base.CannedBeans"] = {count = 14, containers = {cBeans}}, ["Base.Nails"] = {count = 50, containers = {cNails}}}}
+  return {peek = function() cacheReads.peek = cacheReads.peek + 1; return idx end,
+          getNear = function() cacheReads.near = cacheReads.near + 1; return idx end}
+end
+
+-- ---- mock vanilla widgets (42.22.2 call shapes) ----
+local drawn, UIM = {}, {}
+local Base = {}
+Base.__index = Base
+function Base:derive(name) local c = setmetatable({}, {__index = self}); c.__index = c; c.Type = name; return c end
+function Base.new(cls, x, y, w, h) return setmetatable({x = x, y = y, width = w, height = h, children = {}}, cls) end
+function Base:initialise() self.inited = true end
+function Base:createChildren() end
+function Base:instantiate() if not self.made then self.made = true; self:createChildren() end end
+function Base:addChild(c) self.children[#self.children + 1] = c; c.parent = self; c:instantiate() end
+function Base:getWidth() return self.width end
+function Base:setVisible(v) self.visible = v end
+function Base:setX(x) self.x = x end
+function Base:setY(y) self.y = y end
+function Base:addToUIManager() self:instantiate(); UIM[self] = true end
+function Base:removeFromUIManager() UIM[self] = nil end
+function Base:bringToTop() end
+function Base:drawText(t) drawn[#drawn + 1] = tostring(t) end
+Base.drawTextRight = Base.drawText
+function Base:drawRect() end
+function Base:drawRectBorder() end
+function Base:prerender() end
+function Base:render() end
+function Base:update() end
+function Base:isMouseOver() return false end
+ISUIElement = Base
+ISPanel = Base:derive("ISPanel")
+function ISPanel:noBackground() self.background = false end
+ISCollapsableWindow = Base:derive("ISCollapsableWindow")
+function ISCollapsableWindow:titleBarHeight() return 16 end
+function ISCollapsableWindow:setResizable(r) self.resizable = r end
+ISTabPanel = Base:derive("ISTabPanel")
+function ISTabPanel.new(cls, x, y, w, h) local o = Base.new(cls, x, y, w, h); o.viewList = {}; o.tabHeight = 24; return o end
+function ISTabPanel:addView(name, view) self.viewList[#self.viewList + 1] = {name = name, view = view, tabWidth = 80}; view:setY(self.tabHeight); self:addChild(view) end
+ISScrollingListBox = Base:derive("ISScrollingListBox")
+function ISScrollingListBox.new(cls, x, y, w, h) local o = Base.new(cls, x, y, w, h); o.items = {}; o.selected = 1; o.itemheight = 20; o.count = 0; return o end
+function ISScrollingListBox:addItem(name, item, tip) local i = {text = name, item = item, tooltip = tip}; self.items[#self.items + 1] = i; i.index = #self.items; return i end
+function ISScrollingListBox:clear() self.items = {}; self.selected = 1 end
+function ISScrollingListBox:setOnMouseDownFunction(t, f) self.target, self.onmousedown = t, f end
+ISButton = Base:derive("ISButton")
+function ISButton.new(cls, x, y, w, h, title, target, onclick) local o = Base.new(cls, x, y, w, h); o.title, o.target, o.onclick = title, target, onclick; return o end
+function ISButton:setTitle(t) self.title = t end
+ISComboBox = Base:derive("ISComboBox")
+function ISComboBox.new(cls, x, y, w, h, target, onChange) local o = Base.new(cls, x, y, w, h); o.options = {}; o.selected = 0; return o end
+function ISComboBox:addOptionWithData(text, data, tip) self.options[#self.options + 1] = {text = text, data = data, tooltip = tip}; if self.selected == 0 then self.selected = 1 end end
+function ISComboBox:clear() self.options = {}; self.tooltip = {} end
+ISTextEntryBox = Base:derive("ISTextEntryBox")
+function ISTextEntryBox.new(cls, text, x, y, w, h) local o = Base.new(cls, x, y, w, h); o.text = text; return o end
+function ISTextEntryBox:getText() return self.text end
+function ISTextEntryBox:setText(t) self.text = t end
+function ISTextEntryBox:setOnlyNumbers(v) self.onlyNumbers = v end
+UIFont = {Small = "Small"}
+function getTextManager() return {getFontHeight = function() return 18 end} end
+local function click(btn) return btn.onclick(btn.target, btn) end
+local function pick(list, i) list.selected = i; return list.onmousedown(list.target, list.items[i].item) end
+local function drawList(list) for _, it in ipairs(list.items) do list:doDrawItem(0, it, false) end end
+local function drew(pat) for i = 1, #drawn do if drawn[i]:find(pat, 1, true) then return drawn[i] end end return nil end
+
+-- ---- the crew: Mia (reloader, working), Ruby (reloader, points spent), Charles (hunter, starving), Hal (hauler), Zoe (away),
+--      Nora (hunter, no bench, relaxing) ----
+local mia, ruby, charles, hal, zoe, nora
+local function reset(src)
+  md, handlers, lines = {}, {}, {}
+  members, wb, toggled = {}, {}, nil
+  assignCalls, assignReply = {}, nil
+  removed, recorded, stock, collectCalls = {}, {}, {["SWMG.556x45_Bullet"] = 120}, 0
+  cacheReads = {peek = 0, near = 0}
+  DAY, mp = 10, false
+  mia = {npcUid = "u-mia", fullname = "Mia", st = "reloading", tier = 1, workstation = {}, program = {name = "NPCWork"},
+         prodJob = {name = "5.56x45mm (Marz)"}, prodPlan = {{name = "5.56x45mm (Marz)", target = 200}, {name = "Pistol Ammo", target = 60}}}
+  ruby = {npcUid = "u-ruby", fullname = "Ruby", st = "reloading", tier = 3, workstation = {}, program = {name = "NPCWork"}, prodPause = "workdone"}
+  charles = {npcUid = "u-charles", fullname = "Charles", st = "hunting", workstation = {}, program = {name = "NPCWork"}}
+  hal = {npcUid = "u-hal", fullname = "Hal", program = {name = "NPCHaul"}}
+  zoe = {npcUid = "u-zoe", fullname = "Zoe", st = "cooking", workstation = {}, program = {name = "NPCWork"}}
+  nora = {npcUid = "u-nora", fullname = "Nora", st = "hunting", program = {name = "NPCRelax"}}
+  crew = {{b = mia, z = z(mia)}, {b = ruby, z = z(ruby)}, {b = charles, z = z(charles)}, {b = hal, z = z(hal)},
+          {b = zoe, z = nil}, {b = nora, z = z(nora)}}
+  members["u-mia"] = {pts = 7.92, bal = 3.2, lv = 3, sk = {reloading = {lv = 3, d = 2}}}
+  members["u-ruby"] = {pts = 12.5, bal = -0.4, lv = 5, sk = {reloading = {lv = 5, d = 9}}}
+  wb["u-mia"] = {0.9, "fed, rested, own bed"}
+  wb["u-charles"] = {0.2, "starving, tired, no bed", "starving"}
+  BanditsNPC = newNPC()
+  EmpireCrewWork, EmpireCrewJobs, EmpireBaseCache = newWork(), newJobs(), newCache()
+  EmpireCrewEconomy = nil
+  assert(load(src or SRC, "76_CrewEconomy"))()
+end
+local E
+
+-- ===================== A. load =====================
+reset()
+E = EmpireCrewEconomy
+expect("A loads and says what it counts", lastLine("Crew economy: 5 NPC Crew calls counted") ~= nil, lines[#lines])
+local R = BanditsNPC.Routine
+local w1 = R.EatFromContainer
+assert(load(SRC, "76_CrewEconomy"))()
+expect("A a second load keeps the one wrapper", R.EatFromContainer == w1)
+local box = {items = {food("Base.CannedBeans")}}
+R.EatFromContainer(box, z(mia))
+expect("A one meal books once after a second load", (E.state().days["10"].ate["Base.CannedBeans"] or 0) == 1)
+expect("A NPC Crew's own removal still runs", #removed == 1 and removed[1] == "Base.CannedBeans")
+
+-- ===================== B. the eating and drinking hooks =====================
+reset()
+E = EmpireCrewEconomy
+R = BanditsNPC.Routine
+local mz = z(mia)
+R.EatFromContainer({items = {food("Base.CannedBeans")}}, mz)
+mz.inv = {items = {food("Base.Soup")}}
+expect("B EatFromInventory still returns the item's name", R.EatFromInventory(mz) == "Soup")
+local okR, whyR = R.EatFromContainer({refuse = true, items = {}}, mz)
+expect("B a refused meal passes NPC Crew's answer through", okR == false and whyR == "refused")
+R.EatFromContainer({silent = true}, mz)
+expect("B EatFromInventory with nothing to eat books nothing", R.EatFromInventory(z(ruby)) == nil)
+BanditsNPC.Storage.TellServerRemoved({}, food("Base.Nails"))      -- a hauler's removal, not a meal
+local day = E.state().days["10"]
+expect("B meals booked by item (counted, not estimated)", day.ate["Base.CannedBeans"] == 1 and day.ate["Base.Soup"] == 1, day.ate["Base.CannedBeans"])
+expect("B a meal whose item wasn't seen is booked as 'kind not seen'", day.ate["?"] == 1)
+expect("B a refused meal books nothing", (day.ate["Base.CannedBeans"] or 0) == 1)
+expect("B a removal outside a meal is not food", day.ate["Base.Nails"] == nil)
+expect("B the eating context is closed after the call", E._eat == nil)
+mz.bottle = true
+R.DrinkFromInventory(mz)
+R.DrinkAt(mz, {})
+local okD, whyD = R.DrinkAt(mz, {empty = true})
+expect("B drinks counted (bottle, tap), an empty barrel not", day.drank == 2 and okD == false and whyD == "empty", day.drank)
+BanditsNPC.Routine.EatFromInventory = nil
+BanditsNPC.Routine.EatFromInventory = function() error("boom") end
+E._w["Routine.EatFromInventory"] = nil
+E.installHooks()
+local okE = pcall(BanditsNPC.Routine.EatFromInventory, mz)
+expect("B an error in NPC Crew's meal goes through and the context closes", okE == false and E._eat == nil)
+mp = true
+local h2, m2 = E.installHooks()
+expect("B multiplayer: no hooks", #h2 == 0 and m2[1] == "NPC Crew")
+mp = false
+
+-- ===================== C. batches =====================
+reset()
+E = EmpireCrewEconomy
+E.noteJob(mia, {name = "5.56x45mm (Marz)", output = "SWMG.556x45_Bullet", count = 20, inputs = {}}, "reloading")
+E.noteJob(charles, {name = "Smoked Jerky", output = "Base.Jerky", count = 2, inputs = {["Base.Venison"] = 1}}, "hunting")
+day = E.state().days["10"]
+expect("C goods made booked per trade", day.made.reloading["SWMG.556x45_Bullet"] == 20 and day.made.hunting["Base.Jerky"] == 2)
+expect("C materials used booked", day.used["Base.Venison"] == 1)
+expect("C what each worker made", E.state().who["u-mia"]["10"]["SWMG.556x45_Bullet"] == 20)
+expect("C a job that isn't a table books nothing", E.noteJob(mia, nil, "reloading") == false)
+
+-- ===================== D. the economy: in, out, net, days of food =====================
+local function seedBooks()
+  DAY = 1; E.noteAte(mia, "Base.CannedBeans")                      -- too old: outside the 7 days, pruned
+  DAY = 8
+  E.noteAte(mia, "Base.CannedBeans"); E.noteAte(ruby, "Base.CannedBeans"); E.noteAte(hal, "Base.Soup")
+  for _ = 1, 3 do E.noteDrank(mia) end
+  E.noteJob(mia, {output = "SWMG.556x45_Bullet", count = 40, inputs = {}}, "reloading")
+  E.noteJob(nora, {output = "Base.Bandage", count = 4, inputs = {["Base.RippedSheets"] = 4}}, "chemistry")
+  DAY = 9
+  for _ = 1, 3 do E.noteAte(mia, "Base.CannedBeans") end
+  E.noteAte(hal, "?")
+  for _ = 1, 5 do E.noteDrank(mia) end
+  E.noteJob(mia, {output = "SWMG.556x45_Bullet", count = 20, inputs = {}}, "reloading")
+  E.noteJob(charles, {output = "Base.Venison", count = 2, inputs = {}}, "hunting")
+  DAY = 10
+  E.noteAte(mia, "Base.CannedBeans")
+  E.noteDrank(mia); E.noteDrank(ruby)
+  E.noteJob(ruby, {output = "SWMG.762x51_Bullet", count = 10, inputs = {}}, "reloading")
+end
+reset()
+E = EmpireCrewEconomy
+seedBooks()
+local ec = E.economy(7, true)
+expect("D two whole days on the books (the day-1 entry is outside the window)", ec.days == 2, ec.days)
+local inp = ec.inputs
+expect("D inputs: food by item, most eaten first", inp[1].label == "Beans" and inp[2].label == "Soup" and inp[3].label == "food (kind not seen)",
+  (inp[1] or {}).label .. "/" .. tostring((inp[2] or {}).label))
+expect("D beans: 1 today, 2.5 a day", inp[1].today == 1 and near(inp[1].avg, 2.5), tostring(inp[1].avg))
+expect("D water: 2 today, 4 a day", inp[4].kind == "water" and inp[4].today == 2 and near(inp[4].avg, 4), inp[4].label)
+expect("D materials: ripped sheets, 2 a day", inp[5].kind == "material" and inp[5].label == "Ripped Sheets" and near(inp[5].avg, 2))
+local out = ec.outputs
+expect("D outputs per trade, biggest first", out[1].label == "5.56 Round" and out[1].trade == "Reloading" and near(out[1].avg, 30)
+  and out[2].label == "7.62x51 Round" and out[2].today == 10 and out[3].label == "Bandage" and out[3].trade == "Medicine", out[1].label)
+local netBy = {}
+for _, r in ipairs(ec.net) do netBy[r.label] = r end
+expect("D net: goods gained, food and materials lost", near(netBy["5.56 Round"].avg, 30) and netBy["7.62x51 Round"].today == 10
+  and near(netBy["Beans"].avg, -2.5) and netBy["Beans"].today == -1 and near(netBy["Ripped Sheets"].avg, -2))
+expect("D food: 1 meal today, 3.5 a day", ec.food.today == 1 and near(ec.food.avg, 3.5), tostring(ec.food.avg))
+expect("D food in storage counts food only (14 beans, not the 50 nails)", ec.food.stock == 14, ec.food.stock)
+expect("D days of food left = 14 / 3.5 = 4", near(ec.food.daysLeft, 4), tostring(ec.food.daysLeft))
+expect("D an unseen meal is flagged", ec.food.unseen == true)
+expect("D top goods a day", ec.top[1].label == "5.56 Round" and near(ec.top[1].perDay, 30) and ec.top[2].label == "Bandage", (ec.top[2] or {}).label)
+expect("D opening reads storage fresh once", cacheReads.near == 1)
+E.economy(7)
+expect("D a refresh only peeks at the index", cacheReads.near == 1 and cacheReads.peek >= 1)
+DAY = 7; fire("EveryHours"); DAY = 10; fire("EveryHours")
+ec = E.economy(7)
+expect("D an empty day the hourly hook saw counts (3 days)", ec.days == 3 and near(ec.inputs[1].avg, 5 / 3), ec.days)
+expect("D the hourly hook prunes days older than the books keep", E.state().days["1"] == nil and E.state().days["8"] ~= nil)
+-- first day: no whole day yet
+reset()
+E = EmpireCrewEconomy
+E.noteAte(mia, "Base.CannedBeans"); E.noteAte(mia, "Base.CannedBeans")
+ec = E.economy(7)
+expect("D first day: no average yet, days left from today's meals (14 / 2)", ec.days == 0 and ec.food.avg == nil and near(ec.food.daysLeft, 7))
+local h1, hf, h3 = E.headerLines(E.totals(E.workerRows(), ec))
+expect("D header before a whole day", hf == "Food: 2 meals today,  14 food items in storage = about 7 days", hf)
+
+-- ===================== E. worker rows =====================
+reset()
+E = EmpireCrewEconomy
+seedBooks()
+local rows = E.workerRows()
+local by = {}
+for _, r in ipairs(rows) do by[r.name] = r end
+expect("E one row per crew member, by name", #rows == 6 and rows[1].name == "Charles" and rows[6].name == "Zoe", rows[1].name)
+local rm = by.Mia
+expect("E Mia: reloading at her bench, tier 1, working on her batch", rm.job == "reloading at her bench" and rm.bench and rm.tier == 1
+  and rm.kind == "working" and rm.status == "working: 5.56x45mm (Marz)", rm.status)
+expect("E Mia: skill 3, 2 of 6 days to the next level", rm.skill == 3 and rm.skillDays == 2 and rm.skillNeed == 6)
+expect("E Mia: points and wellbeing words", near(rm.points, 7.92) and near(rm.left, 3.2) and rm.wellbeing == 0.9 and rm.why == "fed, rested, own bed")
+expect("E Mia: made today nothing, 7 days 60 x 5.56", #rm.today == 0 and rm.week[1].n == 60 and rm.week[1].label == "5.56 Round")
+local t = E.rowText(rm)
+expect("E row text: job, skill, points, wellbeing, made", t[2] == "reloading at her bench (bench tier 1)" and t[4] == "Skill 3 (2/6 days)"
+  and t[5] == "Points 7.9 today, 3.2 left" and t[6] == "Wellbeing 90%: fed, rested, own bed" and t[7] == "Today: nothing     7 days: 60 5.56 Round", t[7])
+expect("E Ruby: idle, points spent; made 10 x 7.62x51 today", by.Ruby.kind == "idle" and by.Ruby.status == "points spent"
+  and by.Ruby.today[1].n == 10 and by.Ruby.tier == 3, by.Ruby.status)
+expect("E Charles: unwell, starving", by.Charles.kind == "unwell" and by.Charles.status == "unwell: starving", by.Charles.status)
+expect("E Hal: sorting counts as working", by.Hal.job == "sorting" and by.Hal.kind == "working" and by.Hal.jobKey == "haul", by.Hal.job)
+expect("E Zoe: away (not loaded)", by.Zoe.kind == "away" and by.Zoe.away)
+expect("E Nora: hunter with no bench, relaxing", by.Nora.kind == "idle" and by.Nora.status == "no job (relaxing); no bench", by.Nora.status)
+ruby.prodPause = "done"
+expect("E NPC Crew's own pause words ('shelves full')", E.workerRows()[5].status == "shelves full", E.workerRows()[5].status)
+mia.program = {name = "NPCRoutine"}; mia.jobBack = {name = "NPCWork"}
+expect("E a meal break resolves to the job she goes back to", by.Mia and E.workerRows()[3].job == "reloading at her bench (eating or sleeping now)", E.workerRows()[3].job)
+local tot = E.totals(rows, E.economy(7))
+expect("E totals: 6 crew, 2 working, 2 idle, 1 unwell, 1 away", tot.crew == 6 and tot.working == 2 and tot.idle == 2 and tot.unwell == 1 and tot.away == 1)
+h1, hf, h3 = E.headerLines(tot)
+expect("E header line 1", h1 == "Crew 6:  2 working,  2 idle,  1 unwell,  1 away", h1)
+expect("E header food line", hf == "Food: 1 meals today, 3.5 a day (7-day),  14 food items in storage = about 4 days", hf)
+expect("E header top goods and water", h3 == "Top goods a day: 30 5.56 Round,  2 Bandage,  1 Venison     Water: 2 drinks today, 4 a day", h3)
+
+-- ===================== F. a failing NPC Crew call gives a reason, not an error =====================
+BanditsNPC.Production.GetStationType = function() error("npc broke") end
+local okF, rowsF = pcall(E.workerRows)
+expect("F a failing trade read: rows still built, 'no trade'", okF and #rowsF == 6 and rowsF[1].trade == "no trade", tostring(rowsF))
+BanditsNPC.Production.GetStationType = function(b) return b.st end
+EmpireCrewWork.wellbeing = function() error("75 broke") end
+okF, rowsF = pcall(E.workerRows)
+expect("F a failing wellbeing read: 'Wellbeing -'", okF and E.rowText(rowsF[1])[6] == "Wellbeing -")
+EmpireCrewWork = newWork()
+BanditsNPC.Squad.Collect = function() error("squad broke") end
+okF, rowsF = pcall(E.workerRows)
+expect("F a failing crew list: no rows, no error", okF and #rowsF == 0)
+local okA, msgA = E.assign(PLAYER, "u-mia", "hunting")
+expect("F assign with no crew list: a reason", okA == false and msgA == "she isn't in the crew any more", msgA)
+BanditsNPC = newNPC()
+BanditsNPC.Production.Plan = function() error("plan broke") end
+local okP, prow, pwhy = pcall(E.planRows, "u-mia")
+expect("F a failing plan read: empty, no error", okP and #prow == 0)
+BanditsNPC.Production.Plan = function(b) return b.prodPlan end
+BanditsNPC.Production.SetPlanTarget = function() error("set broke") end
+local okS, msgS = E.setTarget("u-mia", "5.56x45mm (Marz)", 50)
+expect("F a failing plan change: 'NPC Crew refused'", okS == false and msgS:find("NPC Crew refused", 1, true) == 1, msgS)
+BanditsNPC = newNPC()
+
+-- ===================== G. assign from a row: the same door as Give the crew jobs =====================
+assignReply = function(p, zz, key) return true, "Mia -> hunting (butcher's table, 2 standing-order lines)" end
+okA, msgA = E.assign(PLAYER, "u-mia", "hunting")
+local call = assignCalls[#assignCalls]
+expect("G assign calls 63's assignOne with her body and the trade", call and call.z == crew[1].z and call.key == "hunting" and call.player == PLAYER)
+expect("G its message comes back", okA == true and msgA == "Mia -> hunting (butcher's table, 2 standing-order lines)", msgA)
+assignReply = function() return false, "Mia: NPC Crew didn't change her trade (They are in the middle of a craft -- let them finish first.)" end
+okA, msgA = E.assign(PLAYER, "u-mia", "cooking")
+expect("G a refusal comes back as the reason", okA == false and msgA:find("middle of a craft", 1, true) ~= nil, msgA)
+local before = #assignCalls
+okA, msgA = E.assign(PLAYER, "u-zoe", "haul")
+expect("G an away worker: a reason, 63 not called", okA == false and msgA == "Zoe isn't loaded (too far away)" and #assignCalls == before, msgA)
+assignReply = function() error("63 broke") end
+okA, msgA = E.assign(PLAYER, "u-mia", "haul")
+expect("G an error in 63 becomes a reason", okA == false and msgA:find("could not assign", 1, true) == 1, msgA)
+EmpireCrewJobs.assignOne = nil
+okA, msgA = E.assign(PLAYER, "u-mia", "haul")
+expect("G 63 missing: a reason", okA == false and msgA:find("isn't loaded", 1, true) ~= nil, msgA)
+EmpireCrewJobs = newJobs()
+local ch = E.jobChoices(by.Mia)
+expect("G job choices: trades then base jobs, hers marked", #ch == 5 and ch[1].key == "reloading" and ch[1].current and ch[1].label == "Trade: reloading (now)"
+  and ch[4].label == "Base job: sorting", ch[1].label)
+
+-- ===================== H. her standing order =====================
+local pr = E.planRows("u-mia")
+expect("H plan rows: work line with cost and stock, material line", #pr == 2 and pr[1].work and near(pr[1].cost, 5) and pr[1].have == 120
+  and pr[2].work == false and pr[2].target == 60, tostring(pr[1] and pr[1].cost))
+local lc = E.lineChoices("u-mia")
+expect("H lines to add: the 7.62x51 work line (tier 3)", #lc == 1 and lc[1].name == "7.62x51mm (Marz)" and lc[1].work and lc[1].label == "7.62x51mm (Marz) (work line), tier 3", lc[1] and lc[1].label)
+local okH, msgH = E.addLine("u-mia", "7.62x51mm (Marz)")
+expect("H add uses 75's keep target", okH and mia.prodPlan[3].target == 60 and msgH == "7.62x51mm (Marz): keep 60", msgH)
+pr = E.planRows("u-mia")
+expect("H a line her bench tier can't make is flagged", pr[3].tierOk == false and pr[3].minTier == 3)
+okH, msgH = E.moveLine("u-mia", "7.62x51mm (Marz)", -1)
+expect("H move up", okH and mia.prodPlan[2].name == "7.62x51mm (Marz)" and msgH == "7.62x51mm (Marz) moved up")
+okH, msgH = E.moveLine("u-mia", "5.56x45mm (Marz)", -1)
+expect("H already first", okH == false and msgH == "already first")
+okH, msgH = E.setTarget("u-mia", "5.56x45mm (Marz)", 300)
+expect("H keep target changed", okH and mia.prodPlan[1].target == 300 and msgH == "5.56x45mm (Marz): keep 300")
+okH, msgH = E.addLine("u-mia", "5.56x45mm (Marz)")
+expect("H a line already there", okH == false and msgH:find("already", 1, true) ~= nil)
+mia.prodPlan[4] = nil
+BanditsNPC.Production.PlanMax = function() return 3 end
+mia.prodPlan = {{name = "Pistol Ammo", target = 1}, {name = "5.56x45mm (Marz)", target = 1}, {name = "x", target = 1}}
+okH, msgH = E.setTarget("u-mia", "7.62x51mm (Marz)", 5)
+expect("H a full standing order: the reason", okH == false and msgH == "her standing order is full -- take a line out first", msgH)
+okH, msgH = E.setTarget("u-mia", "x", 0)
+expect("H take a line out", okH and #mia.prodPlan == 2 and msgH == "x taken out")
+expect("H changes are saved (RecordSoon)", #recorded >= 3)
+okH, msgH = E.setTarget("u-zoe", "Soup", 3)
+expect("H away worker: the reason", okH == false and msgH == "Zoe isn't loaded (too far away)")
+
+-- ===================== I. the window =====================
+reset()
+E = EmpireCrewEconomy
+seedBooks()
+drawn = {}
+expect("I opens", E.open(PLAYER) == true)
+local win = E.UI.instance
+expect("I one window, titled, fits 1920x1080", win and win.title == "Crew economy" and win.width <= 1920 and win.height <= 1080 and UIM[win])
+expect("I two tabs: Workers | Economy", win.tabs.viewList[1].name == "Workers" and win.tabs.viewList[2].name == "Economy")
+expect("I a row per worker", #win.workers.items == 6 and win.workers.items[1].item.name == "Charles")
+expect("I the economy table: in, out, net", #win.econ.items >= 10 and win.econ.items[1].item.kind == "head" and win.econ.items[1].item.label:find("IN", 1, true) == 1)
+win:prerender()
+expect("I the header shows crew, food days and top goods", drew("Crew 6:") and drew("about 4 days") and drew("Top goods a day: 30 5.56 Round"))
+drawList(win.workers); drawList(win.econ); drawList(win.plan)
+win.workersView:render()
+expect("I rows draw: name, status, wellbeing, made", drew("Mia") and drew("unwell: starving") and drew("Wellbeing 90%: fed, rested, own bed") and drew("7 days: 60 5.56 Round"))
+expect("I economy draws with signs", drew("+30") and drew("-2.5"))
+expect("I the first worker is picked, her job box filled", win.sel == "u-charles" and #win.jobBox.options == 5 and win.jobBox.options[win.jobBox.selected].data == "hunting")
+local calls0 = collectCalls
+win:update()
+expect("I no rebuild within a second", collectCalls == calls0)
+NOW = NOW + 1000
+win:update()
+expect("I rebuild after a second", collectCalls > calls0)
+pick(win.workers, 3)                       -- Mia
+expect("I picking a row selects her; plan shown", win.sel == "u-mia" and #win.plan.items == 2 and win.plan.items[1].item.name == "5.56x45mm (Marz)")
+win.jobBox.selected = 2                    -- Trade: hunting
+assignReply = function() return true, "Mia -> hunting (butcher's table)" end
+click(win.assignBtn)
+expect("I Assign calls 63 for her with the picked job", assignCalls[#assignCalls].key == "hunting" and assignCalls[#assignCalls].z == crew[1].z)
+win.workersView:render()
+expect("I the result shows in the window", win.msg == "Mia -> hunting (butcher's table)" and drew("Mia -> hunting"))
+NOW = NOW + 1000; win:update()
+expect("I her selection survives the refresh", win.sel == "u-mia")
+win.plan.selected = 1
+win.keepEntry:setText("250")
+click(win.keepBtn)
+expect("I Set keep", mia.prodPlan[1].target == 250 and win.msgOk)
+win.plan.selected = 2
+click(win.upBtn)
+expect("I Up", mia.prodPlan[1].name == "Pistol Ammo" and win.plan.selected == 1)
+win.addBox.selected = 1
+click(win.addBtn)
+expect("I Add line", #mia.prodPlan == 3 and mia.prodPlan[3].name == "7.62x51mm (Marz)")
+win.plan.selected = 3
+click(win.removeBtn)
+expect("I Take out", #mia.prodPlan == 2)
+win.plan.selected = 0
+click(win.upBtn)
+expect("I no line picked: a hint, not an error", win.msgOk == false and win.msg:find("Pick a line", 1, true) == 1)
+click(win.toggleBtn)
+expect("I the work-days switch calls 75", toggled == 1)
+BanditsNPC.Squad.Collect = function() error("squad broke") end
+NOW = NOW + 1000
+local okU = pcall(win.update, win)
+expect("I a broken crew list doesn't break the window", okU and #win.workers.items == 0)
+win:close()
+expect("I closes", E.UI.instance == nil and not UIM[win])
+mp = true
+expect("I multiplayer: no window", E.open(PLAYER) == false)
+mp = false
+ISTabPanel = nil
+E.UI.Window = nil
+expect("I no widgets (no UI yet): open says no", E.open(PLAYER) == false)
+
+-- ===================== J. source checks =====================
+expect("J nothing per frame while closed: no OnTick / OnPlayerUpdate", not SRC:find("OnTick", 1, true) and not SRC:find("OnPlayerUpdate", 1, true))
+expect("J no table.sort (Kahlua order checks)", not SRC:find("table.sort(", 1, true))
+expect("J design references in the header", SRC:find("RimWorld", 1, true) and SRC:find("State of Decay 2", 1, true) and SRC:find("Anno", 1, true))
+
+-- ===================== K. mutations =====================
+ISTabPanel = Base:derive("ISTabPanel")
+function ISTabPanel.new(cls, x, y, w, h) local o = Base.new(cls, x, y, w, h); o.viewList = {}; o.tabHeight = 24; return o end
+function ISTabPanel:addView(name, view) self.viewList[#self.viewList + 1] = {name = name, view = view, tabWidth = 80}; view:setY(self.tabHeight); self:addChild(view) end
+local function probe(src)
+  local ok, res = pcall(function()
+    reset(src)
+    local Em = EmpireCrewEconomy
+    local Rr = BanditsNPC.Routine
+    local mz2 = z(mia)
+    Rr.EatFromContainer({refuse = true, items = {}}, mz2)
+    Rr.EatFromContainer({items = {food("Base.Soup")}}, mz2)
+    Rr.EatFromContainer({silent = true}, mz2)
+    BanditsNPC.Storage.TellServerRemoved({}, food("Base.Nails"))
+    local d = Em.state().days["10"]
+    if not (d.ate["Base.Soup"] == 1 and d.ate["?"] == 1 and d.ate["Base.Nails"] == nil and Em._eat == nil) then return false end
+    seedBooks()
+    local e = Em.economy(7)
+    if not (near(e.inputs[1].avg, 2.5) and near(e.food.daysLeft, 14 / 3.5)) then return false end
+    assignCalls = {}
+    Em.assign(PLAYER, "u-mia", "hunting")
+    if not (assignCalls[1] and assignCalls[1].z == crew[1].z) then return false end
+    Em.open(PLAYER)
+    local wn = Em.UI.instance
+    local c0 = collectCalls
+    wn:update()
+    if collectCalls ~= c0 then return false end
+    wn:close()
+    return true
+  end)
+  return ok and res
+end
+expect("K the mutation probe passes on the real source", probe(SRC) == true)
+local MUTANTS = {
+  {"a refused meal is booked", "        if ate(r1) then\n", "        if true then\n"},
+  {"a meal whose item wasn't seen goes uncounted", 'if #ctx.fts == 0 then M.noteAte(b, "?") end', ""},
+  {"the eating context stays open", "        M._eat = prev\n        if not ok", "        if not ok"},
+  {"the average over the window, not the days on the books", "return (tonumber(v) or 0) / nd end", "return (tonumber(v) or 0) / days end"},
+  {"assign hands 63 the brain, not her body", "pcall(J.assignOne, player, z, key)", "pcall(J.assignOne, player, b, key)"},
+  {"the window rebuilds every frame", ">= CFG.REFRESH_MS then", ">= 0 then"},
+}
+for _, mu in ipairs(MUTANTS) do
+  local a, b2 = SRC:find(mu[2], 1, true)
+  if not a then expect("K mutation '" .. mu[1] .. "' applies", false)
+  else expect("K mutation '" .. mu[1] .. "' is caught", probe(SRC:sub(1, a - 1) .. mu[3] .. SRC:sub(b2 + 1)) == false) end
+end
+
+realprint(string.format("%d checks, %d failed", n, fails))
+if fails > 0 then os.exit(1) end

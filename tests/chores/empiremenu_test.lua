@@ -125,7 +125,7 @@ expect("buttons that delete or clear things are red", btn(win, "Delete it").back
   and btn(win, "Clear this room").backgroundColor == M.COLOURS.red and btn(win, "Sort the base").backgroundColor ~= M.COLOURS.red)
 expect("a switch that is on is lit green, one that is off is not", btn(win, "Auto-chores").backgroundColor == M.COLOURS.on
   and btn(win, "Crew auto jobs").backgroundColor == M.COLOURS.off)
-expect("crew report greyed until the crew work days are installed", btn(win, "Crew report").enable == false)
+expect("crew economy greyed until the crew work days are installed", btn(win, "Crew economy").enable == false)
 
 click(btn(win, "Sort the base"))
 expect("an action button runs the feature and closes the menu", calls[#calls] == "sort" and not win:isVisible() and UI.instance == nil)
@@ -227,10 +227,10 @@ expect("walls switch greyed when the setting is missing", btn(win, "Zombies atta
   and btn(win, "Zombies attack walls").enable == false)
 close()
 
--- 5b. crew work days installed (75_CrewWork): the Crew report button opens the report and closes the menu
+-- 5b. crew work days installed (75_CrewWork): the Crew economy button opens the report and closes the menu
 EmpireCrewWork = {openReport = rec("report"), ready = function() return true end}
 M.open(P); win = UI.instance
-click(btn(win, "Crew report"))
+click(btn(win, "Crew economy"))
 expect("crew report opens the report", calls[#calls] == "report" and UI.instance == nil)
 
 -- 6. right-click entry; reopening leaves one window

@@ -105,13 +105,6 @@ local function fresh() handlers = {}; EmpireCrewReloader = nil; STORE, BAG, UNSU
 
 local function names(list) local t = {}; for i, r in ipairs(list) do t[i] = r.name end; return t end
 local function byName(list, nm) for _, r in ipairs(list) do if r.name == nm then return r end end return nil end
-local function sameRecipe(a, b)
-  if not (a and b) then return false end
-  if a.outCount ~= b.outCount or a.time ~= b.time or (a.minTier or 1) ~= (b.minTier or 1) then return false end
-  for k, v in pairs(a.inputs) do if b.inputs[k] ~= v then return false end end
-  for k, v in pairs(b.inputs) do if a.inputs[k] ~= v then return false end end
-  return true
-end
 
 -- =========================== A. the lines ===========================
 local Pr, E = fresh()
@@ -142,23 +135,25 @@ for _, r in ipairs(list) do if seen[r.name] then dup = true end; seen[r.name] = 
 expect("A every added line makes a round that exists, from SWMG", okOut)
 expect("A names 30 characters or fewer, all distinct (vanilla included)", okLen and not dup)
 expect("A the missing rounds have no line", byName(list, "9x39mm (Marz)") == nil and byName(list, ".45-70 Government (Marz)") == nil)
-local van = vanillaReloading()
-expect("A same-calibre lines cost and tier exactly like vanilla",
-  sameRecipe(byName(list, "9x19mm (Marz)"), van[1]) and sameRecipe(byName(list, ".38 Special (Marz)"), van[2])
-  and sameRecipe(byName(list, ".45 ACP (Marz)"), van[3]) and sameRecipe(byName(list, ".44 Magnum (Marz)"), van[4])
-  and sameRecipe(byName(list, "12ga Buckshot (Marz)"), van[5]) and sameRecipe(byName(list, ".357 Magnum (Marz)"), van[6]))
+local r9, r12 = byName(list, "9x19mm (Marz)"), byName(list, "12ga Buckshot (Marz)")
+expect("A work lines (1 Dec): pistol 15 / 10 rounds, shells 6, all tier 1, an hour a batch",
+  r9.outCount == 15 and r9.minTier == 1 and r9.time == 1 and byName(list, ".45 ACP (Marz)").outCount == 10 and r12.outCount == 6
+  and r12.minTier == 1, r9.outCount)
 local r556, r308, r50 = byName(list, "5.56x45mm (Marz)"), byName(list, ".308 Winchester (Marz)"), byName(list, ".50 AE (Marz)")
-expect("A rifle rounds tier 2 (powder 2 + scrap), big rifle tier 3 (powder 3 + sheet)",
-  r556.minTier == 2 and r556.inputs["Base.GunPowder"] == 2 and r556.inputs["Base.ScrapMetal"] == 1 and r556.output == "SWMG.556x45_Bullet"
-  and r308.minTier == 3 and r308.inputs["Base.GunPowder"] == 3 and r308.inputs["Base.SmallSheetMetal"] == 1 and r308.time == 1.5)
-expect("A .50 AE is a tier-2 pistol line", r50.minTier == 2 and r50.output == "SWMG.50_Bullet" and r50.outCount == 5)
-local onlyKnown = true
-for i = 9, #list do for k in pairs(list[i].inputs) do
-  if k ~= "Base.GunPowder" and k ~= "Base.ScrapMetal" and k ~= "Base.SmallSheetMetal" then onlyKnown = false end end end
-expect("A inputs are only gunpowder and scrap / sheet metal", onlyKnown)
+expect("A intermediate rifle rounds tier 1 (10 a batch), full-power rifle rounds tier 3 (5 a batch, 1.5 h)",
+  r556.minTier == 1 and r556.outCount == 10 and r556.output == "SWMG.556x45_Bullet"
+  and r308.minTier == 3 and r308.outCount == 5 and r308.time == 1.5 and byName(list, "7.62x51mm (Marz)").minTier == 3)
+expect("A .50 AE is a tier-1 pistol line", r50.minTier == 1 and r50.output == "SWMG.50_Bullet" and r50.outCount == 10)
+local noInputs = true
+for i = 9, #list do
+  if type(list[i].inputs) ~= "table" then noInputs = false end
+  for _ in pairs(list[i].inputs or {}) do noInputs = false end
+end
+expect("A no added line takes any material (no gunpowder, no scrap): 75_CrewWork pays them with work points", noInputs)
+expect("A the vanilla lines keep their materials", list[1].inputs["Base.GunPowder"] == 1 and list[1].inputs["Base.ScrapMetal"] == 1)
 expect("A recipe tables are fresh copies (editing one leaves the template alone)", (function()
   local r = byName(list, "9x19mm (Marz)"); r.outCount = 99
-  local ok = EmpireCrewReloader.LINES[1].n == 10; r.outCount = 10; return ok end)())
+  local ok = EmpireCrewReloader.LINES[1].n == 15; r.outCount = 15; return ok end)())
 
 -- caches and indexes
 expect("A PlanMax counts the new lines (25) and PlanRowsMax's memo was cleared (25, not 20)",

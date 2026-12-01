@@ -538,12 +538,29 @@ local function wantedRounds(a, ctx)
     return w
 end
 
--- up to DEFAULT_LINES lines her bench can make: one per product, list order; a reloader's calibres in use first
+-- crew work days (75_CrewWork, 1 Dec 2026): its API while it is on, else nil
+local function workApi()
+    local W = EmpireCrewWork
+    if not (isFn(W, "isWorkLine") and isFn(W, "isOn")) then return nil end
+    local on = false
+    pcall(function() on = W.isOn() == true end)
+    return on and W or nil
+end
+
+-- up to DEFAULT_LINES lines her bench can make: one per product, list order; a reloader's calibres in use first.
+-- 1 Dec 2026: work lines (no materials, paid by her daily work points) before material lines; a reloader's preferred
+-- calibres (75_CrewWork: 5.56 and 7.62x51) first, then the calibres in use; a work line keeps its own target (keepOf).
 local function defaultLines(a, ctx, st, tier)
     local P = a.P
     local list = type(P.Recipes) == "table" and P.Recipes[st] or nil
     if type(list) ~= "table" then return {} end
     local wanted = (st == "reloading") and wantedRounds(a, ctx) or nil
+    local W = workApi()
+    local function isWork(r)
+        local yes = false
+        if W then pcall(function() yes = W.isWorkLine(st, r.name) == true end) end
+        return yes
+    end
     local pick, seen = {}, {}
     local function usable(r)
         if type(r) ~= "table" or type(r.name) ~= "string" or type(r.output) ~= "string" then return false end
@@ -554,21 +571,35 @@ local function defaultLines(a, ctx, st, tier)
         end
         return true
     end
-    local function take(onlyWanted)
+    local function take(want)
         for i = 1, #list do
             if #pick >= CFG.DEFAULT_LINES then return end
             local r = list[i]
-            if usable(r) and not seen[r.output] and (not onlyWanted or wanted[r.output]) then
+            if usable(r) and not seen[r.output] and want(r) then
                 seen[r.output] = true
                 local n = tonumber(r.outCount) or 1
                 local batches = (FOOD_STATION[st] or FOOD_OUTPUT[r.output]) and CFG.STOCK_BATCHES_FOOD or CFG.STOCK_BATCHES
                 local target = math.max(CFG.STOCK_MIN, math.min(CFG.STOCK_MAX, n * batches))
+                if W and isFn(W, "keepOf") then
+                    local k = nil
+                    pcall(function() k = tonumber(W.keepOf(st, r.name)) end)
+                    if k and k > 0 and isWork(r) then target = k end
+                end
                 pick[#pick + 1] = { name = r.name, target = target }
             end
         end
     end
-    if wanted then take(true) end
-    if #pick == 0 then take(false) end
+    if W then
+        local pref = nil
+        if isFn(W, "preferred") then pcall(function() pref = W.preferred(st) end) end
+        for _, nm in ipairs(type(pref) == "table" and pref or {}) do
+            take(function(r) return r.name == nm and isWork(r) end)
+        end
+        if wanted then take(function(r) return wanted[r.output] and isWork(r) end) end
+        take(isWork)
+    end
+    if #pick == 0 and wanted then take(function(r) return wanted[r.output] end) end
+    if #pick == 0 then take(function() return true end) end
     return pick
 end
 M.defaultLines = defaultLines
@@ -625,7 +656,7 @@ local function giveTrade(a, ctx, m)
             -- the crew area (the crew area follows the Empire base and its yard since 59_CrewAutoBase). Say where and how.
             local w = b.workstation
             return nil, "her " .. label .. " at " .. tileKey(w.x, w.y, w.z or 0) .. " is outside the crew's base area"
-                .. " (stand there: Empire menu > Add this building / area to the base)"
+                .. " (stand there: Empire menu > Base > Add this area to the base)"
         end
         where = "her own " .. label
     else
@@ -855,6 +886,12 @@ local BENCH_IDLE = {
     done   = { move = "standing order met, back to her bench when stock drops", stay = "her standing order is met" },
     nomats = { move = "no materials for her standing order in base storage, back to her bench when they come",
                stay = "no materials for her standing order in base storage" },
+    -- 75_CrewWork's pause codes (1 Dec 2026): her work points for today are spent, or crew work days are off. Too hungry
+    -- or too tired is not here: NPC Crew's routine feeds or beds her, and she stays at her bench.
+    workdone = { move = "done for today (work points spent), back to her bench tomorrow",
+                 stay = "her work points for today are spent" },
+    workoff  = { move = "crew work days are off, back to her bench when they are on",
+                 stay = "crew work days are off" },
 }
 
 -- on a standing order: lines, an ingredient crate, Auto on (the fields Production.SetAuto checks, Production.lua:6718)
@@ -1081,6 +1118,81 @@ local function report(player, out, auto)
         elseif out.skipped[1] then say(player, "No free crew: " .. out.skipped[1].name .. " is " .. out.skipped[1].why, false)
         else say(player, "No free crew in a crew base area", false) end
     end
+end
+
+-- ---------- one worker, one job (1 Dec 2026: the Crew economy window, 76_CrewEconomy) ----------
+-- NPC Crew's profession for each trade (BanditsNPCStations.lua TYPE_BY_NAME, the survivor window's profession list)
+local PROF_OF = { cooking = "Cook", chemistry = "Medic", mechanical = "Mechanic", electronics = "Electrician",
+    science = "Scientist", farming = "Farmer", carpentry = "Builder", tailoring = "Tailor", reloading = "Reloader",
+    smithing = "Blacksmith", hunting = "Hunter" }
+M.TRADES = { "reloading", "hunting", "cooking", "chemistry", "science", "mechanical", "electronics", "carpentry",
+    "tailoring", "smithing", "farming" }
+M.TRADE_WORD, M.BENCH_LABEL = TRADE_WORD, BENCH
+
+-- Gives one crew member a trade (a station type) or a base job (a JOBS key) through the doors "Give the crew jobs"
+-- uses: a new trade first goes through NPC Crew's own profession switch (Production.SwitchTrade, the survivor
+-- window's profession list), then giveTrade (bench, takeover of a parked bench, crate, standing order, Auto); a base
+-- job goes through jobOpen + tryPair. The same console lines and halo as the pass. Returns ok, message.
+function M.assignOne(player, z, key)
+    if mpClient() then return false, "Crew jobs work in single player only" end
+    local a, why = jobApi()
+    if not a then return false, why end
+    local b = nil
+    pcall(function() b = BanditBrain.Get(z) end)
+    if type(b) ~= "table" then return false, "she isn't loaded (too far away)" end
+    local name = tostring(b.fullname or "?")
+    local busy = busyWhy(a, z, b)
+    if busy then return false, name .. " is " .. busy end
+    local site, sk = baseOf(a, z)
+    if not site then return false, name .. " isn't in a crew base area" end
+    local entries = {}
+    pcall(function() entries = a.Q.Collect(nil) or {} end)
+    local out = { given = {}, idle = {}, skipped = {}, refused = {}, restocked = {}, stay = {} }
+    local pass = { entries = entries, player = player, out = out, used = {}, taken = takenTiles(entries) }
+    local ctx = { pass = pass, player = player, site = site, sk = sk, h = holders(a, entries), open = {}, blocked = {},
+                  refusals = {} }
+    local m = { b = b, z = z, uid = uidOf(b), name = name, tried = {}, lv = {} }
+    if BENCH[key] then
+        if stationOf(a, b) ~= key then
+            local P = a.P
+            local id = nil
+            pcall(function() id = Bandit.Expertise[PROF_OF[key]] end)
+            if not (id and isFn(P, "SwitchTrade")) then return false, "NPC Crew can't change her trade here" end
+            local ok, on, msg = pcall(P.SwitchTrade, z, id)
+            if not (ok and on == true) then
+                local r = ok and msg or on
+                if r == nil or r == "" then r = "no reason given" end
+                return false, name .. ": NPC Crew didn't change her trade (" .. tostring(r) .. ")"
+            end
+            pcall(function() b = BanditBrain.Get(z) or b end)
+            m.b = b
+            print(LOG .. name .. ": trade changed to " .. (TRADE_WORD[key] or key) .. " (Crew economy window)")
+        end
+        m.st = stationOf(a, b)
+        if m.st ~= key then return false, name .. ": her trade did not change" end
+        local ok, word, why2, detail = pcall(giveTrade, a, ctx, m)
+        if not ok then
+            print(LOG .. name .. ": trade error " .. tostring(word))
+            word, why2 = nil, "her trade could not be set up"
+        end
+        if word then given(out, m, word, detail)
+        else out.idle[#out.idle + 1] = { uid = m.uid, name = name, why = why2 or "her trade could not be set up" } end
+    else
+        local job = nil
+        for i = 1, #JOBS do if JOBS[i].key == key then job = JOBS[i] end end
+        if not job then return false, "no such job: " .. tostring(key) end
+        if jobOpen(a, ctx, job) then
+            tryPair(a, ctx, job, m, out)
+        else
+            local c = ctx.open[job.key] or {}
+            out.idle[#out.idle + 1] = { uid = m.uid, name = name, why = c.why or (job.word .. " isn't available at this base") }
+        end
+    end
+    report(player, out, false)
+    local g = out.given[1]
+    if g then return true, name .. " -> " .. g.word .. (g.detail and (" (" .. g.detail .. ")") or "") end
+    local r = out.refused[1] or out.idle[1]
+    return false, name .. ": " .. tostring(r and r.why or "no reason given")
 end
 
 -- ---------- the pass ----------
