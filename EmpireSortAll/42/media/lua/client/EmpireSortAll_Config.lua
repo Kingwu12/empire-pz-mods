@@ -124,18 +124,29 @@ local function buildCrewClaims()
     local H = EmpireCrewHandsOff
     local drops = false   -- the crew's drop crates are the crew's alone while 79_CrewHandsOff files them
     if type(H) == "table" and type(H.filing) == "function" then pcall(function() drops = H.filing() == true end) end
+    -- Only a crate on a plain box is the crew's alone (79 EmpireCrewHandsOff.isDropBox): one King set by hand on a fridge,
+    -- a tagged, PRIMARY or affinity box keeps that box's Empire job, stays in Sort all and the base index.
+    local function crewOnly(k)
+        if type(H) ~= "table" or type(H.isDropBox) ~= "function" then return true end
+        local yes = true
+        pcall(function() yes = H.isDropBox(k) ~= false end)
+        return yes
+    end
+    local function drop(k)
+        if type(k) == "string" and crewOnly(k) then addClaim(tiles, counts, k, "drop") end
+    end
     local sites = R.Sites()
     if type(sites) == "table" then
         for _, site in pairs(sites) do
             local s = type(site) == "table" and site.storage or nil
             if type(s) == "table" then
                 if drops then   -- first, so every other role on the same box wins
-                    if type(s.intake) == "string" then addClaim(tiles, counts, s.intake, "drop") end
+                    drop(s.intake)
                     if type(s.intakes) == "table" then
-                        for k in pairs(s.intakes) do addClaim(tiles, counts, k, "drop") end
+                        for k in pairs(s.intakes) do drop(k) end
                     end
-                    if type(s.fishCrate) == "string" then addClaim(tiles, counts, s.fishCrate, "drop") end
-                    if type(s.yieldCrate) == "string" then addClaim(tiles, counts, s.yieldCrate, "drop") end
+                    drop(s.fishCrate)
+                    drop(s.yieldCrate)
                 end
                 if type(s.orders) == "table" then
                     for k in pairs(s.orders) do addClaim(tiles, counts, k, "order") end
@@ -149,7 +160,7 @@ local function buildCrewClaims()
                 if type(s.yieldCrate) == "string" then special[s.yieldCrate] = "yield" end
                 if type(s.dungCrate) == "string" then
                     special[s.dungCrate] = "dung"
-                    addClaim(tiles, counts, s.dungCrate, "dung")
+                    if crewOnly(s.dungCrate) then addClaim(tiles, counts, s.dungCrate, "dung") end
                 end
             end
         end

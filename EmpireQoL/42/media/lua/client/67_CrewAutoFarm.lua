@@ -29,9 +29,10 @@
 --      refusals are respected and the next box is tried. When the crate it set is full (under MOVE_KG free) or gone,
 --      it moves to the next best box. A crate you set, changed or cleared is yours and is never touched.
 --      WITH 79 CREW HANDS OFF FILING (EmpireCrewHandsOff.plainDrops(), 1 Dec 2026): the harvest is filed from the
---      produce crate into the fridge by 79, and a crate there is the crew's alone (hidden from the sorter and the base
---      index), so a plain untagged box comes first instead of a food box, and a produce crate this file set on a food
---      box moves to a plain box with room.
+--      produce crate into the fridge by 79, so the crate goes only on an EMPTY PLAIN Empire box (EmpireCrewHandsOff
+--      .autoBoxOk: no storage tag, not PRIMARY, no type affinity, not a fridge or freezer, nothing in it), never on a
+--      food box; a produce crate this file set on a food box moves to such a box. No box qualifies: nothing is set
+--      and one halo and console line asks for an empty crate. A full produce crate stays (79 empties it).
 --   3. One console line per field or base per change: "[EmpireCrewCrop] beacon x,y,z field N: ...".
 --   AUTOMATIC MODE: on by default. EmpireCrewFarmAuto.setAuto / isAuto / toggleAuto (EmpireQoL_CrewAutoFarmToggle), saved
 --   in the save's ModData.
@@ -584,6 +585,25 @@ local function plainBox(c)
     return yes
 end
 
+-- with filing on, the only boxes an automatic crate may go on (79's rule: an empty untagged plain box)
+local function autoBox(row)
+    local H = EmpireCrewHandsOff
+    if isFn(H, "autoBoxOk") then
+        local yes = false
+        pcall(function() yes = H.autoBoxOk(row) == true end)
+        return yes
+    end
+    return row.kind == "general" and (tonumber(row.items) or 0) == 0 and plainBox(row.c)
+end
+
+local function noBoxText()
+    local H = EmpireCrewHandsOff
+    local t = nil
+    if isFn(H, "noBoxText") then pcall(function() t = H.noBoxText("produce crate") end) end
+    return t or ("No free box for the crew's produce crate within " .. CFG.RANGE .. " tiles of the beacon. Place an empty"
+        .. " crate there.")
+end
+
 -- a box with another crew job, or one you told the crew to keep out of
 local function busy(a, s, claims, key)
     if s.intake == key or s.fishCrate == key or s.dungCrate == key then return true end
@@ -612,12 +632,14 @@ local function candidates(a, ctx, site, sk, skip)
     local out = {}
     for _, row in ipairs(storageRows(ctx)) do
         local ad, key = nil, nil
-        if row.c and row.canTag ~= false and row.kind ~= "compost" then ad, key = rowKey(a, row) end
+        if row.c and row.canTag ~= false and row.kind ~= "compost" and (not plainOn or autoBox(row)) then
+            ad, key = rowKey(a, row)
+        end
         if ad and key and key ~= skip and inReach(a, site, ad.x, ad.y) and not busy(a, s, claims, key) then
             local free = roomOf(a, row.c, row)
             if free and free >= CFG.ROOM_KG then
                 out[#out + 1] = { key = key, food = isFood(row), dist = distTo(rects, site, ad.x, ad.y),
-                                  plain = plainOn and row.kind == "general" and plainBox(row.c) or false,
+                                  plain = plainOn,
                                   label = tostring(row.title or "box") .. " at " .. math.floor(ad.x) .. "," .. math.floor(ad.y) }
             end
         end
@@ -678,6 +700,11 @@ local function cratePass(a, ctx, d, site, sk)
         elseif c then
             local free = roomOf(a, c, nil)
             if type(free) == "number" and free < CFG.MOVE_KG then
+                if plainFirst() then
+                    -- 79 empties it every pass: still full means the store has no room; moving it would only spread
+                    say(ck, where .. "produce crate is full; it stays where it is (79 files it into the store)")
+                    return
+                end
                 why = "full"
             elseif plainFirst() and not plainBox(c) then
                 why = "plain"   -- 79 files the harvest into the fridge: the crate itself belongs on a plain box
@@ -696,7 +723,7 @@ local function cratePass(a, ctx, d, site, sk)
         list = keep
         if #list == 0 then
             idle[ck] = CFG.IDLE_PASSES
-            say(ck, where .. "produce crate stays on a food box: no plain Empire box within " .. CFG.RANGE
+            say(ck, where .. "produce crate stays on a food box: no empty plain Empire box within " .. CFG.RANGE
                 .. " tiles of the beacon has " .. CFG.ROOM_KG .. " kg free")
             return
         end
@@ -714,8 +741,7 @@ local function cratePass(a, ctx, d, site, sk)
             elseif why == "gone" then lead = "produce crate was gone, moved to "
             elseif why == "plain" then lead = "produce crate moved off the food box to " end
             local kindW = cand.food and "food box" or "no food box with room, nearest box"
-            if plainFirst() then kindW = cand.plain and "plain box, the harvest is filed into the fridge from there"
-                or "no plain box with room, nearest box" end
+            if plainFirst() then kindW = "empty plain box, the harvest is filed into the fridge from there" end
             say(ck, where .. lead .. cand.label .. " (" .. kindW
                 .. ", " .. tiles(cand.dist) .. " from the " .. (hasFields and "fields" or "beacon") .. ")")
             return
@@ -726,7 +752,15 @@ local function cratePass(a, ctx, d, site, sk)
     local lead = "no produce crate yet: "
     if why == "full" then lead = "produce crate is full and " elseif why == "gone" then lead = "produce crate is gone and "
     elseif why == "plain" then lead = "produce crate stays on a food box: " end
-    if #list == 0 then
+    if #list == 0 and plainFirst() then
+        local msg = (why == "gone" and "The produce crate is gone. " or "") .. noBoxText()
+        if say(ck, where .. msg) then
+            pcall(function()
+                HaloTextHelper.addTextWithArrow(ctx.player or getSpecificPlayer(0), msg, "[br/]", false,
+                    HaloTextHelper.getColorRed())
+            end)
+        end
+    elseif #list == 0 then
         say(ck, where .. lead .. "no Empire box within " .. CFG.RANGE .. " tiles of the beacon has " .. CFG.ROOM_KG
             .. " kg free (stand in the base so its boxes are loaded)")
     else

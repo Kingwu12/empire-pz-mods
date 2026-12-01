@@ -64,7 +64,7 @@ local listCalls = 0
 EmpireSortAll = {storage = {list = function() listCalls = listCalls + 1; local out = {}
   for _, c in ipairs(rowsOrder) do if boxes[c.key] == c then
     out[#out + 1] = {st = {}, c = c, x = c.addr.x, y = c.addr.y, z = 0, title = c.title, kind = c.kind, tags = c.tags,
-      used = c.used, cap = c.cap, canTag = true} end end
+      used = c.used, cap = c.cap, canTag = true, items = #c.t} end end
   return out end}}
 
 -- ---- crew bases and fields ----
@@ -519,9 +519,12 @@ expect("without NPC Crew: not ready, nothing done, one line", M.ready() == false
   and said("nothing done: NPC Crew isn't running") ~= nil)
 BanditsNPC = saved
 
--- 17. with 79 Crew hands off filing: a plain box beats a food box, our crate leaves a food box, King's stays
+-- 17. with 79 Crew hands off filing: only an EMPTY PLAIN box (79's autoBoxOk), our crate leaves a food box, King's stays
 local plainOn = true
-EmpireCrewHandsOff = {plainDrops = function() return plainOn end, isPlainBox = function(c) return c.kind == "general" end}
+local NOBOX67 = "No free box for the crew's produce crate within 45 tiles of the beacon. Place an empty crate there."
+EmpireCrewHandsOff = {plainDrops = function() return plainOn end, isPlainBox = function(c) return c.kind == "general" end,
+  autoBoxOk = function(row) return row.kind == "general" and (row.items or 0) == 0 end,
+  noBoxText = function(name) return "No free box for the crew's " .. name .. " within 45 tiles of the beacon. Place an empty crate there." end}
 reset()
 S = site(100, 100)
 field(S, "F1", 1, 120, 100, 125, 105)
@@ -529,9 +532,25 @@ seeds(S, "Carrots", 5)
 local fr = box(121, 101, {kind = "fridge", title = "Fridge"})          -- food box, right at the field
 local plainB = box(110, 100, {title = "Crate"})                          -- plain, 10 from the field
 box(126, 104, {kind = "tagged", tags = {Tools = true}, title = "Toolbox"})   -- tagged, not plain
+box(119, 100, {items = {item("Base.Nails")}})                            -- plain but holds King's things
 M.auto()
-expect("hands-off filing: the plain box beats the nearer food box", S.storage.yieldCrate == plainB.key
-  and said("produce crate set to Crate at 110,100 (plain box, the harvest is filed into the fridge from there") ~= nil)
+expect("hands-off filing: the empty plain box beats the nearer food box and a nearer box with things in it",
+  S.storage.yieldCrate == plainB.key and #yieldCalls == 1
+  and said("produce crate set to Crate at 110,100 (empty plain box, the harvest is filed into the fridge from there") ~= nil)
+plainB.used = 49
+M.resetSession()
+M.auto()
+expect("filing on: our full produce crate stays (79 empties it), one line", S.storage.yieldCrate == plainB.key and #yieldCalls == 1
+  and said("produce crate is full; it stays where it is") ~= nil)
+reset()
+S = site(100, 100)
+field(S, "F1", 1, 120, 100, 125, 105)
+box(121, 101, {kind = "fridge", title = "Fridge"}); box(126, 104, {kind = "tagged", tags = {Tools = true}})
+box(119, 100, {items = {item("Base.Nails")}})
+M.auto()
+for _ = 1, 8 do M.auto() end
+expect("filing on, no empty plain box: no produce crate, one halo and console line asking for an empty crate",
+  S.storage.yieldCrate == nil and #yieldCalls == 0 and #halos == 1 and halos[1] == NOBOX67 and said(NOBOX67) ~= nil)
 reset()
 S = site(100, 100)
 field(S, "F1", 1, 120, 100, 125, 105)
@@ -559,7 +578,7 @@ plainOn = true
 M.resetSession()
 M.auto()
 expect("filing on, no plain box with room: our crate stays on the food box, one line", S.storage.yieldCrate == fr.key
-  and #yieldCalls == 1 and said("produce crate stays on a food box: no plain Empire box") ~= nil)
+  and #yieldCalls == 1 and said("produce crate stays on a food box: no empty plain Empire box") ~= nil)
 reset()
 S = site(100, 100)
 fr = box(121, 101, {kind = "fridge", title = "Fridge"})

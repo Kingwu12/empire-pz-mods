@@ -3861,8 +3861,12 @@ function EmpireSortAll.run(player, opts)
     local ok1 = pcall(smartSort, player, opts)
     local ok2 = true
     if not opts.carriedOnly then ok2 = pcall(consolidateTypes, player) end
-    if EmpireBaseCache and EmpireBaseCache.invalidate then EmpireBaseCache.invalidate() end
-    if EmpireSortAll.refreshUI then pcall(EmpireSortAll.refreshUI) end
+    -- opts.keepCache: the caller invalidates the base index itself, only when something moved (79_CrewHandsOff files the
+    -- crew's crates every 10 game minutes; a run that moved nothing must not rebuild the index)
+    if not opts.keepCache then
+        if EmpireBaseCache and EmpireBaseCache.invalidate then EmpireBaseCache.invalidate() end
+        if EmpireSortAll.refreshUI then pcall(EmpireSortAll.refreshUI) end
+    end
     return ok1 and ok2
 end
 
