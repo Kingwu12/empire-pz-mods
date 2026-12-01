@@ -430,5 +430,97 @@ for _, mu in ipairs(MUTANTS_D) do
   else expect("D mutation '" .. mu[1] .. "' is caught", probeAuto(SRC:sub(1, a - 1) .. mu[3] .. SRC:sub(b + 1)) == false) end
 end
 
+-- =========================== E. the auto label from the crew's base read (2 Dec 2026) ===========================
+-- King's log: labelAll was among the slowest hourly lines (the sorter's list, a fresh sweep of the base, in one frame).
+-- Now it takes the boxes of 75_CrewWork's read of each crew base (stand-in: afterReads hands the read over), asks the
+-- sorter only rowOf for each box inside its sweep box, and labels about LABEL_SLICE_MS of boxes a tick. The same labels;
+-- the sorter's list is never read; while King sleeps or runs fast, every 3 game hours.
+local function probeReads(src, step, report)
+  local ok, bad = pcall(function()
+    local fails0 = 0
+    local function chk(name, c) if not c then fails0 = fails0 + 1; if report then report(name, false) end elseif report then report(name, true) end end
+    SITES = {[SITEKEY] = {x = 100, y = 100, z = 0, storage = {manual = {}, intake = "31:30:0:1"}}}
+    local rowsOf, list, lc, asked, rowCalls = {}, {}, 0, 0, 0
+    local function b(name, x, y, tags, kind)
+      local c = container("crate", x, y, 0, 1)
+      rowsOf[c] = {tags = tags, kind = kind}
+      list[#list + 1] = {c = c, key = x .. ":" .. y .. ":0:1", x = x, y = y, z = 0}
+      return c
+    end
+    b("axes", 5, 30, {Tools = true}, "tagged")
+    b("plain", 6, 30, nil, "general")
+    b("fridge", 7, 30, nil, "fridge")
+    b("intake", 31, 30, nil, "general")         -- the crew's drop crate: left alone
+    b("bbq", 11, 30, nil, "general").ctype = "barbecue"
+    b("outsweep", 45, 30, nil, "general")       -- in the crew base, outside the box the sorter's list sweeps
+    local bc = {site = SITES[SITEKEY], zone = zone, list = list}
+    EmpireSortAll = {storage = {list = function() lc = lc + 1; return {} end,
+      sweepBox = function() return {0, 40, 0, 59, 0, 0} end,
+      rowOf = function(c, x, y, z) rowCalls = rowCalls + 1
+        return {c = c, x = x, y = y, z = z, tags = rowsOf[c].tags, kind = rowsOf[c].kind, canTag = true} end}}
+    local SLEEPY, WH = false, 50
+    EmpireCrewWork = {sleepy = function() return SLEEPY end,
+      afterReads = function(sites, pl, cb) asked = asked + #sites; bc.site = SITES[SITEKEY]; cb({[SITEKEY] = bc}) end}
+    local savedGT, savedTS = getGameTime, getTimestampMs
+    getGameTime = function() return {getWorldAgeHours = function() return WH end} end
+    local clock = 0
+    getTimestampMs = function() clock = clock + step; return clock end
+    local ticks = {}
+    local onTick = {Add = function(f) ticks[#ticks + 1] = f end,
+      Remove = function(f) for i = #ticks, 1, -1 do if ticks[i] == f then table.remove(ticks, i) end end end}
+    local function drain() local t = 0
+      while #ticks > 0 and t < 500 do t = t + 1; local fs = {}; for i = 1, #ticks do fs[i] = ticks[i] end; for _, f in ipairs(fs) do f() end end
+      return t end
+    Events = {EveryTenMinutes = newEvent(), EveryHours = newEvent(), OnTick = onTick}
+    EmpireCrewQoL = nil
+    assert(load(src, "54_CrewQoL"))()
+    P.x = 200
+    Events.EveryTenMinutes.fire()
+    local man = SITES[SITEKEY].storage.manual
+    local midway = man["7:30:0:1"] == nil
+    local t1 = drain()
+    man = SITES[SITEKEY].storage.manual
+    chk("E the crew base's read: tools, misc, fresh as from the sorter's list", man["5:30:0:1"] == "tools"
+      and man["6:30:0:1"] == "misc" and man["7:30:0:1"] == "fresh")
+    chk("E the intake and a barbecue left alone, a box outside the sorter's sweep box too", man["31:30:0:1"] == nil
+      and man["11:30:0:1"] == nil and man["45:30:0:1"] == nil)
+    chk("E the sorter's list never read (no second read of the base); its rowOf asked per box", lc == 0 and rowCalls == 5
+      and asked == 1)
+    chk("E one console line, the same words", lastLine("auto: labelled 3 boxes for the crew") ~= nil)
+    if step > 0 then chk("E a slice per tick: unfinished after the ten-minute tick, done over ticks", midway and t1 >= 2) end
+    -- asleep: a box placed at hour 51 waits until hour 53 (every 3 game hours), nothing lost
+    SLEEPY = true
+    b("late", 8, 30, nil, "general")
+    WH = 51; Events.EveryHours.fire(); drain()
+    local rest1 = SITES[SITEKEY].storage.manual["8:30:0:1"] == nil
+    WH = 52; Events.EveryHours.fire(); drain()
+    chk("E asleep: the next two game hours rest", rest1 and SITES[SITEKEY].storage.manual["8:30:0:1"] == nil)
+    WH = 53; Events.EveryHours.fire(); drain()
+    chk("E asleep: the third hour labels the box placed meanwhile", SITES[SITEKEY].storage.manual["8:30:0:1"] == "misc")
+    getGameTime, getTimestampMs = savedGT, savedTS
+    EmpireCrewWork = nil
+    P.x = 30
+    return fails0
+  end)
+  if not ok then if report then report("E probe error " .. tostring(bad), false) end return false end
+  return bad == 0
+end
+expect("E the label from the base read passes (a stopped clock)", probeReads(SRC, 0, expect))
+expect("E the label from the base read passes (a moving clock)", probeReads(SRC, 3, expect))
+local MUTANTS_E = {
+  {"the sorter's list read again", 'if isFn(W, "afterReads") and isFn(ES.storage, "rowOf") and isFn(ES.storage, "sweepBox") then',
+    'if false then', 0},
+  {"no budget a tick", "        if nowMs() - t0 >= CFG.LABEL_SLICE_MS then return false end\n", "", 3},
+  {"the sweep box ignored", "x >= box[1] and x <= box[2]\n                    and y >= box[3] and y <= box[4] and z >= box[5] and z <= box[6]",
+    "true", 0},
+  {"never rests while asleep", "        if sleepy then return end\n", "", 0},
+}
+for _, mu in ipairs(MUTANTS_E) do
+  local a, b = SRC:find(mu[2], 1, true)
+  if not a then expect("E mutation '" .. mu[1] .. "' applies", false)
+  else expect("E mutation '" .. mu[1] .. "' is caught", probeReads(SRC:sub(1, a - 1) .. mu[3] .. SRC:sub(b + 1), mu[4]) == false) end
+end
+assert(load(SRC, "54_CrewQoL"))()
+
 realprint(string.format("%d checks, %d failed", n, fails))
 if fails > 0 then os.exit(1) end

@@ -846,6 +846,14 @@ local function baseBounds()
     return { b.x1, b.x2, b.y1, b.y2, (b.zmin or b.z or 0) - down, (b.zmax or b.z or 0) + up }
 end
 
+-- a placed container (an item put on the floor, t = its lowercased type) -> which category it homes, or nil.
+-- Unrecognized types stay excluded: a random placed box should never silently start receiving loot.
+local function placedCatOf(t)
+    if t:find("granade", 1, true) or t:find("grenade", 1, true) or t:find("explos", 1, true) then return "Explosives" end
+    if t:find("ammo", 1, true) then return "Ammo" end
+    return affinityOf(t)
+end
+
 -- ---- gather every storage within radius, on every floor ----
 -- Returns list of { c=container, obj=ownerObject, ctype=string, tag=set|nil }.
 local function collectStorages(player, boundsOverride)
@@ -952,13 +960,8 @@ local function collectStorages(player, boundsOverride)
                             if it and instanceof(it, "InventoryContainer") then
                                 local t = ""
                                 pcall(function() t = (it:getType() or ""):lower() end)
-                                -- recognized placed container -> which category it homes.
-                                -- Unrecognized types stay excluded: a random placed box
-                                -- should never silently start receiving loot.
-                                local pcat = nil
-                                if t:find("granade", 1, true) or t:find("grenade", 1, true) or t:find("explos", 1, true) then pcat = "Explosives"
-                                elseif t:find("ammo", 1, true) then pcat = "Ammo"
-                                else pcat = affinityOf(t) end
+                                -- recognized placed container -> which category it homes (placedCatOf)
+                                local pcat = placedCatOf(t)
                                 if pcat then
                                     local keep, nm = false, false
                                     pcall(function() local md = it:getModData(); keep = md and md.empireKeepBag == true end)
@@ -4062,12 +4065,25 @@ function Storage.sweepBox(player)
     return b
 end
 -- rowOf(c, x, y, z): Storage.list's row for a box someone else found ({ c, x, y, z, kind, tags, canTag }), or nil for
--- a working container the sorter never lists (EmpireSortConfig.isExcludedContainer)
+-- a container the sorter never lists (a working container: EmpireSortConfig.isExcludedContainer; a placed item of no
+-- known category). A placed ammo can (or toolbox, first-aid kit...) reads as the list reads it: its home is automatic,
+-- it cannot be tagged (canTag false).
 function Storage.rowOf(c, x, y, z)
     if not c then return nil end
     local skip = false
     pcall(function() skip = EmpireSortConfig and EmpireSortConfig.isExcludedContainer and EmpireSortConfig.isExcludedContainer(c) == true end)
     if skip then return nil end
+    local item = nil
+    pcall(function() item = c:getContainingItem() end)
+    if item ~= nil then
+        local t = ""
+        pcall(function() t = (item:getType() or ""):lower() end)
+        local pcat = placedCatOf(t)
+        if not pcat then return nil end
+        local st = { c = c, ctype = "placed:" .. t, placedAmmo = true, placedCat = pcat }
+        local kind, tagText = kindOf(st)
+        return { st = st, c = c, x = x, y = y, z = z, kind = kind, tagText = tagText, tags = nil, canTag = not st.placedAmmo }
+    end
     syncMoved(c)    -- a box that was picked up and put down elsewhere brings its tag along (as the sweep does)
     local tag, wide = expandTag(readTagSet(c))
     local st = { c = c, ctype = containerType(c), tag = tag, tagWide = wide }
