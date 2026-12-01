@@ -455,6 +455,76 @@ books, so the first day shows today's numbers only.
 - Nothing runs every frame. Pipelines run hourly while the base is loaded. The window rebuilds at most once a second,
   and only while it is open.
 
+## Best jobs (80_CrewPlanner)
+
+King (1 Dec 2026): "auto sort each NPC with job that best efficient the supply chain... from giving NPC bottom work
+first like the farmer... and if the job requires me to do things like define areas or build things it will show and let
+me know". `EmpireCrewPlanner.open(player)` shows the plan; `plan(player)`, `apply(player, plan)` and `status()` do the
+same without the window. Single player only.
+
+**The order, per crew base (bottom up).**
+
+1. **Survival.** A water carrier, only when the base has a water list. Then food: farmer, animal keeper (only with an
+   animal zone), the hunter's work line, fisher, one cook. One food worker per 5 crew. One more under 7 days of food, a
+   third of the crew under 3 days, one fewer from 14 days (76's books: meals eaten a day against food in storage).
+2. **Upkeep.** One sorter while the crew storage system is on.
+3. **Raw materials.** A forester, then the scavenging trades (75's work lines) that have a free bench. A trade the ammo
+   chain waits on goes first.
+4. **Processing.** The ammo chain's makers: medic (nitre, gunpowder), smith (heads, casings), reloader. One more worker
+   for the trade that makes the good the chain is waiting on (75's bottleneck, a good under 3 days), but not while that
+   trade is already short of inputs. A missing station or loot is a to-do, not a worker. With pipelines off: the
+   reloader only.
+5. **Spare hands.** Anyone still free gets a ready job they are best at (two per base job at most).
+
+**Who gets which job.**
+
+- **Fit.** NPC Crew's own skill for base jobs (farming, fishing, strength for the forester...), 75's trade level for
+  trades, +2 when the NPC Crew profession matches (a Farmer on the fields).
+- **Staying put.** Whoever does a job now keeps it. A member at level 4 or more in their job moves only for 3 levels of
+  gain, or when food runs under 3 days. A lower rung pulls a worker from a higher one (food before ammo). Two members
+  swap when together they gain 3 levels.
+- **Never moved.** Anyone set by hand, following the player, on guard, on a shift plan, or not the player's to command.
+- **Set by hand** is the planner's own record (63 can't tell). It covers a job given in the Crew economy window, and a
+  job change seen between two looks (each game hour, each plan) that neither 63 nor the planner made, which means NPC
+  Crew's own windows. It clears when the member goes back to relaxing. A click on a row sets or clears it.
+- **Away, outside the base area, or unwell** (starving, parched, exhausted, knocked down): planned, marked "applies when
+  back" / "applies when well". Tried again every game hour for 3 days.
+
+**For you to do.** A planned job that can't start yet gets one line saying what to do, where, and who starts then:
+
+- what 63's checks find missing: a farm field, a fishing zone, a forest area, a collection crate (with crew hands off,
+  "place an empty box within 45 tiles"), a water list, an animal zone;
+- a bench to build or free up;
+- the stations 75 says the ammo chain lacks (furnace, forge, kiln, power for the Electrolysis Setup);
+- up to two things from 75's wanted list to bring back.
+
+The lines come in chain order, at most 10. A line gets an Open button when 63's check hands back the NPC Crew tool.
+
+**Apply.**
+
+- Every move goes through 63's assignOne: the profession change, the bench, the crate, the standing order and Auto, or
+  the base job's own order.
+- Members leaving a trade go first. Their bench is handed to whoever takes that trade up (NPC Crew's ReleaseBench).
+- One halo, and one console line per member.
+
+**Re-plan every morning** (on by default). At the first game hour from 6:00, at most one member moves, only for a clear
+gain: an idle member, food short, or 3 levels. Never a member set by hand. One halo, one console line.
+
+**The window.** One row per member: name, now -> planned, a short reason (the skill and why the job is needed). Changed
+rows are lit, and a row whose job waits says what for. Below the rows: "For you to do" and "Not enough crew for: ...".
+When the to-dos are further down, the head says how many and the bottom line says "More below"; a click on either
+shows them.
+At the bottom: Re-plan every morning ON/OFF, Apply, Cancel. 78's kit and colours, the Crew economy window's text size,
+600 x 440 at the least. It plans again at most every 3 s while open, never per frame.
+
+**Not checked in the game yet (Best jobs).**
+
+- That NPC Crew's own job windows change the program the planner looks at (how a hand-set job is seen).
+- That EveryHours fires on the client in single player (63's hourly pass relies on it too).
+- The bench hand-over (ReleaseBench) inside one apply, and a waiting taker later finding the bench taken.
+- 63's OPEN.* third value: no OPEN returns one yet, so no Open button shows until a builder adds the tool.
+- Forest areas: NPC Crew keeps no tile range for them, so the to-do names none.
+
 ## Not checked in the game yet
 
 - The client files loading before NPC Crew's recipe snapshot in 42.22 (the load line says if the lines went missing).

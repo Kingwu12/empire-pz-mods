@@ -7,6 +7,10 @@ rect, border, text and widget exactly where the mod placed it. Text uses DejaVu 
 wide as the test's measure (Small 7, Medium 9, Large 12 px), so a cut or an overlap in the test is one here too.
 
   NODE_PATH=$HOME/node_modules python3 tools/dev/crewui_preview.py [out_dir]
+  NODE_PATH=$HOME/node_modules python3 tools/dev/crewui_preview.py --planner [out_dir]
+
+--planner draws the "Best jobs" preview (80_CrewPlanner.lua) from tests/chores/crewplanner_test.lua with PLANNER_DUMP
+(the same @@ lines) instead.
 
 Not the engine: real fonts are proportional, and the 3D portrait is a drawn stand-in (one image only; the others show
 the initials badge the game shows until the 3D picture draws).
@@ -55,6 +59,18 @@ PICKS = {
     "crew_800x600_Large_demo_fix": "30-crew-refusal-button-800x600-large.png",
 }
 # crops of her profile panel
+# Best jobs (--planner): scene name -> file name
+PLANNER_PICKS = {
+    "planner_1920x1080_Small_busy": "p1-busy-1920x1080-small.png",
+    "planner_1920x1080_Small_busy_end": "p2-busy-1920x1080-small-scrolled.png",
+    "planner_1280x800_Medium_todo": "p3-todo-1280x800-medium.png",
+    "planner_1280x800_Medium_busy_end": "p4-busy-1280x800-medium-scrolled.png",
+    "planner_1920x1080_Large_busy": "p5-busy-1920x1080-large.png",
+    "planner_600x440_Small_todo": "p6-todo-600x440-small.png",
+    "planner_600x440_Large_busy_end": "p7-busy-600x440-large-scrolled.png",
+    "planner_1280x800_Small_few": "p8-two-members-1280x800-small.png",
+}
+
 DETAILS = [
     ("crew_1280x800_Medium_demo", "18-detail-panel-medium.png"),
     ("crew_800x600_Large_demo", "27-detail-panel-800x600-large.png"),
@@ -62,11 +78,15 @@ DETAILS = [
 ]
 
 
-def run_dump():
+def run_dump(planner=False):
     env = dict(os.environ)
     env.setdefault("NODE_PATH", os.path.expanduser("~/node_modules"))
     cmd = ["node", os.path.join(ROOT, "tests", "chores", "runner.js"), os.path.join(Q, "78_CrewEconomyUI.lua"),
            os.path.join(ROOT, "tests", "chores", "crewui_test.lua"), os.path.join(Q, "76_CrewEconomy.lua"), "CREWUI_DUMP"]
+    if planner:
+        cmd = ["node", os.path.join(ROOT, "tests", "chores", "runner.js"), os.path.join(Q, "80_CrewPlanner.lua"),
+               os.path.join(ROOT, "tests", "chores", "crewplanner_test.lua"), os.path.join(Q, "63_CrewAutoJobs.lua"),
+               os.path.join(Q, "76_CrewEconomy.lua"), os.path.join(Q, "78_CrewEconomyUI.lua"), "PLANNER_DUMP"]
     out = subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, text=True, check=False).stdout
     scenes, cur = {}, None
     for line in out.splitlines():
@@ -103,7 +123,7 @@ def rgba(r, g, b, a):
     return (int(max(0, min(1, r)) * 255), int(max(0, min(1, g)) * 255), int(max(0, min(1, b)) * 255), int(max(0, min(1, a)) * 255))
 
 
-def paint(scene):
+def paint(scene, title="Crew economy"):
     W, H, th = scene["w"], scene["h"], scene["th"]
     img = Image.new("RGBA", (W, H), (38, 44, 36, 255))
     bg = ImageDraw.Draw(img)
@@ -114,8 +134,8 @@ def paint(scene):
     d.rectangle([0, 0, W - 1, H - 1], fill=(0, 0, 0, 204))                       # the window background (vanilla 0.8)
     d.rectangle([0, 0, W - 1, th - 1], fill=(40, 40, 40, 255))                    # title bar
     tf = ImageFont.truetype(SANS, 12)
-    tw = d.textlength("Crew economy", font=tf)
-    d.text(((W - tw) / 2, 1), "Crew economy", font=tf, fill=(230, 230, 230, 255))
+    tw = d.textlength(title, font=tf)
+    d.text(((W - tw) / 2, 1), title, font=tf, fill=(230, 230, 230, 255))
     d.rectangle([W - th + 2, 2, W - 3, th - 3], outline=(160, 160, 160, 255))    # close box
     d.line([(W - th + 5, 5), (W - 6, th - 6)], fill=(200, 200, 200, 255))
     d.line([(W - 6, 5), (W - th + 5, th - 6)], fill=(200, 200, 200, 255))
@@ -188,12 +208,25 @@ def paint(scene):
 
 
 def main():
-    out_dir = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "ui-previews")
+    args = [a for a in sys.argv[1:] if a != "--planner"]
+    planner = "--planner" in sys.argv[1:]
+    out_dir = args[0] if args else os.path.join(ROOT, "ui-previews")
     os.makedirs(out_dir, exist_ok=True)
-    scenes = run_dump()
+    scenes = run_dump(planner)
     if not scenes:
         sys.exit("no scenes dumped: is fengari on NODE_PATH?")
     written = []
+    if planner:
+        for name, fname in PLANNER_PICKS.items():
+            if name not in scenes:
+                print("missing scene", name)
+                continue
+            path = os.path.join(out_dir, fname)
+            paint(scenes[name], title="Best jobs").save(path)
+            written.append(path)
+        for p in written:
+            print(p)
+        return
     for name, fname in PICKS.items():
         if name not in scenes:
             print("missing scene", name)

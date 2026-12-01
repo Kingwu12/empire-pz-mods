@@ -289,6 +289,32 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   left when not running out, the profile never shortened on a small window, fixed-width stage cards, a row ending in an
   arrow, the name squeezed by the chip, the chip cut for the name, the card status on one line, the chip showing a chain
   stage, empty rows under her lines, the kind tag dropped, tile labels cut).
+- `crewplanner_test.lua` (80_CrewPlanner + 63_CrewAutoJobs, 76_CrewEconomy, 78_CrewEconomyUI; 75 stubbed): "Best jobs".
+  Bottom-up: with food under 3 days the free member and a levelled reloader both farm and the reloader rung waits for
+  crew; with 30 days the reloader stays and the free member takes the forester rung. The ammo chain: one medic, smith and
+  reloader; a gunpowder (grains) bottleneck gives a second medic, but not while the medics are short of nitre. Fit:
+  each food job to the best at it, a Farmer by trade first (+2), a poor fisher who farms well farms. A forester levelled
+  (strength 5) stays, at 2 moves, and moves for farming 9. Set by hand: a job from the Crew economy window or NPC Crew's
+  own window (a change neither 63 nor the planner made) is never planned or applied; relaxing again clears it; a row
+  click sets or clears it. To-dos in chain order with who starts then: farm field (with the NPC Crew tool button from
+  OPEN's third value), fishing zone, collection crate, forest area (no tile range made up), smithing bench, the furnace
+  75 says is missing (once), a thing to bring; two bases ordered by rung, not base. Apply through assignOne: one halo,
+  one console line each, the plan clean afterwards and the planner's own moves not "by hand"; a profession change
+  (SwitchTrade) and a swap where the trade leaver goes first and the bench is handed over (ReleaseBench keeps the new
+  reloader). The morning re-plan: nothing before 6:00, one move (the lowest rung) at the first hour from 6:00, none again
+  that day, one more the next day (never a hand-set member), none when switched off. Away / outside the base and unwell
+  members planned, marked "applies when back / well", pending, applied the next game hour once back. Following the
+  player and shift-plan members never planned. The preview (27 scenes: Small / Medium / Large x 1920x1080, 1280x800,
+  600x440 x a busy base with 12 long names, the to-do base, two members; the busy base also scrolled to the end):
+  nothing overlaps, clips or leaves its panel, and "For you to do" never sits alone at the bottom; changed rows lit; the
+  head (with how many to-dos are below; a click on it shows them); when the to-dos are further down the bottom line says
+  so and a click on it shows them; numbered to-dos; the Open button; Large text
+  in the rows; no plan per frame (one after 3 s); the switch, Apply (moved / start later) and Cancel. No she/her in
+  80's strings, MP off. With PLANNER_DUMP as a 5th argument it prints the draw lists for `tools/dev/crewui_preview.py
+  --planner`. 22 mutations, each caught (food after ammo, food never urgent, no bottleneck worker, skill ignored, no
+  food re-pick, no profession bonus, levelled moved, hand lock off, NPC Crew windows unseen, no to-dos, no station
+  to-dos, to-dos unsorted, apply faked, no bench hand-over, morning moves all, away unmarked, pending never retried,
+  kept planned, plan every frame, a heading alone at the bottom, no "more below" line, to-dos unwrapped).
 - `homebags_test.lua` (64_HomeBags + 13_AutoChores): what you take out of a kept bag goes back after two idle looks (not during
   a timed action, not from your hands, belt, worn or favourites), an ejected mag goes to the pouch holding that kind, a kept bag
   inside a plain backpack, a bag you moved it to on purpose makes it forget, full or refusing bags, the bag off you, the 2 s
