@@ -1354,6 +1354,40 @@ do
   EmpireCrewHunger = keepH
   expect("B " .. name .. ": the food row by calories, clean", #p == 0 and has("16 meals") ~= nil, table.concat(p, " | "))
 end
+-- realistic water (84_CrewThirst, 2 Dec 2026): 76's water card right after the food card (red, 1.4 days), the water
+-- line after the food line in a narrow window at large text, and the "Water a day" tile in litres
+do
+  local keepF, keepW = E.foodCard, E.waterCard
+  E.foodCard = function() return {need = {text = "Food for 3.4 days: 15,000 kcal in storage, the crew of 2 eat 4,400 kcal a day.",
+    tip = "t", fix = E.plannerStep(), key = "food"}} end
+  E.waterCard = function() return {need = {text = "Water for 1.4 days: 8.4 l stored, the crew of 3 drink 6 l a day.",
+    tip = "Each crew member drinks 2 l a day.", tone = "bad", key = "water"}} end
+  local name, p = runScene("Medium", 1280, 800, "demo", "hands", "water")
+  expect("B " .. name .. ": the red water card under the food card, clean", #p == 0 and has("Water for 1.4 days") ~= nil
+    and has("Food for 3.4 days") ~= nil, table.concat(p, " | "))
+  E.foodCard = function() return {line = {label = "Food", value = "for 9 days (39,600 kcal in storage, the crew of 3 eat 6,600 kcal a day)", tone = "text"}} end
+  E.waterCard = function() return {line = {label = "Water", value = "for 26.6 days (160 l stored, the crew of 3 drink 6 l a day)", tone = "text"}} end
+  -- the lines come after the cards: scrolled down to them, as King would at large text in a small window
+  name, p = runScene("Large", 800, 600, "demo", "hands", "waterline", nil, function(win)
+    for _ = 1, 40 do
+      frame(win)
+      if has("for 26.6 days") then break end
+      win.handsView:onWheel(1, 0)
+    end
+  end)
+  expect("B " .. name .. ": the Water line under the Food line at large text, clean", #p == 0 and has("for 26.6 days") ~= nil
+    and has("for 9 days") ~= nil, table.concat(p, " | "))
+  E.waterCard = function() return {line = {label = "Water", value = "the taps run: free and endless", tone = "text"}} end
+  name, p = runScene("Medium", 1280, 800, "demo", "hands", "taps")
+  expect("B " .. name .. ": the taps line, clean", #p == 0 and has("the taps run: free and endless") ~= nil, table.concat(p, " | "))
+  E.foodCard, E.waterCard = keepF, keepW
+  name, p = runScene("Medium", 1280, 800, "demo", "production", "water", nil, function(win)
+    local ew = E.economy().water
+    ew.today, ew.avg, ew.stockL, ew.daysLeft, ew.endless = 1.3, 4.8, 20, 3.3, nil
+    win:refresh(true)
+  end)
+  expect("B " .. name .. ": the water tile in litres, clean", #p == 0 and has("4.8 l") ~= nil, table.concat(p, " | "))
+end
 
 -- the 3D portrait (NPC Crew's shared model): one square box in the detail panel, clear of text and buttons
 local PORT = nil
@@ -1745,7 +1779,7 @@ local function sectionJ(expect)
     table.concat(keys, " "))
   expect("J the rest in one line with Show (a potato and a lollipop, no row each)", has("and 2 more, all building up") ~= nil
     and hitOf(pv, "more") ~= nil and not has("Lollipop") and not has("Potato"))
-  expect("J the labels: food as a whole, water in drinks, milk in litres", textIs(pv, "Food (all kinds)") and textIs(pv, "Water (drinks)")
+  expect("J the labels: food as a whole, water in litres, milk in litres", textIs(pv, "Food (all kinds)") and textIs(pv, "Water (litres)")
     and textIs(pv, "Milk (litres)") and textIs(pv, "Largemouth Bass"))
   expect("J where it comes from, small under the name", has("Fishing") and has("Scavenged (salvage)") and has("Animal keeping"))
   expect("J food: 76's meals as eaten (13, the foods booked make 12), the rest banked; 13 meals a day under its name",

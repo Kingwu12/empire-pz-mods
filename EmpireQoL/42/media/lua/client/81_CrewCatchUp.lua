@@ -18,8 +18,10 @@
 --     worker's, Routine.lua:685; about 0.41 meals a day at NeedsRateMult 1; NPC Crew's needs not readable: nothing is
 --     charged) she eats one food from base storage (NPC Crew's FoodRules: what she may eat, the one
 --     to eat first; one piece is a full meal, -100, Programs.lua:5129) or drinks at one of the base's water spots (NPC
---     Crew's own spot list; a lake or a well costs nothing, a barrel or a piped sink gives NPC Crew's drink, 1.2 l
---     x thirst / 100, Routine.lua:1832). No food or no water: the need keeps rising, and 75's own rule takes the day's
+--     Crew's own spot list, "bathroom": every water source, Base.lua:974, :1144; clean ones only, its CleanWaterAt; a
+--     well or a running tap costs nothing, a barrel or a sink's reserve gives NPC Crew's drink, 1.2 l x thirst / 100,
+--     Routine.lua:1847). 84_CrewThirst (2 Dec 2026): 2 l a day, a drink paid by its litres (thirstDay). No food or no
+--     water: the need keeps rising, and 75's own rule takes the day's
 --     work (starving or parched at 90: no points that day; hungry or thirsty: lower wellbeing). Every meal, drink and
 --     batch goes into 76's books on the day it was for (noteAte as an away meal / noteDrank / noteJob), so the averages
 --     see those days and "meals a day each, near you" leaves the away meals out.
@@ -73,7 +75,7 @@ M.CFG = {
     WAIT_TRIES = 36,     -- ten-minute looks to wait for her base's boxes to load (6 game hours); then unloaded lines skip
     HALO_LINES = 3,      -- members named in the note; the rest are counted
 }
-local NC_DRINK_L = 1.2   -- litres of a full drink (NPC Crew's DrinkAt, Routine.lua:1848: 1.2 x thirst / 100, at least 0.1)
+local NC_DRINK_L = 1.2   -- litres of a full drink (NPC Crew's DrinkAt, Routine.lua:1847: 1.2 x thirst / 100, at least 0.1)
 local CFG = M.CFG
 
 -- ---------- small helpers ----------
@@ -240,10 +242,11 @@ local function needRates()
     at = at or tonumber(N.Critical)
     if not (h and t and at and at > 0) then return nil end
     local mult = needsMult()
-    local hDay = h * mult * 24
-    local H = EmpireCrewHunger
+    local hDay, tDay = h * mult * 24, t * mult * 24
+    local H, Th = EmpireCrewHunger, EmpireCrewThirst
     if isFn(H, "dayRise") then pcall(function() hDay = tonumber(H.dayRise()) or hDay end) end
-    return { hunger = hDay, thirst = t * mult * 24, at = at }
+    if isFn(Th, "dayRise") then pcall(function() tDay = tonumber(Th.dayRise()) or tDay end) end   -- 2 l a day
+    return { hunger = hDay, thirst = tDay, at = at }
 end
 M.needRates = needRates
 
@@ -341,17 +344,21 @@ local function realistic()
     return isFn(H, "points") and isFn(H, "eatPart") and isFn(H, "kcalOf") and tonumber(H.KCAL_PT) ~= nil
 end
 
--- the base's water spots (NPC Crew's own list for the base), the water object on each, once a settle
+-- the base's water spots (NPC Crew's own list for the base: "bathroom", every water source, Base.lua:46, :974, :1144),
+-- the clean ones (its CleanWaterAt, as its ThirstFilter, Routine.lua:1690-1697), the water object on each, once a settle.
+-- Until 2 Dec 2026 this read a "water" list NPC Crew doesn't have: nobody drank on days away.
 local function waterSpots(job)
     if job.water then return job.water end
     local list = {}
     pcall(function()
-        local Bs = BanditsNPC.Base
+        local Bs, R = BanditsNPC.Base, BanditsNPC.Routine
         local spots = isFn(Bs, "SpotsCached") and Bs.SpotsCached(job.site) or nil
         if type(spots) ~= "table" and isFn(Bs, "Spots") then spots = Bs.Spots(job.site) end
         local cell = getCell()
-        for _, s in ipairs((type(spots) == "table" and type(spots.water) == "table") and spots.water or {}) do
-            local sq = cell:getGridSquare(s.x, s.y, s.z or 0)
+        for _, s in ipairs((type(spots) == "table" and type(spots.bathroom) == "table") and spots.bathroom or {}) do
+            local clean = true
+            if isFn(R, "CleanWaterAt") then pcall(function() clean = R.CleanWaterAt(s) == true end) end
+            local sq = clean and cell:getGridSquare(s.x, s.y, s.z or 0) or nil
             if sq then
                 local objs = sq:getObjects()
                 for i = 0, objs:size() - 1 do
@@ -365,38 +372,46 @@ local function waterSpots(job)
     return list
 end
 -- one drink from a source, taken as NPC Crew's DrinkAt takes it (Routine.lua:1832-1880; a fixture: drainNonVessel
--- :1786): true when she drank
+-- :1786): the litres drunk (0: none)
 local function drinkAt(o, liters)
     local W = BanditsNPC.Water
-    local ok = false
+    local got = 0
     pcall(function()
         if isFn(W, "IsVessel") and W.IsVessel(o) then
             if isFn(W, "HasFluid") and not W.HasFluid(o) then return end
-            if isFn(W, "IsEndless") and W.IsEndless(o) then ok = true; return end   -- a well: the engine fills it
+            if isFn(W, "IsEndless") and W.IsEndless(o) then got = liters; return end   -- a well: the engine fills it
             local have = tonumber(o:getFluidContainer():getAmount()) or 0
             local move = math.min(liters, have)
             if move <= 0 then return end
             local tmp = o:moveFluidToTemporaryContainer(move)
             if tmp and FluidContainer and FluidContainer.DisposeContainer then FluidContainer.DisposeContainer(tmp) end
-            ok = true
+            got = move
             return
         end
         local piped, ownFc = false, false
         pcall(function() piped = o:getProperties():has(IsoFlagType.waterPiped) == true end)
         pcall(function() ownFc = o:getFluidContainer() ~= nil end)
-        if not (piped or ownFc) then ok = true; return end   -- a lake, a river, a pond
+        if not (piped or ownFc) then got = liters; return end   -- a lake, a river, a pond
         if isFn(W, "HasFluid") and not W.HasFluid(o) then return end
         if o.hasWater and not o:hasWater() then return end
-        ok = (tonumber(o:useFluid(liters)) or 0) > 0
+        local used = tonumber(o:useFluid(liters)) or 0
+        if used > 0 then got = math.min(used, liters) end
     end)
-    return ok
+    return got
 end
+-- a drink at the first spot that gives any: its litres (0: no water at any spot)
 local function drinkOne(job, thirst)
     local liters = math.max(0.1, floor(NC_DRINK_L * clamp(thirst, 0, 100) + 0.5) / 100)
     for _, o in ipairs(waterSpots(job)) do
-        if drinkAt(o, liters) then return true end
+        local l = drinkAt(o, liters)
+        if l > 0 then return l end
     end
-    return false
+    return 0
+end
+-- 84_CrewThirst is loaded: a day's thirst is 2 l, a drink is paid by its litres
+local function realWater()
+    local Th = EmpireCrewThirst
+    return isFn(Th, "points") and isFn(Th, "dayRise")
 end
 
 -- horde nights 74 has set off so far (EmpireHordeNight), or nil
@@ -704,6 +719,29 @@ local function hungerDay(job, bc, r)
     return clamp(h + R, 0, 100)
 end
 
+-- 84_CrewThirst: the member's thirst over a day away: it rises by the day's thirst (2 l), and every time it reaches the
+-- drink point the member drinks at the base's spots, paid by the litres got (a barrel running dry pays part, and the
+-- next spot is tried); no water at any spot: thirsty the rest of the day. Each drink booked in 76 in litres.
+local function thirstDay(job, r)
+    local p, b, Th, Ec = job.p, job.b, EmpireCrewThirst, EmpireCrewEconomy
+    local R = math.max(0, tonumber(r.thirst) or 0)
+    local t = clamp(tonumber(p.nd.thirst) or 0, 0, 100)
+    for _ = 1, 32 do
+        if t >= r.at then
+            local l = drinkOne(job, t)
+            if l <= 0 then shortNote(p, "water", "water"); break end
+            p.drank = (p.drank or 0) + 1
+            if isFn(Ec, "noteDrank") then pcall(Ec.noteDrank, b, p.d, l) end
+            t = math.max(0, t - (tonumber(Th.points(l)) or 0))
+        else
+            if R <= 0 then break end
+            local rise = math.min(R, r.at - t)
+            t, R = t + rise, R - rise
+        end
+    end
+    return clamp(t + R, 0, 100)
+end
+
 -- her hunger and thirst over a day she was away (NPC Crew's rise), her meal and drink when one reaches the eat point,
 -- booked in 76 on that day (a meal as an away meal); her needs for the day's grant (the rest as she left them). NPC
 -- Crew's needs not readable: nothing charged, her needs stay as she left them (said once)
@@ -736,11 +774,14 @@ local function feedDay(job, bc)
             shortNote(p, "food", "food")
         end
     end
-    if t >= r.at then
-        if drinkOne(job, t) then
+    if realWater() then
+        t = thirstDay(job, r)
+    elseif t >= r.at then
+        local l = drinkOne(job, t)
+        if l > 0 then
             t = math.max(0, t - 100)
             p.drank = (p.drank or 0) + 1
-            if isFn(Ec, "noteDrank") then pcall(Ec.noteDrank, b, p.d) end
+            if isFn(Ec, "noteDrank") then pcall(Ec.noteDrank, b, p.d, l) end
         else
             shortNote(p, "water", "water")
         end

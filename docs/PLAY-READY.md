@@ -258,9 +258,29 @@ What happens now, with nothing to click:
 - **Hands off tab:** when the food in storage lasts under 5 days, a card says so ("Food for 3.4 days: ...") with a Best jobs button. Under 2 days the card and the tab's badge are red. With 5 days or more it is one line at the top.
 - **Best jobs** plans food workers from the same days: "Food lasts 6 days (8 meals a day, 52,800 kcal in storage)".
 
-Thirst is not changed: a crew member drinks when thirst reaches 70, about every day and a half, which is about 0.6 l of water a day. Realistic would be about 2 l a day. Say if you want that too.
+Water is realistic too now: see the next section.
 
 Console: one `[EmpireCrewHunger]` line a game, "realistic: 2 meals a day (2200 kcal), 5.83 a game hour, NeedsRateMult 1". Not seen in play yet: it was tested against stand-ins of NPC Crew. Watch the first real week: the stew keeping its rest (also after a reload), the food card's days, and a member who runs out of food.
+
+## The crew drink like people: 2 l a day (2 Dec)
+
+You said: "yes make water realistic".
+
+Before: a crew member drank about 0.6 l of water a day, and any sip counted as a full drink.
+
+What happens now, with nothing to click:
+- **Each crew member drinks about 2 l a day.** They get thirsty about every 10 hours and drink 0.84 l. Relaxing, they drink smaller amounts more often.
+- **A drink is what it holds.** From bottles they drink what they need, bottle after bottle. A barrel with only a little left gives only that, and they look for water somewhere else. The water really leaves the barrel, sink or bottle.
+- **Taps on running water and wells are free and endless.** Your save turns the water off on day 120. After that, rain barrels and stored water bottles are what the crew drink.
+- **Out of water:** they stay thirsty, and from 90 thirst they do no work ("Too thirsty to work -- needs water first."). They don't keep walking to an empty barrel.
+- **While you're away:** the same 2 l a day comes out of the base's water for the days missed.
+- **Hands off tab:** right under the food, "Water for 3.3 days: 20 l stored, the crew of 3 drink 6 l a day." Under 5 days it is a card; under 2 days it is red. With running taps it says "the taps run: free and endless".
+- **Crew economy window:** water is in litres: "Water: 1.3 l today, 4.8 l a day".
+- **NPC Crew's needs rate setting (NeedsRateMult)** no longer changes how fast they get thirsty. At 0 they never get thirsty (NPC Crew's own off switch).
+
+Not counted on the card: water left in sinks, toilets and baths after the shutoff, so the card may say fewer days than you have. Frozen barrels in winter are not handled and not seen yet.
+
+Console: one `[EmpireCrewThirst]` line a game, "realistic: 2 l a day, 6.94 a game hour, NeedsRateMult 1". Not seen in play yet: it was tested against stand-ins of NPC Crew. Watch: a barrel going down about 0.84 l a drink, the card's days after day 120, and a member who runs out of water.
 
 ## The crew go to bed at night, each in a bed of their own (1 Dec, night)
 
@@ -397,7 +417,7 @@ Not checked in the game yet: that NPC Crew's catches, harvests, eggs, logs and w
 You said: "also teh crew away thing is kinda fucked beacuse they stop logging when im away... like do they still do the jbo? didnt we say we can fake it by sure we dont render it but it all calculates after them rendering in?"
 
 - **Yes, now they do.** While you're away the game doesn't run the base, so nobody there works. When a crew member's body loads in at the base again, the days they missed are worked out in one go, at the same rates as live work: the same points, skill, lines and keep targets, and inputs taken from base storage. A smith away three days comes back with the same nails as three days worked in front of you.
-- **They eat and drink from the base for those days:** two meals a day by calories, as at home (see "The crew eat like people" above), and a drink every day or two. With no food or no water in the base they work less, and not at all once starving or parched.
+- **They eat and drink from the base for those days:** two meals a day by calories, as at home (see "The crew eat like people" above), and about 2 l of water a day. With no food or no water in the base they work less, and not at all once starving or parched.
 - **Up to 7 days.** A longer trip pays the last week.
 - **What you see:** a note over your head, "While you were away: Sam made 120 nails", with "(short of sheet metal)" when something ran out, and "While you were away: 2 horde nights came to the base" when a horde night hit it. The crew window's Made today tip shows the same for a day. Console lines start with `[EmpireCrewCatchUp]`.
 - **Not caught up:** fishers (NPC Crew already does that itself), farmers and animal keepers (the game grows crops and moves animals on while you're away anyway), cooking and other recipes that use NPC Crew's own crates, and the hunter's fresh meat (it would arrive days old in a warm box). Foresters: see below.
