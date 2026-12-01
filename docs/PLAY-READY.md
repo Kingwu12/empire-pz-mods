@@ -235,6 +235,22 @@ You asked why survivors sometimes show "away" ("Out of range - waiting where you
 - **New recruits:** they follow you at first. After half an hour in the base they go relax there and the hourly job pass gives them a job. Press Follow on their card to keep one with you. In the Crew economy window, anyone following you or staying put says so, with a "Give a job" button.
 - **In console.txt:** `[EmpireCrewPresence]` lines say each rebuild (name, post, how far), each worker put back after Bring here and each recruit sent to relax. The `[EmpireCrewAway]` lines still say who went away and when they came back.
 
+## Cleared trees end up tied in the wood yard (1 Dec, night)
+
+You said: "i defined a log zone but the workers arent bringing the logs there and packing it nicely" and "i just want one to chop down all the wood of the near lake place so we can build farm".
+
+What you see now:
+- **The forester clears your Clear trees area and carries the logs to the wood yard.** Once 16 logs lie on the ground, felling pauses: the forester ties them 4 to a bundle, stacks the bundles in the wood yard, then goes back to felling. When the last tree is down, the area disappears as before, and the carrying goes on until every log in it is in the yard. Twigs and branches are picked up by NPC Crew's usual rules.
+- **Nothing is replanted.** No sapling goes into the cleared ground, and trees the crew planted are left standing.
+- **Leftovers:** under 4 logs left over (not a bundle) go to the collection crate, and from there into your Empire storage.
+
+What you do:
+- **Keep rope in Empire storage.** 2 ropes tie 4 logs (sheet rope works too). On the hour the crew take what the logs need, up to 16 ropes each (this rides on the hourly "Crew auto jobs" switch in the Empire menu, on unless you switched it off; with it off, the crew only use rope in their own crew bins, and the window says so). With no rope, nothing is carried and the logs wait where they fell: the Work areas tab shows "The wood yard needs rope to tie logs: 2 ropes per 4 logs" under Wood yard, and Hands off shows a "Needs you" card.
+- **Draw a wood yard** at the base if you haven't. Without one, cleared logs stay where they fell, and the Clear trees kind says so. A yard drawn later starts the carrying.
+- **If the yard fills up**, draw a bigger one or a second one. Until then, the logs left wait in the field, and Work areas and Hands off say so.
+
+Console lines start with `[EmpireWoodYard]`: when an area is cleared and how many logs wait, when carrying starts and stops, one line per batch stacked, when an area is done, and rope fetched or missing. Not seen in play yet: the whole thing against NPC Crew in a real save (tested on a stand-in of its forester), and a forester who also has a shift plan.
+
 ## Crew hands off: one store, crates set for you, animals set up (1 Dec, night)
 
 You said: "do we really need produce crate? ... they just put things whereever appropraite best... like if food or meat needs fridge it puts into fridge space... and again atuomae as much as possible" and "i want to be as hands off as possible".

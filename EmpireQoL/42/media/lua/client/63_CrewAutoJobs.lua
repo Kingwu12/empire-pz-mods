@@ -1025,13 +1025,15 @@ SETUP.boxes = { label = "Label storage boxes",
 local AREA = {
     { key = "clear", title = "Clear trees", tool = "forest", cursor = "clear", fz = "fclear", slot = "c", job = "forest",
       prog = "NPCForest", doing = "clears trees there", draw = "Draw trees to clear",
-      line = "Fells the wild trees in the area, never the ones the crew planted. The area goes away once it is clear." },
+      line = "Fells the wild trees in the area, never the ones the crew planted, and plants nothing. With a wood yard, the"
+          .. " foresters then tie the logs in fours (2 ropes a bundle) and stack them there. The area goes away once it is clear." },
     { key = "plant", title = "Plant trees", tool = "forest", cursor = "forest", fz = "forest", slot = "f", job = "forest",
       prog = "NPCForest", doing = "plants trees there", draw = "Draw where to plant",
       line = "Plants saplings and grows new trees there. It does not cut down the trees already standing." },
     { key = "yard", title = "Wood yard", tool = "forest", cursor = "yard", fz = "fyard", shared = true, draw = "Draw a wood yard",
-      line = "Foresters stack their logs on the ground here, and the logs stay there: nothing brings them into your"
-          .. " storage. With no yard, logs go to the drop crate and into Empire storage." },
+      line = "Foresters tie their logs in fours (2 ropes a bundle) and stack them on the ground here, logs from Clear trees"
+          .. " areas too, and the logs stay there: nothing brings them into your storage. With no yard, a forester's logs go"
+          .. " to the drop crate and into Empire storage, and logs cut in a Clear trees area stay where they fell." },
     { key = "fish", title = "Fishing spot", tool = "zone", zkind = "fish", job = "fish", prog = "NPCFish",
       doing = "fishes at this base", draw = "Draw a fishing spot",
       line = "Water the crew fish in. A fisher works every fishing spot of the base." },
@@ -1280,6 +1282,10 @@ function M.workAreas(player, want)
                 local St, has = a.B.Storage, false
                 if isFn(St, "FishCrateOf") then pcall(function() has = St.FishCrateOf(base.site) ~= nil end) end
                 k.note = has and "The fish crate is set." or "No fish crate set yet."
+            end
+            -- 82_CrewWoodYard: logs waiting in cleared areas, no rope, a full yard (plain words, nil when all is well)
+            if (K.key == "clear" or K.key == "yard") and isFn(EmpireWoodYard, "kindNote") then
+                pcall(function() k.note = EmpireWoodYard.kindNote(sk, K.key) end)
             end
         end
         view.kinds[#view.kinds + 1] = k

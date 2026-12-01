@@ -346,7 +346,17 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   nothing when an axe is in a crew bin, the collection crate, the bag, the hand or the melee slot; the fisher's rod by
   NPC Crew's rod test (never the broken stub, rod condition 0) and not when the fish crate has one; the farmer only for
   "no bucket" / "no cutting tool" (no drinking water, no milk bucket); right after assignOne gives a job; MP, the bag
-  gate, a full bag, crew away / not yours / in a car do nothing; move refused or throwing loses nothing. 29 mutations.
+  gate, a full bag, crew away / not yours / in a car do nothing; move refused or throwing loses nothing. Since 1 Dec:
+  rope for the wood yard as many as 82 asks for (nearest box first, one `[EmpireWoodYard]` line naming the boxes, never past
+  3/4 of the carry limit, none while NPC Crew's own store can tie a bundle, 82 told when there is none). 34 mutations.
+- `woodyard_test.lua` (82_CrewWoodYard, 76_CrewEconomy as SRC2): an NPC Crew forester stand-in walks forestMainInner one
+  action per pass. King's case: a Clear trees area of 20 wild trees by the lake, a wood yard at the base: every wild tree
+  felled, a carry spell at 16 loose logs (no felling during it), the finished area remembered, 10 bundles in the yard, no
+  log in the collection crate, twigs and branches by NPC Crew's pick-up rules, nothing planted (sapling and spade in the
+  bag), a planted tree left standing. Also: no wood yard (logs stay, the note, a yard drawn later), no rope (nothing
+  carried, nothing to the collection crate, said once, the notes and the Hands off card), a full yard, two foresters, an
+  unloaded part, a reload mid-haul, an area King deletes, a forester with a planting area, no axe, rope running out
+  mid-spell, MP, scan cost. 13 mutations. Not checked: NPC Crew's real job against the wraps (walking, claims, timing).
 - `kat1_test.lua` (70_Kat1Suspension): KI5 General Fixes' MAN KAT1 anti-sinking patch runs at world load though its
   sandbox option is off in the save, whichever file hears the event first, patched once and never stacked, one console
   line with the suspension before and after; nothing without KI5 General Fixes or without the KAT1, a failing patch
