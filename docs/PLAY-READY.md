@@ -301,6 +301,26 @@ You asked: "the empire menu is getting hectic and large... the base zone hide an
 - **Crew economy** sits in the Crew column and opens the crew economy window (see the crew work days section).
 - The numpad keys still work, and a button shows its key.
 
+## Place trailer (1 Dec, night)
+
+You said trailers are super hard to park, and asked how a menu click could see the parking space. It reads the game's own tile data, not the picture.
+
+- **Unhitch the trailer. Right-click it > Empire: Place trailer.** Or Numpad 0 > Vehicle > Place trailer, with a trailer within 8 tiles of you.
+- **Its outline follows your mouse.** Green tiles are free. Red tiles are blocked. A line by the mouse says why: wall or furniture, tree, another vehicle, no floor, too far. The white tile is the hitch end.
+- **R turns it 90 degrees. Left-click puts it there. Right-click or Esc cancels.**
+- Clicking a red spot only tells you why. Pick another spot.
+- It is the same trailer, so everything inside stays inside. It lands level and settles onto its wheels.
+- A tile is free when it has floor on your level, nothing solid on it, no wall or fence running through the outline, and no other vehicle. Half a tile of room is kept all round.
+
+Limits:
+- Unhitched trailers only.
+- Within 20 tiles of where it stands now.
+- Four directions only.
+- Single player only. Greyed out while a zombie is chasing you or very close.
+- If it ever clips into something, use Unstick.
+
+Not checked in the game yet: how the tiles look, that the outline lines up with your mouse, how the trailer behaves after the move, and that trees, fences and furniture all show red. After your first try the console has a `[EmpireTrailerPlace] settled` line. It says where the trailer ended up and whether its real outline stayed inside the green tiles.
+
 ## Crew jobs take benches from old trades; crated ammo counts (1 Dec, afternoon)
 
 - "No bench" with benches built: a crew member keeps a claim on the bench of every trade she was once put on. Lucy

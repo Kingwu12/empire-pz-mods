@@ -235,6 +235,15 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   "Open the crew window" moved off F6 when it shares a key with a game binding (Fast Forward x3 on King's mouse side button).
 - `unstick_test.lua` (41_VehicleUnstick): picks the nearest body (a long trailer's bed counts), frees the whole rig (unhitch,
   level and lift both, hitch again once settled), raises a vehicle sunk below the floor, refusals, the right-click row.
+- `trailerplace_test.lua` (33_TrailerPlace, with 18 and 41 loaded; 1 Dec 2026): the outline (41's body box plus half a tile,
+  x across, z along) at all four headings; red for a wall, furniture, a tree, a wall or fence through the outline, another
+  vehicle, no floor, your own tile, another floor; the trailer's own tiles free; 20 tiles fine, 21 too far; hitched, zombies,
+  multiplayer and seated refused (greyed row, no mode); the build-ghost flow (green / red / white hitch tile, the tip, the
+  opening click ignored, a click on red refused with the mode kept, R turns it, a good click moves it to the snapped tile centre
+  at the heading read back from the engine, then 41's settle at that heading, then one settle log after 60 ticks); a reversed
+  yaw corrected; Esc, right-click (its menu hidden), a ghost dropped without deactivate and a hitch while placing all leave no
+  tip, drawing or OnTick; tiles re-checked only on a new square or turn; nothing per tick outside the mode. Mutations: no
+  margin, the trailer counted as an obstacle, no range limit, no per-square cache, heading not read back, hitched not refused.
 - `furniture_test.lua` (43_FurnitureClear): pick up / remove furniture, clear a room. (1 Dec) Remove these stairs: offered on a step outdoors, all three steps of a north flight go by the game's layout, a west flight clicked on its bottom step goes while the next flight stays, buildUtil.getStairObjects is used when present (top floor tile too), a failing buildUtil falls back (mutations: reversed layout, no menu entry, buildUtil ignored).
 - `roofplumbing_test.lua` (40_RoofPlumbing): 42.22 collectors (IsWaterCollector tile) are found, no modData is created on
   objects, tanks drain by what lands and keep their water type, the tank list is cached for a game hour, removed sinks drop out.

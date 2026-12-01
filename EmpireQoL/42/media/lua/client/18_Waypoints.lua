@@ -173,6 +173,7 @@ local function eachVehicle(fn)
         end)
     end
 end
+W.eachVehicle = eachVehicle
 
 local function vehId(v)
     local id = nil
@@ -252,16 +253,22 @@ local function rigName(truck, trailer)
 end
 W.rigName = rigName
 
+-- the travel safety rule: a zombie chasing you or very close. Shared with 33_TrailerPlace.
+local function zombiesNear(player)
+    local near = false
+    pcall(function()
+        local s = player:getStats()
+        near = s:getNumChasingZombies() > 0 or s:getNumVeryCloseZombies() > 0
+    end)
+    return near
+end
+W.zombiesNear = zombiesNear
+
 local function canTravel(player)
     if not player or player:isDead() then return false, "You can't travel right now" end
     if pending then return false, "Still arriving, give it a second" end
     if CFG.BLOCK_WHEN_CHASED then
-        local near = false
-        pcall(function()
-            local s = player:getStats()
-            near = s:getNumChasingZombies() > 0 or s:getNumVeryCloseZombies() > 0
-        end)
-        if near then return false, "Zombies are on you: lose them first (travel is blocked while chased)" end
+        if zombiesNear(player) then return false, "Zombies are on you: lose them first (travel is blocked while chased)" end
     end
     return true
 end
@@ -360,33 +367,44 @@ local function outlineOf(v)
     end
     return list, set, cz
 end
+W.outlineOf = outlineOf
+
+-- What blocks one tile of an outline: a short reason, "you", "unloaded" (not loaded), or nil (clear). (x, y) is where
+-- the tile is checked; t is the same tile in the outline's own frame, whose west / north neighbours in `set` decide
+-- whether a wall on its edge runs through the outline. Shared with 33_TrailerPlace.
+local function tileBlocked(t, set, x, y, z, others, avoid)
+    if avoid and avoid[x .. "," .. y] then return "you" end
+    local sq = nil
+    pcall(function() sq = getCell():getGridSquare(x, y, z) end)
+    if not sq then return "unloaded" end
+    local why = nil
+    pcall(function() if sq:isSolid() or sq:isSolidTrans() then why = "a wall" end end)
+    if not why then pcall(function() if sq:HasTree() then why = "a tree" end end) end
+    if not why then pcall(function() if sq:hasWater() then why = "water" end end) end
+    if not why and IsoFlagType then
+        -- a wall or fence on this tile's west / north edge, with the outline on both sides of it
+        pcall(function()
+            if IsoFlagType.collideW and sq:has(IsoFlagType.collideW) and set[(t.x - 1) .. "," .. t.y] then why = "a wall" end
+            if not why and IsoFlagType.collideN and sq:has(IsoFlagType.collideN) and set[t.x .. "," .. (t.y - 1)] then why = "a wall" end
+        end)
+    end
+    if not why then
+        for _, o in ipairs(others) do
+            local hit = false
+            pcall(function() hit = o:isIntersectingSquare(x, y, z) end)
+            if hit then why = "the " .. vehName(o); break end
+        end
+    end
+    return why
+end
+W.tileBlocked = tileBlocked
 
 -- what blocks the outline shifted by (dx, dy): a short reason, "unloaded" when a tile is not loaded, or nil (clear)
 local function outlineBlocked(list, set, z, dx, dy, others, avoid)
     for _, t in ipairs(list) do
         local x, y = t.x + dx, t.y + dy
-        if avoid and avoid[x .. "," .. y] then return "you" end
-        local sq = nil
-        pcall(function() sq = getCell():getGridSquare(x, y, z) end)
-        if not sq then return "unloaded" end
-        local why = nil
-        pcall(function() if sq:isSolid() or sq:isSolidTrans() then why = "a wall" end end)
-        if not why then pcall(function() if sq:HasTree() then why = "a tree" end end) end
-        if not why then pcall(function() if sq:hasWater() then why = "water" end end) end
-        if not why and IsoFlagType then
-            -- a wall or fence on this tile's west / north edge, with the outline on both sides of it
-            pcall(function()
-                if IsoFlagType.collideW and sq:has(IsoFlagType.collideW) and set[(t.x - 1) .. "," .. t.y] then why = "a wall" end
-                if not why and IsoFlagType.collideN and sq:has(IsoFlagType.collideN) and set[t.x .. "," .. (t.y - 1)] then why = "a wall" end
-            end)
-        end
-        if not why then
-            for _, o in ipairs(others) do
-                local hit = false
-                pcall(function() hit = o:isIntersectingSquare(x, y, z) end)
-                if hit then why = "the " .. vehName(o); break end
-            end
-        end
+        local why = tileBlocked(t, set, x, y, z, others, avoid)
+        if why == "you" or why == "unloaded" then return why end
         if why then return why, x, y end
     end
     return nil
