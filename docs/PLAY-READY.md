@@ -284,6 +284,8 @@ You said: "i buitl a stair wrong but can't get rid of it."
 - **Right-click any step > Empire: Furniture > "Remove these stairs (no tool needed)".** The whole flight goes: all three steps, and the floor tile at the top if nothing else joins it (the same pieces a sledgehammer would take).
 - The vanilla way still works too: a sledgehammer in hand, right-click > Destroy, then click a step.
 - It does not refund the planks and nails.
+- **Run-over cones and other street junk (you said: "cones once ran over i can't do anything to it"):** right-click it (or the road next to it) > Empire: Furniture > *Remove knocked-over cone*. The same works for knocked-down signs, parking meters, mailboxes and bins, broken barriers, trash and broken glass; one on the next tile shows "(next tile)".
+- *Clear small clutter around here...* asks once, then removes all of that street junk within 5 tiles outdoors. Fences, lamp posts, poles, roads, walls, trees, cars, furniture and items on the ground always stay.
 
 ## A cleaner, wider Empire menu (1 Dec, evening)
 

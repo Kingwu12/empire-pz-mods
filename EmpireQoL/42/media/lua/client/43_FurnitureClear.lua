@@ -18,14 +18,45 @@
 --                           grouped by the game's own stair code (the sledgehammer's), top floor tile included when
 --                           the game would take it too.
 --
+--       Remove knocked-over cone (1 Dec 2026)   outdoors, one at a time: what a car leaves behind (cones, stop and
+--                           street signs, parking meters, mailboxes, bins, barrier posts) and street litter (trash,
+--                           junk, broken glass). Named in plain words. Things on the 8 tiles around the click are
+--                           listed too, marked "(next tile)", because a flat cone is hard to click exactly.
+--       Clear small clutter around here...      outdoors, one confirm: every piece of that street clutter within
+--                           5 tiles (outdoor tiles only, capped at 150). Nothing else goes.
+--
 -- WHAT IT NEVER TOUCHES (except the stairs entry above): floors, walls, doors, windows, window frames, curtains, stairs, trees, barricades, fires,
 -- generators, items lying on the floor, corpses, zombies, wall posters and rugs (a room clear leaves those; you
 -- can still remove one by hand from the submenu).
 -- An object that is not furniture by the game's own flags (no pick-up flag, no container) is listed too, but only
 -- indoors and only one at a time ("Remove <sprite name>"): that is how an unpickable office chair is still reachable.
+-- Outdoors such an object is listed only when it matches the street-clutter rule below, and never when it is a fence,
+-- lamp post, utility pole, road or sidewalk tile, or carries a wall or floor flag.
 --
--- PERFORMANCE: nothing per frame. Right-clicking scans the object stack of the clicked square only; the room scan
--- happens once, after you click "Clear this room" (capped at 600 objects).
+-- WHAT A RUN-OVER CONE IS (1 Dec 2026, read from the B42.22 pz.jar bytecode and media/tile_definitions/
+-- newtiledefinitions.tiles, not guessed). King: "cones once ran over i can't do anything to it like remove it".
+--   * A map cone is a plain IsoObject with sprite street_decoration_01_26 or _27 ("Road Cone": IsMoveAble, HitByCar,
+--     MinimumCarSpeedDmg 5, DamagedSprite damaged_objects_01_26 / _27).
+--   * BaseVehicle.breakingObjects calls IsoObject.Collision on anything with HitByCar; above the minimum speed that
+--     calls IsoObject.HitByVehicle, which swaps the SAME object's sprite to its DamagedSprite and sets its damage to 50.
+--     No item is dropped, no debris object is made, the object is not replaced.
+--   * The tile damaged_objects_01_26/27 has only CanScrap, Material PlasticHard, FloorOverlay and a placeholder
+--     CustomName ("CustomName"). No IsMoveAble, so vanilla Pick Up is gone; no HitByCar, so driving over it again does
+--     nothing; no container. It stays for good, and outdoors this file used to skip it. That is the bug King hit.
+--   * The same swap happens to stop signs (damaged_objects_01_0-3), parking meters (4-7), mailboxes (8-11, 18-21),
+--     wheelie and recycling bins (12-14) and street-name signs (22). Tiles 56-71 are broken barrier posts that no
+--     vanilla tile points at (a map or mod can still place them). Things with HitByCar and no DamagedSprite (fences,
+--     crosses, lamp posts, pylons) are removed or bent by the game itself, so they never become clutter.
+--   * Litter: trash_01 and d_trash_1 ("Trash") and brokenglass_1 can already be picked up (IsMoveAble);
+--     trash&junk_01 has no tile properties at all (the game uses it as junk drawn on top of bins).
+--   NOT CONFIRMED (needs the real game): whether vanilla offers Disassemble on a fallen cone when you carry the right
+--   tool (it has CanScrap and a material, so the scrap menu may accept it); whether the right-click's own object list
+--   picks up a flat FloorOverlay sprite (the 8-tile look-around covers that either way); whether a mod map adds other
+--   debris sheets (the rule also accepts sheet names with debris, rubble or litter in them, still behind the guard).
+--
+-- PERFORMANCE: nothing per frame. Right-clicking scans the object stack of the clicked square (and, outdoors, the 8
+-- tiles around it); the room scan happens once, after you click "Clear this room" (capped at 600 objects), and the
+-- clutter scan once, after you click "Clear small clutter" (11 x 11 tiles, capped at 150).
 
 EmpireFurniture = EmpireFurniture or {}
 local F = EmpireFurniture
@@ -34,6 +65,8 @@ local TAG = "[EmpireFurniture] "
 local MAX_CLEAR = 600        -- objects one room clear may delete
 local RADIUS = 4             -- tiles around the click when there is no room (outdoors)
 local MAX_LISTED = 10        -- entries in the right-click submenu
+local CLUTTER_RADIUS = 5     -- tiles around the click for "Clear small clutter around here"
+local MAX_CLUTTER = 150      -- objects one clutter clear may delete
 
 local function try(f, default)
     local ok, r = pcall(f)
@@ -94,6 +127,85 @@ local function isStructural(obj, sq)
     return false
 end
 
+-- ---------- street clutter (1 Dec 2026): what a car leaves behind, and litter ----------
+-- Matched by the sprite's sheet name (the part before the last _number). See the header for where these come from.
+local CLUTTER_SHEETS = { "^damaged_objects", "^trash&junk", "^trash_%d", "^d_trash", "^brokenglass", "debris", "rubble", "litter" }
+local DAMAGED_NAMES = {}
+local function nameRange(a, b, n) for i = a, b do DAMAGED_NAMES[i] = n end end
+nameRange(0, 3, "knocked-down stop sign")
+nameRange(4, 7, "knocked-over parking meter")
+nameRange(8, 11, "smashed mailbox")
+nameRange(12, 13, "knocked-over wheelie bin")
+nameRange(14, 14, "knocked-over recycling bin")
+nameRange(18, 21, "smashed mailbox")
+nameRange(22, 22, "knocked-down street sign")
+nameRange(26, 27, "knocked-over cone")
+nameRange(56, 71, "broken barrier")
+local LITTER_NAMES = { ["trash&junk_01"] = "junk", trash_01 = "trash", d_trash_1 = "trash", brokenglass_1 = "broken glass" }
+
+-- the outdoor guard: never offered outdoors even when the sheet name looks like clutter
+local KEEP_SHEETS = { "fenc", "railing", "lighting_outdoor", "lamp", "pole", "pylon", "radio_tower", "floors_", "blends_",
+    "street_curbs", "street_trafficlines", "streetcracks", "walls_", "roofs_", "vegetation_trees", "jumbo_tree" }
+local KEEP_FLAG_NAMES = { "collideN", "collideW", "HoppableN", "HoppableW", "TallHoppableN", "TallHoppableW", "WallN",
+    "WallW", "WallNW", "WallSE", "WallNTrans", "WallWTrans", "WallOverlay", "solidfloor", "attachedFloor", "IsFloorAttached",
+    "FloorHeightOneThird", "FloorHeightTwoThirds", "solid", "solidtrans", "HasLightOnSprite" }
+local KEEP_PROPS = { "streetlight", "lightswitch", "HasLightOnSprite", "PhysicsShape", "attachedFloor", "WallN", "WallW", "wall" }
+local KEEP_CLASSES = { "IsoLightSwitch", "BaseVehicle", "IsoZombie", "IsoPlayer", "IsoAnimal" }
+-- FloorOverlay is NOT in the guard: the fallen cone itself carries it (it is drawn flat on the road). Road paint and
+-- street blends, which also carry it, are kept out by their sheet names instead.
+
+local keepFlags
+local function keptOutdoors(obj, sheet)
+    for _, k in ipairs(KEEP_SHEETS) do
+        if sheet:find(k, 1, true) then return true end
+    end
+    for _, cls in ipairs(KEEP_CLASSES) do
+        if try(function() return instanceof(obj, cls) end, false) then return true end
+    end
+    if not keepFlags then
+        keepFlags = {}
+        for _, n in ipairs(KEEP_FLAG_NAMES) do
+            local v = try(function() return IsoFlagType[n] end, nil)
+            if v ~= nil then keepFlags[#keepFlags + 1] = v end
+        end
+    end
+    local props = try(function() return spriteOf(obj):getProperties() end, nil)
+    if props then
+        for _, fl in ipairs(keepFlags) do
+            if try(function() return props:has(fl) end, false) then return true end
+        end
+        for _, k in ipairs(KEEP_PROPS) do
+            if try(function() return props:has(k) end, false) then return true end
+        end
+    end
+    return false
+end
+
+local function readableSheet(sheet)
+    local s = sheet:gsub("_%d+$", ""):gsub("^d_", ""):gsub("_", " ")
+    if s == "" then s = "street clutter" end
+    return s
+end
+
+-- the plain name of a piece of street clutter ("knocked-over cone"), or nil when the object is not clutter
+function F.clutterName(obj, sq)
+    if not obj then return nil end
+    local name = spriteName(obj)
+    local sheet, idx = name:match("^(.-)_(%d+)$")
+    if not sheet then return nil end
+    sheet = sheet:lower()
+    local hit = false
+    for _, pat in ipairs(CLUTTER_SHEETS) do
+        if sheet:find(pat) then hit = true; break end
+    end
+    if not hit then return nil end
+    if isStructural(obj, sq) or keptOutdoors(obj, sheet) then return nil end
+    if sheet:find("^damaged_objects") then
+        return (sheet == "damaged_objects_01" and DAMAGED_NAMES[tonumber(idx)]) or "wrecked street object"
+    end
+    return LITTER_NAMES[sheet] or readableSheet(sheet)
+end
+
 local function containers(obj)
     local out = {}
     local n = try(function() return obj:getContainerCount() end, 0)
@@ -115,18 +227,26 @@ local function moveProps(obj)
     return nil
 end
 
--- what an object is, for the menu: "furniture", "fixture", "other" or nil (leave it alone)
--- returns kind, moveProps-or-nil
+local function isIndoors(sq)
+    return sq ~= nil and try(function() return sq:getRoom() ~= nil end, false)
+end
+
+-- what an object is, for the menu: "furniture", "fixture", "other", "clutter" or nil (leave it alone)
+-- returns kind, moveProps-or-nil, clutter-name-or-nil (outdoors only)
 function F.classify(obj, sq)
     if not obj then return nil end
     if isStructural(obj, sq) then return nil end
+    local indoors = isIndoors(sq)
+    local junk = nil
+    if sq and not indoors then junk = F.clutterName(obj, sq) end
     local p = moveProps(obj)
     if p then
-        if FIXTURE_MOVE_TYPES[p.type or ""] then return "fixture", p end
-        return "furniture", p
+        if FIXTURE_MOVE_TYPES[p.type or ""] then return "fixture", p, junk end
+        return "furniture", p, junk
     end
-    if #containers(obj) > 0 then return "furniture", nil end
-    if sq and try(function() return sq:getRoom() ~= nil end, false) then return "other", nil end
+    if #containers(obj) > 0 then return "furniture", nil, junk end
+    if indoors then return "other", nil end
+    if junk then return "clutter", nil, junk end
     return nil
 end
 
@@ -248,10 +368,69 @@ local function entriesOnSquare(sq, seen, out)
     for _, o in ipairs(stackOf(sq)) do
         if not seen[o] then
             seen[o] = true
-            local kind, p = F.classify(o, sq)
-            if kind then out[#out + 1] = { obj = o, sq = sq, kind = kind, props = p, label = labelOf(o, p) } end
+            local kind, p, junk = F.classify(o, sq)
+            if kind then
+                out[#out + 1] = { obj = o, sq = sq, kind = kind, props = p, label = junk or labelOf(o, p), clutter = junk }
+            end
         end
     end
+end
+
+local function squareAt(x, y, z)
+    return try(function() return getCell():getGridSquare(x, y, z) end, nil)
+end
+
+local function coordsOf(sq)
+    return try(function() return sq:getX() end, nil), try(function() return sq:getY() end, nil), try(function() return sq:getZ() end, nil)
+end
+
+-- street clutter on the 8 outdoor tiles around a square (small flat things are hard to click exactly)
+function F.clutterNear(sq, seen, skip)
+    local out = {}
+    local x, y, z = coordsOf(sq)
+    if not (x and y and z) then return out end
+    for dy = -1, 1 do
+        for dx = -1, 1 do
+            local s = (dx ~= 0 or dy ~= 0) and squareAt(x + dx, y + dy, z) or nil
+            if s and not (skip and skip[s]) and not isIndoors(s) then
+                for _, o in ipairs(stackOf(s)) do
+                    local junk = not seen[o] and F.clutterName(o, s) or nil     -- the cheap name test first
+                    if junk then
+                        seen[o] = true
+                        local kind, p = F.classify(o, s)
+                        if kind then
+                            out[#out + 1] = { obj = o, sq = s, kind = kind, props = p, label = junk .. " (next tile)", clutter = junk }
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return out
+end
+
+-- every piece of street clutter on the outdoor tiles within CLUTTER_RADIUS, capped
+function F.clutterList(sq)
+    local found, seen = {}, {}
+    local x, y, z = coordsOf(sq)
+    if not (x and y and z) then return found, false end
+    for dy = -CLUTTER_RADIUS, CLUTTER_RADIUS do
+        for dx = -CLUTTER_RADIUS, CLUTTER_RADIUS do
+            local s = squareAt(x + dx, y + dy, z)
+            if s and not isIndoors(s) and #found <= MAX_CLUTTER then
+                for _, o in ipairs(stackOf(s)) do
+                    if not seen[o] then
+                        seen[o] = true
+                        local junk = F.clutterName(o, s)
+                        if junk then found[#found + 1] = { obj = o, sq = s, kind = "clutter", label = junk, clutter = junk } end
+                    end
+                end
+            end
+        end
+    end
+    local capped = #found > MAX_CLUTTER
+    while #found > MAX_CLUTTER do found[#found] = nil end
+    return found, capped
 end
 
 -- the squares a room clear covers: the room the click is in, or a square patch outdoors
@@ -316,6 +495,28 @@ function F.askClear(player, sq)
         modal:addToUIManager()
     end)
     if not ok then F.removeList(player, list) end    -- no dialog class: do it (the click was the intent)
+    return true
+end
+
+function F.askClutter(player, sq)
+    if not player or not sq then return false end
+    local list, capped = F.clutterList(sq)
+    if #list == 0 then
+        halo(player, "No street clutter around here", true)
+        return false
+    end
+    local text = string.format("Remove %d piece%s of street clutter within %d tiles (knocked-over cones and signs, trash, broken glass)?  Furniture, fences, lamps, cars and items on the ground stay.  This cannot be undone.%s",
+        #list, #list == 1 and "" or "s", CLUTTER_RADIUS,
+        capped and ("  (Only the first " .. MAX_CLUTTER .. "; run it again for the rest.)") or "")
+    local ok = pcall(function()
+        local w, h = 380, 150
+        local x = (getCore():getScreenWidth() - w) / 2
+        local y = (getCore():getScreenHeight() - h) / 2
+        local modal = ISModalDialog:new(x, y, w, h, text, true, { player = player, list = list }, onClearConfirm)
+        modal:initialise()
+        modal:addToUIManager()
+    end)
+    if not ok then F.removeList(player, list) end
     return true
 end
 
@@ -414,9 +615,14 @@ local function onFill(playerNum, context, worldobjects, test)
     if not player or player:isDead() then return end
     local squares = clickedSquares(worldobjects)
     if #squares == 0 then return end
-    local entries, seen = {}, {}
-    for _, sq in ipairs(squares) do entriesOnSquare(sq, seen, entries) end
-    local indoors = try(function() return squares[1]:getRoom() ~= nil end, false)
+    local entries, seen, clicked = {}, {}, {}
+    for _, sq in ipairs(squares) do clicked[sq] = true; entriesOnSquare(sq, seen, entries) end
+    local indoors = isIndoors(squares[1])
+    local anyClutter = false
+    if not indoors then
+        for _, e in ipairs(F.clutterNear(squares[1], seen, clicked)) do entries[#entries + 1] = e end
+        for _, e in ipairs(entries) do if e.clutter then anyClutter = true; break end end
+    end
     local stair = nil
     for _, obj in ipairs(worldobjects or {}) do
         if not stair and isStair(obj) then stair = obj end
@@ -438,9 +644,10 @@ local function onFill(playerNum, context, worldobjects, test)
         for i = 1, math.min(#entries, MAX_LISTED) do listed[i] = entries[i] end
         sub:addOption("Remove everything listed here (" .. #listed .. ")", player, F.removeList, listed)
     end
+    if anyClutter then sub:addOption("Clear small clutter around here...", player, F.askClutter, squares[1]) end
     sub:addOption(indoors and "Clear this room of furniture..." or "Clear furniture around here...", player, F.askClear, squares[1])
 end
 
 Events.OnFillWorldObjectContextMenu.Add(onFill)
 
-print("[EmpireQoL] Furniture clear loaded: right-click furniture or a room's floor > Empire: Furniture (pick up, remove, clear room)")
+print("[EmpireQoL] Furniture clear loaded: right-click furniture, a room's floor or street clutter > Empire: Furniture (pick up, remove, clear room, clear clutter)")
