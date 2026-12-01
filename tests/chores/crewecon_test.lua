@@ -23,7 +23,8 @@ end
 local function near(a, b) return type(a) == "number" and math.abs(a - b) < 1e-6 end
 local mp = false
 function isClient() return mp end
-local PLAYER = {getPlayerNum = function() return 0 end}
+local PX, PY = 100, 0                               -- where the player stands
+local PLAYER = {getPlayerNum = function() return 0 end, getX = function() return PX end, getY = function() return PY end}
 function getSpecificPlayer() return PLAYER end
 function instanceof(o, cls) return type(o) == "table" and o.class == cls end
 local NOW = 100000
@@ -41,7 +42,8 @@ function getScriptManager() return {FindItem = function(_, ft)
 
 -- ---- save data, events ----
 local md, handlers
-ModData = {getOrCreate = function(k) md[k] = md[k] or {}; return md[k] end}
+ModData = {getOrCreate = function(k) md[k] = md[k] or {}; return md[k] end, get = function(k) return md[k] end,
+  exists = function(k) return md[k] ~= nil end}
 Events = setmetatable({}, {__index = function(t, k)
   local ev = {Add = function(f) handlers[k] = handlers[k] or {}; handlers[k][#handlers[k] + 1] = f end}
   rawset(t, k, ev); return ev end})
@@ -411,20 +413,24 @@ expect("E Mia: made today nothing, 7 days 60 x 5.56", #rm.today == 0 and rm.week
 local t = E.rowText(rm)
 expect("E row text: job, skill, points, wellbeing, made", t[2] == "reloading at the bench (bench tier 1)" and t[4] == "Skill 3 (2/6 days)"
   and t[5] == "Points 7.9 today, 3.2 left" and t[6] == "Wellbeing 90%: fed, rested, own bed" and t[7] == "Today: nothing     7 days: 60 5.56 Round", t[7])
-expect("E Ruby: idle, points spent; made 10 x 7.62x51 today", by.Ruby.kind == "idle" and by.Ruby.status == "points spent"
+expect("E Ruby: done for today (points spent), back at midnight; made 10 x 7.62x51 today", by.Ruby.kind == "done"
+  and by.Ruby.status == "done for today: back at midnight, when the day's work points come in"
   and by.Ruby.today[1].n == 10 and by.Ruby.tier == 3, by.Ruby.status)
 expect("E Charles: unwell, starving", by.Charles.kind == "unwell" and by.Charles.status == "unwell: starving", by.Charles.status)
 expect("E Hal: sorting counts as working", by.Hal.job == "sorting" and by.Hal.kind == "working" and by.Hal.jobKey == "haul", by.Hal.job)
 expect("E Zoe: out of range", by.Zoe.kind == "away" and by.Zoe.away and by.Zoe.status == "out of range", by.Zoe.status)
-expect("E Nora: hunter with no bench, relaxing", by.Nora.kind == "idle" and by.Nora.status == "no job (relaxing); no bench", by.Nora.status)
+expect("E Nora: a hunter with no bench needs you, with a Find a bench button", by.Nora.kind == "needs"
+  and by.Nora.status == "needs you: no butcher's table" and by.Nora.fix and by.Nora.fix.label == "Find a bench", by.Nora.status)
 ruby.prodPause = "done"
-expect("E NPC Crew's own pause words ('shelves full')", E.workerRows()[5].status == "shelves full", E.workerRows()[5].status)
+expect("E NPC Crew's shelves full: done for today", E.workerRows()[5].status == "done for today: the shelves hold what they should"
+  and E.workerRows()[5].kind == "done", E.workerRows()[5].status)
 mia.program = {name = "NPCRoutine"}; mia.jobBack = {name = "NPCWork"}
 expect("E a meal break resolves to the job she goes back to", by.Mia and E.workerRows()[3].job == "reloading at the bench (eating or sleeping now)", E.workerRows()[3].job)
 local tot = E.totals(rows, E.economy(7))
-expect("E totals: 6 crew, 2 working, 2 idle, 1 unwell, 1 away", tot.crew == 6 and tot.working == 2 and tot.idle == 2 and tot.unwell == 1 and tot.away == 1)
+expect("E totals: 6 crew, 2 working, 1 done, 1 needs you, 1 unwell, 1 out of range", tot.crew == 6 and tot.working == 2
+  and tot.done == 1 and tot.needs == 1 and tot.idle == 0 and tot.unwell == 1 and tot.away == 1)
 h1, hf, h3 = E.headerLines(tot)
-expect("E header line 1", h1 == "Crew 6:  2 working,  2 idle,  1 unwell,  1 out of range", h1)
+expect("E header line 1: working, done for today, needs you, then the rest", h1 == "Crew 6:  2 working,  1 done for today,  1 needs you,  1 unwell,  1 out of range", h1)
 expect("E header food line", hf == "Food: 1 meals today, 3.5 a day (7-day),  14 food items in storage = about 4 days", hf)
 expect("E header top goods and water", h3 == "Top goods a day: 30 5.56 Round,  2 Bandage,  1 Venison     Water: 2 drinks today, 4 a day", h3)
 
@@ -557,7 +563,8 @@ expect("I three tabs: Crew | Production | Stock; Crew first", E.UI.TABS[1].label
 expect("I a card per worker", win.roster.total == 6 and #win.data.rows == 6 and win.data.rows[1].name == "Charles")
 win:prerender()
 win.header:render()
-expect("I the top tiles: crew at work, days of food", drew("Crew at work") and drew("Food lasts") and drew("4 days"))
+expect("I the top tiles: the crew (working, done for today, needs you), days of food", drew("Crew") and drew("Food lasts") and drew("4 days")
+  and (drew("2 working, 1 done for today, 1 needs you") or drew("2 working, 1 done, 1 needs you") or drew("3 of 6 at work")))
 win.roster:render(); win.detail:render()
 expect("I cards draw: name and status", drew("Mia") and drew("Unwell: starving"))
 expect("I 75's own status text shows (a scavenger out on a run)", drew("Out scavenging") and win.info["u-hal"].kind == "working")
@@ -766,6 +773,152 @@ expect("M with crew hands off on: it sets the crate and raking by itself, and th
   wl[3].examples == "crew hands off sets one soon" and wl[4].examples == "crew hands off turns it on soon", wl[3].examples)
 EmpireCrewHandsOff = nil
 
+-- ===================== S. statuses that mean what King thinks (1 Dec 2026) =====================
+-- King: "right now it shows no one working". Working (at their job now), done for today (counts with the working),
+-- needs you (the reason, and a button when there is one), resting, unwell, out of range; "no job" only with none at all.
+local function statusCases()
+  reset()
+  local Em = EmpireCrewEconomy
+  local bad = {}
+  local function chk(name, c, d) if not c then bad[#bad + 1] = name .. (d ~= nil and (" -- " .. tostring(d)) or "") end end
+  local function row(nm) for _, r in ipairs(Em.workerRows()) do if r.name == nm then return r end end return {} end
+  local r = row("Mia")
+  chk("a batch running: working", r.kind == "working" and r.status == "working: 5.56x45mm (Marz)", r.status)
+  mia.prodJob, mia.prodDrop = nil, true
+  r = row("Mia"); chk("carrying goods: working", r.kind == "working" and r.status == "working: carrying goods to storage", r.status)
+  mia.prodDrop = nil
+  r = row("Mia"); chk("between batches: working", r.kind == "working" and r.status == "working: at the bench", r.status)
+  for _, c in ipairs({
+      {"workdone", "done", "done for today: back at midnight, when the day's work points come in"},
+      {"done", "done", "done for today: the shelves hold what they should"},
+      {"workhungry", "resting", "resting: too hungry to work, needs a meal"},
+      {"worktired", "resting", "resting: too tired to work, needs sleep"},
+      {"workoff", "needs", "needs you: crew work days are off"},
+      {"workshort", "needs", "needs you: short of materials"},
+      {"nomats", "needs", "needs you: no materials"},
+      {"unreach", "needs", "needs you: can't reach their crate"},
+      {"noplan", "needs", "needs you: no standing order, add a line"}}) do
+    mia.prodPause = c[1]
+    r = row("Mia"); chk("pause " .. c[1], r.kind == c[2] and r.status == c[3], r.status)
+  end
+  EmpireCrewWork.NPC_WORD.oddcode = "odd thing"
+  mia.prodPause = "oddcode"
+  r = row("Mia"); chk("a code only 75 knows: needs you, in its word", r.kind == "needs" and r.status == "needs you: odd thing", r.status)
+  mia.prodPause = "workoff"
+  r = row("Mia")
+  local on = nil
+  EmpireCrewWork.setOn = function(v) on = v end
+  local okOn = r.fix and r.fix.run(PLAYER)
+  chk("work days off: a Turn work days on button that does it", r.fix and r.fix.label == "Turn work days on" and okOn == true and on == true)
+  -- the day's work done, then off to relax: still done for today, never idle
+  mia.prodPause, mia.program = "workdone", {name = "NPCRelax"}
+  r = row("Mia"); chk("done, then relaxing: done for today", r.kind == "done", r.status)
+  mia.prodPause = nil
+  r = row("Mia")
+  chk("a trade and a bench but relaxing: needs you, with Find a bench", r.kind == "needs" and r.status == "needs you: not at their bench"
+    and r.fix and r.fix.label == "Find a bench", r.status)
+  assignCalls = {}
+  if r.fix then r.fix.run(PLAYER) end
+  chk("Find a bench is Assign for their trade", assignCalls[1] and assignCalls[1].key == "reloading" and assignCalls[1].z == crew[1].z)
+  mia.workstation = nil
+  r = row("Mia"); chk("no bench: needs you, the bench named", r.kind == "needs" and r.status == "needs you: no reloading bench", r.status)
+  mia.st = nil
+  r = row("Mia"); chk("no trade and no base job: no job", r.kind == "idle" and r.status == "no job (relaxing)", r.status)
+  r = row("Hal"); chk("a base job: working, in its word", r.kind == "working" and r.status == "working: sorting", r.status)
+  mia.st, mia.workstation, mia.program, mia.jobBack = "reloading", {}, {name = "NPCRoutine"}, {name = "NPCWork"}
+  r = row("Mia"); chk("eating or sleeping: resting", r.kind == "resting" and r.status == "resting: eating or sleeping", r.status)
+  mia.program, mia.downed = {name = "NPCWork"}, true
+  r = row("Mia"); chk("downed: unwell", r.kind == "unwell" and r.status == "unwell: downed", r.status)
+  mia.downed = nil
+  r = row("Charles"); chk("starving: unwell", r.kind == "unwell" and r.status == "unwell: starving", r.status)
+  -- 75's own words: its idle never hides a job; an older "short" is needs you
+  EmpireCrewWork.statusOf = function(b) if b.npcUid == "u-hal" then return "Out scavenging", "idle" end
+    if b.npcUid == "u-mia" then return "short of brass", "short" end end
+  chk("75 says idle for a member at work: still working", row("Hal").kind == "working" and row("Hal").status == "Out scavenging")
+  chk("75's short: needs you", row("Mia").kind == "needs")
+  EmpireCrewWork.statusOf = nil
+  -- a short stage never hides a member at work; it names what a waiting one needs
+  local chains = {{label = "G", stages = {{name = "Powder", workers = {"Mia"}, short = "needs a furnace"}}}}
+  mia.prodJob = {name = "5.56x45mm (Marz)"}
+  local info = Em.memberInfo(row("Mia"), chains)
+  chk("a member at work stays working with a short stage", info.kind == "working", info.text)
+  mia.prodJob, mia.prodPause = nil, "nomats"
+  info = Em.memberInfo(row("Mia"), chains)
+  chk("a waiting member: needs you, what the stage needs", info.kind == "needs" and info.text == "Needs you: a furnace", info.text)
+  -- the header: only the parts there are
+  local h = Em.headerLines(Em.totals({{kind = "working"}, {kind = "working"}, {kind = "done"}}))
+  chk("header: no empty parts", h == "Crew 3:  2 working,  1 done for today", h)
+  return bad
+end
+local sb = statusCases()
+expect("S every status path means what King thinks", #sb == 0, table.concat(sb, " | "))
+local function probeStatus(src)
+  local saved = SRC
+  SRC = src
+  local ok, res = pcall(function() return #statusCases() == 0 end)
+  SRC = saved
+  return ok and res
+end
+
+-- ===================== N. out of range: the card keeps everything, orders wait (1 Dec 2026) =====================
+local function awayCases()
+  reset()
+  local Em = EmpireCrewEconomy
+  local bad = {}
+  local function chk(name, c, d) if not c then bad[#bad + 1] = name .. (d ~= nil and (" -- " .. tostring(d)) or "") end end
+  local function row(nm) for _, r in ipairs(Em.workerRows()) do if r.name == nm then return r end end return {} end
+  PX, PY = 100, 0
+  md.TrueCompanionsRoster = {["u-zoe"] = {post = {x = 167, y = -67, z = 0}, brain = zoe}}
+  -- seen once while loaded: the last status and wellbeing are kept
+  crew[5].z = z(zoe); zoe.prodJob = {name = "Soup"}; wb["u-zoe"] = {0.8, "fed, rested"}
+  Em.workerRows()
+  crew[5].z = nil; wb["u-zoe"] = nil; zoe.prodJob = nil
+  local r = row("Zoe")
+  chk("where: from their post", r.where == "Out of range, 95 tiles north-east of you", r.where)
+  chk("the status word", r.status == "out of range" and r.kind == "away", r.status)
+  chk("the last status they had", r.lastText == "Working: Soup, today", r.lastText)
+  chk("wellbeing from the last reading", r.wellbeing == 0.8 and r.why == "fed, rested", r.wellbeing)
+  chk("the tip", r.tip == Em.RANGE_TIP)
+  local h = Em.headerLines(Em.totals(Em.workerRows()))
+  chk("header: out of range", h:find("1 out of range", 1, true) ~= nil and not h:find("away", 1, true), h)
+  -- near their post and still not back after 30 s: missing
+  PX, PY = 160, -60
+  r = row("Zoe"); chk("near, just now: not missing yet", not r.missing)
+  NOW = NOW + 31000
+  r = row("Zoe"); chk("near for 31 s: missing", r.missing == true and r.where == Em.MISSING, r.where)
+  -- orders wait in a queue
+  local okq, mq = Em.assign(PLAYER, "u-zoe", "hunting")
+  chk("Assign queues", okq == true and mq == "Queued for when Zoe is back in range: Hunting", mq)
+  Em.setTarget("u-zoe", "Soup", 3)
+  Em.assign(PLAYER, "u-zoe", "cooking")
+  chk("a new job replaces the queued one", Em.queuedText("u-zoe") == "keep 3 Soup, Cooking", Em.queuedText("u-zoe"))
+  chk("nothing written into the roster", zoe.prodPlan == nil and #assignCalls == 0)
+  local info = Em.memberInfo(row("Zoe"), {})
+  chk("the card: missing, last seen, queued", info.kind == "missing" and info.queued == "Queued: keep 3 Soup, Cooking (when back in range)"
+    and info.last == "Working: Soup, today", tostring(info.queued))
+  -- back in range: applied on the ten-minute tick, one console line
+  crew[5].z = z(zoe)
+  fire("EveryTenMinutes")
+  chk("applied when back: the keep and the job", zoe.prodPlan and zoe.prodPlan[1] and zoe.prodPlan[1].name == "Soup"
+    and assignCalls[1] and assignCalls[1].key == "cooking" and assignCalls[1].z == crew[5].z)
+  chk("one console line", lastLine("Zoe is back in range; queued orders:") ~= nil)
+  chk("the queue is empty", Em.queuedText("u-zoe") == nil)
+  crew[5].z = nil
+  for i = 1, 12 do Em.setTarget("u-zoe", "L" .. i, i) end
+  local okF, mF = Em.setTarget("u-zoe", "L13", 1)
+  chk("a full queue: said", okF == false and mF == "the queue for Zoe is full", mF)
+  return bad
+end
+local ab = awayCases()
+expect("N an out-of-range member never looks gone, and orders wait", #ab == 0, table.concat(ab, " | "))
+local function probeAway(src)
+  local saved = SRC
+  SRC = src
+  local ok, res = pcall(function() return #awayCases() == 0 end)
+  SRC = saved
+  return ok and res
+end
+
 -- ===================== K. mutations =====================
 local function probe(src, src2)
   local ok, res = pcall(function()
@@ -835,6 +988,8 @@ local function probeStock(src)
   return ok and res
 end
 expect("K the stock probe passes on the real source", probeStock(SRC) == true)
+expect("K the status probe passes on the real source", probeStatus(SRC) == true)
+expect("K the out-of-range probe passes on the real source", probeAway(SRC) == true)
 local MUTANTS = {
   {"a refused meal is booked", "        if ate(r1) then\n", "        if true then\n"},
   {"a meal whose item wasn't seen goes uncounted", 'if #ctx.fts == 0 then M.noteAte(b, "?") end', ""},
@@ -850,6 +1005,23 @@ local MUTANTS = {
   {"the Stock tab ignores the crew base", "if type(at) == \"table\" and at.site then", "if false then", 3},
   {"the chain stages read only 75's boxes", "local okB, err = pcall(addBaseStock, list)", "local okB, err = true, nil", 3},
   {"a drainable is counted by the item", "if a.uses then plain = false elseif", "if false then elseif", 3},
+  {"a finished day shows as idle", 'workdone   = { "done",', 'workdone   = { "idle",', 4},
+  {"a relaxing member with a trade has no job", 'elseif st then\n        s, k = "needs you: not at their bench", "needs"',
+   'elseif false then\n        s, k = "needs you: not at their bench", "needs"', 4},
+  {"the pause read only at the bench", "    elseif ps then s, k = ps, pk\n", "    elseif false then s, k = ps, pk\n", 4},
+  {"work days off without its button", 'if k == "needs" and pause == "workoff" then row.fix = workDaysOn() end', "", 4},
+  {"done for today left out of the header", '{ "done", " done for today" }, ', "", 4},
+  {"a short stage hides a member at work", '(kind == "needs" or (kind == "idle" and row.st))',
+   '(kind == "needs" or kind == "working" or (kind == "idle" and row.st))', 4},
+  {"75's idle hides a job", 'if KIND_OK[kind] and not (kind == "idle" and row.kind ~= "idle") then', "if KIND_OK[kind] then", 4},
+  {"an unknown pause code shows as working", 'return "needs you: " .. word, "needs"', 'return word, "working"', 4},
+  {"out of range with no direction", 'return ns .. "-" .. ew', "return ns", 5},
+  {"missing right away", "now - AWAY[uid] >= CFG.MISSING_MS", "true", 5},
+  {"no snapshot while loaded", "d.last[uid] = { status = row.status", "d.last.x = { status = row.status", 5},
+  {"an order for a member out of range written straight in", 'if not z then return enqueue(uid, tostring(b.fullname or "This crew member"), { op = "keep"',
+   'if false then return enqueue(uid, tostring(b.fullname or "This crew member"), { op = "keep"', 5},
+  {"queued orders never go out", "if q and e.zombie and not e.away then", "if false then", 5},
+  {"a new job queued beside the old one", '(op.op == "job" or (op.op == "keep" and o.name == op.name))', '(op.op == "keep" and o.name == op.name)', 5},
 }
 for _, mu in ipairs(MUTANTS) do
   local base = (mu[4] == 2) and SRC2 or SRC
@@ -858,7 +1030,8 @@ for _, mu in ipairs(MUTANTS) do
   else
     local m = base:sub(1, a - 1) .. mu[3] .. base:sub(b2 + 1)
     local res
-    if mu[4] == 2 then res = probe(SRC, m) elseif mu[4] == 3 then res = probeStock(m) else res = probe(m, SRC2) end
+    if mu[4] == 2 then res = probe(SRC, m) elseif mu[4] == 3 then res = probeStock(m) elseif mu[4] == 4 then res = probeStatus(m)
+    elseif mu[4] == 5 then res = probeAway(m) else res = probe(m, SRC2) end
     expect("K mutation '" .. mu[1] .. "' is caught", res == false)
   end
 end

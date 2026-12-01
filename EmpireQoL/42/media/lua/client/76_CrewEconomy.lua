@@ -533,16 +533,84 @@ function M.madeText(list, max)
     return table.concat(parts, ", ")
 end
 
--- the dot a pause code gets: 75's own `kind` when it gives one, a meal or sleep is resting, no materials is short
-local KIND_OK = { working = true, short = true, idle = true, resting = true, unwell = true, away = true }
-local REST_PAUSE = { workhungry = true, worktired = true }
-local SHORT_PAUSE = { nomats = true }
-function M.pauseKind(code, rec, word)
-    if type(rec) == "table" and KIND_OK[rec.kind] then return rec.kind end
-    if REST_PAUSE[code] then return "resting" end
-    if SHORT_PAUSE[code] then return "short" end
-    if tostring(word or ""):lower():find("scaveng", 1, true) then return "working" end
-    return "idle"
+-- ---------- what each member is doing, in King's words (1 Dec 2026) ----------
+-- kinds: working, done (done for today: counts with the working), needs (needs you), resting, unwell, away (out of
+-- range), idle (no job at all). An older word some other file may still give maps onto them (short -> needs).
+local KIND_OK = { working = true, done = true, needs = true, idle = true, resting = true, unwell = true, away = true }
+M.KIND_OLD = { short = "needs" }
+M.BACK = "back at midnight, when the day's work points come in"
+-- NPC Crew's and 75's pause codes: { kind, words }. Unknown codes: needs you, with their word.
+local PAUSE_STATUS = {
+    workdone   = { "done", "done for today: " .. M.BACK },
+    done       = { "done", "done for today: the shelves hold what they should" },
+    workhungry = { "resting", "resting: too hungry to work, needs a meal" },
+    worktired  = { "resting", "resting: too tired to work, needs sleep" },
+    workoff    = { "needs", "needs you: crew work days are off" },
+    workshort  = { "needs", "needs you: short of materials" },
+    nomats     = { "needs", "needs you: no materials" },
+    unsure     = { "needs", "needs you: their storage isn't loaded, go near the base" },
+    nosite     = { "needs", "needs you: no base storage" },
+    noplan     = { "needs", "needs you: no standing order, add a line" },
+    norecipe   = { "needs", "needs you: a line in their order is missing" },
+    cratego    = { "needs", "needs you: their crate is gone" },
+    unreach    = { "needs", "needs you: can't reach their crate" },
+}
+M.PAUSE_STATUS = PAUSE_STATUS
+function M.pauseStatus(code, W)
+    local p = PAUSE_STATUS[code or ""]
+    if p then return p[2], p[1] end
+    local PW, NW = W and W.PAUSE or {}, W and W.NPC_WORD or {}
+    local word = (PW[code or ""] and PW[code].word) or NW[code or ""]
+    if not word then return nil end
+    if tostring(word):lower():find("scaveng", 1, true) then return word, "working" end
+    return "needs you: " .. word, "needs"
+end
+
+-- the next step of a "needs you" status, when there is one (the same buttons as a refusal's: label, tip, run)
+local function workDaysOn()
+    return { key = "workoff", label = "Turn work days on", tip = "Crew work days (Empire menu): makers and scavengers work again.",
+             run = function(player)
+                 local W = Work()
+                 if not (W and isFn(W, "setOn")) then return false, "Crew work (75_CrewWork) isn't loaded" end
+                 W.setOn(true)
+                 return true, "Crew work days are on."
+             end }
+end
+local function benchStep(uid, st)
+    return { key = "bench", label = "Find a bench", tip = "Same as Assign for their trade: a free bench, or the one they parked.",
+             run = function(player) return M.assign(player, uid, st) end }
+end
+
+function M.statusOf(row, b, z, prog, raw, st, off, hurt, W)
+    local pause = b.prodPause
+    local ps, pk = nil, nil
+    if st and pause then ps, pk = M.pauseStatus(pause, W) end
+    local s, k = nil, nil
+    if not z then s, k = "out of range", "away"
+    elseif b.downed then s, k = "unwell: downed", "unwell"
+    elseif off then s, k = "unwell: " .. off, "unwell"
+    elseif hurt then s, k = "unwell: hurt", "unwell"
+    elseif raw == "NPCRoutine" then s, k = "resting: eating or sleeping", "resting"
+    elseif prog == "NPCWork" and type(b.prodJob) == "table" then s, k = "working: " .. tostring(b.prodJob.name or "a batch"), "working"
+    elseif prog == "NPCWork" and b.prodDrop then s, k = "working: carrying goods to storage", "working"
+    elseif prog == "NPCWork" and ps then s, k = ps, pk
+    elseif prog == "NPCWork" then s, k = "working: at the bench", "working"
+    elseif WORKING[prog or ""] then s, k = "working: " .. tostring(row.job or "on the job"), "working"
+    elseif ps then s, k = ps, pk
+    elseif st and not row.bench then
+        local J = Jobs()
+        local bench = J and type(J.BENCH_LABEL) == "table" and J.BENCH_LABEL[st] or ((tradeWord(st) or "trade") .. " bench")
+        s, k = "needs you: no " .. tostring(bench), "needs"
+        row.fix = benchStep(row.uid, st)
+    elseif st then
+        s, k = "needs you: not at their bench", "needs"
+        row.fix = benchStep(row.uid, st)
+    else
+        s, k = "no job (" .. tostring(row.job or "?") .. ")", "idle"
+    end
+    if k == "needs" and pause == "workoff" then row.fix = workDaysOn() end
+    row.status, row.kind = s, k
+    return s, k
 end
 
 -- ---------- out of range (1 Dec 2026) ----------
@@ -715,44 +783,18 @@ function M.workerRows()
             if W and isFn(W, "wellbeing") then pcall(function() wb, words, off, nd, hurt = W.wellbeing(b, z) end) end
             row.wellbeing, row.why = wb, words or ""
             row.needs = type(nd) == "table" and nd or nil
-            -- status
-            local pause = b.prodPause
-            local PW = W and W.PAUSE or {}
-            local NW = W and W.NPC_WORD or {}
-            if not z then
-                row.status, row.kind = "out of range", "away"
-            elseif b.downed then
-                row.status, row.kind = "unwell: downed", "unwell"
-            elseif off then
-                row.status, row.kind = "unwell: " .. off, "unwell"
-            elseif hurt then
-                row.status, row.kind = "unwell: hurt", "unwell"
-            elseif prog == "NPCWork" then
-                if type(b.prodJob) == "table" then
-                    row.status, row.kind = "working: " .. tostring(b.prodJob.name or "a batch"), "working"
-                elseif b.prodDrop then
-                    row.status, row.kind = "carrying goods to storage", "working"
-                elseif pause and (PW[pause] or NW[pause]) then
-                    local word = (PW[pause] and PW[pause].word) or NW[pause]
-                    row.status, row.kind = word, M.pauseKind(pause, PW[pause], word)
-                else
-                    row.status, row.kind = "at the bench", "working"
-                end
-            elseif WORKING[prog or ""] then
-                row.status, row.kind = row.job, "working"
-            else
-                row.status, row.kind = "no job (" .. row.job .. ")", "idle"
-            end
-            if z and st and not row.bench and prog ~= "NPCWork" then row.status = row.status .. "; no bench" end
-            if z and raw == "NPCRoutine" and row.kind ~= "unwell" then
-                row.status, row.kind = "resting: eating or sleeping", "resting"
-            end
-            -- 75's own words for her, when it has them (a scavenger out on a run says what she brings back)
+            -- status (1 Dec 2026, King: "right now it shows no one working"): working (at their job now), done for
+            -- today (the day's work is done: counts with the working), needs you (can't work until King does
+            -- something: the reason, and a button when there is one), resting, unwell, out of range; "no job" only
+            -- for a member with no trade and no base job at all
+            M.statusOf(row, b, z, prog, raw, st, off, hurt, W)
+            -- 75's own words for them, when it has them (a scavenger out on a run says what they bring back)
             if z and W and isFn(W, "statusOf") then
                 local okS, txt, kind = pcall(W.statusOf, b, z)
                 if okS and type(txt) == "string" and txt ~= "" then
                     row.status = txt
-                    if KIND_OK[kind] then row.kind = kind end
+                    kind = M.KIND_OLD[kind] or kind
+                    if KIND_OK[kind] and not (kind == "idle" and row.kind ~= "idle") then row.kind = kind end
                 end
             end
             -- made today and in 7 days
@@ -779,7 +821,7 @@ end
 
 -- the header's counts
 function M.totals(rows, econ)
-    local t = { crew = #rows, working = 0, short = 0, idle = 0, resting = 0, unwell = 0, away = 0 }
+    local t = { crew = #rows, working = 0, done = 0, needs = 0, idle = 0, resting = 0, unwell = 0, away = 0 }
     for _, r in ipairs(rows) do t[r.kind] = (t[r.kind] or 0) + 1 end
     econ = econ or {}
     t.food = econ.food or {}
@@ -1506,8 +1548,8 @@ function M.sameName(full, short)
 end
 
 -- what the window says about her: job chip (her trade or base job in a word or two, never a chain stage), status
--- line and its dot, the stages she works, what she is short of, her rare finds. The status words are 75's
--- (row.status); only "short" is added, from the stage she works.
+-- line and its dot, the stages they work, what they are short of, their rare finds. The status words are
+-- statusOf's (row.status); a short stage turns a "needs you" into what it needs.
 function M.memberInfo(row, chains, finds)
     local info = { stages = {}, short = {}, finds = {}, kind = "idle", text = "", chip = "No job" }
     if type(row) ~= "table" then return info end
@@ -1539,9 +1581,11 @@ function M.memberInfo(row, chains, finds)
         info.chip = cap(M.words(M.shortName(job), 2))
     end
     local kind, text = row.kind or "idle", tostring(row.status or "")
-    if info.short[1] and (kind == "working" or kind == "idle" or kind == "short") then
-        kind, text = "short", "short: " .. info.short[1].why
+    -- a stage they work is short and they are not working it now: that is what they need from King
+    if info.short[1] and (kind == "needs" or (kind == "idle" and row.st)) and not row.fix then
+        kind, text = "needs", "needs you: " .. tostring(info.short[1].why):gsub("^needs ", "")
     end
+    info.fix = row.fix
     -- out of range: where they are (or "Missing"), what they last did, the orders waiting for them
     if row.away then
         kind, text = row.missing and "missing" or "away", row.where or "Out of range"
@@ -1637,8 +1681,13 @@ end
 -- ---------- the header and row text (also what the tests read) ----------
 local function headerLines(t)
     local f = t.food or {}
-    local l1 = "Crew " .. t.crew .. ":  " .. t.working .. " working,  " .. t.idle .. " idle,  " .. t.unwell .. " unwell"
-        .. ((t.away or 0) > 0 and (",  " .. t.away .. " out of range") or "")
+    -- "6 working, 2 done for today, 1 needs you"; the rest only when there are some
+    local parts = { (t.working or 0) .. " working" }
+    for _, k in ipairs({ { "done", " done for today" }, { "needs", " needs you" }, { "resting", " resting" },
+                         { "unwell", " unwell" }, { "away", " out of range" }, { "idle", " with no job" } }) do
+        if (t[k[1]] or 0) > 0 then parts[#parts + 1] = t[k[1]] .. k[2] end
+    end
+    local l1 = "Crew " .. t.crew .. ":  " .. table.concat(parts, ",  ")
     local food = "Food: " .. (f.today or 0) .. " meals today"
         .. (f.avg and (", " .. fmt1(f.avg) .. " a day (7-day)") or "")
         .. (f.stock and (",  " .. f.stock .. " food items in storage") or ",  storage not read yet")

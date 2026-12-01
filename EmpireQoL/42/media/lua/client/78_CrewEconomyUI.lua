@@ -78,7 +78,8 @@ local C = {
     stripe = { loot = { 0.40, 0.62, 0.95 }, good = { 0.60, 0.62, 0.66 }, work = { 0.36, 0.78, 0.70 }, station = { 0.72, 0.56, 0.92 } },
     tag = { raw = { 0.80, 0.80, 0.82 }, goods = { 0.60, 0.90, 0.66 }, loot = { 0.62, 0.78, 1.00 } }, tagFill = { 0.20, 0.21, 0.23 },
 }
-C.kind = { working = C.ok, short = C.warn, idle = { 0.80, 0.78, 0.58 }, resting = C.info, unwell = C.bad, away = { 0.55, 0.55, 0.57 } }
+C.kind = { working = C.ok, done = { 0.40, 0.70, 0.50 }, needs = C.warn, short = C.warn, idle = { 0.80, 0.78, 0.58 }, resting = C.info,
+           unwell = C.bad, away = { 0.55, 0.55, 0.57 }, missing = C.warn }
 UI.C = C
 
 -- ---------- text: measured, cut to fit ----------
@@ -408,17 +409,25 @@ end
 UI.urgCol = urgCol
 
 -- the five tiles of the top strip, most important first (fixed short labels; what changes is the value)
-UI.TILE_LABELS = { "Crew at work", "Food lasts", "Runs out first", "Bring back", "Water a day" }
+UI.TILE_LABELS = { "Crew", "Food lasts", "Runs out first", "Bring back", "Water a day" }
 function UI.tiles(d)
     local t = d.totals or {}
     local L = UI.TILE_LABELS
     local tiles = {}
     local crew = tonumber(t.crew) or 0
-    local atWork = (t.working or 0)
-    tiles[1] = { label = L[1], value = crew == 0 and "no crew yet" or (atWork .. " of " .. crew),
-        col = (crew == 0 and C.dim) or ((t.unwell or 0) > 0 and C.bad) or ((t.short or 0) > 0 and C.warn) or C.ok,
-        tip = string.format("%d working, %d short of something, %d idle, %d resting, %d unwell, %d away (not loaded).",
-            t.working or 0, t.short or 0, t.idle or 0, t.resting or 0, t.unwell or 0, t.away or 0) }
+    -- "6 working, 2 done for today, 1 needs you" (done for today counts with the working)
+    local atWork = (t.working or 0) + (t.done or 0)
+    local parts = { (t.working or 0) .. " working" }
+    if (t.done or 0) > 0 then parts[#parts + 1] = t.done .. " done for today" end
+    if (t.needs or 0) > 0 then parts[#parts + 1] = t.needs .. " needs you" end
+    local short = { (t.working or 0) .. " working" }
+    if (t.done or 0) > 0 then short[#short + 1] = t.done .. " done" end
+    if (t.needs or 0) > 0 then short[#short + 1] = t.needs .. " needs you" end
+    local line = M.headerLines(t)
+    tiles[1] = { label = L[1], value = crew == 0 and "no crew yet" or table.concat(parts, ", "),
+        short = crew > 0 and table.concat(short, ", ") or nil, shorter = crew > 0 and (atWork .. " of " .. crew .. " at work") or nil,
+        col = (crew == 0 and C.dim) or ((t.unwell or 0) > 0 and C.bad) or ((t.needs or 0) > 0 and C.warn) or C.ok,
+        tip = tostring(line):gsub("^Crew (%d+):%s+", "Crew of %1: "):gsub("%s%s+", " ") .. "." }
     local f = (d.econ and d.econ.food) or {}
     local fv, fc = "not read yet", C.dim
     if f.daysLeft then fv, fc = UI.daysText(f.daysLeft), daysCol(f.daysLeft)
@@ -658,6 +667,9 @@ function UI.buildHeader()
                 local f = T.font(k)
                 if vs ~= t.value and T.h(f) < T.h(vf) then vf, vs = f, T.fit(f, t.value, inner) end
             end
+            for _, alt in ipairs({ t.short, t.shorter }) do
+                if vs ~= t.value and T.fit(vf, alt, inner) == alt then vs = alt; break end
+            end
             if vs ~= t.value and t.keep and T.w(vf, t.keep) <= inner * 0.6 then
                 vs = T.fit(vf, t.name, inner - T.w(vf, t.keep)) .. t.keep
             end
@@ -824,8 +836,13 @@ function UI.buildRoster()
         D.circle(self, sx, ty + floor((m.fh - dd) / 2), dd, kc, 1)
         local status = info.text or M.cap(r.status)
         local lines = T.wrap(m.F, status, sw - dd - G, 2)
-        for i, l in ipairs(lines) do self:text(l, sx + dd + G, ty + (i - 1) * m.fh, kc, m.F) end
-        self:hit(x, y, w, h, "member", r.uid, r.name .. " -- " .. chip .. ". " .. status .. ".")
+        -- out of range with orders waiting: where they are on one line, the orders on the next (a narrow card keeps
+        -- the where whole; the orders are in its hover and the profile)
+        local q2 = info.queued and T.w(m.F, status) <= sw - dd - G
+        if q2 then lines = { status, T.fit(m.F, info.queued, sw - dd - G) } end
+        for i, l in ipairs(lines) do self:text(l, sx + dd + G, ty + (i - 1) * m.fh, (i == 2 and q2) and C.info or kc, m.F) end
+        self:hit(x, y, w, h, "member", r.uid, r.name .. " -- " .. chip .. ". " .. status .. "."
+            .. (info.queued and (" " .. info.queued .. ".") or "") .. (info.tip and (" " .. info.tip) or ""))
     end
     function Rs:onHit(h, x, y)
         if h.kind == "member" then
@@ -941,6 +958,17 @@ function UI.buildDetail()
     -- small window). Set by layout(); every part of the profile draws with it, so every box and button stays clickable.
     function Dt:met() return self.dm or self.win.m end
 
+    -- the button under the job row: a refusal's next step (with the last answer), else what a "needs you" status
+    -- needs (Find a bench, Turn work days on). Returns the step, the words beside it and their colour, or nil.
+    function UI.fixNow(win)
+        if win.fix and win.msg then return win.fix, win.msg, C.bad end
+        local r = win.selRow
+        if r and not win.msg and type(r.fix) == "table" and type(r.fix.run) == "function" then
+            return r.fix, M.cap(r.status), C.warn
+        end
+        return nil
+    end
+
     -- the fullest level that fits at text size m: its sizes, and whether the panel holds it (height, and the order and
     -- job rows across with the short button titles)
     local function plan(self, m, W, H)
@@ -951,16 +979,20 @@ function UI.buildDetail()
         local tight = m.fh + 2
         local r = win.selRow
         local nLines = #(win.planRows or {})
-        local lab = math.max(T.w(m.F, "Made today"), T.w(m.F, "Short of"), T.w(m.F, "Rare finds")) + 2 * G
+        local lab = math.max(T.w(m.F, "Made today"), T.w(m.F, "Short of"), T.w(m.F, "Rare finds"), T.w(m.F, "Last seen")) + 2 * G
         local made2 = r ~= nil and T.w(m.F, madeText(r)) > W - 2 * P - lab
         -- a refusal's reason and its button: one row, or the reason on lines of its own above the button when narrow
-        local fixRow = win.fix ~= nil and win.msg ~= nil
+        local fixA, fixM, fixC = UI.fixNow(win)
+        local fixRow = fixA ~= nil
         local fixW, fixLines, fixH = 0, 0, 0
         if fixRow then
-            fixW = math.min(T.w(m.F, win.fix.label or "Set it up") + 2 * m.pad, W - 2 * P)
-            if T.w(m.F, win.msg) > W - 2 * P - fixW - G then fixLines = #T.wrap(m.F, win.msg, W - 2 * P, 2) end
+            fixW = math.min(T.w(m.F, fixA.label or "Set it up") + 2 * m.pad, W - 2 * P)
+            if T.w(m.F, fixM) > W - 2 * P - fixW - G then fixLines = #T.wrap(m.F, fixM, W - 2 * P, 2) end
             fixH = m.btnH + G + fixLines * line
         end
+        -- out of range: what they last did, and the orders waiting for them, on lines of their own
+        local info = r and win.info and win.info[r.uid] or {}
+        local awayN = (r and r.away) and 2 or 0
         local L
         for i, lv in ipairs(LEVELS) do
             L = { level = i, needs = lv.needs, words = lv.words, trade = lv.trade, split = lv.split, short = lv.short,
@@ -969,8 +1001,9 @@ function UI.buildDetail()
             L.lines = m.lh + G + beside * line
             L.S = clamp(math.min(L.lines - G, floor(W * 0.3)), m.lh * 2, 240)
             L.top = math.max(L.S, L.lines - G)
-            L.infoN = (L.made2 and 2 or 1) + (lv.short and 1 or 0) + 1
-            L.fixRow, L.fixW, L.fixLines, L.fixH = fixRow, fixW, fixLines, fixH
+            L.infoN = (L.made2 and 2 or 1) + (lv.short and 1 or 0) + 1 + awayN
+            L.queued = info.queued
+            L.fixRow, L.fixW, L.fixLines, L.fixH, L.fixA, L.fixM, L.fixC = fixRow, fixW, fixLines, fixH, fixA, fixM, fixC
             L.msgOwn = lv.own and win.msg ~= nil and not fixRow
             local listMin = math.max(1, math.min(nLines, lv.rows)) * rowH
             L.below = G + m.btnH + G + line + m.btnH + (L.msgOwn and (G + line) or 0) + P
@@ -1079,8 +1112,8 @@ function UI.buildDetail()
         put(win.addBox, comboX, L.addY, comboW, m.btnH)
         put(win.addBtn, W - P - aw, L.addY, aw, m.btnH)
         if L.fixRow then
-            win.fixBtn:setTitle(win.fix.label or "Set it up")
-            win.fixBtn.tooltip = win.fix.tip
+            win.fixBtn:setTitle(L.fixA.label or "Set it up")
+            win.fixBtn.tooltip = L.fixA.tip
             if L.fixLines > 0 then put(win.fixBtn, P, L.fixY + L.fixLines * line, L.fixW, m.btnH)
             else put(win.fixBtn, W - P - L.fixW, L.fixY, L.fixW, m.btnH) end
         else
@@ -1138,8 +1171,9 @@ function UI.buildDetail()
         self:fill(P, P, S, S, C.black, 0.6)
         local ad = floor(S * 0.62)
         D.avatar(self, P + floor((S - ad) / 2), P + floor((S - ad) / 2) - (r.away and floor(m.fh / 2) or 0), ad, r.name, m.L, r.away)
-        if r.away and T.w(m.F, "away") <= S - 4 then
-            self:text("away", P + floor((S - T.w(m.F, "away")) / 2), P + S - m.fh - 2, C.dim, m.F)
+        if r.away then
+            local aw = T.w(m.F, "out of range") <= S - 4 and "out of range" or "away"
+            if T.w(m.F, aw) <= S - 4 then self:text(aw, P + floor((S - T.w(m.F, aw)) / 2), P + S - m.fh - 2, C.dim, m.F) end
         end
         self.avatarOps, self.ops = self.ops, keep
         -- the column beside it
@@ -1163,7 +1197,7 @@ function UI.buildDetail()
         local st = info.text or M.cap(r.status)
         local stS = T.fit(m.F, st, cw - dd - G)
         self:text(stS, x0 + dd + G, y, kc, m.F)
-        if stS ~= st then self:hit(x0, y, cw, m.fh, "status", nil, st) end
+        if stS ~= st or info.tip then self:hit(x0, y, cw, m.fh, "status", nil, st .. (info.tip and (". " .. info.tip) or "")) end
         y = y + m.fh + G
         -- skill and wellbeing: a bar each (or on one line when the window is short)
         local lv = tonumber(r.skill)
@@ -1262,6 +1296,14 @@ function UI.buildDetail()
         for _, f in ipairs(info.finds or {}) do finds[#finds + 1] = (f.name or f.label) .. ", " .. M.whenText(f.day, (win.data or {}).today) end
         self:infoLine(y, "Rare finds", (#finds > 0) and table.concat(finds, "; ") or "none yet", (#finds > 0) and C.gold or C.dim,
             (#finds > 0) and ("Rare finds on runs: " .. table.concat(finds, "; ") .. ".") or nil)
+        -- out of range: the last status seen while they were loaded, and the orders waiting for them
+        if r.away then
+            y = y + L.tight
+            self:infoLine(y, "Last seen", info.last or "not seen yet", info.last and C.text or C.dim)
+            y = y + L.tight
+            self:infoLine(y, "Queued", info.queued and info.queued:gsub("^Queued: ", "") or "nothing", info.queued and C.info or C.dim,
+                "Assign, Set keep and the order buttons wait here and go out when they are back in range.")
+        end
         -- the row labels
         self:text("Job", P, L.jobY + floor((m.btnH - m.fh) / 2), C.dim, m.F)
         self:text("Add", P, L.addY + floor((m.btnH - m.fh) / 2), C.dim, m.F)
@@ -1279,13 +1321,13 @@ function UI.buildDetail()
         end
         -- a refusal with a next step: the reason and its button, right under the job row
         if L.fixRow then
-            local tip = win.msg .. (win.fix.tip and (". " .. win.fix.tip) or "")
+            local tip = L.fixM .. (L.fixA.tip and (". " .. L.fixA.tip) or "")
             if L.fixLines > 0 then
-                for i, s in ipairs(T.wrap(m.F, win.msg, W - 2 * P, 2)) do self:text(s, P, L.fixY + (i - 1) * L.line, C.bad, m.F) end
+                for i, s in ipairs(T.wrap(m.F, L.fixM, W - 2 * P, 2)) do self:text(s, P, L.fixY + (i - 1) * L.line, L.fixC, m.F) end
                 self:hit(P, L.fixY, W - 2 * P, L.fixLines * L.line, "msg", nil, tip)
             else
                 local room = W - 2 * P - L.fixW - G
-                self:text(win.msg, P, L.fixY + floor((m.btnH - m.fh) / 2), C.bad, m.F)
+                self:text(L.fixM, P, L.fixY + floor((m.btnH - m.fh) / 2), L.fixC, m.F)
                 self:hit(P, L.fixY, room, m.btnH, "msg", nil, tip)
             end
         end
@@ -2139,6 +2181,8 @@ function UI.buildWindow()
         local player = nil
         pcall(function() player = getSpecificPlayer(self.playerNum or 0) end)
         local d = {}
+        -- orders queued for a member out of range go out as soon as they are back (also on the ten-minute tick)
+        if type(M.applyQueued) == "function" then safe("queued orders", 0, M.applyQueued, player) end
         d.rows = safe("crew list", {}, M.workerRows) or {}
         d.econ = safe("economy", {}, M.economy, nil, fresh) or {}
         d.totals = safe("totals", {}, M.totals, d.rows, d.econ) or {}
@@ -2288,7 +2332,7 @@ function UI.buildWindow()
     -- the refusal's button: NPC Crew's own tool or window. A drag tool needs the world in view, so the window steps
     -- aside; it opens again on that member with the answer when the tool is done (M.showSetup)
     function Win:onFix()
-        local fix, uid = self.fix, self.sel
+        local fix, uid = (UI.fixNow(self)), self.sel
         if not (fix and uid) then return end
         local ok, msg, how = M.runSetup(player(self), uid, fix)
         if ok and how == "tool" then

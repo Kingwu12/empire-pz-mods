@@ -163,8 +163,8 @@ local TRADES = {"reloading", "hunting", "cooking", "chemistry", "salvage", "mech
 local STATUS = {
   {"Out scavenging: brings back scrap metal, car batteries and engine parts from the wrecks", "working"},
   {"working: 5.56x45mm (Marz) ammunition, box of fifty rounds", "working"},
-  {"no materials: needs gunpowder, primers and brass casings", "short"},
-  {"no job (relaxing); no bench", "idle"},
+  {"needs you: no materials: needs gunpowder, primers and brass casings", "needs"},
+  {"done for today: back at midnight, when the day's work points come in", "done"},
   {"resting: eating or sleeping", "resting"},
   {"unwell: starving, exhausted and hurt", "unwell"},
 }
@@ -183,8 +183,14 @@ local function mkRows(count)
       wellbeing = (i == 4) and nil or ((i % 5) / 4),
       why = "starving, exhausted, no bed, bored stiff, filthy, hurt, scared of the dark and missing home",
       needs = {hunger = 80, thirst = 10, fatigue = 50, boredom = 99, hygiene = 30},
-      status = away and "away (not loaded)" or s[1], kind = away and "away" or s[2],
+      status = away and "out of range" or s[1], kind = away and "away" or s[2],
       today = (i % 2 == 0) and {} or LONGMADE, week = LONGMADE}
+    if away then
+      local r = rows[#rows]
+      r.where, r.tip = "Out of range, 95 tiles north-east of you", "The game only runs the world about 70 tiles around you."
+      r.lastText = "Working: 5.56x45mm (Marz) ammunition, box of fifty rounds, yesterday"
+      r.queued = (i == 7) and "Hunting, keep 300 5.56x45mm (Marz) ammunition, box of fifty rounds" or nil
+    end
   end
   return rows
 end
@@ -292,10 +298,13 @@ local function demoData()
     row(3, "Lucy Grey", "salvage", "Out scavenging: brings back scrap and car parts", "working", 4, 0.86, {{label = "Scrap Metal", n = 6}}),
     row(4, "Mia Torres", "reloading", "working: 5.56x45mm (Marz)", "working", 6, 0.92, {{label = "5.56 Round", n = 40}, {label = "Pistol Round", n = 12}}),
     row(5, "Nora Quinn", "cooking", "resting: eating or sleeping", "resting", 2, 0.7),
-    row(6, "Ruby Chen", "medicine", "no materials: rubbing alcohol", "short", 5, 0.75),
-    row(7, "Sam Ortiz", "carpentry", "no job (relaxing)", "idle", 2, 0.66),
-    row(8, "Zoe Park", "mechanic", "away (not loaded)", "away", 3, 0.8, nil, true),
+    row(6, "Ruby Chen", "medicine", "needs you: no rubbing alcohol", "needs", 5, 0.75),
+    row(7, "Sam Ortiz", "carpentry", "done for today: back at midnight, when the day's work points come in", "done", 2, 0.66),
+    row(8, "Zoe Park", "mechanic", "out of range", "away", 3, 0.8, nil, true),
   }
+  rows[8].where, rows[8].tip = "Out of range, 95 tiles north-east of you",
+    "The game only runs the world about 70 tiles around you. They keep their job and show up again when you're near."
+  rows[8].lastText, rows[8].queued = "Out on a car salvage run, yesterday", "Hunting"
   local function st(key, label, kind, stock, made, used, workers, extra)
     local s = {key = key, label = label, kind = kind, stock = stock, madePerDay = made, usedPerDay = used, workers = workers or {}}
     for k, v in pairs(extra or {}) do s[k] = v end
@@ -814,7 +823,9 @@ frame(winP)
 expect("B with the portrait: no initials drawn under it", PORT ~= nil and PORT.z ~= nil and not has("no 3D picture"))
 winP:select("u7")                                    -- away: no body to show
 frame(winP)
-expect("B an away member: initials and 'away', no portrait call", has("away") ~= nil and PORT == nil)
+expect("B a member out of range: initials and 'out of range', no portrait call", has("out of range") ~= nil and PORT == nil)
+expect("B out of range: where, the last status and the queued orders", has("Out of range, 95 tiles north-east of you") ~= nil
+  and has("Last seen") ~= nil and has("Working: 5.56x45mm") ~= nil and has("Queued") ~= nil and has("Hunting, keep 300") ~= nil)
 winP:showTab("stock")
 expect("B another tab hides the portrait", PORT == nil)
 winP:close()
@@ -1117,8 +1128,24 @@ local function sectionI(expect)
   expect("I another member picked: no button", w2.fix == nil)
   w2:say(false, "no zone", { label = "x" })
   expect("I an answer with no runnable step shows no button", w2.fix == nil)
-  E.assign, E.runSetup = realAssign, realRun
   w2:close()
+  -- a "needs you" status with a next step: its button shows by itself, beside the status in the warning colour
+  local w3 = openScene("Medium", 1920, 1080, "hard", "crew")
+  local nr = DATA.rows[3]
+  nr.status, nr.kind = "needs you: no reloading bench", "needs"
+  nr.fix = {key = "bench", label = "Find a bench", tip = "Same as Assign for their trade.", run = function() end}
+  w3:refresh(false)
+  w3:select(nr.uid)
+  frame(w3)
+  expect("I a needs-you status: its button shows without an Assign", w3.fixBtn.visible ~= false and w3.fixBtn.title == "Find a bench"
+    and has("Needs you: no reloading bench") ~= nil)
+  RUNR = { true, "Hal Becker -> reloading (reloading bench)" }
+  click(w3.fixBtn)
+  expect("I its button runs that step for that member", RUNS[#RUNS][2] == nr.uid and RUNS[#RUNS][3] == nr.fix)
+  -- the card of a member out of range with orders waiting: where on one line, the orders under it
+  expect("I a card out of range: where, then the orders waiting", has("Queued: Hunting") ~= nil)
+  E.assign, E.runSetup = realAssign, realRun
+  w3:close()
 end
 sectionI(expect)
 
@@ -1197,6 +1224,8 @@ local MUTANTS_I = {
   {"the answer doesn't open the window again", "if not M.open(player) then return false end", "if true then return false end"},
   {"the answer on whoever was selected", "    win:select(uid)\n    win:say(ok, msg, fix)", "    win:say(ok, msg, fix)"},
   {"a failed step drops the button", "self:say(ok, msg, (not ok) and fix or nil)", "self:say(ok, msg)"},
+  {"a needs-you status without its button", "if r and not win.msg and type(r.fix) == \"table\"", "if false and type(r.fix) == \"table\""},
+  {"the card never shows the queued orders", "if q2 then lines =", "if false then lines ="},
 }
 for _, mu in ipairs(MUTANTS_I) do
   local a, b2 = SRC:find(mu[2], 1, true)
