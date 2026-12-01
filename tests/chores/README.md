@@ -87,11 +87,31 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   rebuild, and that only transfers into or out of a base box mark it stale (not looting outside, bag to bag, or a parked truck).
   The 40-tile reach (30 Nov): `getNear` inside equals `get`; outside within reach it lists the live base boxes (basement
   included) and leaves out a box on an unloaded square; a build from outside is redone after 30 s, or at once when read from
-  inside; past the reach it returns nil.
+  inside; past the reach it returns nil. Sliced rebuild (1 Dec): a stale read starts a background rebuild and returns the
+  last complete index; it takes several ticks (work cap with a frozen clock, SLICE_MS with a moving one); readers see the
+  old index until the swap; one OnTick handler while it runs and none when idle; one console line per rebuild; force,
+  the first read and another base build in one go; a base change, a dead player (per tick and OnPlayerDeath) and a load
+  mid-sweep throw it away; a box whose square unloads mid-sweep is left out with its items; `rebuildIfShort` (once per
+  key per index, not right after a rebuild); `noteConsumed` with the box (also corrects a running rebuild that already
+  read it); `containersHolding` (nil while stale); `warm` never builds in one go; a transfer during a rebuild leaves the
+  new index stale.
+- `buildpanel_test.lua` (44_CraftFromBase + the real 31_BaseCache, 1 Dec): the build window gets only the base boxes
+  holding an item a build recipe can use (item set read once from `getAllBuildableRecipes` / `getPossibleInputItems`).
+  It prints a `MEASURE` line for a 550-box, 22,940-item stand-in of King's base: 550 boxes / 22,940 items before, 90 boxes
+  / 6,740 items after. It also checks: every build item is still reachable; the craft window keeps every box; every box
+  is kept while the index is stale; a box the index never saw is kept; a short build click rebuilds once in one go and
+  fetches again; no second rebuild when the base really has none; Neat Building's listener refreshes never rebuild in one go.
+  Mutations (21, all caught, copies kept outside the repo): swapping in after every slice, never removing the OnTick
+  handler, rebuilding stale reads in one go, force in the background, no dead-player check, no OnPlayerDeath abort,
+  no base-change check, no unloaded-box check, no reset on load, no per-key memo, transfers during a sweep not marking it
+  stale, takes during a sweep not applied, containersHolding while stale, no build filter, dropping boxes the index never
+  saw, filtering the craft window, no retry, retrying on listener refreshes, the fetch marking the index stale, first-pass
+  takes counted twice after the rebuild, and no Base storage retry.
 - `basestorage_test.lua` (52_BaseStorage + 19_FindItem): the Base storage window, and (30 Nov) taking 1 of 3000 planks
   against a copy of the game's quicksort with a depth guard (with a mutation showing the game's sort overflows on the same
   list, and a check that no `table.sort` is left), plus the 40-tile reach: opening near the base, listing and taking from
-  live boxes only, the halo past the reach, and no live check inside the base.
+  live boxes only, the halo past the reach, and no live check inside the base. (1 Dec) A take that comes up short asks
+  `rebuildIfShort` once and takes the rest from the rebuilt index's boxes, nearest first.
 - `mechanics_craft_test.lua` (44_CraftFromBase + 46_M998PartCompat): build/craft container sources, the consume step, the
   M998 bridge, and (30 Nov) the reach: outside within 40 tiles the base boxes plus the crate beside you (with a mutation).
 - `craftbatch_test.lua` (44_CraftFromBase with Neat Crafting's batch, 30 Nov): the Craft click fetches 20 earbuds and ONE
