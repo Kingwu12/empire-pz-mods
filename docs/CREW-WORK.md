@@ -609,6 +609,37 @@ At the bottom: Re-plan every morning ON/OFF, Apply, Cancel. 78's kit and colours
 - 63's OPEN.* third value: no OPEN returns one yet, so no Open button shows until a builder adds the tool.
 - Forest areas: NPC Crew keeps no tile range for them, so the to-do names none.
 
+## Crew presence (82_CrewPresence)
+
+King (1 Dec 2026): "i want to be as hands off as possible". Three gaps closed, single player only, all through NPC
+Crew's own doors. Console lines are tagged `[EmpireCrewPresence]`.
+
+- **Missing at a loaded post.** NPC Crew rebuilds a missing member only when you stand within 25 tiles of their post
+  (BanditsNPCPersistence.lua:9347 RESTORE_NEAR, a local in its sweep). While you are inside an Empire base, a member
+  whose post is in that base, loaded, and more than 25 tiles from you is rebuilt after 30 real seconds missing: the
+  sweep's own old-id parking, then P.BeginRestore (:5372), the same two steps as the roster card's "Bring here" for a
+  member with no body. BeginRestore keeps its checks (warmup, already here, a neutral copy, a safe tile, the copy
+  net). Followers, downed, riding, taken at save and pending members are NPC Crew's. Two a pass, a pass at most every
+  5 s on EveryOneMinute, five tries a member a session.
+- **Bring here keeps the job.** NPC Crew's Bring here sets a member in the world to follow you (:10282). The file wraps
+  P.Unstuck: a worker it turns into a follower goes back to the job once in a crew base (NPC Crew's AtBase) and 20 s
+  on: Production.SetAuto for a bench, Interact.ApplyOrder for the other jobs, SetOrder for Stay and Guard (the saved
+  spot), SendHome for relaxing. Any Interact.SetOrder by hand (Follow on the card, the crew wheel) cancels it. Saved in
+  ModData `EmpireCrewPresence`.
+- **New recruits get a job.** NPC Crew starts a recruit following (Interact.lua:1128) and the hourly pass only takes
+  relaxing crew (63 FREE_AUTO). A member recruited after this file came in (brain.tcRecruitHour) and still following
+  after half an in-game hour in a crew base is sent to relax there (Interact.SendHome, silent); the hourly pass then
+  gives them a job. Any order to them first (Follow by hand, a job, Stay) and they are left alone for good.
+- **The window row.** 76's workerRows calls `EmpireCrewPresence.row` (one line). A member following you or staying put
+  with no other next step shows "following you, so no job" or "staying put, so no job" and a **Give a job** button
+  (relax at the base, then 63's relaxing-crew pass at once). After Bring here the row says when they go back, with a
+  **Back to work** button.
+- **Not covered:** a post in a cell that isn't loaded (it comes back when you get close enough), other bases than the one
+  you stand in, members followed by hand on purpose. 80's plan still treats Stay as free (FREE_WORD).
+- `crewpresence_test.lua` (90 checks, 13 mutations). Not checked in the game: that a body rebuilt past 25 tiles never
+  meets a second copy from Bandits' population (NPC Crew's copy net is made for this, and Bring here already rebuilds
+  at any distance); that EmpireBases and NPC Crew's AtBase agree on where the base is; the 30 s and 20 s waits.
+
 ## Not checked in the game yet
 
 - The client files loading before NPC Crew's recipe snapshot in 42.22 (the load line says if the lines went missing).
