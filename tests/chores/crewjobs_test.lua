@@ -846,6 +846,40 @@ expect("near only: every forest area far out: the refusal says so, with the Work
 expect("near only: without 85 every area counts (as before)", ns.open)
 expect("near only: an error in 85's rule counts the area as near", ns.err)
 
+-- 19. (2 Dec 2026, jobs stay put, the forest) relaxing crew: a first forester always, a second only while logs run
+--     short (75's chain status read through 80's logsShort); logs not short or not known: one forester, and the
+--     console says why for the one left relaxing
+local function forestScene(short, viaHour)
+  local J = EmpireCrewJobs
+  J._lastRun(false)
+  reset()
+  getTimestampMs, tickFns, WH = nil, {}, WH + 1
+  local savedW, savedP = EmpireCrewWork, EmpireCrewPlanner
+  if short ~= nil then
+    EmpireCrewWork = {chainStatus = function() return {logs = short and "short" or "plenty"} end}
+    EmpireCrewPlanner = {logsShort = function(ch) return ch.logs == "short" end}
+  end
+  local S1 = site(100, 100, only({"forest"}))
+  local bs = {npc("Ash", {site = S1, prog = "NPCRelax", skills = {strength = 9}}),
+    (npc("Bo", {site = S1, prog = "NPCRelax", skills = {strength = 8}}))}
+  if viaHour then fireHour() else EmpireQoL_CrewAutoJobs(P) end
+  EmpireCrewWork, EmpireCrewPlanner = savedW, savedP
+  local r = {forest = 0, info = sig(bs) .. " || " .. table.concat(lines, " / ")}
+  for _, b in ipairs(bs) do if prog(b) == "NPCForest" then r.forest = r.forest + 1 end end
+  r.first = prog(bs[1]) == "NPCForest"
+  return r
+end
+local fp = forestScene(false, true)
+expect("logs plentiful, the hourly pass: one forester, not a second (the best one)", fp.forest == 1 and fp.first, fp.info)
+expect("logs plentiful: the console says why the other stays relaxing",
+  lastLine("Bo: no job, no job here needs more hands (logs are not short)") ~= nil, fp.info)
+local fc = forestScene(false)
+expect("logs plentiful, a click: one forester", fc.forest == 1 and fc.first, fc.info)
+local fu = forestScene(nil, true)
+expect("logs not known: one forester", fu.forest == 1, fu.info)
+local fs = forestScene(true, true)
+expect("logs short: a second forester", fs.forest == 2, fs.info)
+
 -- mutants: each must make a check above fail
 local function mutate(old, new)
   local a, b = SRC:find(old, 1, true)
@@ -870,6 +904,16 @@ local MU = {
     function(r) return r.refuse end, nil, nearScene},
   {"without 85 nothing is near", "    if not isFn(N, \"areaNear\") then return true end", "    if not isFn(N, \"areaNear\") then return false end",
     function(r) return r.open end, nil, nearScene},
+  {"relaxing crew: a second forester with logs plentiful",
+    "    elseif job.key == \"forest\" and not logsShortNow(ctx.pass) then\n        cap = math.min(1, max)",
+    "    elseif job.key == \"forest\" and not logsShortNow(ctx.pass) then\n        cap = max",
+    function(r) return r.forest == 1 end, nil, function() return forestScene(false, true) end},
+  {"relaxing crew: no forester at all with logs plentiful",
+    "    elseif job.key == \"forest\" and not logsShortNow(ctx.pass) then\n        cap = math.min(1, max)",
+    "    elseif job.key == \"forest\" and not logsShortNow(ctx.pass) then\n        cap = 0",
+    function(r) return r.forest == 1 end, nil, function() return forestScene(false, true) end},
+  {"logs short: still one forester", "                nd.logs = ok2 and short == true",
+    "                nd.logs = false", function(r) return r.forest == 2 end, nil, function() return forestScene(true, true) end},
   {"the pass does not wait for the base read", "    if not isFn(W, \"afterReads\") then jobRun(job, true); return end",
     "    if true then jobRun(job, true); return end", function(r) return r.before end, nil, readScene},
   -- (2 Dec 2026, King: "jobs stay put")

@@ -1745,7 +1745,8 @@ end
 --   the forest only while logs run short, nothing else: she stays at her bench;
 --   crew with no job (relaxing; a click also takes following and staying crew): a food job while food lasts under
 --   FOOD_WARN days, only a first one on it while the days are not known yet, none from FOOD_WARN days (Best jobs sizes
---   food from there, through Assign all and the morning re-plan); every other job as before.
+--   food from there, through Assign all and the morning re-plan); the forest: a first forester always, a second only
+--   while logs run short (75's chain status, 80's logsShort; not known: one); every other job as before.
 local function jobCap(ctx, job, m)
     local max = (job.key == "haul") and CFG.MAX_SORTERS or CFG.MAX_PER_JOB
     local food = FOOD_JOB[job.key]
@@ -1760,6 +1761,8 @@ local function jobCap(ctx, job, m)
         local d = needOf(ctx.pass).days
         if d == nil then cap = math.min(1, max)
         elseif d >= foodLine("FOOD_WARN") then cap = 0 end
+    elseif job.key == "forest" and not logsShortNow(ctx.pass) then
+        cap = math.min(1, max)   -- a second forester only while logs run short (or not known: one, as food)
     end
     return cap
 end

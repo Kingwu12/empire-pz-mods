@@ -482,6 +482,9 @@ The old material lines stay in each trade's list for anyone who wants them, and 
   (food lasts 41 days)"). She goes back when her bench has work again, or once the base is no longer short (food for 14
   days or more, logs fine), also from a fishing spot past the base area's edge. The hourly pass puts crew relaxing at a
   base on food only under 7 days (one per food job while the days are not known yet); from there Best jobs sizes food.
+  The forest the same way: a first forester always, a second only while logs run short (75's chain status through 80's
+  logsShort; not known: one), else "no job here needs more hands (logs are not short)" (63 jobCap, crewjobs_test
+  section 19).
 - At 20:00 one console line and one halo: "Crew day 52: Mia 40 x 5.56x45mm (skill 3, fed, rested); Charles 3 venison;
   Noah 0 (starving)".
 - One-time switch on the first load: the reloader gets 5.56 (keep 2000) and 7.62x51 (keep 1000) at the top of her
@@ -1390,7 +1393,7 @@ now)."; "Charles Davis: brought back next to you (NPC Crew's Bring here) from 59
 Davis (forester): no clearing or planting area near the base (...): sent to relax at the base. Draw one near the base in
 Work areas."
 
-Tests: crewnear_test (6 scenarios, 33 mutations; charles is the mock of King's case), crewjobs_test section 17,
+Tests: crewnear_test (6 scenarios, 33 mutations; charles is the mock of King's case), crewjobs_test section 18,
 crewsetup_test F (Who works it, the Work areas word).
 
 **Not checked in the game yet (near the base).** The 60-tile edge against King's real Clearing 1 (a clearing that
