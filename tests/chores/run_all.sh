@@ -103,6 +103,11 @@ if [ -n "${VANILLA_ITEMS:-}" ]; then
   run stockpiles EmpireStockpiles/42/media/lua/server/Items/EmpireStockpiles.lua tests/chores/stockpiles_test.lua \
       "$VANILLA_ITEMS/ProceduralDistributions.lua" "$VANILLA_ITEMS/Distributions.lua"
 fi
+# King's 1-2 Dec logs: 339 stack traces from BanditBrain.Get(nil). A pcall catches the error, but the real game
+# still prints a 30-line stack trace for it, so a one-line pcall'd BanditBrain.Get(x) must check x first.
+bg=$(find Empire* -name '*.lua' -print0 | xargs -0 perl -ne 'if (/pcall\(function\(\).*?BanditBrain\.Get\(([\w.]+)\)/) { my $q = quotemeta($1); print "$ARGV:$.\n" unless /if $q then|$q and BanditBrain\.Get/ } close ARGV if eof')
+if [ -n "$bg" ]; then failed=1; echo "FAIL brainget: pcall'd BanditBrain.Get without a nil check at:"; printf '%s\n' "$bg"
+else echo "ok   brainget: every pcall'd BanditBrain.Get checks its argument"; fi
 # PC tool (PowerShell): adds new preset mods to an existing save. Skips itself when pwsh is missing.
 if out=$(bash tests/tools/add_to_save_test.sh 2>&1); then printf '%s\n' "$out" | tail -1
 else failed=1; printf '%s\n' "$out" | grep -E 'FAIL' | head -20; fi

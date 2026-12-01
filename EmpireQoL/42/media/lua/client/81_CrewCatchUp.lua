@@ -800,7 +800,7 @@ end
 local function stillHere(job, here)
     if not here[job.z] then return false end
     local b = nil
-    pcall(function() b = BanditBrain.Get(job.z) end)
+    if job.z then pcall(function() b = BanditBrain.Get(job.z) end) end
     return b == job.b
 end
 
