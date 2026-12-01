@@ -275,7 +275,7 @@ local function api()
     if type(B) ~= "table" then return nil, "NPC Crew isn't running" end
     local J = EmpireCrewJobs
     if not (isFn(J, "assignOne") and isFn(J, "pickBench") and type(J.OPEN) == "table") then
-        return nil, "Give the crew jobs (63) isn't loaded"
+        return nil, "the crew job mod (63_CrewAutoJobs) isn't loaded"
     end
     if not (isFn(B.Squad, "Collect") and isFn(B, "AtBase") and isFn(B.BeaconRegistry, "KeyFor")
             and isFn(BanditBrain, "Get")) then
