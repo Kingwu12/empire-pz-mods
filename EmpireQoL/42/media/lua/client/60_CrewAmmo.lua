@@ -237,6 +237,9 @@ local function unpack(a, e, into, n)
         end
     end)
     if not ok then return {} end
+    -- 1 Dec 2026: the base index does not see a box opened this way (the rest of the opened boxes stay in this crate);
+    -- mark it stale so the next restock finds them instead of opening another carton
+    if #made > 0 and isFn(EmpireBaseCache, "invalidate") then pcall(EmpireBaseCache.invalidate) end
     return made
 end
 

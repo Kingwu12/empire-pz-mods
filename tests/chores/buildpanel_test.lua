@@ -282,5 +282,41 @@ local r6b = C._rebuilds
 NB_BuildingPanel.createBuildIsoEntity(nb)
 expect("a real start, short with a stale index: one rebuild in one go", C._rebuilds == r6b + 1 and nbStarts[#nbStarts] == false)
 
+
+-- 7. an excluded box (a Saw Planks production node full of planks) by you outside the base stays in the build window
+-- (1 Dec 2026 review: the index marked it known before the exclusion test, so the filter dropped it, although the
+-- quartermaster still fetches from it)
+local node = place(29, 22, 0); node:add("Base.Plank", 60)
+EmpireSortConfig = { isExcludedContainer = function(c) return c == node end }
+C.invalidate(); NOW = NOW + 3000; C.get(); settle()
+inBase, near = false, true
+P.x, P.y = 35, 15
+NOW = NOW + 61000
+ISBuildPanel.updateContainers(bp)
+expect("outside: a production node full of planks 6 tiles away stays in the build window", hasBox(bp.conts, node))
+inBase, near = true, false
+P.x, P.y = 15, 15
+NOW = NOW + 31000
+C.get(); settle()
+ISBuildPanel.updateContainers(bp)
+expect("inside: the node is not in the base list at all (excluded), the rest is the short list", not hasBox(bp.conts, node)
+  and C.containersHolding(BUILD) ~= nil)
+EmpireSortConfig = nil
+
+-- 8. a box something filled without a transfer the index sees (a fallen survivor's kit going back into the nearest
+-- base box: Remove + AddItem) is in the build window from the next refresh, with no rebuild (1 Dec 2026 review)
+ISBuildPanel.updateContainers(bp)
+local short8 = bp.conts:size() - 1
+local kitBox = nil
+for i = 0, craft.conts:size() - 1 do local b = craft.conts:get(i); if b ~= invBox and #b.items > 0 and not hasBox(bp.conts, b) then kitBox = b; break end end
+local r8 = C._rebuilds
+kitBox:add("Base.Hammer", 1); kitBox:add("Base.Nails", 20)
+ISBuildPanel.updateContainers(bp)
+expect("the box that got a hammer and nails is in the build window at once", kitBox ~= nil and hasBox(bp.conts, kitBox)
+  and bp.conts:size() - 1 == short8 + 1)
+expect("... with no rebuild of the index", C._rebuilds == r8)
+ISBuildPanel.updateContainers(bp)
+expect("... and stays on the next refresh", hasBox(bp.conts, kitBox) and bp.conts:size() - 1 == short8 + 1)
+
 realprint(string.format("%d checks, %d failed", n, fails))
 if fails > 0 then error(fails .. " checks failed") end

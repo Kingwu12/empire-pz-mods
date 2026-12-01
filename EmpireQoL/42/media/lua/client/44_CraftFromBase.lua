@@ -14,7 +14,8 @@
 -- building better?" The build windows were handed all ~550 base boxes, and the game re-reads every item in every box
 -- it is handed on each refresh (BaseCraftingLogic.setContainers -> CraftRecipeManager.getAllItemsFromContainers, top
 -- level items only). Now the build windows (ISBuildPanel, ISEntityBuildMenu, NB_BuildingPanel) get only the base boxes
--- holding at least one item some build recipe can use, tools included, plus any box the index has not seen. The item
+-- holding at least one item some build recipe can use, tools included, plus any box the index has not read (excluded
+-- boxes such as production nodes included) or that holds more items than when it was read. The item
 -- set is worked out once at game start from the game's own recipe data: ScriptManager.getAllBuildableRecipes() (the
 -- same list BuildLogic.getAllBuildableRecipes hands the vanilla build panel), each recipe's getInputs() and
 -- getToolBoth/Right/Left(), and InputScript.getPossibleInputItems() (filled in OnPostWorldDictionaryInit: explicit
@@ -23,7 +24,8 @@
 -- The quartermaster now reports what it took (EmpireBaseCache.noteConsumed) instead of marking the index stale, and a
 -- click that comes up short rebuilds the index once and tries again (EmpireBaseCache.rebuildIfShort).
 -- NOT verified in the real game: how much the shorter list saves per refresh (the console line "build window: N of M
--- base boxes" gives the counts), and that every modded build recipe lists its inputs through the same InputScript.
+-- base boxes" gives the counts), what the per-refresh size check on the left-out boxes costs (one getItems():size()
+-- each), and that every modded build recipe lists its inputs through the same InputScript.
 
 local DEBUG    = false   -- true: per-refresh and per-craft telemetry lines in console.txt
 local RADIUS   = 16
@@ -231,21 +233,40 @@ local function buildItemTypes()
     return set
 end
 
--- The base boxes a build window needs: those holding a build item, and any box the index has not seen (a crate set
--- down since, a box by you outside the base). Every box while the index is stale or the item set is unknown.
-local _bf = { src = nil, res = nil, out = nil }
+-- The base boxes a build window needs: those holding a build item, any box the index has not read (a crate set down
+-- since, a box by you outside the base, a production node or crew job crate the index leaves out), and any box that
+-- holds more items than when the index read it (1 Dec 2026 review: something put items in without a transfer the
+-- index sees, such as a fallen survivor's kit going back to base). Every box while the index is stale or the item set
+-- is unknown. The cut boxes' sizes are looked at on every refresh (one call per box, items are not read).
+local _bf = { src = nil, res = nil, out = nil, cut = nil }
 local _bfNote = nil
+local function grew(c, n)
+    local items = c:getItems()
+    return items ~= nil and items:size() > n
+end
 local function buildBoxes(extra)
     if not _buildTypes or not (EmpireBaseCache and EmpireBaseCache.containersHolding) then return extra end
     local h = nil
     pcall(function() h = EmpireBaseCache.containersHolding(_buildTypes) end)
     if not h then return extra end
-    if _bf.src == extra and _bf.res == h then return _bf.out end
-    local out = {}
-    for _, c in ipairs(extra) do
-        if h.holding[c] or not h.known[c] then out[#out + 1] = c end
+    local known = h.known
+    if _bf.src == extra and _bf.res == h then
+        local fresh = true
+        local okc = pcall(function()
+            local cut = _bf.cut
+            for i = 1, #cut do if grew(cut[i], known[cut[i]]) then fresh = false; break end end
+        end)
+        if okc and fresh then return _bf.out end
     end
-    _bf.src, _bf.res, _bf.out = extra, h, out
+    local out, cut = {}, {}
+    local ok = pcall(function()
+        for _, c in ipairs(extra) do
+            local n = known[c]
+            if h.holding[c] or not n or grew(c, n) then out[#out + 1] = c else cut[#cut + 1] = c end
+        end
+    end)
+    if not ok then return extra end
+    _bf.src, _bf.res, _bf.out, _bf.cut = extra, h, out, cut
     local note = #out .. "/" .. #extra
     if note ~= _bfNote then
         _bfNote = note

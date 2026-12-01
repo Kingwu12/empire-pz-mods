@@ -28,6 +28,9 @@
 --     (the Base storage window's Refresh button), or a click came up short (rebuildIfShort: once per click kind
 --     per index, and only when the index might be behind).
 --   * Taking materials for a build no longer marks the index stale: the quartermaster reports what it took.
+--   * Review fixes (1 Dec 2026, later): only boxes actually indexed count as known (an excluded production node or
+--     crew job crate stays in the build window); a box that unloads mid-sweep costs its own types, not every type in
+--     the index; a sweep that started inside and finished with the player outside is marked partial.
 -- Console: one line per finished rebuild, "... (built in N ms over K ticks (M ms worst tick))". N is the work time.
 -- NOT verified in the real game (mock tests only): how long a slice really takes on his base (SLICE_WORK is an
 -- estimate from the console numbers above, ~23k items + the base's squares in ~100 ms); that removing the OnTick
@@ -95,11 +98,17 @@ local function sweepBounds(base, playerObj, pz)
              y1 = math.min(base.y1, base.y2), y2 = math.max(base.y1, base.y2), zlo = zlo, zhi = zhi }
 end
 
--- index one box; returns how many items it read (the sweep's work count)
+-- Index one box; returns how many items it read (the sweep's work count). Only boxes indexed here are in contSet
+-- (an excluded box, a production node or a crew job crate, is not: 1 Dec 2026 review). contSet[c] = how many items the
+-- box held when read (the build window keeps a box that has grown since: something filled it that the index did not
+-- see), rec.seenC[c] = how many of that type it holds, idx.typesOf[c] = its types (so a drop touches only those).
 local function indexContainer(idx, c)
     local items = c:getItems()
-    if not items then return 0 end
+    if not items then idx.contSet[c] = 0; return 0 end
     local n = items:size()
+    idx.contSet[c] = n
+    local fts = {}
+    idx.typesOf[c] = fts
     for k = 0, n - 1 do
         local it = items:get(k)
         local ft = it and it:getFullType()
@@ -107,54 +116,53 @@ local function indexContainer(idx, c)
             local rec = idx.byType[ft]
             if not rec then rec = { count = 0, containers = {}, seenC = {} }; idx.byType[ft] = rec end
             rec.count = rec.count + 1
-            if not rec.seenC[c] then rec.seenC[c] = true; rec.containers[#rec.containers + 1] = c end
+            local had = rec.seenC[c]
+            if had then rec.seenC[c] = had + 1
+            else rec.seenC[c] = 1; rec.containers[#rec.containers + 1] = c; fts[#fts + 1] = ft end
             idx.totalItems = idx.totalItems + 1
         end
     end
     return n
 end
 
--- A box whose square unloaded while the sweep ran: take it, and what it held, back out of the new index.
-local function dropContainer(idx, c)
+-- A box whose square unloaded while the sweep ran: take what it held back out of the new index, from the counts kept
+-- when it was read (its live items are not read again). Its types' box lists are cleaned in the prune phase, once per
+-- type. Returns the work done: one per type it held, plus the box (1 Dec 2026 review: a drop used to walk every type
+-- in the index and count as one unit, so many boxes unloading at once could blow the slice budget).
+local function dropContainer(sw, idx, c)
     idx.contSet[c] = nil
-    local fts = {}
-    pcall(function()
-        local items = c:getItems()
-        for k = 0, items:size() - 1 do
-            local it = items:get(k)
-            local ft = it and it:getFullType()
-            if ft then fts[ft] = (fts[ft] or 0) + 1 end
-        end
-    end)
-    for ft, n in pairs(fts) do
+    local fts = idx.typesOf[c]
+    idx.typesOf[c] = nil
+    if not fts then return 1 end
+    for i = 1, #fts do
+        local ft = fts[i]
         local rec = idx.byType[ft]
-        if rec and rec.seenC[c] then
-            rec.count = math.max(0, rec.count - n)
-            idx.totalItems = math.max(0, idx.totalItems - n)
-        end
-    end
-    local gone = {}
-    for ft, rec in pairs(idx.byType) do
-        if rec.seenC[c] then
+        local had = rec and rec.seenC[c]
+        if had then
             rec.seenC[c] = nil
-            for j = #rec.containers, 1, -1 do if rec.containers[j] == c then table.remove(rec.containers, j) end end
-            if #rec.containers == 0 then gone[#gone + 1] = ft end
+            rec.count = rec.count - had
+            if rec.count < 0 then rec.count = 0 end
+            idx.totalItems = idx.totalItems - had
+            if idx.totalItems < 0 then idx.totalItems = 0 end
+            if not sw.pruneSet[ft] then sw.pruneSet[ft] = true; sw.prune[#sw.prune + 1] = ft end
         end
     end
-    for _, ft in ipairs(gone) do idx.byType[ft] = nil end
+    return 1 + #fts
 end
 
 -- ------------------------------------------------------------------ the sweep
--- sweep = { base, outside, bb, x, y, z, phase = "scan" | "verify" | "done", idx (the index being built),
---           sq/sx/sy/sz (each box's square, by its place in idx.containers), vi, kept (verify), stale (something
---           moved while it ran), dropped, ticks, workMs, worst }
+-- sweep = { base, outside (read from outside the base at any point: the far side may not have been loaded), bb, x, y,
+--           z, phase = "scan" | "verify" | "prune" | "done", idx (the index being built), seen (every box met, excluded
+--           ones too), sq/sx/sy/sz (each box's square, by its place in idx.containers), vi, kept (verify), prune/pruneSet/pi
+--           (types whose box lists lost a dropped box), stale (something moved while it ran), dropped, ticks, workMs, worst }
 local sweep, ticking = nil, false
 local onTick   -- forward
 
 local function newSweep(base, playerObj, outside)
-    local idx = { byType = {}, containers = {}, totalItems = 0, contSet = {}, bounds = nil }
+    local idx = { byType = {}, containers = {}, totalItems = 0, contSet = {}, typesOf = {}, bounds = nil }
     local sw = { base = base, outside = outside == true, idx = idx, phase = "done", stale = false, dropped = 0,
-                 sq = {}, sx = {}, sy = {}, sz = {}, ticks = 0, workMs = 0, worst = 0 }
+                 seen = {}, sq = {}, sx = {}, sy = {}, sz = {}, prune = {}, pruneSet = {}, pi = 1,
+                 ticks = 0, workMs = 0, worst = 0 }
     local sq = playerObj:getCurrentSquare()
     if not sq or not getCell() then return sw end
     local bb = sweepBounds(base, playerObj, sq:getZ())
@@ -175,7 +183,7 @@ local function advance(sw, cell, t0, unlimited)
     local work, nextCheck = 0, every
     local idx = sw.idx
     if sw.phase == "scan" then
-        local bb, seen, conts = sw.bb, idx.contSet, idx.containers
+        local bb, seen, conts = sw.bb, sw.seen, idx.containers
         local excl = EmpireSortConfig and EmpireSortConfig.isExcludedContainer
         local x, y, z = sw.x, sw.y, sw.z
         while z <= bb.zhi do
@@ -227,12 +235,12 @@ local function advance(sw, cell, t0, unlimited)
             local c = conts[i]
             if cell:getGridSquare(sw.sx[i], sw.sy[i], sw.sz[i]) == sw.sq[i] then
                 kept[#kept + 1] = c
+                work = work + 1
             else
-                dropContainer(idx, c)
+                work = work + dropContainer(sw, idx, c)
                 sw.dropped = sw.dropped + 1
             end
             i = i + 1
-            work = work + 1
             if work >= maxWork then break end
             if work >= nextCheck then
                 nextCheck = work + every
@@ -240,7 +248,31 @@ local function advance(sw, cell, t0, unlimited)
             end
         end
         sw.vi = i
-        if i > #conts then idx.containers = kept; sw.phase = "done" end
+        if i > #conts then idx.containers = kept; sw.phase = "prune" end
+        if work >= maxWork then return false end
+    end
+    if sw.phase == "prune" then
+        -- the box lists of the types a dropped box held: keep the boxes still counted (one pass per type)
+        local list = sw.prune
+        local i = sw.pi
+        while i <= #list do
+            local ft = list[i]
+            local rec = idx.byType[ft]
+            if rec then
+                local keep, old = {}, rec.containers
+                for j = 1, #old do if rec.seenC[old[j]] then keep[#keep + 1] = old[j] end end
+                work = work + 1 + #old
+                if #keep == 0 then idx.byType[ft] = nil else rec.containers = keep end
+            end
+            i = i + 1
+            if work >= maxWork then break end
+            if work >= nextCheck then
+                nextCheck = work + every
+                if (getTimestampMs() - t0) >= maxMs then break end
+            end
+        end
+        sw.pi = i
+        if i > #list then sw.phase = "done" end
     end
     return sw.phase == "done"
 end
@@ -298,8 +330,11 @@ onTick = function()
     if not sw then stopSweep(); return end
     local p = getSpecificPlayer(0)
     if not p or p:isDead() then abortSweep("the player is gone"); state.dirty = true; return end
-    local base = nearBaseFor(p)
+    local base, outside = nearBaseFor(p)
     if not base or base.name ~= sw.base.name then abortSweep("left the base"); return end
+    -- stepped outside mid-sweep (1 Dec 2026 review): a square that unloads before the scan reaches it is never seen,
+    -- so the index may miss boxes; it is marked partial and the next read from inside rebuilds it
+    if outside then sw.outside = true end
     local cell = getCell()
     if not cell then abortSweep("no world"); return end
     local t0 = getTimestampMs()
@@ -458,8 +493,8 @@ function EmpireBaseCache.rebuildIfShort(key)
 end
 
 -- Which indexed boxes hold at least one of `types` (a set of full types). Returns { holding = set of boxes,
--- known = every box the index swept, count, total }, worked out once per index. nil when the index is stale (items
--- moved since) or missing: then the caller keeps every box.
+-- known = every box the index read (box -> how many items it held then; an excluded box is not in it), count, total },
+-- worked out once per index. nil when the index is stale (items moved since) or missing: then the caller keeps every box.
 local _hold = { gen = -1, types = nil, res = nil }
 function EmpireBaseCache.containersHolding(types)
     if not types or state.dirty or not state.baseName then return nil end
@@ -526,7 +561,11 @@ EmpireBaseCache.touchesBase = touchesBase
 
 local function decrement(idx, fullType, n, c)
     local rec = idx.byType[fullType]
-    if c ~= nil and not (rec and rec.seenC[c]) then return end   -- that box was not counted for this type
+    if c ~= nil then
+        local had = rec and rec.seenC[c]
+        if not had then return end   -- that box was not counted for this type
+        rec.seenC[c] = had > n and had - n or 0   -- still listed (0 is kept): the next rebuild drops it
+    end
     if rec then
         rec.count = rec.count - n
         if rec.count < 0 then rec.count = 0 end

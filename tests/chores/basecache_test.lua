@@ -1,6 +1,7 @@
 -- Mock test for 31_BaseCache.lua (29 Nov 2026): what the base index counts, when it rebuilds, which transfers mark it stale.
--- 1 Dec 2026: rebuilds run a slice per tick in the background (sections 3-5 tick them to the end); sections 6-13 cover
--- the slices, the swap, the OnTick handler, rebuilds in one go, and sweeps that must be thrown away.
+-- 1 Dec 2026: rebuilds run a slice per tick in the background (sections 3-5 tick them to the end); sections 6-12 cover
+-- the slices, the swap, the OnTick handler, rebuilds in one go, and sweeps that must be thrown away; 13-15 the review
+-- fixes (excluded boxes not known, drops that cost their own types, a sweep the player walked out of); 16 a load.
 -- Engine calls mocked with the shapes vanilla uses: IsoObject:getContainerCount/getContainerByIndex (ISMoveableSpriteProps),
 -- ISInventoryTransferAction self.srcContainer / self.destContainer (client/TimedActions/ISInventoryTransferAction.lua),
 -- Events.X.Add / Remove (zombie.Lua.Event: Remove takes the same closure out of the list).
@@ -330,7 +331,112 @@ expect("a base transfer during a rebuild: the swapped index is marked stale agai
 NOW = NOW + 3000; C.get(); settle()
 expect("... and refreshed after the debounce", C.containersHolding(types) ~= nil)
 
--- 13. a game that starts or loads mid-sweep (last: OnGameStart wraps the transfer action again)
+-- 13. an excluded box (a production node, a crew job crate) is neither indexed nor known (1 Dec 2026 review: it was
+-- marked known before the exclusion test, so the build window took it for a box the index had read and dropped it)
+local node
+crates = freshBase(function() node = object(19, 19, 0, {"node"}); node.conts[1]:add("Base.Plank", 30) end)
+EmpireSortConfig = {isExcludedContainer = function(c) return c.name == "node" end}
+stale(); C.get(); settle()
+local h13 = C.containersHolding({["Base.Plank"] = true})
+expect("an excluded box is not counted", C.count("Base.Plank") == 1000 and #C.get().containers == 40)
+expect("... and not known (only boxes actually indexed are)", h13 ~= nil and h13.known[node.conts[1]] == nil
+  and not h13.holding[node.conts[1]] and h13.known[crates[1].conts[1]] ~= nil)
+expect("known says how many items each box held when it was read", h13 ~= nil and h13.known[crates[1].conts[1]] == 25)
+EmpireSortConfig = nil
+
+-- 14. many boxes unloading at once cost their own types, not every type in the index (1 Dec 2026 review: a drop
+-- walked every type in the index and counted as one unit of work, so driving along the base edge inside the reach
+-- while chunks unload could blow the slice). Cost is measured in Lua VM instructions per tick (debug.sethook count).
+local function worstTick()
+  local worst, guard, cnt = 0, 0, 0
+  while C.sweeping() and guard < 10000 do
+    cnt = 0
+    debug.sethook(function() cnt = cnt + 1 end, "", 10)
+    fire("OnTick")
+    debug.sethook()
+    if cnt > worst then worst = cnt end
+    guard = guard + 1
+  end
+  return worst * 10
+end
+local boxes14 = {}
+local function base14()
+  for k in pairs(squares) do squares[k] = nil end
+  boxes14 = {}
+  for x = 0, 19 do for y = 0, 19 do
+    local o = object(x, y, 0, {"crate"})
+    local i = x * 20 + y
+    for k = 0, 5 do o.conts[1]:add("Base.T" .. ((i * 6 + k) % 600), 2) end
+    boxes14[#boxes14 + 1] = {c = o.conts[1], x = x}
+  end end
+end
+base14()
+stale(); C.get()
+local plain = worstTick()
+expect("400 boxes of 6 types each (600 types): indexed", #C.get().containers == 400 and C.get().totalItems == 4800)
+stale(); C.get()
+-- the scan has passed floor 0 (every box read) and has the empty floors above still to go, so no box is verified yet
+repeat fire("OnTick") local s = C.sweeping() until not s or s.z > 0
+local saved = {}
+for k, v in pairs(squares) do if v.x >= 10 then saved[k] = v; squares[k] = nil end end   -- half the base unloads
+local dropped = worstTick()
+realprint(string.format("MEASURE worst tick: %d instructions with no box dropped, %d with 200 boxes dropped", plain, dropped))
+expect("200 boxes dropped at once: no tick costs more than twice a plain slice", dropped <= 2 * plain)
+local want, wantBoxes = {}, {}
+for _, b in ipairs(boxes14) do
+  if b.x < 10 then
+    for _, it in ipairs(b.c.list) do
+      local ft = it:getFullType()
+      want[ft] = (want[ft] or 0) + 1
+      wantBoxes[ft] = wantBoxes[ft] or {}; wantBoxes[ft][b.c] = true
+    end
+  end
+end
+local idx14 = C.peek()
+local right = #idx14.containers == 200 and idx14.totalItems == 2400
+for ft, rec in pairs(idx14.byType) do
+  if rec.count ~= want[ft] then right = false end
+  local nb = 0; for _ in pairs(wantBoxes[ft] or {}) do nb = nb + 1 end
+  if #rec.containers ~= nb then right = false end
+  for _, c in ipairs(rec.containers) do if not (wantBoxes[ft] or {})[c] then right = false end end
+end
+for ft in pairs(want) do if not idx14.byType[ft] then right = false end end
+expect("... and the swapped index holds exactly the 200 boxes still loaded, every count and box list right", right)
+for k, v in pairs(saved) do squares[k] = v end
+-- a box the sweep has read, 4 taken from it (noteConsumed), then it unloads: what is left in it comes off, not what it
+-- held when it was read
+crates = freshBase()
+stale(); C.get()
+repeat fire("OnTick") local s = C.sweeping() until not s or s.z > 0
+local c14 = crates[1].conts[1]
+for _ = 1, 4 do table.remove(c14.list) end
+C.noteConsumed("Base.Plank", 4, c14)
+local sq14 = squares[key(0, 2, 0)]
+squares[key(0, 2, 0)] = nil
+settle()
+expect("read, 4 taken, then unloaded: the other 39 boxes' 975 planks are left", C.peek().byType["Base.Plank"].count == 975
+  and C.peek().totalItems == 975 and #C.peek().containers == 39)
+squares[key(0, 2, 0)] = sq14
+
+-- 15. a sweep started inside that finishes with the player outside is partial (1 Dec 2026 review: a square that
+-- unloaded before the scan reached it was never counted, and the index was marked complete)
+local far
+crates = freshBase(function() far = object(19, 19, 0, {"crate"}); far.conts[1]:add("Base.Nails", 7) end)
+stale(); C.get(); fire("OnTick")
+expect("a rebuild started inside is running", C.sweeping() ~= nil)
+inBase, near = false, true; P.x, P.y = 50, 10            -- he walks out, still within the reach
+local farSq = squares[key(19, 19, 0)]
+squares[key(19, 19, 0)] = nil                             -- the far corner unloads before the scan gets there
+settle()
+expect("it finishes from outside, without the far crate", C.sweeping() == nil and C.peek().byType["Base.Nails"] == nil)
+inBase, near = true, false; P.x, P.y = 10, 10
+squares[key(19, 19, 0)] = farSq                           -- back inside: the chunk loads again
+C.get()
+expect("the first read from inside rebuilds at once (the index may miss boxes)", C.sweeping() ~= nil)
+settle()
+expect("... and finds the far crate", C.count("Base.Nails") == 7)
+
+-- 16. a game that starts or loads mid-sweep (last: OnGameStart wraps the transfer action again)
 stale(); C.get(); fire("OnTick")
 fire("OnGameStart")
 expect("a load mid-rebuild: no rebuild running, no handler, no index from before", C.sweeping() == nil and tickers() == 0 and C.peek() == nil)
