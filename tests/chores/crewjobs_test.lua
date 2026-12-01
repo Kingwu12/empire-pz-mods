@@ -279,7 +279,7 @@ local lucy = npc("Lucy", {trade = "Cook", site = S, prog = "NPCRelax", ws = {x =
 EmpireQoL_CrewAutoJobs(P)
 local why = lastLine("Lucy") or ""
 expect("cook: her stove outside the crew area is named with its tile and the fix", prog(lucy) == "NPCRelax"
-  and why:find("her cooking station at 300,300,0 is outside the crew's base area", 1, true) ~= nil
+  and why:find("the cooking station at 300,300,0 is outside the crew's base area", 1, true) ~= nil
   and why:find("Base > Add this area to the base", 1, true) ~= nil and why:find("another base", 1, true) == nil)
 
 -- 3. base jobs go to the best skill for each
@@ -357,7 +357,7 @@ put(104, 100, 0, obj({md = {npcWorkstation = "reloading", npcWorkstationTier = 1
 local sam3 = npc("Sam", {trade = "Reloader", site = S})
 EmpireQoL_CrewAutoJobs(P)
 expect("no crate by the bench: no cursor, she takes a base job instead", cursorCalls == 0 and prog(sam3) == "NPCFish"
-  and lastLine("Sam -> fishing (her trade: put a storage box next to her reloading bench)") ~= nil)
+  and lastLine("Sam -> fishing (trade: put a storage box next to the reloading bench)") ~= nil)
 reset()
 S = site(100, 100)
 put(103, 100, 0, obj({md = {npcWorkstation = "reloading", npcWorkstationGroup = "g1"}}))
@@ -415,7 +415,7 @@ Prod.ReleaseBench = function() return 0 end   -- NPC Crew lets nobody go
 EmpireQoL_CrewAutoJobs(P)
 Prod.ReleaseBench = savedRel
 expect("takeover refused: she gets no bench and the line says who holds it", sam8.workstation == nil
-  and lastLine("Sam: no job, her reloading bench at 104,100,0 is still held by Lucy (an old trade of hers)") ~= nil)
+  and lastLine("Sam: no job, the reloading bench at 104,100,0 is still held by Lucy (an old trade)") ~= nil)
 
 -- 8. hourly: only crew relaxing at a base
 reset()
@@ -519,7 +519,7 @@ switchReply = "They are in the middle of a craft -- let them finish first."
 calls = {}
 okA, msgA = M.assignOne(P, kitZ, "reloading")
 expect("assign: NPC Crew's refusal comes back word for word, nothing else touched", okA == false
-  and msgA == "Kit: NPC Crew didn't change her trade (They are in the middle of a craft -- let them finish first.)"
+  and msgA == "Kit: NPC Crew didn't change the trade (They are in the middle of a craft -- let them finish first.)"
   and kit.trade == "Cook" and #calls == 0)
 switchReply = nil
 okA, msgA = M.assignOne(P, kitZ, "haul")
@@ -539,10 +539,10 @@ expect("assign: outside a crew base is said", okA == false and msgA == "Far isn'
 okA, msgA = M.assignOne(P, kitZ, "juggling")
 expect("assign: an unknown job is said", okA == false and msgA == "no such job: juggling")
 okA, msgA = M.assignOne(P, {brain = nil}, "haul")
-expect("assign: an unloaded body is said", okA == false and msgA == "she isn't loaded (too far away)")
+expect("assign: an unloaded body is said", okA == false and msgA == "not loaded (too far away)")
 Prod.SwitchTrade = nil
 okA, msgA = M.assignOne(P, kitZ, "hunting")
-expect("assign: no profession switch in NPC Crew: said", okA == false and msgA == "NPC Crew can't change her trade here")
+expect("assign: no profession switch in NPC Crew: said", okA == false and msgA == "NPC Crew can't change the trade here")
 mp = true
 okA, msgA = M.assignOne(P, kitZ, "haul")
 expect("assign: multiplayer refused", okA == false and msgA == "Crew jobs work in single player only")

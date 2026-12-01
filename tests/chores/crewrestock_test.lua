@@ -252,7 +252,7 @@ expect("restock: one usable hammer, never the favourite", count(crate, "Base.Bal
 expect("restock: the milk line (from an animal) is skipped", #crate.items == 13)
 expect("she has work again: stays at her bench, no base job", prog(hana) == "NPCWork" and not called("Hana:OrderFish"))
 expect("one console line for her, naming what came", linesWith("Hana") == 1
-  and lastLine("Crew jobs: Hana: restocked her crate: 3 Salt, 6 Steak, 3 AnimalBone, 1 BallPeenHammer") ~= nil)
+  and lastLine("Crew jobs: Hana: restocked the crate: 3 Salt, 6 Steak, 3 AnimalBone, 1 BallPeenHammer") ~= nil)
 expect("hourly restock is quiet: no halo", #halos == 0)
 lines = {}
 fireHour()
@@ -297,8 +297,8 @@ expect("nomats with nothing to restock: she takes a base job (fishing), her benc
   prog(hunt2) == "NPCFish" and hunt2.prodCrate == key(103, 100, 0, 1) and hunt2.workstation ~= nil and #hunt2.prodPlan == 1)
 expect("the move is saved as ours", type(md.EmpireCrewJobs.moved) == "table" and md.EmpireCrewJobs.moved["uid-Hana"] ~= nil
   and md.EmpireCrewJobs.moved["uid-Hana"].prog == "NPCFish")
-expect("console: why she moved and when she comes back", lastLine("Hana -> fishing (her trade: no materials for her standing order"
-  .. " in base storage, back to her bench when they come)") ~= nil)
+expect("console: why she moved and when she comes back", lastLine("Hana -> fishing (trade: no materials for the standing order"
+  .. " in base storage, back to the bench when they come)") ~= nil)
 -- steaks and salt arrive in a plain box: restocked, back to her bench in the same pass, one line
 local box = row(fill(fill(cont("crate", 104, 104), "Base.Steak", 10), "Base.Salt", 5))
 lines = {}
@@ -308,7 +308,7 @@ expect("inputs arrive: restocked from the plain box only", count(crate, "Base.St
 expect("inputs arrive: back to her bench through SetAuto, our record dropped", prog(hunt2) == "NPCWork" and called("Hana:SetAuto")
   and md.EmpireCrewJobs.moved["uid-Hana"] == nil)
 expect("one console line: back + what came", linesWith("Hana") == 1
-  and lastLine("Hana -> back to hunting (Smoked Jerky is below its target); restocked her crate: 3 Salt, 6 Steak") ~= nil)
+  and lastLine("Hana -> back to hunting (Smoked Jerky is below its target); restocked the crate: 3 Salt, 6 Steak") ~= nil)
 expect("halo names her", lastHalo().msg == "Crew auto jobs: Hana back to hunting")
 
 -- 3. capped by the crate's room
@@ -320,7 +320,7 @@ npc("Hana", {st = "hunting", crate = key(103, 100, 0, 1), plan = {{name = "Smoke
 fireHour()
 expect("crate room: never past it (4 of 9 wanted)", #crate.items == 4 and count(fridge, "Base.Steak") + count(fridge, "Base.Salt") == 11)
 expect("crate room: whole batches first (2 salt + 2 steak, not 3 salt + 1 steak), said in her line",
-  lastLine("Hana: restocked her crate: 2 Salt, 2 Steak (crate full)") ~= nil)
+  lastLine("Hana: restocked the crate: 2 Salt, 2 Steak (crate full)") ~= nil)
 
 -- 4. the live save's scientist: target met -> fishing; back when the stock drops (inputs fetched on the way)
 reset()
@@ -333,7 +333,7 @@ fireHour()
 expect("done: nothing restocked for a met line", #crate.items == 0 and count(fridge, "Base.Disinfectant") == 6)
 expect("done: she fishes, bench, crate, lines and Auto kept", prog(sia) == "NPCFish" and sia.prodAuto == true
   and sia.prodCrate == key(103, 100, 0, 1) and sia.prodPlan[1].target == 8)
-expect("done: console says why", lastLine("Sia -> fishing (her trade: standing order met, back to her bench when stock drops)") ~= nil)
+expect("done: console says why", lastLine("Sia -> fishing (trade: standing order met, back to the bench when stock drops)") ~= nil)
 calls = {}
 fireHour()
 expect("still met next hour: she keeps fishing, no calls", prog(sia) == "NPCFish" and #calls == 0)
@@ -388,7 +388,7 @@ stock["Base.Pills"] = 8
 local gil = npc("Gil", {st = "science", crate = key(103, 100, 0, 1), plan = {{name = "Painkillers", target = 8}}, site = S})
 J.run(PL, false)
 expect("no base job free: she stays at her bench and the console says why", prog(gil) == "NPCWork"
-  and lastLine("Gil: stays at her bench, her standing order is met; draw a fishing zone") ~= nil)
+  and lastLine("Gil: stays at the bench, the standing order is met; draw a fishing zone") ~= nil)
 
 -- 7. failure paths
 reset()
@@ -409,7 +409,7 @@ refuseAuto = "Pick their workstation first (Job tab, Select)."
 fireHour()
 expect("NPC Crew refuses to send her back: she keeps fishing, our claim ends, said why", prog(kit) == "NPCFish"
   and md.EmpireCrewJobs.moved["uid-Kit"] == nil
-  and lastLine("Kit: NPC Crew didn't send her back to her bench (Pick their workstation first (Job tab, Select).)") ~= nil)
+  and lastLine("Kit: NPC Crew didn't send the worker back to the bench (Pick their workstation first (Job tab, Select).)") ~= nil)
 refuseAuto = nil
 
 reset()
@@ -480,7 +480,7 @@ fireHour()
 expect("points spent: she takes a base job (fishing), bench, crate and lines kept", prog(wen) == "NPCFish" and wen.prodAuto == true
   and wen.prodCrate == key(103, 100, 0, 1) and wen.prodPlan[1].target == 20)
 expect("points spent: console says why",
-  lastLine("Wen -> fishing (her trade: done for today (work points spent), back to her bench tomorrow)") ~= nil)
+  lastLine("Wen -> fishing (trade: done for today (work points spent), back to the bench tomorrow)") ~= nil)
 wen.workPause = nil
 fireHour()
 expect("next day, points back: back at her bench", prog(wen) == "NPCWork")
@@ -488,7 +488,7 @@ expect("next day, points back: back at her bench", prog(wen) == "NPCWork")
 wen.workPause = "workshort"
 fireHour()
 expect("short of materials: she takes a base job, and the console says why", prog(wen) == "NPCFish"
-  and lastLine("Wen -> fishing (her trade: short of materials for her trade, back to her bench when they come)") ~= nil)
+  and lastLine("Wen -> fishing (trade: short of materials for the trade, back to the bench when they come)") ~= nil)
 wen.workPause = nil
 fireHour()
 expect("materials back: back at her bench", prog(wen) == "NPCWork")

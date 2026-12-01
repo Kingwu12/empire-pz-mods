@@ -254,7 +254,7 @@ local function busyWhy(a, z, brain)
         if z:getVehicle() then why = "in a vehicle"; return end
         if isFn(a.I, "HandoverBusy") and a.I.HandoverBusy(z, brain) then why = "busy with a hand-over"; return end
     end)
-    if not ok then why = "could not read her state" end
+    if not ok then why = "could not read the worker's state" end
     return why
 end
 
@@ -654,10 +654,10 @@ local function giveTrade(a, ctx, m)
             -- 30 Nov 2026: this used to say "at another base", which was wrong whenever the station simply lies outside
             -- the crew area (the crew area follows the Empire base and its yard since 59_CrewAutoBase). Say where and how.
             local w = b.workstation
-            return nil, "her " .. label .. " at " .. tileKey(w.x, w.y, w.z or 0) .. " is outside the crew's base area"
+            return nil, "the " .. label .. " at " .. tileKey(w.x, w.y, w.z or 0) .. " is outside the crew's base area"
                 .. " (stand there: Empire menu > Base > Add this area to the base)"
         end
-        where = "her own " .. label
+        where = "existing " .. label
     else
         local bench, any, parkedBy = pickBench(a, ctx, st, m.z)
         if not bench then
@@ -665,8 +665,8 @@ local function giveTrade(a, ctx, m)
             return nil, "build a " .. label
         end
         if parkedBy and not takeOver(a, m, bench) then
-            return nil, "her " .. label .. " at " .. tileKey(bench.x, bench.y, bench.z) .. " is still held by "
-                .. parkedBy .. " (an old trade of hers); NPC Crew didn't let go of it"
+            return nil, "the " .. label .. " at " .. tileKey(bench.x, bench.y, bench.z) .. " is still held by "
+                .. parkedBy .. " (an old trade); NPC Crew didn't let go of it"
         end
         if not assignBench(a, ctx, m, st, bench) then return nil, "NPC Crew refused the " .. label end
         ctx.pass.used[bench.gid] = true
@@ -675,18 +675,18 @@ local function giveTrade(a, ctx, m)
     end
     local crate = type(b.prodCrate) == "string" and b.prodCrate or nil
     if not crate and isFn(P, "EnsureCrate") then pcall(function() crate = P.EnsureCrate(m.z, b) end) end
-    if type(crate) ~= "string" then return nil, "put a storage box next to her " .. label end
+    if type(crate) ~= "string" then return nil, "put a storage box next to the " .. label end
     local plan, added = {}, 0
     pcall(function() plan = P.Plan(b) or {} end)
     if #plan == 0 then
         added = fillPlan(a, ctx, m, st, tier)
-        if added == 0 then return nil, "nothing she can make at that " .. label .. " yet" end
+        if added == 0 then return nil, "nothing to make at that " .. label .. " yet" end
     end
     local ok, on, msg = pcall(P.SetAuto, m.z, true)
     if not (ok and on == true) then
         local r = ok and msg or on
         if r == nil or r == "" then r = "no reason given" end
-        return nil, "NPC Crew didn't start her: " .. tostring(r)
+        return nil, "NPC Crew didn't start the work: " .. tostring(r)
     end
     return TRADE_WORD[st] or st, nil, where .. (added > 0 and (", " .. added .. " standing-order lines") or "")
 end
@@ -822,7 +822,7 @@ local function tryPair(a, ctx, job, m, out)
     local okG, ok, code = pcall(GIVE[job.key], a, ctx, m.z)
     if okG and (ok == true or progOf(m.z) == job.prog) then
         addHolder(ctx.h, ctx.sk, job.key)
-        given(out, m, job.word, m.tradeWhy and ("her trade: " .. m.tradeWhy) or nil)
+        given(out, m, job.word, m.tradeWhy and ("trade: " .. m.tradeWhy) or nil)
         if m.bench and m.uid then
             local mv = movedStore()
             if mv then mv[m.uid] = { prog = job.prog, sk = ctx.sk } end
@@ -882,18 +882,18 @@ end
 -- PickNext's reasons (Production.lua:7063) that mean "nothing to make here now"; every other reason (no site, crate
 -- gone, recipe list missing ...) is something for the player to fix, so she is left at her bench.
 local BENCH_IDLE = {
-    done   = { move = "standing order met, back to her bench when stock drops", stay = "her standing order is met" },
-    nomats = { move = "no materials for her standing order in base storage, back to her bench when they come",
-               stay = "no materials for her standing order in base storage" },
+    done   = { move = "standing order met, back to the bench when stock drops", stay = "the standing order is met" },
+    nomats = { move = "no materials for the standing order in base storage, back to the bench when they come",
+               stay = "no materials for the standing order in base storage" },
     -- 75_CrewWork's pause codes (1 Dec 2026): her work points for today are spent, or crew work days are off. Too hungry
     -- or too tired is not here: NPC Crew's routine feeds or beds her, and she stays at her bench.
-    workdone = { move = "done for today (work points spent), back to her bench tomorrow",
-                 stay = "her work points for today are spent" },
-    workoff  = { move = "crew work days are off, back to her bench when they are on",
+    workdone = { move = "done for today (work points spent), back to the bench tomorrow",
+                 stay = "work points for today are spent" },
+    workoff  = { move = "crew work days are off, back to the bench when they are on",
                  stay = "crew work days are off" },
     -- crew pipelines: base storage is short of what her lines take, and her trade has no fallback left to run
-    workshort = { move = "short of materials for her trade, back to her bench when they come",
-                  stay = "short of materials for her trade" },
+    workshort = { move = "short of materials for the trade, back to the bench when they come",
+                  stay = "short of materials for the trade" },
 }
 
 -- on a standing order: lines, an ingredient crate, Auto on (the fields Production.SetAuto checks, Production.lua:6718)
@@ -939,7 +939,7 @@ local function restock(pass, m)
     if not ok then
         list[#list + 1] = { uid = m.uid, name = m.name, detail = "restock error " .. tostring(n) }
     elseif (tonumber(n) or 0) > 0 then
-        list[#list + 1] = { uid = m.uid, name = m.name, detail = "restocked her crate: " .. tostring(detail) }
+        list[#list + 1] = { uid = m.uid, name = m.name, detail = "restocked the crate: " .. tostring(detail) }
     end
 end
 
@@ -948,13 +948,13 @@ local function sendBack(a, out, m, r)
     local ok, on, msg = pcall(a.P.SetAuto, m.z, true)
     if ok and on == true then
         local what = type(r) == "table" and type(r.name) == "string" and (r.name .. " is below its target") or nil
-        given(out, m, "back to " .. (TRADE_WORD[m.st] or "her bench"), what)
+        given(out, m, "back to " .. (TRADE_WORD[m.st] or "the bench"), what)
         return true
     end
     local why = ok and msg or on
     if why == nil or why == "" then why = "no reason given" end
     out.refused[#out.refused + 1] = { uid = m.uid, name = m.name,
-        why = "NPC Crew didn't send her back to her bench (" .. tostring(why) .. "), she keeps her base job" }
+        why = "NPC Crew didn't send the worker back to the bench (" .. tostring(why) .. "), the base job stays" }
     return false
 end
 
@@ -1026,7 +1026,7 @@ local function runSite(a, ctx, list, out)
             local ok, word, why, detail = pcall(giveTrade, a, ctx, m)
             if not ok then
                 print(LOG .. m.name .. ": trade error " .. tostring(word))
-                word, why = nil, "her trade could not be set up"
+                word, why = nil, "the trade could not be set up"
             end
             if word then given(out, m, word, detail)
             else m.tradeWhy = why; idle[#idle + 1] = m end
@@ -1103,7 +1103,7 @@ local function report(player, out, auto)
     end
     for i = 1, #out.refused do line(out.refused[i], out.refused[i].name .. ": " .. out.refused[i].why) end
     for i = 1, #out.idle do line(out.idle[i], out.idle[i].name .. ": no job, " .. out.idle[i].why) end
-    for i = 1, #out.stay do line(out.stay[i], out.stay[i].name .. ": stays at her bench, " .. out.stay[i].why) end
+    for i = 1, #out.stay do line(out.stay[i], out.stay[i].name .. ": stays at the bench, " .. out.stay[i].why) end
     for i = 1, #out.skipped do note(out.skipped[i].name .. ": left alone, " .. out.skipped[i].why, auto) end
     for i = 1, #out.restocked do
         local r = out.restocked[i]
@@ -1141,7 +1141,7 @@ function M.assignOne(player, z, key)
     if not a then return false, why end
     local b = nil
     pcall(function() b = BanditBrain.Get(z) end)
-    if type(b) ~= "table" then return false, "she isn't loaded (too far away)" end
+    if type(b) ~= "table" then return false, "not loaded (too far away)" end
     local name = tostring(b.fullname or "?")
     local busy = busyWhy(a, z, b)
     if busy then return false, name .. " is " .. busy end
@@ -1159,26 +1159,26 @@ function M.assignOne(player, z, key)
             local P = a.P
             local id = nil
             pcall(function() id = Bandit.Expertise[PROF_OF[key]] end)
-            if not (id and isFn(P, "SwitchTrade")) then return false, "NPC Crew can't change her trade here" end
+            if not (id and isFn(P, "SwitchTrade")) then return false, "NPC Crew can't change the trade here" end
             local ok, on, msg = pcall(P.SwitchTrade, z, id)
             if not (ok and on == true) then
                 local r = ok and msg or on
                 if r == nil or r == "" then r = "no reason given" end
-                return false, name .. ": NPC Crew didn't change her trade (" .. tostring(r) .. ")"
+                return false, name .. ": NPC Crew didn't change the trade (" .. tostring(r) .. ")"
             end
             pcall(function() b = BanditBrain.Get(z) or b end)
             m.b = b
             print(LOG .. name .. ": trade changed to " .. (TRADE_WORD[key] or key) .. " (Crew economy window)")
         end
         m.st = stationOf(a, b)
-        if m.st ~= key then return false, name .. ": her trade did not change" end
+        if m.st ~= key then return false, name .. ": the trade did not change" end
         local ok, word, why2, detail = pcall(giveTrade, a, ctx, m)
         if not ok then
             print(LOG .. name .. ": trade error " .. tostring(word))
-            word, why2 = nil, "her trade could not be set up"
+            word, why2 = nil, "the trade could not be set up"
         end
         if word then given(out, m, word, detail)
-        else out.idle[#out.idle + 1] = { uid = m.uid, name = name, why = why2 or "her trade could not be set up" } end
+        else out.idle[#out.idle + 1] = { uid = m.uid, name = name, why = why2 or "the trade could not be set up" } end
     else
         local job = nil
         for i = 1, #JOBS do if JOBS[i].key == key then job = JOBS[i] end end

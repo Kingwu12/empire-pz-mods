@@ -517,12 +517,12 @@ local fRo, fRoZ = npc("Rosa Low", {st = "reloading", tier = 3, occ = "police off
 fire("EveryHours")
 expect("F switch: Mia's standing order is 5.56 keep 2000, 7.62x51 keep 1000, then her own lines",
   planNames(fMia) == "5.56x45mm (Marz)=2000,7.62x51mm (Marz)=1000,9x19mm (Marz)=40,.38 Special (Marz)=32", planNames(fMia))
-expect("F switch: one console line for Mia", lastLine("one-time switch: Mia Ramos (reloading): work lines first in her standing order: 5.56x45mm (Marz) keep 2000, 7.62x51mm (Marz) keep 1000") ~= nil)
+expect("F switch: one console line for Mia", lastLine("one-time switch: Mia Ramos (reloading): work lines first in the standing order: 5.56x45mm (Marz) keep 2000, 7.62x51mm (Marz) keep 1000") ~= nil)
 expect("F switch: Charles gets venison and beef in front of his jerky", planNames(fCh) == "Hunt Venison=20,Hunt Beef=20,Smoked Jerky=10", planNames(fCh))
 expect("F switch: Noah (science) gets bandages and painkillers", planNames(fNo) == "Scavenge Bandages=50,Scavenge Painkillers=10")
 expect("F switch: Lucy the cook is left alone", planNames(fLu) == "Vegetable Stew=5" and lastLine("Lucy Price") == nil)
 expect("F switch: a full standing order is said, not forced", planNames(fRu) == "A=1,B=1,C=1,D=1,E=1,F=1"
-  and lastLine("Ruth Full (hunting): no work line added (Hunt Venison: her standing order is full or NPC Crew refused; Hunt Beef: her standing order is full or NPC Crew refused)") ~= nil)
+  and lastLine("Ruth Full (hunting): no work line added (Hunt Venison: the standing order is full or NPC Crew refused; Hunt Beef: the standing order is full or NPC Crew refused)") ~= nil)
 expect("F switch: a low 5.56 target is raised and moved up", planNames(fRo) == "5.56x45mm (Marz)=2000,7.62x51mm (Marz)=1000,9x19mm (Marz)=40", planNames(fRo))
 expect("F switch: save records refreshed for the changed ones", joined(recorded) == "Mia Ramos:empirecrewwork,Charles Mitchell:empirecrewwork,Noah Nelson:empirecrewwork,Rosa Low:empirecrewwork", joined(recorded))
 expect("F switch: Lincoln (away) waits", planNames(fLi) == "Twine=10" and M.state().mig.todo["uid-Lincoln"] == true)

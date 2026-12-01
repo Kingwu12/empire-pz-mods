@@ -197,14 +197,14 @@ M.PREFER = { reloading = { "5.56x45mm (Marz)", "7.62x51mm (Marz)" } }
 
 -- what each pause code means: 63_CrewAutoJobs reads the codes, StatusText shows `text`, the report shows `word`
 M.PAUSE = {
-    workdone   = { text = "Done for today -- her work points are spent. More tomorrow.", word = "points spent" },
-    workhungry = { text = "Too hungry to work -- she needs a meal first.", word = "too hungry" },
-    worktired  = { text = "Too tired to work -- she needs sleep first.", word = "too tired" },
+    workdone   = { text = "Done for today -- work points are spent. More tomorrow.", word = "points spent" },
+    workhungry = { text = "Too hungry to work -- needs a meal first.", word = "too hungry" },
+    worktired  = { text = "Too tired to work -- needs sleep first.", word = "too tired" },
     workoff    = { text = "Crew work days are off (Empire menu).", word = "work days off" },
-    workshort  = { text = "Short of materials -- the base has too little for her lines.", word = "short of materials" },
+    workshort  = { text = "Short of materials -- the base has too little for these lines.", word = "short of materials" },
 }
 local NPC_WORD = { done = "shelves full", nomats = "no materials", unsure = "storage not loaded", nosite = "no base storage",
-    noplan = "no standing order", norecipe = "line missing", cratego = "crate gone", unreach = "can't reach her crate" }
+    noplan = "no standing order", norecipe = "line missing", cratego = "crate gone", unreach = "can't reach the crate" }
 
 -- ---------- small helpers ----------
 local function isFn(t, k) return type(t) == "table" and type(t[k]) == "function" end
@@ -2723,7 +2723,7 @@ local function putAt(P, z, b, name, target, pos)
     local plan = P.Plan(b)
     local i = planIndex(plan, name)
     if not i then
-        if not P.SetPlanTarget(z, name, target) then return false, "her standing order is full or NPC Crew refused" end
+        if not P.SetPlanTarget(z, name, target) then return false, "the standing order is full or NPC Crew refused" end
         plan = P.Plan(b)
         i = planIndex(plan, name)
         if not i then return false, "the line did not appear" end
@@ -2765,7 +2765,7 @@ function M.migrateOne(z, b)
         end
     end
     local line = tostring(b.fullname or uidOf(b)) .. " (" .. string.lower(M.TRADE[st] or st) .. "): "
-        .. (#done > 0 and ("work lines first in her standing order: " .. table.concat(done, ", ")) or "no work line added")
+        .. (#done > 0 and ("work lines first in the standing order: " .. table.concat(done, ", ")) or "no work line added")
         .. (#notes > 0 and (" (" .. table.concat(notes, "; ") .. ")") or "")
     print(TAG .. "one-time switch: " .. line)
     if #done > 0 then
