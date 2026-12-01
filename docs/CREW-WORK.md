@@ -1127,6 +1127,15 @@ and 600 x 440 at the least. It plans again at most every 3 s while open, never p
 King (1 Dec 2026): "i want to be as hands off as possible". Three gaps closed, single player only, all through NPC
 Crew's own doors. Console lines are tagged `[EmpireCrewPresence]`.
 
+**THE RULE, said twice (King, 1 Dec 2026, and again 2 Dec 2026: "and many npc are missing didn't we say we fix
+this").** Every crew member is in the world and where their job is whenever King is in the base. No member is left
+missing, and no member wanders far from the base without being sent. King, 2 Dec 2026, about a forester found about 190
+tiles west of the base: "i never sent hm out? he is the forester wtf?". A fix here is not done until King's console
+after a real session shows it: no "not rebuilt at their post" giving up after 5 tries, and no member whose post sits
+far outside the base unless King sent them. On 2 Dec the 1 Dec fix failed in the real game: NPC Crew refused every
+rebuild of members whose post was an upstairs bed (6116,5248,1, 6116,5250,1, 6083,5260,1), "no reason given", 5 tries
+each, then gave up.
+
 - **Missing at a loaded post.** NPC Crew rebuilds a missing member only when you stand within 25 tiles of their post
   (BanditsNPCPersistence.lua:9347 RESTORE_NEAR, a local in its sweep). While you are inside an Empire base, a member
   whose post is in that base, loaded, and more than 25 tiles from you is rebuilt after 30 real seconds missing: the
