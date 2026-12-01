@@ -182,12 +182,29 @@ storage has parts for, or says why it can't ("... Base storage is counted on the
 
 ## Base storage: one read an hour, the batch gate, filing
 
-- **One read a game hour.** The crew reads each base at most once a game hour, from the base area itself: every square
-  of the zone on each of its floors (the beacon's floor first, then NPC Crew's other levels), in x, y order, so the
-  result is the same wherever King stands. Only a square with something on it counts toward the 20000-square limit;
-  empty squares and floors cost a look each (at most 250000). It reads neither the sorter's container list nor
-  31_BaseCache: both follow King. Picks, batch starts, hand starts and what the crew makes or moves adjust the hour's
-  count; what King brings in counts from the next hour. A read over 20 ms prints `[EmpireCrewWork] scan took N ms`.
+- **One read a game hour, a slice per tick.** The crew reads each base once a game hour, from the base area itself:
+  every square of the zone on each of its floors (the beacon's floor first, then NPC Crew's other levels), in x, y
+  order, so the result is the same wherever King stands. Only a square with something on it counts toward the
+  20000-square limit; empty squares and floors cost a look each (at most 250000). It reads neither the sorter's
+  container list nor 31_BaseCache: both follow King. Picks, batch starts, hand starts and what the crew makes or moves
+  adjust the hour's count; what King brings in counts from the next hour's read.
+  King's 1 Dec log: the read took 220-360 ms in one frame, twice most game hours (the hourly pass read the base again
+  right after a pick had). Now the first ask of a new hour (a pick, a batch start, the hourly pass) starts the hour's one
+  read, and it runs a slice per tick: about 4 ms by the clock and never more than 3000 work (a square looked at 1, an
+  object 1, a box 5, an item 20). Until it is in, every reader keeps the last complete read (picks, batch checks, the
+  window); the new read replaces it in one step, with what the crew filed or took meanwhile applied to it, so nothing
+  is lost or counted twice. The hourly pass (bird feeders, nitre beds, junk, rare finds) waits for the hour's read and
+  runs on it; the day's report waits for the pass. A base's first read after a load is done in one go (there is
+  nothing to serve meanwhile). The result is the same as a read in one go: the same boxes and items in the same order,
+  the same 6000-item cap. A read that holds a frame over 20 ms says so: `[EmpireCrewWork] base read took N ms in one
+  go (...)` or `... over T ticks, worst tick W ms (...)`. A read that stops on an error leaves the last complete read
+  for the rest of the hour (said once). Switching the pipelines off drops a read in progress.
+- **A count that is not a number.** King's 1 Dec log had "__mul not defined for operands in haveOf" about 40 times,
+  from the hourly pass (junk breakdown) and from the window's chain and wanted lists, and each one stopped that pass or
+  list. The reason is not in the log. Every count is now checked where it is written and where it is read: a count
+  that is not a finite number is counted again from its items, a good's per that is not a number counts as 1, and the
+  console says once which type held what (`the base index held a count that is not a number for Base.X (...)`), so the
+  next log names the source.
 - **The batch gate.** Just before NPC Crew takes a pipeline batch's inputs, base storage is checked as it is now (every
   counted item still there). Two makers who picked on the same 40 nitre, nitre King took within the hour, a job picked
   while pipelines were off: if anything is short, nothing is taken, nothing is made, no points are charged, and her
@@ -474,6 +491,15 @@ books, so the first day shows today's numbers only.
   into an untagged box. Left alone: boxes NPC Crew already labelled or set to "never touch", and its collection,
   order, fish, yield, manure and ingredient crates. Empire Sort still sorts every labelled box. One console line when it
   labels something: `[EmpireQoL] Crew QoL: auto: labelled 3 boxes for the crew (...)`. `54_CrewQoL.lua`
+- **Crew crates never go on an appliance.** Crew hands off (79) puts the collection and manure crates, and 67 the
+  produce crate, only on an empty plain Empire box, never on a barbecue, stove, oven, microwave, toaster, coffee maker,
+  fireplace, campfire, grill, furnace, forge, kiln, generator or fuel tank. King's 1 Dec log: the collection crate had
+  been set to a Barbecue. The words are 54's `EmpireCrewQoL.NOT_STORAGE` (matched in the container type) when 54 is
+  loaded, and 79's own copy of the same words always. A crate 79 or 67 set on an appliance in an older save moves to
+  the box their pick would choose now, with one console line (`collection crate was on a barbecue, moved to Crate at
+  109,100 (empty plain box, 9 tiles from the beacon)`). With no such box it stays, said once (console and halo), and
+  moves once a box is placed. A crate King set by hand is his and is never moved. `79_CrewHandsOff.lua`
+  (`applianceOf`), `67_CrewAutoFarm.lua`; `crewhandsoff_test.lua`, `crewautofarm_test.lua`.
   (labelAll), `crewqol_test.lua` section D.
 
 ## Best jobs (80_CrewPlanner)
@@ -570,8 +596,16 @@ At the bottom: Re-plan every morning ON/OFF, Apply, Cancel. 78's kit and colours
 - The station sprites of player-built furnaces, forges and kilns (read from vanilla's entity scripts, never seen on a
   built one in the game), and whether NPC Crew's own smithing bench sits on a forge sprite.
 - The bird feeder taking an insect by weight (a cricket as five droppings), as Ammo Maker's data suggests.
-- The cost of the hourly read on a large base (the console prints reads over 20 ms; at most 20000 squares with
-  something on them and 250000 looked at, said once in the console when a base is bigger).
+- The cost of the hourly read on a large base (the console prints a read in one go over 20 ms, or a sliced read whose
+  worst tick is; at most 20000 squares with something on them and 250000 looked at, said once in the console when a
+  base is bigger). The slice budget (4 ms, 3000 work) is an estimate from King's 1 Dec numbers.
+- The sliced read in the real game: Events.OnTick taking the handler off from inside itself; whether OnTick runs while
+  the game is paused (the read then waits, and the last complete read serves meanwhile); a box whose chunk unloads
+  mid-read (left out until the next hour's read, as with a read in one go).
+- What held a count that was not a number in King's 1 Dec log ("__mul not defined for operands in haveOf"): the
+  console names the type and the value once now.
+- The container types of B42's appliances (barbecue, propane barbecue, wood stove, crafted furnaces, forges and kilns)
+  matching the appliance words of 54 and 79.
 - EmpireSortAll's `Storage.homeFor` and vanilla's effective capacity choosing the box for a new item (tested against
   mocks), and NPC Crew dropping an auto job whose TakeInputs says no (read in its source).
 - NPC Crew's livestock reads (the Animals tab rule "manure" per zone and the base default, the manure crate key).

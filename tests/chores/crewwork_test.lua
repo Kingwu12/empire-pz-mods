@@ -639,8 +639,13 @@ expect("H ... and says so", lastLine("no work-point gate (NPC Crew has no PickNe
 
 -- =========================== I. the source ===========================
 expect("I no next() (Kahlua has none) and no table.sort", not SRC:find("%f[%w_]next%s*%(") and not SRC:find("table.sort", 1, true))
-expect("I nothing per frame", not SRC:find("OnTick", 1, true) and not SRC:find("OnPlayerUpdate", 1, true)
-  and not SRC:find("OnRenderTick", 1, true))
+-- the one per-tick hook is the base read's (1 Dec 2026: a slice per tick while a read runs, added when it starts and
+-- removed when it ends; crewpipes_test.lua checks it is off when idle)
+local onTicks = 0
+for _ in SRC:gmatch("OnTick") do onTicks = onTicks + 1 end
+expect("I nothing per frame but the base read's slices", onTicks == 2 and SRC:find("Events.OnTick.Add(onTick)", 1, true)
+  and SRC:find("Events.OnTick.Remove(onTick)", 1, true) and not SRC:find("OnPlayerUpdate", 1, true)
+  and not SRC:find("OnRenderTick", 1, true), onTicks)
 expect("I header: who asked, what NPC Crew did, design refs, performance, not verified",
   SRC:find("King:", 1, true) and SRC:find("WHAT NPC CREW DID", 1, true) and SRC:find("DESIGN", 1, true)
   and SRC:find("PERFORMANCE", 1, true) and SRC:find("NOT VERIFIED", 1, true))

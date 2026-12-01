@@ -34,12 +34,15 @@
 --      crate, so nothing goes back and forth. Workers still get their inputs through 69 Crew restock.
 --   2. AUTO CRATES. A crew base with no collection crate gets one: the nearest EMPTY PLAIN Empire box within 45 tiles of
 --      the beacon with ROOM_KG free (M.autoBoxOk: no Empire storage tag, not PRIMARY, no type affinity, not a fridge,
---      freezer, compost bin or trough, nothing in it, no other crew job or crew label, not one you keep the crew out
---      of). Set through NPC Crew's own door (Storage.SetIntake, the "Set collection crate" button). A base with an
---      animal zone of its own and no manure crate gets one the same way through Storage.SetDungCrate, the box nearest
---      the pens. No box qualifies: nothing is set, and one halo and console line asks for an empty crate. A crate you
---      set, changed or cleared is yours and is never touched (remembered in the save). The crate this file set moves
---      on when it is gone; a full collection crate stays while filing is on (it is full of what the crew keep there).
+--      freezer, compost bin or trough, never an appliance (M.applianceOf: barbecue, stove, oven, microwave, fireplace,
+--      campfire, grill, furnace, forge, kiln, generator and the like; King's log, 1 Dec 2026: the collection crate was
+--      set to a Barbecue), nothing in it, no other crew job or crew label, not one you keep the crew out of). Set
+--      through NPC Crew's own door (Storage.SetIntake, the "Set collection crate" button). A base with an animal zone of
+--      its own and no manure crate gets one the same way through Storage.SetDungCrate, the box nearest the pens. No box
+--      qualifies: nothing is set, and one halo and console line asks for an empty crate. A crate you set, changed or
+--      cleared is yours and is never touched (remembered in the save). The crate this file set moves on when it is gone
+--      or sits on an appliance (one console line; no box free: it stays, said once); a full collection crate stays while
+--      filing is on (it is full of what the crew keep there).
 --   3. ANIMALS. For every animal zone NPC Crew counts for a crew base (within 75 tiles of the beacon) and for no other of
 --      your crew bases (a pen between two beacons belongs to both in NPC Crew, Lv.ZonesOfSite; it is left to you):
 --        * a zone no keeper tends is added to the zone list of every keeper of this base (Interact.AssignLivestock, the
@@ -97,6 +100,12 @@ M.cfg = CFG
 local TAG = "[EmpireCrewHandsOff] "
 local STORE = "EmpireCrewHandsOff"
 local NOT_PLAIN = { "fridge", "freezer", "icecream", "compost", "trough", "wardrobe", "clothingrack", "dresser", "medicine" }
+-- appliances, fires and workstations (M.applianceOf): the appliance words of 54's NOT_STORAGE, kept here too
+local APPLIANCE = { "barbecue", "bbq", "stove", "oven", "microwave", "fireplace", "campfire", "toaster", "coffee", "grill",
+                    "furnace", "forge", "kiln", "smelt", "generator", "fueltank" }
+-- in 54's NOT_STORAGE but not appliances (troughs and composters are NOT_PLAIN; NPC Crew's own manure crate may be a
+-- composter, and the crate is never moved off one)
+local NOT_APPLIANCE = { trough = true, compost = true, corpse = true }
 local NO_BOX = "No free box for the crew's %s within %d tiles of the beacon. Place an empty crate there."
 local FEED_GROUPS = { feed = true, grass = true, sheaf = true }   -- animal feed proper (NPC Crew's Lv.FeedInfo groups)
 
@@ -166,13 +175,31 @@ local function hasWord(s, words)
     return false
 end
 
--- a plain box: no Empire storage tag, not marked PRIMARY, and not a fridge, freezer, compost bin, trough or a box the
--- sorter gives a job by its type (wardrobe, clothing rack, dresser, medicine cabinet). EmpireSortAll keys both marks by
--- "x|y|z|type" (EmpireSortAll_Client containerKey).
+-- the appliance a container is part of (a barbecue, stove, oven, fireplace, campfire, furnace, forge, kiln,
+-- generator...), as the game names it, or nil. Never a crew crate (King's log, 1 Dec 2026: the collection crate was set
+-- to a Barbecue). The words are 54's EmpireCrewQoL.NOT_STORAGE when 54 is loaded, and APPLIANCE (the same appliance
+-- words) always, so this holds without 54; matched in the container type, as 54 matches them.
+function M.applianceOf(c)
+    if not c then return nil end
+    local ct = string.lower(ctypeOf(c))
+    local lists = { APPLIANCE }
+    local Q = EmpireCrewQoL
+    if type(Q) == "table" and type(Q.NOT_STORAGE) == "table" then lists[2] = Q.NOT_STORAGE end
+    for _, list in ipairs(lists) do
+        for _, w in ipairs(list) do
+            if type(w) == "string" and w ~= "" and not NOT_APPLIANCE[w] and ct:find(w, 1, true) then return ct end
+        end
+    end
+    return nil
+end
+
+-- a plain box: no Empire storage tag, not marked PRIMARY, and not a fridge, freezer, compost bin, trough, an appliance
+-- (M.applianceOf) or a box the sorter gives a job by its type (wardrobe, clothing rack, dresser, medicine cabinet).
+-- EmpireSortAll keys both marks by "x|y|z|type" (EmpireSortAll_Client containerKey).
 function M.isPlainBox(c)
     if not c then return false end
     local ct = ctypeOf(c)
-    if hasWord(ct, NOT_PLAIN) then return false end
+    if hasWord(ct, NOT_PLAIN) or M.applianceOf(c) then return false end
     local key = nil
     pcall(function()
         local sq = c:getParent():getSquare()
@@ -398,7 +425,7 @@ local function cratePass(a, ctx, d, site, sk, spec)
         say(ck, where .. spec.name .. " " .. (rec and "changed" or "set") .. " by hand, so it's yours; it won't be touched")
         return
     end
-    local why = "none"
+    local why, on = "none", nil
     if cur == nil and rec ~= nil then
         local _c, state = resolveKey(a, rec)
         if state == "ok" then
@@ -415,15 +442,21 @@ local function cratePass(a, ctx, d, site, sk, spec)
         if state == "gone" then
             why = "gone"
         elseif c then
-            local free = roomOf(a, c, nil)
-            if type(free) ~= "number" or free >= CFG.MOVE_KG then return end
-            if spec.stayFull and spec.stayFull() then
-                -- filing empties it every pass: still full means it holds what the crew keep there (or the store is full)
-                say(ck, where .. spec.name .. " is full; it stays where it is (what the crew keep there fills it, or the"
-                    .. " Empire boxes have no room)")
-                return
+            on = M.applianceOf(c)
+            if on then
+                why = "appliance"   -- set on a barbecue or the like before appliances were ruled out: it moves to a box
+            else
+                local free = roomOf(a, c, nil)
+                if type(free) ~= "number" or free >= CFG.MOVE_KG then return end
+                if spec.stayFull and spec.stayFull() then
+                    -- filing empties it every pass: still full means it holds what the crew keep there (or the store is
+                    -- full)
+                    say(ck, where .. spec.name .. " is full; it stays where it is (what the crew keep there fills it, or"
+                        .. " the Empire boxes have no room)")
+                    return
+                end
+                why = "full"
             end
-            why = "full"
         else
             return   -- not loaded or unreadable: left as it is
         end
@@ -441,7 +474,8 @@ local function cratePass(a, ctx, d, site, sk, spec)
             claimsChanged()
             local lead = spec.name .. " set to "
             if why == "full" then lead = spec.name .. " was full, moved to "
-            elseif why == "gone" then lead = spec.name .. " was gone, moved to " end
+            elseif why == "gone" then lead = spec.name .. " was gone, moved to "
+            elseif why == "appliance" then lead = spec.name .. " was on a " .. on .. ", moved to " end
             say(ck, where .. lead .. cand.label .. " (" .. cand.why .. ", " .. tiles(cand.dist) .. " from the " .. spec.from .. ")")
             return
         end
@@ -449,13 +483,15 @@ local function cratePass(a, ctx, d, site, sk, spec)
     end
     idle[ck] = CFG.IDLE_PASSES
     local lead = ""
-    if why == "full" then lead = "The " .. spec.name .. " is full. " elseif why == "gone" then lead = "The " .. spec.name .. " is gone. " end
+    if why == "full" then lead = "The " .. spec.name .. " is full. " elseif why == "gone" then lead = "The " .. spec.name .. " is gone. "
+    elseif why == "appliance" then lead = "The " .. spec.name .. " is on a " .. on .. "; it stays there until a box is free. " end
     if #list == 0 then
         local msg = lead .. M.noBoxText(spec.name)
         if say(ck, where .. msg) then halo(ctx.player, msg) end
     else
         lead = "no " .. spec.name .. " yet: "
-        if why == "full" then lead = spec.name .. " is full and " elseif why == "gone" then lead = spec.name .. " is gone and " end
+        if why == "full" then lead = spec.name .. " is full and " elseif why == "gone" then lead = spec.name .. " is gone and "
+        elseif why == "appliance" then lead = spec.name .. " is on a " .. on .. " and " end
         say(ck, where .. lead .. "NPC Crew refused every box (last: " .. tostring(lastCode) .. ")")
     end
 end

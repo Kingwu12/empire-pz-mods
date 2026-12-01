@@ -967,5 +967,134 @@ for _, l in ipairs(lines) do
 end
 expect("console lines use neutral words", bad == nil)
 
+-- 11. never an appliance (King's log, 1 Dec 2026: the collection crate was set to a Barbecue). A barbecue, stove, oven,
+-- microwave, fireplace, campfire, grill, furnace, forge, kiln, generator and the like is never a collection or manure
+-- crate; one this file set on such a thing (an older save) moves to an empty plain box with one console line; with no
+-- such box it stays and that is said once. 54's EmpireCrewQoL.NOT_STORAGE adds its words when it is loaded.
+local APPL = {"barbecue", "barbecuepropane", "stove", "woodstove", "microwave", "toaster", "coffeemaker", "fireplace",
+  "campfire", "grill", "furnace", "forge", "kiln", "generator"}
+local PLAINCT = {"crate", "smallbox", "counter", "shelves", "militarycrate", "cardboardbox", "toolcabinet", "filingcabinet",
+  "overhead", "sidetable", "garagestorage", "logs"}
+local function scAppliance()
+  local r = {}
+  -- the check itself
+  reset()
+  local all = true
+  for i, ct in ipairs(APPL) do
+    local c = box(100 + i, 90, {ctype = ct})
+    if M.isPlainBox(c) or M.applianceOf(c) == nil or M.autoBoxOk({c = c, kind = "general", items = 0}) then all = false end
+  end
+  local none = true
+  for i, ct in ipairs(PLAINCT) do
+    local c = box(100 + i, 80, {ctype = ct})
+    if M.applianceOf(c) ~= nil or not M.isPlainBox(c) then none = false end
+  end
+  r.words = all and none
+  -- the pick: appliances nearer the beacon and the pens than any box, all empty and untagged
+  reset()
+  S = site(100, 100)
+  local appl = {}
+  for i, ct in ipairs(APPL) do appl[box(100 + i, 101, {ctype = ct, title = ct}).key] = true end
+  local p1, p2 = box(130, 100), box(131, 100)
+  zoneGroup(SK, "7", {x1 = 102, y1 = 103, x2 = 106, y2 = 106})
+  M.auto()
+  local ic, dc = S.storage.intake, S.storage.dungCrate
+  r.pick = ic ~= nil and dc ~= nil and not appl[ic] and not appl[dc] and (ic == p1.key or ic == p2.key) and (dc == p1.key or dc == p2.key)
+  r.pickWhy = tostring(ic) .. " " .. tostring(dc)
+  -- a save where this file had set the collection crate on a barbecue: it moves, one line
+  reset()
+  S = site(100, 100)
+  local bbq = box(101, 100, {ctype = "barbecue", title = "Barbecue"})
+  local plain = box(109, 100)
+  S.storage.intake = bbq.key
+  md.EmpireCrewHandsOff = {intake = {[SK] = bbq.key}}
+  M.auto()
+  r.move = S.storage.intake == plain.key and data().intake[SK] == plain.key and #intakeCalls == 1
+    and said("beacon 100,100,0: collection crate was on a barbecue, moved to Crate at 109,100 (empty plain box, 9 tiles from the beacon)") ~= nil
+  M.auto()
+  r.move = r.move and #intakeCalls == 1   -- next pass: the crate is fine
+  -- no empty plain box: it stays on the barbecue, said once (one halo); a box placed later: it moves then
+  reset()
+  S = site(100, 100)
+  bbq = box(101, 100, {ctype = "barbecue", title = "Barbecue"})
+  box(102, 100, {ctype = "stove"}); box(103, 100, {items = {item("Base.Nails")}})
+  S.storage.intake = bbq.key
+  md.EmpireCrewHandsOff = {intake = {[SK] = bbq.key}}
+  for _ = 1, 12 do M.auto() end
+  local stayMsg = "The collection crate is on a barbecue; it stays there until a box is free. " .. NOBOX
+  r.stay = S.storage.intake == bbq.key and #intakeCalls == 0 and saidN(stayMsg) == 1 and haloN(stayMsg) == 1
+  plain = box(109, 100)
+  for _ = 1, 12 do M.auto() end
+  r.later = S.storage.intake == plain.key and said("collection crate was on a barbecue, moved to Crate at 109,100") ~= nil
+  -- the manure crate on a wood stove: it moves to the empty plain box nearest the pens
+  reset()
+  S = site(100, 100)
+  S.storage.intake = box(99, 99).key
+  local ws = box(121, 121, {ctype = "woodstove", title = "Wood Stove"})
+  local nearPen = box(119, 119)
+  zoneGroup(SK, "7", {x1 = 120, y1 = 120, x2 = 125, y2 = 125})
+  S.storage.dungCrate = ws.key
+  md.EmpireCrewHandsOff = {dung = {[SK] = ws.key}}
+  M.auto()
+  r.dung = S.storage.dungCrate == nearPen.key and data().dung[SK] == nearPen.key
+    and said("manure crate was on a woodstove, moved to Crate at 119,119") ~= nil
+  -- King's own crate on a barbecue (set by hand) is never moved
+  reset()
+  S = site(100, 100)
+  bbq = box(101, 100, {ctype = "barbecue"})
+  box(109, 100)
+  S.storage.intake = bbq.key
+  M.auto(); M.auto()
+  r.hand = S.storage.intake == bbq.key and #intakeCalls == 0
+  -- 54's NOT_STORAGE words count when 54 is loaded (its trough, compost and corpse are not appliances: a composter
+  -- manure crate of NPC Crew's own is never moved off)
+  reset()
+  local heater, compB = box(101, 70, {ctype = "spaceheater"}), box(102, 70, {kind = "compost"})
+  local before = M.applianceOf(heater)
+  EmpireCrewQoL = {NOT_STORAGE = {"spaceheater", "compost", "trough", "corpse"}}
+  r.q54 = before == nil and M.applianceOf(heater) == "spaceheater" and not M.isPlainBox(heater) and M.applianceOf(compB) == nil
+  EmpireCrewQoL = nil
+  return r
+end
+local ap = scAppliance()
+expect("an appliance (barbecue, stove, wood stove, microwave, toaster, coffee maker, fireplace, campfire, grill, furnace,"
+  .. " forge, kiln, generator) is never a plain box; crates, shelves, counters and cabinets still are", ap.words)
+expect("empty untagged appliances nearer the beacon and the pens: the collection and manure crates go on real boxes",
+  ap.pick, ap.pickWhy)
+expect("a save with our collection crate on a barbecue: it moves to the empty plain box, one console line", ap.move)
+expect("no empty plain box: it stays on the barbecue, said once (one console line, one halo)", ap.stay)
+expect("a box placed later: the crate moves then", ap.later)
+expect("our manure crate on a wood stove moves to the empty plain box nearest the pens", ap.dung)
+expect("a crate set by hand on a barbecue is King's: never moved", ap.hand)
+expect("54's NOT_STORAGE words count when it is loaded (never its trough, compost or corpse)", ap.q54)
+
+-- mutations: each check catches its fix undone
+local function mutate(from, to)
+  local i = SRC:find(from, 1, true)
+  assert(i, "mutation anchor missing: " .. from)
+  return SRC:sub(1, i - 1) .. to .. SRC:sub(i + #from)
+end
+local function mutant(src)
+  assert(load(src, "79_CrewHandsOff"))()
+  M = EmpireCrewHandsOff
+  local ok, r = pcall(scAppliance)
+  assert(load(SRC, "79_CrewHandsOff"))()
+  M = EmpireCrewHandsOff
+  return ok and r or {}
+end
+expect("mutation: appliances plain again -> the words and pick checks fail", (function()
+  local r = mutant(mutate("if hasWord(ct, NOT_PLAIN) or M.applianceOf(c) then return false end",
+    "if hasWord(ct, NOT_PLAIN) then return false end"))
+  return not r.words and not r.pick end)())
+expect("mutation: a crate on an appliance left there -> the move checks fail", (function()
+  local r = mutant(mutate("            on = M.applianceOf(c)\n", "            on = nil\n"))
+  return not r.move and not r.dung and not r.later end)())
+expect("mutation: 54's words ignored -> the 54 check fails", (function()
+  local r = mutant(mutate('if type(Q) == "table" and type(Q.NOT_STORAGE) == "table" then lists[2] = Q.NOT_STORAGE end', ""))
+  return not r.q54 end)())
+expect("mutation: 54's trough and compost taken as appliances -> the 54 check fails", (function()
+  local r = mutant(mutate("and not NOT_APPLIANCE[w] and", "and"))
+  return not r.q54 end)())
+
 realprint(string.format("%d checks, %d failed", n, fails))
 if fails > 0 then os.exit(1) end

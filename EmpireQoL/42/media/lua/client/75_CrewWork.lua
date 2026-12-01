@@ -65,8 +65,9 @@
 --   pulls its ingredients from the base's stockpile, and a worker short of them takes the next job she can do.
 -- PERFORMANCE: lines are added once at load. Every game hour one pass over the crew (NPC Crew's Squad.Collect, a few
 --   table reads per worker, one roster read for crew deaths). PickNext's wrapper costs one plan copy and one recipe
---   lookup per work line on NPC Crew's own 12 s scan; TakeInputs / Start / StatusText add a table lookup. Nothing per
---   frame.
+--   lookup per work line on NPC Crew's own 12 s scan; TakeInputs / Start / StatusText add a table lookup. Each base's
+--   storage is read once a game hour, a slice per tick (about 4 ms; a tick handler that is on only while a read
+--   runs); otherwise nothing per frame.
 -- NOT VERIFIED in the engine: client files loading before OnGameBoot in 42.22 (the console line says if the lines went
 --   missing); NPC Crew calling Production.* through the table every time (read in its source, Programs.lua:3313); a job
 --   frozen with gunpowder before this update (it waits for its old materials); goods landing in the collection crate and
@@ -88,6 +89,11 @@ local TAG = "[EmpireCrewWork] "
 local STORE = "EmpireCrewWork"
 local EPS = 1e-6
 local floor = math.floor
+-- a finite number, or nil (nil, a string, a table, an engine object, NaN and the infinities are not)
+local function num(x)
+    if type(x) ~= "number" or x ~= x or x == math.huge or x == -math.huge then return nil end
+    return x
+end
 
 M.CFG = {
     BASE = 10,                 -- points = BASE x skill x wellbeing x bench
@@ -553,7 +559,12 @@ local PC = {
     FERT_KEEP = 16,      -- fertilizer uses kept back for the farm (two bags)
     STATION_SQUARES = 20000,   -- squares with something on them read per base per game hour (stations and storage)
     LOOKS = 250000,      -- squares looked at per read at most (empty ones too: a runaway guard for a huge area)
-    SLOW_MS = 20,        -- a read that takes longer says so on the console
+    SLOW_MS = 20,        -- a read that holds a frame longer says so on the console (a sliced read: its worst tick)
+    -- the hourly read runs a slice per tick (King's base, 1 Dec 2026: 436 boxes, 6000 items, 220-360 ms in one frame,
+    -- twice an hour): about SLICE_MS of work a tick by the clock, and never more than SLICE_WORK (a square looked at is
+    -- 1, an object on it 1, a box 5, an item read 20: an estimate from those numbers, ~37 us an item), as the game
+    -- clock may step too coarsely to stop on by itself; the clock is looked at every CLOCK_EVERY work
+    SLICE_MS = 4, SLICE_WORK = 3000, CLOCK_EVERY = 64,
     BED_HOLD = 20,       -- dung and plants in one nitre bed at once at most
     BREAK_SHARE = 0.5,   -- breaking junk down: a bonus of up to this share of her day's points (not taken from her runs)
     BREAK_COST = 0.5,    -- bonus points per junk item
@@ -950,11 +961,13 @@ local function weightOf(it)
     if type(w) ~= "number" then pcall(function() w = it:getWeight() end) end
     return tonumber(w) or 0
 end
+-- a drainable's uses: always a finite number (a use delta of 0 would make the float path infinite)
 local function usesOf(it)
     local u = nil
     pcall(function() u = it:getCurrentUses() end)
-    if type(u) ~= "number" then pcall(function() u = floor(it:getCurrentUsesFloat() / it:getUseDelta() + 0.5) end) end
-    return tonumber(u) or 1
+    u = num(tonumber(u))
+    if not u then pcall(function() u = num(floor(it:getCurrentUsesFloat() / it:getUseDelta() + 0.5)) end) end
+    return u or 1
 end
 local tagCache = {}
 local function hasTag(it, name)
@@ -1073,55 +1086,23 @@ M.STATION = {
         feeds = "Potassium chlorate -> primers" },
 }
 
-local STN = {}   -- by site key: { hour, n = { kind = count } }; filled by the base's hourly read (scanBase)
+local STN = {}   -- by site key: { hour, n = { kind = count } }; set by the base's hourly read when it is in
 M._stn = STN
-local walk = nil   -- the read in progress: { n = stations by kind, conts = containers in square order }
-local function objRead(o)   -- in pcall: one object on a base square (a station tile, its containers)
+local function objRead(w, o)   -- in pcall: one object on a base square (a station tile, its containers)
     local sp = o:getSprite()
     local kinds = sp and STATION_SPRITE[tostring(sp:getName())]
-    if kinds then for k in pairs(kinds) do walk.n[k] = (walk.n[k] or 0) + 1 end end
+    if kinds then for k in pairs(kinds) do w.n[k] = (w.n[k] or 0) + 1 end end
     local nc = 0
     pcall(function() nc = o:getContainerCount() or 0 end)
     if nc > 0 then   -- one object can hold more than one (a fridge with a freezer)
         for i = 0, nc - 1 do
             local c = o:getContainerByIndex(i)
-            if c then walk.conts[#walk.conts + 1] = c end
+            if c then w.conts[#w.conts + 1] = c end
         end
     else
         local c = o:getContainer()
-        if c then walk.conts[#walk.conts + 1] = c end
+        if c then w.conts[#w.conts + 1] = c end
     end
-end
--- one read of the base area (inside scanBase, once a game hour): the beacon's floor first, then the others, each part's
--- squares in x, y order, so the result is the same wherever King stands. Only a square with something on it spends the
--- budget (STATION_SQUARES): empty floors above and below cost a look each and nothing more, and LOOKS caps the looks.
--- Returns "squares" or "looks" when a limit stopped it.
-local function walkBase(zone, levels, cell)
-    local left, looks, multi, seen = PC.STATION_SQUARES, PC.LOOKS, #zone.parts > 1, {}
-    for _, z in ipairs(levels) do
-        for _, p in ipairs(zone.parts) do
-            for x = tonumber(p.x1) or 0, tonumber(p.x2) or -1 do
-                for y = tonumber(p.y1) or 0, tonumber(p.y2) or -1 do
-                    local k = multi and (x .. "," .. y .. "," .. z) or nil
-                    if not (k and seen[k]) then
-                        if k then seen[k] = true end
-                        looks = looks - 1
-                        if looks < 0 then return "looks" end
-                        local sq = cell:getGridSquare(x, y, z)
-                        local objs = nil
-                        if sq then pcall(function() objs = sq:getObjects() end) end
-                        local no = objs and objs:size() or 0
-                        if no > 0 then
-                            left = left - 1
-                            if left < 0 then return "squares" end
-                            for j = 0, no - 1 do pcall(objRead, objs:get(j)) end
-                        end
-                    end
-                end
-            end
-        end
-    end
-    return nil
 end
 -- the base area's floors: the beacon's own first, then NPC Crew's other levels of the area
 local function levelsOf(zone)
@@ -1145,25 +1126,51 @@ local function stationsOf(bc)
 end
 M.stationsOf = stationsOf
 
-local BC = {}          -- base caches by site key, read at most once a game hour; the crew's own takes and adds adjust it
+local BC = {}          -- base caches by site key: the last complete read of each base; the crew's own takes and adds adjust it
 M._bc = BC
 local classify         -- below
 
 local function msNow() local t = 0; pcall(function() t = getTimestampMs() end); return tonumber(t) or 0 end
 
--- one read of a base (at most once a game hour): its stations and storage from its own squares, an index by type
--- (items, or uses for drainables), junk, seeds, Ammo Maker places. Nothing in it depends on where King stands.
-local function scanBase(site, player)
-    local t0 = msNow()
+-- a type's entry in a base's index, made or mended: n (units) and items are always numbers, refs a list
+local function entryOf(bc, ft)
+    local e = bc.byType[ft]
+    if type(e) ~= "table" or type(e.refs) ~= "table" then
+        e = { n = 0, items = 0, refs = {} }
+        bc.byType[ft] = e
+    elseif not (num(e.n) and num(e.items)) then
+        local n = 0
+        for _, r in ipairs(e.refs) do n = n + (type(r) == "table" and num(r.u) or 0) end
+        e.n, e.items = n, #e.refs
+    end
+    return e
+end
+
+-- ---------- the base read: once a game hour, a slice per tick ----------
+-- King's log, 1 Dec 2026: the read took 220-360 ms in one frame (436 boxes, 6000 items), and twice in the same frame
+-- most hours (the hourly pass read the base again after a pick had). Now: one read an hour, whoever asks first, walked
+-- a slice per tick (PC.SLICE_MS, PC.SLICE_WORK). Readers keep the last COMPLETE read until the new one is in; it
+-- replaces it in one step, with whatever the crew filed or took meanwhile applied to it (replay). The first read of a
+-- base is done in one go (there is nothing to serve meanwhile). The result is the same as a read in one go: the same
+-- boxes and items in the same order, the same MAX_ITEMS cap.
+local READS, readQ = {}, {}   -- reads in progress by site key, and their keys in the order asked
+M._reads = READS
+local ticking, onTick = false, nil
+local replay   -- below (after indexAdd)
+
+-- a read of a base: the crew part at once (a few members); the base area's squares, their boxes, the sorter's bins
+-- and the Ammo Maker places in step(). Nothing in it depends on where King stands.
+local function newRead(site, player, sync)
     M._scans = (M._scans or 0) + 1
     local B = BanditsNPC
     local St, Base = B and B.Storage, B and B.Base
     local P = pipeData() or { marks = {} }
     local bc = { site = site, key = siteKey(site), hour = hourNow(), list = {}, byType = {}, junk = {}, seeds = {},
         insects = {}, reads = 0, feeders = {}, beds = {}, electro = {}, powered = 0, need = {}, reloaders = 0, st = {} }
-    BC[bc.key] = bc
+    local r = { bc = bc, site = site, player = player, sync = sync == true, phase = "done", cbs = {}, adds = {},
+        took = {}, ms = 0, ticks = 0, worst = 0 }
     pcall(function() bc.zone = Base.Zone(site) end)
-    if not bc.zone then return bc end
+    if not bc.zone then return r end
     local claims, data = {}, {}
     if isFn(St, "ClaimedBins") then pcall(function() claims = St.ClaimedBins(site.x, site.y, site.z or 0) or {} end) end
     if isFn(St, "Data") then pcall(function() data = St.Data(site) or {} end) end
@@ -1247,8 +1254,7 @@ local function scanBase(site, player)
             local ft = ftOf(it)
             -- a guarded good (fertilizer) and insects are never taken from a "never salvage" container
             if ft and not favourite(it) and not (src.keep and GUARD[ft]) and not (src.dungOnly and not ft:find("^Base%.Dung_")) then
-                local e = bc.byType[ft]
-                if not e then e = { n = 0, items = 0, refs = {} }; bc.byType[ft] = e end
+                local e = entryOf(bc, ft)
                 local u = USES[ft] and usesOf(it) or 1
                 e.n, e.items = e.n + u, e.items + 1
                 e.refs[#e.refs + 1] = { s = src, it = it, u = u }
@@ -1276,67 +1282,279 @@ local function scanBase(site, player)
             end
         end
     end
-    -- the base area's own squares: its stations and its storage (no other module's list, which follows King)
-    local cell = nil
-    pcall(function() cell = getCell() end)
-    walk = { n = {}, conts = {} }
-    local okW, stop = false, nil
-    if cell and type(bc.zone.parts) == "table" then okW, stop = pcall(walkBase, bc.zone, levelsOf(bc.zone), cell) end
-    local w = walk
-    walk = nil
-    STN[bc.key] = { hour = bc.hour, n = w.n }
-    if okW and stop == "squares" then
-        sayOnce("pipestn|" .. bc.key, "the base area has more than " .. PC.STATION_SQUARES .. " squares with something on them:"
-            .. " stations and storage are looked for in the first " .. PC.STATION_SQUARES)
-    elseif okW and stop == "looks" then
-        sayOnce("pipestn|" .. bc.key, "the base area is larger than " .. PC.LOOKS .. " squares over its floors: stations and"
-            .. " storage are looked for in the first " .. PC.LOOKS)
-    end
-    for i = 1, #w.conts do add(w.conts[i]) end
-    if isFn(St, "BinsFor") and isFn(St, "ParseKey") and isFn(St, "ResolveBin") then
-        local bins = {}
-        pcall(function() bins = St.BinsFor(site) or {} end)
-        for i = 1, #bins do
-            local k = type(bins[i]) == "table" and bins[i].key or bins[i]
-            if type(k) == "string" and not seen[k] then
-                local c = nil
-                pcall(function() c = St.ResolveBin(St.ParseKey(k)) end)
-                add(c)
-            end
-        end
-        -- the collection crate and the dung crate (animal dung goes to the nitre beds)
-        for _, k in ipairs({ data.intake or false, data.dungCrate or false }) do
-            if type(k) == "string" and not seen[k] then
-                local c = nil
-                pcall(function() c = St.ResolveBin(St.ParseKey(k)) end)
-                add(c)
-            end
-        end
-    end
-    bc.dungKey = type(data.dungCrate) == "string" and data.dungCrate or nil   -- NPC Crew's manure crate (set in the Animals tab)
-    bc.feeders = amPlaces(bc.zone, "ammoMakerBirdFeeder", "ammomaker_BirdFeeder")
-    bc.beds = amPlaces(bc.zone, "ammoMakerNitreBeds", "ammomaker_NitreBed")
-    bc.electro = amPlaces(bc.zone, "ammoMakerElectrolysisSetups", "ammomaker_ElectrolysisSetup")
-    for _, p in ipairs(bc.electro) do if powered(p) then bc.powered = bc.powered + 1 end end
-    bc.st = stationsOf(bc)
-    bc.manure = M.manureOf(bc)
-    if bc.reads >= PC.MAX_ITEMS then sayOnce("pipereads|" .. bc.key, "base storage holds more than " .. PC.MAX_ITEMS
-        .. " items: the crew pipelines read the first " .. PC.MAX_ITEMS .. " each hour (the same ones wherever King is)") end
-    local ms = msNow() - t0
-    if ms > PC.SLOW_MS then
-        print(TAG .. "scan took " .. ms .. " ms (" .. #bc.list .. " containers, " .. bc.reads .. " items, base " .. bc.key .. ")")
-    end
-    return bc
+    r.add, r.St, r.data, r.seen = add, St, data, seen
+    r.w = { n = {}, conts = {} }   -- stations by kind, containers in square order
+    r.levels = levelsOf(bc.zone)
+    r.li, r.pi, r.si, r.ci = 1, 1, 0, 1
+    r.left, r.looks, r.sqSeen = PC.STATION_SQUARES, PC.LOOKS, {}
+    r.multi = type(bc.zone.parts) == "table" and #bc.zone.parts > 1
+    r.phase = type(bc.zone.parts) == "table" and "walk" or "conts"
+    return r
 end
-M.scanBase = scanBase
 
--- the base cache for a worker, or nil: read at most once a game hour. Batches that start and things the crew makes or
--- moves adjust it (takeGood, indexAdd, liveCheck); the next hour's read finds the rest.
+-- counts a slice's work; true once this tick's share is used up (never for a read in one go)
+local function spend(r, w)
+    r.work = r.work + w
+    if r.sync then return false end
+    if r.work >= PC.SLICE_WORK then
+        r.out = true
+    elseif r.work >= r.clockAt then
+        r.clockAt = r.work + PC.CLOCK_EVERY
+        if msNow() - r.tick0 >= PC.SLICE_MS then r.out = true end
+    end
+    return r.out
+end
+
+-- the walk over the base area: the beacon's floor first, then the others, each part's squares in x, y order (square
+-- si of a part is x1 + floor(si / height), y1 + si % height). Only a square with something on it spends the
+-- STATION_SQUARES budget: empty floors above and below cost a look each and nothing more, and LOOKS caps the looks.
+-- Returns true when the walk is over (r.stop: "squares" or "looks" when a limit stopped it), false when the tick's
+-- share is used up.
+local function walkSlice(r, cell)
+    local parts, levels, w = r.bc.zone.parts, r.levels, r.w
+    while r.li <= #levels do
+        local z, p = levels[r.li], parts[r.pi]
+        if not p then
+            r.li, r.pi, r.si = r.li + 1, 1, 0
+        else
+            local x1, x2 = tonumber(p.x1) or 0, tonumber(p.x2) or -1
+            local y1, y2 = tonumber(p.y1) or 0, tonumber(p.y2) or -1
+            local h = y2 >= y1 and floor(y2 - y1) + 1 or 0
+            local total = (x2 >= x1 and h > 0) and (floor(x2 - x1) + 1) * h or 0
+            if r.si >= total then
+                r.pi, r.si = r.pi + 1, 0
+            else
+                local x, y = x1 + floor(r.si / h), y1 + r.si % h
+                r.si = r.si + 1
+                local k = r.multi and (x .. "," .. y .. "," .. z) or nil
+                if not (k and r.sqSeen[k]) then
+                    if k then r.sqSeen[k] = true end
+                    r.looks = r.looks - 1
+                    if r.looks < 0 then r.stop = "looks"; return true end
+                    local sq = cell:getGridSquare(x, y, z)
+                    local objs = nil
+                    if sq then pcall(function() objs = sq:getObjects() end) end
+                    local no = objs and objs:size() or 0
+                    if no > 0 then
+                        r.left = r.left - 1
+                        if r.left < 0 then r.stop = "squares"; return true end
+                        for j = 0, no - 1 do pcall(objRead, w, objs:get(j)) end
+                    end
+                    if spend(r, 1 + no) then return false end
+                end
+            end
+        end
+    end
+    return true
+end
+
+-- one slice of a read (all of it for a read in one go): the walk, the boxes it found, the sorter's bins and the
+-- collection and dung crates, then the Ammo Maker places. True when the read is complete.
+local function step(r)
+    local bc = r.bc
+    r.tick0, r.work, r.clockAt, r.out = msNow(), 0, PC.CLOCK_EVERY, false
+    if r.phase == "walk" then
+        local cell = nil
+        pcall(function() cell = getCell() end)
+        local ok, over = true, true
+        if cell then ok, over = pcall(walkSlice, r, cell) end
+        if ok and not over then return false end
+        r.phase = "conts"
+        if ok and r.stop == "squares" then
+            sayOnce("pipestn|" .. bc.key, "the base area has more than " .. PC.STATION_SQUARES .. " squares with something on"
+                .. " them: stations and storage are looked for in the first " .. PC.STATION_SQUARES)
+        elseif ok and r.stop == "looks" then
+            sayOnce("pipestn|" .. bc.key, "the base area is larger than " .. PC.LOOKS .. " squares over its floors: stations and"
+                .. " storage are looked for in the first " .. PC.LOOKS)
+        end
+    end
+    if r.phase == "conts" then
+        local list = r.w.conts
+        while r.ci <= #list do
+            if r.out then return false end
+            local before = bc.reads
+            r.add(list[r.ci])
+            r.ci = r.ci + 1
+            spend(r, 5 + 20 * (bc.reads - before))
+        end
+        r.phase, r.ci = "bins", 1
+    end
+    if r.phase == "bins" then
+        local St = r.St
+        if not r.keys then
+            r.keys = {}
+            if isFn(St, "BinsFor") and isFn(St, "ParseKey") and isFn(St, "ResolveBin") then
+                local bins = {}
+                pcall(function() bins = St.BinsFor(r.site) or {} end)
+                for i = 1, #bins do
+                    local k = type(bins[i]) == "table" and bins[i].key or bins[i]
+                    if type(k) == "string" then r.keys[#r.keys + 1] = k end
+                end
+                -- the collection crate and the dung crate (animal dung goes to the nitre beds)
+                for _, k in ipairs({ r.data.intake or false, r.data.dungCrate or false }) do
+                    if type(k) == "string" then r.keys[#r.keys + 1] = k end
+                end
+            end
+        end
+        while r.ci <= #r.keys do
+            if r.out then return false end
+            local k = r.keys[r.ci]
+            r.ci = r.ci + 1
+            if not r.seen[k] then
+                local c = nil
+                pcall(function() c = St.ResolveBin(St.ParseKey(k)) end)
+                local before = bc.reads
+                r.add(c)
+                spend(r, 5 + 20 * (bc.reads - before))
+            end
+        end
+        r.phase = "tail"
+    end
+    if r.phase == "tail" then
+        if r.out then return false end
+        local data = r.data
+        bc.dungKey = type(data.dungCrate) == "string" and data.dungCrate or nil   -- NPC Crew's manure crate (Animals tab)
+        bc.feeders = amPlaces(bc.zone, "ammoMakerBirdFeeder", "ammomaker_BirdFeeder")
+        bc.beds = amPlaces(bc.zone, "ammoMakerNitreBeds", "ammomaker_NitreBed")
+        bc.electro = amPlaces(bc.zone, "ammoMakerElectrolysisSetups", "ammomaker_ElectrolysisSetup")
+        for _, p in ipairs(bc.electro) do if powered(p) then bc.powered = bc.powered + 1 end end
+        bc.st = r.w.n
+        bc.manure = M.manureOf(bc)
+        if bc.reads >= PC.MAX_ITEMS then sayOnce("pipereads|" .. bc.key, "base storage holds more than " .. PC.MAX_ITEMS
+            .. " items: the crew pipelines read the first " .. PC.MAX_ITEMS .. " each hour (the same ones wherever King is)") end
+        r.phase = "done"
+    end
+    return r.phase == "done"
+end
+
+-- whatever waited for a read (the hourly pass, the day's report): an error in one never stops the others
+local function runWaiting(cbs, bc)
+    for _, cb in ipairs(cbs) do
+        local ok, err = pcall(cb, bc)
+        if not ok then sayOnce("pipehour|" .. tostring(err), "crew pipelines hourly pass error: " .. tostring(err)) end
+    end
+end
+
+-- a read is in: it replaces the base's last one in one step
+local function finish(r)
+    local bc = r.bc
+    if READS[bc.key] == r then READS[bc.key] = nil end
+    if bc.zone then STN[bc.key] = { hour = bc.hour, n = r.w.n } end
+    if not r.sync and replay then replay(r) end
+    BC[bc.key] = bc
+    if r.stale then bc.hour = -1 end   -- a box was marked while it ran: the next ask reads again
+    -- a read that held a frame longer than SLOW_MS says so: in one go all of it, a slice per tick its worst tick
+    if (r.sync and r.ms or r.worst) > PC.SLOW_MS then
+        print(TAG .. "base read took " .. r.ms .. " ms " .. (r.sync and "in one go" or ("over " .. r.ticks .. " ticks, worst tick "
+            .. r.worst .. " ms")) .. " (" .. #bc.list .. " containers, " .. bc.reads .. " items, base " .. bc.key .. ")")
+    end
+    runWaiting(r.cbs, bc)
+end
+
+local function stopTicking()
+    if not ticking then return end
+    ticking = false
+    pcall(function() Events.OnTick.Remove(onTick) end)
+end
+local function startTicking()
+    if ticking then return end
+    ticking = true
+    pcall(function() Events.OnTick.Add(onTick) end)
+end
+
+-- a read in one go: the first read of a base (nothing to serve meanwhile). A read of it in progress is dropped, and
+-- whatever waited for that one gets this one.
+local function readNow(site, player, cb)
+    local key = siteKey(site)
+    local old = READS[key]
+    READS[key] = nil
+    local t0 = msNow()
+    local r = newRead(site, player, true)
+    if old then r.cbs = old.cbs end
+    if cb then r.cbs[#r.cbs + 1] = cb end
+    if r.phase ~= "done" then step(r) end
+    r.ms = msNow() - t0
+    finish(r)
+    return r.bc
+end
+M.scanBase = readNow
+
+-- this hour's read of a base, a slice per tick (one at a time, whoever asks; readers keep the last complete read
+-- meanwhile); cb(bc) once it is in. No read of the base yet: one in one go.
+local function whenRead(site, player, cb)
+    local key = siteKey(site)
+    local r = READS[key]
+    if r then
+        if cb then r.cbs[#r.cbs + 1] = cb end
+        return
+    end
+    if not BC[key] then readNow(site, player, cb); return end
+    local t0 = msNow()
+    r = newRead(site, player, false)
+    r.ms = msNow() - t0
+    if cb then r.cbs[#r.cbs + 1] = cb end
+    if r.phase == "done" then finish(r); return end   -- no base area: nothing to walk
+    READS[key] = r
+    readQ[#readQ + 1] = key
+    startTicking()
+end
+M.whenRead = whenRead
+
+-- the next slice of the first read waiting; the handler is on only while a read runs
+onTick = function()
+    local key = readQ[1]
+    while key ~= nil and READS[key] == nil do table.remove(readQ, 1); key = readQ[1] end
+    if key == nil then stopTicking(); return end
+    local r = READS[key]
+    local t0 = msNow()
+    local ok, done = pcall(step, r)
+    local dt = msNow() - t0
+    r.ticks, r.ms = r.ticks + 1, r.ms + dt
+    if dt > r.worst then r.worst = dt end
+    if ok and not done then return end
+    table.remove(readQ, 1)
+    if ok then
+        finish(r)
+    else
+        -- never half used: the last complete read stays for the rest of the hour, and whatever waited gets it
+        READS[key] = nil
+        local last = BC[key]
+        if last then last.hour = r.bc.hour end
+        sayOnce("readerr|" .. tostring(done), "the base read stopped (" .. tostring(done) .. "): the last complete read stays"
+            .. " until the next hour")
+        runWaiting(r.cbs, last)
+    end
+    -- nothing else waiting (whatever waited may have asked for another base): the handler comes off now
+    while readQ[1] ~= nil and READS[readQ[1]] == nil do table.remove(readQ, 1) end
+    if readQ[1] == nil then stopTicking() end
+end
+M._readTick = function() if onTick then onTick() end end
+
+-- no read in progress (the pipelines switched, a game loaded): whatever waited gets nil
+local function dropReads()
+    for k, r in pairs(READS) do
+        READS[k] = nil
+        runWaiting(r.cbs, nil)
+    end
+    for i = #readQ, 1, -1 do readQ[i] = nil end
+    stopTicking()
+end
+
+-- the crew took a type out of a base while its next read ran: the read checks that type again at the swap
+local function tookOut(bc, ft)
+    local r = bc and READS[bc.key]
+    if r and r.bc ~= bc and ft ~= nil then r.took[ft] = true end
+end
+
+-- the base cache for a worker, or nil: read once a game hour, a slice per tick; the last complete read serves until
+-- the new one is in (the first read of a base is done at once). Batches that start and things the crew makes or moves
+-- adjust it (takeGood, indexAdd, liveCheck); the next hour's read finds the rest.
 local function baseFor(z)
     local site = siteOf(z)
     if not site then return nil end
     local bc = BC[siteKey(site)]
-    if not bc or bc.hour ~= hourNow() then bc = scanBase(site, player0()) end
+    if not bc then return readNow(site, player0()) end
+    if bc.hour ~= hourNow() then whenRead(site, player0()) end
     return bc
 end
 M.baseFor = baseFor
@@ -1348,13 +1566,35 @@ local function creditOf(bc)
     return P.credit[bc.key]
 end
 
--- how much of a good the base has (credit left from an opened stack or can counts too)
+-- the units of a type a base's index holds. King's log, 1 Dec 2026: "__mul not defined for operands in haveOf", ~40
+-- times, from the hourly pass (breakDown -> mayBreak) and from the window (chainStatus and wanted, in pairs): a count
+-- or a good's per that was not a number stopped the hourly pass and the window. A count that is not a finite number is
+-- now counted again from the type's items (none: 0), and the console says once which type held what, so the next log
+-- names the source.
+local function unitsOf(bc, ft)
+    local e = bc.byType[ft]
+    if e == nil then return 0 end
+    local n = type(e) == "table" and num(e.n) or nil
+    if n then return n end
+    sayOnce("badcount|" .. tostring(ft), "the base index held a count that is not a number for " .. tostring(ft) .. " ("
+        .. type(e) .. (type(e) == "table" and (", n = " .. type(e.n) .. " " .. tostring(e.n)) or "") .. "): counted again"
+        .. " from its items")
+    return entryOf(bc, ft).n
+end
+local function perOf(key, a)
+    local p = num(a.per)
+    if p then return p end
+    sayOnce("badper|" .. tostring(key), "the good " .. tostring(key) .. " has a per that is not a number (" .. type(a.per) .. " "
+        .. tostring(a.per) .. "): counted as 1")
+    return 1
+end
+
+-- how much of a good the base has (credit left from an opened stack or can counts too); never throws
 local function haveOf(bc, key)
-    if not bc then return 0 end
-    local n = tonumber(creditOf(bc)[key]) or 0
+    if type(bc) ~= "table" or type(bc.byType) ~= "table" then return 0 end
+    local n = num(tonumber(creditOf(bc)[key])) or 0
     for _, a in ipairs(goodOf(key)) do
-        local e = bc.byType[a.ft]
-        if e then n = n + e.n * a.per end
+        if type(a) == "table" then n = n + unitsOf(bc, a.ft) * perOf(key, a) end
     end
     return n
 end
@@ -1421,13 +1661,53 @@ end
 -- the base is not read again for them
 local function indexAdd(bc, ft, src, its)
     if not (src and type(its) == "table" and #its > 0) then return end
-    local e = bc.byType[ft]
-    if not e then e = { n = 0, items = 0, refs = {} }; bc.byType[ft] = e end
+    local e = entryOf(bc, ft)
     for i = 1, #its do
         local u = USES[ft] and usesOf(its[i]) or 1
         e.n, e.items = e.n + u, e.items + 1
         e.refs[#e.refs + 1] = { s = src, it = its[i], u = u }
     end
+    -- filed while the base's next read runs (it may have passed that box already): the read gets it at the swap
+    local r = READS[bc.key]
+    if r and r.bc ~= bc then r.adds[#r.adds + 1] = { ft = ft, key = src.key, its = its } end
+end
+-- one type's entry checked against the boxes: gone items leave it, drainables' uses are read again; its units
+local function relive(bc, ft)
+    local e = bc.byType[ft]
+    if e == nil then return 0 end
+    e = entryOf(bc, ft)
+    local refs, sum = e.refs, 0
+    for i = #refs, 1, -1 do
+        local r = refs[i]
+        local u = 0
+        if type(r) == "table" and type(r.s) == "table" and stillIn(r.s.c, r.it) then u = USES[ft] and usesOf(r.it) or 1 end
+        if u > 0 then r.u = u; sum = sum + u else table.remove(refs, i) end
+    end
+    e.n, e.items = sum, #refs
+    return sum
+end
+-- what the crew filed or took while a read ran, applied to it at the swap: an item filed into a box the read lists is
+-- added unless the read counted it already; a type taken is checked against the boxes again
+replay = function(r)
+    local bc = r.bc
+    if #r.adds > 0 then
+        local byKey = {}
+        for _, s in ipairs(bc.list) do byKey[s.key] = s end
+        for _, a in ipairs(r.adds) do
+            local s = byKey[a.key]
+            if s then
+                local have = {}
+                local e = bc.byType[a.ft]
+                if type(e) == "table" and type(e.refs) == "table" then
+                    for _, x in ipairs(e.refs) do if type(x) == "table" and x.it ~= nil then have[x.it] = true end end
+                end
+                local its = {}
+                for _, it in ipairs(a.its) do if not have[it] and stillIn(s.c, it) then its[#its + 1] = it end end
+                indexAdd(bc, a.ft, s, its)
+            end
+        end
+    end
+    for ft in pairs(r.took) do relive(bc, ft) end
 end
 local function moveItem(src, dst, it, ft)
     local ok = false
@@ -1505,20 +1785,22 @@ end
 -- takes `need` units of a good from the base; adds the items taken to used ({ [ft] = n }); returns the units still short
 local function takeGood(bc, key, need, used)
     local cr = creditOf(bc)
-    local c0 = tonumber(cr[key]) or 0
+    local c0 = num(tonumber(cr[key])) or 0
     local fromCredit = math.min(c0, need)
     cr[key] = c0 - fromCredit
     need = need - fromCredit
     for _, a in ipairs(goodOf(key)) do
         local e = bc.byType[a.ft]
+        if e ~= nil then e = entryOf(bc, a.ft) end
+        local per = perOf(key, a)
         local refs = e and e.refs or {}
         local i = #refs
         while need > EPS and i >= 1 do
             local r = refs[i]
             local take = 0
-            if r.u > 0 and stillIn(r.s.c, r.it) then
+            if type(r) == "table" and type(r.s) == "table" and (num(r.u) or 0) > 0 and stillIn(r.s.c, r.it) then
                 if a.uses then
-                    take = math.min(r.u, math.ceil(need / a.per - EPS))
+                    take = math.min(r.u, math.ceil(need / per - EPS))
                     local left = r.u - take
                     if left <= 0 then
                         if not removeItem(r.s.c, r.it) then take = 0 end
@@ -1533,10 +1815,11 @@ local function takeGood(bc, key, need, used)
                 r.u = r.u - take
                 e.n = e.n - take
                 used[a.ft] = (used[a.ft] or 0) + take
-                need = need - take * a.per
+                need = need - take * per
+                tookOut(bc, a.ft)
             end
-            if r.u <= 0 or take == 0 then
-                if r.u <= 0 then e.items = e.items - 1 end
+            if type(r) ~= "table" or not ((num(r.u) or 0) > 0) or take == 0 then
+                if type(r) == "table" and not ((num(r.u) or 0) > 0) then e.items = e.items - 1 end
                 table.remove(refs, i)
             end
             i = math.min(i - 1, #refs)
@@ -1573,20 +1856,10 @@ M.canMake = canMake
 -- a good as base storage holds it now: every indexed item is looked at (still there, its uses), gone ones leave the
 -- index, so the hour's count is right again for every maker's next pick. Credit from an opened stack counts.
 local function liveHave(bc, key)
-    local n = tonumber(creditOf(bc)[key]) or 0
+    if type(bc) ~= "table" or type(bc.byType) ~= "table" then return 0 end
+    local n = num(tonumber(creditOf(bc)[key])) or 0
     for _, a in ipairs(goodOf(key)) do
-        local e = bc.byType[a.ft]
-        if e then
-            local refs, sum = e.refs, 0
-            for i = #refs, 1, -1 do
-                local r = refs[i]
-                local u = 0
-                if stillIn(r.s.c, r.it) then u = USES[a.ft] and usesOf(r.it) or 1 end
-                if u > 0 then r.u = u; sum = sum + u else table.remove(refs, i) end
-            end
-            e.n, e.items = sum, #refs
-            n = n + sum * a.per
-        end
+        if type(a) == "table" and bc.byType[a.ft] ~= nil then n = n + relive(bc, a.ft) * perOf(key, a) end
     end
     return n
 end
@@ -1677,6 +1950,7 @@ end
 local function mayBreak(bc, j)
     if j.s.bin then return true end
     local e = bc.byType[j.ft]
+    if e ~= nil then e = entryOf(bc, j.ft) end
     if j.cls.keep and e and e.items <= j.cls.keep then return false end
     if j.cls.library and e and e.items <= PC.LIBRARY then return false end
     if j.cls.book then return true end
@@ -1973,8 +2247,11 @@ local function breakDown(bc, w, members, today)
             local go = cls[j.cls.cls] == true and ((pass == 1) == (j.s.bin == true)) and mayBreak(bc, j)
             if go and stillIn(j.s.c, j.it) and removeItem(j.s.c, j.it) then
                 if j.cls.book then study(j.ft, j.cls.book, members) end
-                local e = bc.byType[j.ft]
-                if e then e.n, e.items = e.n - 1, e.items - 1 end
+                if bc.byType[j.ft] ~= nil then
+                    local e = entryOf(bc, j.ft)
+                    e.n, e.items = e.n - 1, e.items - 1
+                    tookOut(bc, j.ft)
+                end
                 for _, o in ipairs(j.cls.out) do
                     local key = "brk|" .. o[1]
                     local v = (tonumber(cr[key]) or 0) + o[2]
@@ -2162,7 +2439,8 @@ for _, ft in ipairs(BED_IN) do BED_SET[ft] = true end
 -- where a collected item goes: with the others of its type if that box has room, else its home (never a fridge)
 local function storeFor(bc, ft, it)
     local e = bc.byType[ft]
-    local s = e and e.refs[1] and e.refs[1].s
+    local r1 = type(e) == "table" and type(e.refs) == "table" and e.refs[1] or nil
+    local s = type(r1) == "table" and r1.s or nil
     if s and not (s.bin or s.keep or s.dungOnly or s.cold) and roomFor(s.c, weightOf(it)) then return s end
     return homeFor(bc, it)
 end
@@ -2221,8 +2499,11 @@ function M.keepBirds(bc, today)
             end
             if not r then break end
             if stillIn(r.s.c, r.it) and moveItem(r.s.c, f.c, r.it, r.ft) then
-                local e = bc.byType[r.ft]
-                if e then e.n, e.items = e.n - 1, e.items - 1 end
+                if bc.byType[r.ft] ~= nil then
+                    local e = entryOf(bc, r.ft)
+                    e.n, e.items = e.n - 1, e.items - 1
+                    tookOut(bc, r.ft)
+                end
                 rec.n = rec.n + math.max(1, floor(weightOf(r.it) / PC.SEED_KG + 0.5))
                 fed, inside = fed + 1, inside + 1
                 book(kind, 0, 1)
@@ -2241,6 +2522,7 @@ function M.keepBeds(bc)
         for _, it in ipairs(itemsOfC(b.c)) do if BED_SET[ftOf(it) or ""] then inside = inside + 1 end end
         for _, ft in ipairs(BED_IN) do
             local e = bc.byType[ft]
+            if e ~= nil then e = entryOf(bc, ft) end
             local refs = e and e.refs or {}
             -- nothing is taken from a "never salvage" box. Nettles and comfrey are medicine too: HERB_KEEP of each
             -- stay for King (over any in a "never salvage" box)
@@ -2258,6 +2540,7 @@ function M.keepBeds(bc)
                     elseif moveItem(r.s.c, b.c, r.it, ft) then
                         table.remove(refs, i)
                         e.n, e.items, spare = e.n - 1, e.items - 1, spare - 1
+                        tookOut(bc, ft)
                         inside, put = inside + 1, put + 1
                         book(herb and "nettles" or "dung", 0, 1)
                     else
@@ -2305,8 +2588,40 @@ M.manureShort = manureShort
 
 -- ---------- the hourly pass (75's tick calls it while pipelines are on) ----------
 local KEEPERS = { NPCHaul = true, NPCFarm = true, NPCLivestock = true }   -- the sorter, the farmer, the animal keeper
-function M.pipeHour(entries, today, hour, player)
-    if not M.pipelinesOn() then return end
+-- one base's share of the hourly pass, on this hour's read
+local function passOn(bc, g, today, hour, player)
+    if g.keeper then
+        M.keepBirds(bc, today)
+        M.keepBeds(bc)
+    end
+    for _, w in ipairs(g.members) do
+        if w.m and w.m.day == today and not w.m.off and BREAK_CLS[w.st] then breakDown(bc, w, g.members, today) end
+    end
+    if hour and hour + EPS >= CFG.REPORT_HOUR then
+        local P = pipeData()
+        for _, w in ipairs(g.members) do
+            local m = w.m
+            local uid = uidOf(w.b) or "?"
+            if P and m and M.RARE[w.st] and P.rare[uid] ~= today and m.scavDay == today then
+                P.rare[uid] = today
+                rareFind(bc, w, today, player)
+            end
+        end
+    end
+end
+
+-- the hourly pass: each base's on this hour's read (the one a pick made this hour, or the read it starts, which runs a
+-- slice per tick: the pass runs when it is in); after() once every base's pass has run
+function M.pipeHour(entries, today, hour, player, after)
+    local waiting, fired = 1, false
+    local function doneOne()
+        waiting = waiting - 1
+        if waiting <= 0 and not fired then
+            fired = true
+            if after then after() end
+        end
+    end
+    if not M.pipelinesOn() then doneOne(); return end
     local bases, order = {}, {}
     for i = 1, #(entries or {}) do
         local e = entries[i]
@@ -2326,28 +2641,25 @@ function M.pipeHour(entries, today, hour, player)
             g.members[#g.members + 1] = { b = b, z = z, st = st, m = m }
         end
     end
+    waiting = waiting + #order
     for _, k in ipairs(order) do
         local g = bases[k]
-        local bc = scanBase(g.site, player or player0())
-        if g.keeper then
-            M.keepBirds(bc, today)
-            M.keepBeds(bc)
-        end
-        for _, w in ipairs(g.members) do
-            if w.m and w.m.day == today and not w.m.off and BREAK_CLS[w.st] then breakDown(bc, w, g.members, today) end
-        end
-        if hour and hour + EPS >= CFG.REPORT_HOUR then
-            local P = pipeData()
-            for _, w in ipairs(g.members) do
-                local m = w.m
-                local uid = uidOf(w.b) or "?"
-                if P and m and M.RARE[w.st] and P.rare[uid] ~= today and m.scavDay == today then
-                    P.rare[uid] = today
-                    rareFind(bc, w, today, player)
+        local bc = BC[k]
+        if bc and bc.hour == hourNow() and not READS[k] then
+            local ok, err = pcall(passOn, bc, g, today, hour, player)
+            if not ok then sayOnce("pipehour|" .. tostring(err), "crew pipelines hourly pass error: " .. tostring(err)) end
+            doneOne()
+        else
+            whenRead(g.site, player or player0(), function(nb)
+                if nb then
+                    local ok, err = pcall(passOn, nb, g, today, hour, player)
+                    if not ok then sayOnce("pipehour|" .. tostring(err), "crew pipelines hourly pass error: " .. tostring(err)) end
                 end
-            end
+                doneOne()
+            end)
         end
     end
+    doneOne()
 end
 
 -- a batch that just started (charge): the inputs it takes, the ledger, the car salvage run; returns the items used
@@ -2417,6 +2729,7 @@ function M.setPipelines(on)
     local d = store()
     if d then d.pipes = on end
     M.registerAll()
+    dropReads()
     for k in pairs(BC) do BC[k] = nil end
     for k in pairs(STN) do STN[k] = nil end
     print(TAG .. "crew pipelines " .. (on and "on (makers take their inputs from base storage)"
@@ -2454,7 +2767,7 @@ local function stageStock(bc, s)
     if not bc then return nil end
     if s.group then
         local n = 0
-        for ft, e in pairs(bc.byType) do if groupOf(ft) == s.group then n = n + e.n end end
+        for ft in pairs(bc.byType) do if groupOf(ft) == s.group then n = n + unitsOf(bc, ft) end end
         return n
     end
     if s.loot then
@@ -2469,7 +2782,7 @@ local function stageStock(bc, s)
     end
     if s.key == "carparts" then
         local n = 0
-        for ft, e in pairs(bc.byType) do if isCarPart(ft) then n = n + e.items end end
+        for ft, e in pairs(bc.byType) do if isCarPart(ft) then n = n + (type(e) == "table" and num(e.items) or 0) end end
         return n
     end
     if s.good then return haveOf(bc, s.good) end
@@ -2825,6 +3138,7 @@ function M.setMark(c, mark)
     if not (P and k) then return false end
     P.marks[k] = mark
     for _, bc in pairs(BC) do bc.hour = -1 end   -- read the base again
+    for _, r in pairs(READS) do r.stale = true end   -- a read running now may have passed that box
     print(TAG .. "container " .. k .. ": " .. ((mark == "keep" and "the crew never salvages from it")
         or (mark == "bin" and "salvage bin (the crew breaks down what is in it)") or "normal storage again"))
     return true
@@ -3505,11 +3819,19 @@ function M.tick(player)
     end
     lossCheck(d, today, seen)
     -- pipelines: bird feeders and nitre beds, junk broken down, the day's rare finds
-    if M.pipelinesOn() then
-        local ok, err = pcall(M.pipeHour, entries, today, hour, player)
-        if not ok then sayOnce("pipehour|" .. tostring(err), "crew pipelines hourly pass error: " .. tostring(err)) end
+    -- the day's report after the pass (it books the evening's breakdowns and finds), which may wait for the hour's read
+    local reported = false
+    local function report()
+        if reported then return end
+        reported = true
+        if hour and hour + EPS >= CFG.REPORT_HOUR and d.reported ~= today then M.report(player) end
     end
-    if hour and hour + EPS >= CFG.REPORT_HOUR and d.reported ~= today then M.report(player) end
+    if M.pipelinesOn() then
+        local ok, err = pcall(M.pipeHour, entries, today, hour, player, report)
+        if not ok then sayOnce("pipehour|" .. tostring(err), "crew pipelines hourly pass error: " .. tostring(err)); report() end
+    else
+        report()
+    end
 end
 
 -- ---------- on / off ----------

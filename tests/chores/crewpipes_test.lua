@@ -198,9 +198,11 @@ function getTimestampMs() MS = MS + MS_STEP; return MS end
 local md, handlers
 ModData = {getOrCreate = function(k) md[k] = md[k] or {}; return md[k] end, get = function(k) return md[k] end}
 Events = setmetatable({}, {__index = function(t, k)
-  local ev = {Add = function(f) handlers[k] = handlers[k] or {}; handlers[k][#handlers[k] + 1] = f end}
+  local ev = {Add = function(f) handlers[k] = handlers[k] or {}; handlers[k][#handlers[k] + 1] = f end,
+    Remove = function(f) local l = handlers[k] or {}; for i = #l, 1, -1 do if l[i] == f then table.remove(l, i) end end end}
   rawset(t, k, ev); return ev end})
-local function fire(ev, ...) for _, f in ipairs(handlers[ev] or {}) do f(...) end end
+local function fire(ev, ...) local l = {}; for i, f in ipairs(handlers[ev] or {}) do l[i] = f end; for _, f in ipairs(l) do f(...) end end
+local function onTicks() return #(handlers.OnTick or {}) end
 
 -- Ammo Maker's places (a container on a square, listed in its ModData list)
 local function amPlace(ctype, list, x, y)
@@ -413,6 +415,17 @@ local function workRun(z, max)
 end
 -- the base read anew (what the next game hour would read), for a test that changed storage by hand within the hour
 local function freshBase(z) for k in pairs(M._bc) do M._bc[k] = nil end; return M.baseFor(z) end
+-- the base read a slice per tick: ticks until no read is in progress (how many it took)
+local function reading() for _ in pairs(M._reads) do return true end return false end
+local function drain(max)
+  local t = 0
+  while reading() and t < (max or 100000) do fire("OnTick"); t = t + 1 end
+  return t
+end
+-- a game hour turns (the hourly pass waits for the hour's read, which runs a slice per tick)
+local function hourly() fire("EveryHours"); return drain() end
+-- the hour's read in: the first ask starts it, its slices run (what a worker coming back a moment later reads)
+local function readIn(z) M.baseFor(z); return drain() end
 local function seq(t) local i = 0; return function() i = i % #t + 1; return t[i] end end
 local function lcg(seed) local s = seed; return function() s = (s * 1103515245 + 12345) % 2147483648; return s / 2147483648 end end
 local PTS = 10 * 0.66 * 1.15   -- skill 1, wellbeing 1.15 (fed, rested, own bed, affinity 50), tier-1 bench
@@ -587,7 +600,7 @@ do  -- the chemist short of nitre: the gunpowder trickle instead, then the can o
   expect("D the trickle: 3 bags of grains (300 grains, 6 rounds of 5.56) for 6 of her points", cnt(AMP .. "GunPowderGrains") == 3
     and near(M.pipeMember(b).bal, PTS - 6), M.pipeMember(b).bal)
   put(BOX, AMP .. "Nitre", 34)
-  at(4, 9)
+  at(4, 9); readIn(z)
   local made = workRun(z)
   local can = BOX.items[#BOX.items]
   expect("D next day: one can of gunpowder (38 nitre, 8 powder, 5 sulfur gone, 5 points), then her points are spent", made[1] == "Scavenge Gunpowder"
@@ -699,7 +712,7 @@ do
   -- rare finds
   at(4, 20)
   M._rand = seq({0.01, 0.0, 0.0})
-  fire("EveryHours")
+  hourly()
   expect("F rare find at 20:00: console line, halo, the items in storage",
     lastLine("rare find: Max Mech came back with heavy-duty tyre set (4) (mechanic, day 4)") ~= nil
     and (function() for _, h in ipairs(halos) do if h.msg == "Max found: Heavy-duty tyre set" then return true end end return false end)()
@@ -707,16 +720,16 @@ do
   local rf = M.recentFinds(nil)
   expect("F recentFinds: { worker, label, day, trade }", #rf == 1 and rf[1].worker == "Max" and rf[1].label == "Heavy-duty tyre set"
     and rf[1].day == 4 and rf[1].trade == "mechanic")
-  at(4, 21); M._rand = function() return 0.0 end; fire("EveryHours")
+  at(4, 21); M._rand = function() return 0.0 end; hourly()
   expect("F one roll a day", #M.recentFinds(nil) == 1)
-  at(5, 20); fire("EveryHours")
+  at(5, 20); hourly()
   expect("F no roll on a day she did not go out", #M.recentFinds(nil) == 1)
   at(6, 9); M._rand = function() return 0.5 end; workRun(z)
-  at(6, 20); M._rand = function() return 0.2 end; fire("EveryHours")
+  at(6, 20); M._rand = function() return 0.2 end; hourly()
   expect("F a roll over her chance finds nothing", #M.recentFinds(nil) == 1)
   for d = 7, 17 do
     at(d, 9); M._rand = function() return 0.5 end; workRun(z)
-    at(d, 20); M._rand = function() return 0.0 end; fire("EveryHours")
+    at(d, 20); M._rand = function() return 0.0 end; hourly()
   end
   rf = M.recentFinds(nil)
   local ds = {}; for _, f in ipairs(rf) do ds[#ds + 1] = f.day end
@@ -784,7 +797,7 @@ local function scJunk(src)
   put(PINV, "Base.Pot", 1, {cat = "Cooking", mv = 60})
   local b, z = npc("Max Mech", {st = "mechanical", plan = {{name = "Salvage Scrap Metal", target = 200}}})
   at(4, 9)
-  fire("EveryHours")
+  hourly()
   local m = M.pipeMember(b)
   local r = {pots = cntIn(BOX, "Base.Pot"), cans = cntIn(BOX, "Base.PopEmpty"), pistol = cntIn(BOX, "Base.Pistol"),
     tyres = cntIn(BOX, "Base.NormalTire1"), trophy = cntIn(BOX, "Base.TrophyGold"), brass = cntIn(BOX, AMP .. "RecBrass"),
@@ -794,7 +807,7 @@ local function scJunk(src)
     beans = cntIn(BIN, "Base.TinnedBeans"), binScrap = cntIn(BIN, "Base.ScrapMetal"), kettles = cntIn(KEEPBOX, "Base.Kettle"),
     carried = cntIn(PINV, "Base.Pot"), broken = m and m.made["junk broken down"], bal = m and m.bal, m = m, z = z, b = b}
   for _, x in ipairs(BOX.items) do if x.ft == "Base.NormalTire1" then r.tyreCond = x.cond end end
-  at(4, 10); fire("EveryHours")
+  at(4, 10); hourly()
   r.broken2 = m and m.made["junk broken down"]
   r.made = workRun(z)
   r.scrapAfter = cnt("Base.ScrapMetal")
@@ -862,7 +875,7 @@ do
   local bc_, zc = npc("Cora Chem", {st = "chemistry", plan = {{name = "Scavenge Painkillers", target = 10}}})
   local bk, zk = npc("Cal Carpenter", {st = "carpentry", plan = {{name = "Salvage Planks", target = 100}}})
   at(4, 9)
-  fire("EveryHours")
+  hourly()
   expect("H paper -> filter paper: notebook 10, journal 20, notepad 2, a skill book 5, a known magazine 2 = 39", cnt(AMP .. "FilterPaper") == 39, cnt(AMP .. "FilterPaper"))
   expect("H kept: a notebook someone wrote in, a magazine with a recipe King lacks, one the check fails on",
     cntIn(BOX, "Base.Notebook") == 1 and cntIn(BOX, "Base.MagazineB") == 1 and cntIn(BOX, "Base.MagazineC") == 1 and cntIn(BOX, "Base.MagazineA") == 0)
@@ -894,7 +907,7 @@ local function scBirds(keeper, src)
   if keeper then npc("Sue Sorter", keeper) end
   npc("Cora Chem", {st = "chemistry", plan = {{name = "Scavenge Painkillers", target = 10}}})
   at(5, 8)
-  fire("EveryHours")
+  hourly()
   return F1, F2, BED
 end
 do
@@ -908,7 +921,7 @@ do
   for _ = 1, 3 do BED:AddItem(AMP .. "Nitre") end
   for _ = 1, 4 do for i = #BOX.items, 1, -1 do if BOX.items[i].ft == "Base.CarrotSeed" then BOX:Remove(BOX.items[i]); break end end end
   at(5, 9)
-  fire("EveryHours")
+  hourly()
   expect("I droppings and nitre come back to storage", cnt(AMP .. "BirdExcrement") == 6 and cnt(AMP .. "Nitre") == 3
     and cntIn(F1, AMP .. "BirdExcrement") == 0 and cntIn(BED, AMP .. "Nitre") == 0)
   expect("I each crop keeps 20 for sowing (a packet counts 5): 14 loose + 2 packets leave 4 to spare", #F1.items == 4
@@ -929,7 +942,7 @@ do  -- a day's feeding is capped
   put(BOX, "Base.CarrotSeed", 100)
   for h = 9, 16 do
     for i = #F1.items, 1, -1 do table.remove(F1.items, i) end
-    at(5, h); fire("EveryHours")
+    at(5, h); hourly()
   end
   expect("I at most 10 droppings' worth a feeder a day (10 seeds)", M.pipeData().feed["6083,5230,0"].n == 10, M.pipeData().feed["6083,5230,0"].n)
 end
@@ -943,7 +956,7 @@ local function scInsects(crickets, src)
   put(KEEPBOX, "Base.Cricket", 30)                -- a "never salvage" box: never fed
   put(BOX, "Base.CarrotBagSeed2", 10)             -- packets: never opened
   npc("Sue Sorter", {prog = "NPCHaul"})
-  at(5, 8); fire("EveryHours")
+  at(5, 8); hourly()
   return F1, KEEPBOX
 end
 do  -- insects when no seeds are spare: over the 10 kept, a 0.1 kg cricket is 5 droppings' worth
@@ -1108,12 +1121,15 @@ local function scStnHour(src)
   local again = M.canMake(M.baseFor(s.z), "Cast Rifle Heads (S)", 100)
   local scans1 = M._scans
   at(4, 10)
+  local mid = M.canMake(M.baseFor(s.z), "Cast Rifle Heads (S)", 100)   -- the hour's read runs: the last complete one serves
+  local ticks = drain()
   local nextHour = M.canMake(M.baseFor(s.z), "Cast Rifle Heads (S)", 100)
   M.baseFor(s.z)
-  return same == true and again == true and scans1 == scans and nextHour == false and M._scans == scans + 1, s
+  return same == true and again == true and scans1 == scans and mid == true and ticks > 0 and nextHour == false
+    and M._scans == scans + 1, s
 end
 local hourOk, sh = scStnHour()
-expect("S the base area is read once a game hour (one read, however often it is asked): a furnace torn down counts until the next hour", hourOk)
+expect("S the base area is read once a game hour (one read, however often it is asked): a furnace torn down counts until the next hour's read is in", hourOk)
 M._pipe.PC.STATION_SQUARES = 1
 freshBase(sh.z)
 expect("S a base area over the scan limit is said once on the console",
@@ -1157,7 +1173,7 @@ local function scDungCrate(src)
     ParseKey = function(k) return k end, ResolveBin = function(k) return k == key and COMP or nil end}
   local _, z = npc("Kim Keeper", {prog = "NPCLivestock"})
   npc("Cora Chem", {st = "chemistry", plan = {{name = "Scavenge Painkillers", target = 10}}})
-  at(5, 8); fire("EveryHours")
+  at(5, 8); hourly()
   return {bed = cntIn(BED, "Base.Dung_Cow"), left = cntIn(COMP, "Base.Dung_Cow"), rotten = M.haveOf(freshBase(z), "Base.TomatoRotten"),
     food = cntIn(COMP, "Base.TomatoRotten")}
 end
@@ -1196,7 +1212,7 @@ local function scManure(o, src)
   npc("Kim Keeper", {prog = "NPCLivestock"})
   at(4, 9)
   workRun(zc)
-  fire("EveryHours")
+  hourly()
   local r = {sets = setCalls()}
   for _, c in ipairs(M.chainStatus(nil)) do
     if c.key == "gunpowder" then r.neck, r.advice = c.bottleneck, c.advice end
@@ -1291,7 +1307,7 @@ local function sim(o)
         if o.fert then put(BOX2, "Base.Fertilizer", o.fert) end
       end
       amHour(h)
-      if h % 2 == 0 then fire("EveryHours") end   -- the keepers every 2 hours (a feeder holds 3 hours of seed)
+      if h % 2 == 0 then hourly() end   -- the keepers every 2 hours (a feeder holds 3 hours of seed)
       if h % 4 == 0 and h >= 8 then
         for _, z in ipairs(workers) do
           for _, nm in ipairs(workRun(z, 60)) do if nm == "Scrounge Gunpowder" then t0 = t0 + 1 end end
@@ -1379,9 +1395,9 @@ local function simMech(junk, seed)
   for day = 1, 14 do
     at(day, 7)
     if junk > 0 then put(BOX2, "Base.Pot", junk / 2, {cat = "Cooking", mv = 40}); put(BOX2, "Base.PopEmpty", junk / 2, {cat = "Junk", mv = 10}) end
-    at(day, 8); fire("EveryHours")    -- breaking junk down (her bonus)
+    at(day, 8); hourly()    -- breaking junk down (her bonus)
     at(day, 9); workRun(z, 60)        -- her runs
-    at(day, 20); fire("EveryHours")   -- the rare-find roll
+    at(day, 20); hourly()   -- the rare-find roll
   end
   local carp = 0
   for ft, k in pairs(CNT) do if ft:find("%d$") and ft ~= "Base.ScrapMetal" then carp = carp + k end end
@@ -1448,7 +1464,7 @@ do  -- King takes nitre out within the hour, after she picked: the auto job is d
     and m.short == "short of nitre (needs 38, base has 30)", tostring(took) .. " " .. tostring(m.short))
   b.prodJob = nil
   put(BOX, AMP .. "Nitre", 8)
-  at(3, 10)
+  at(3, 10); readIn(z)
   local ok = P().Start(z, "chemistry", byName(Prod.Recipes.chemistry, "Scavenge Gunpowder"), 1)
   removeN(BOX, AMP .. "Nitre", 1)
   took = P().TakeInputs(z, b)
@@ -1548,7 +1564,10 @@ do
   local b, z = npc("Sam Smith", {st = "smithing", plan = {{name = "Cut Small Sheets", target = 20}}})
   at(3, 9)
   local s0 = M._scans or 0
-  M.baseFor(z); M.baseFor(z)
+  MS_STEP = 25
+  M.baseFor(z); M.baseFor(z)   -- the base's first read: in one go
+  local first = lastLine("[EmpireCrewWork] base read took ")
+  MS_STEP = 0
   local made = workRun(z, 3)
   P().Start(z, "smithing", byName(Prod.Recipes.smithing, "Cut Small Sheets"), 1)
   local s1 = M._scans
@@ -1556,14 +1575,295 @@ do
   at(3, 10)
   MS_STEP = 25
   M.baseFor(z); M.baseFor(z)
+  drain()
   expect("T one read of the base a game hour: picks, batch starts, hand starts and filing within it read it once",
     s1 == s0 + 1 and M._scans == s0 + 2 and #made == 3, tostring(s0) .. " " .. tostring(s1) .. " " .. tostring(M._scans))
-  expect("T a slow read is said on the console", lastLine("[EmpireCrewWork] scan took 25 ms") ~= nil, lastLine("scan took"))
-  MS_STEP = 10
-  at(3, 11); M.baseFor(z)
-  expect("T a quick read is not", lastLine("scan took 10 ms") == nil)
+  local sliced = lastLine("[EmpireCrewWork] base read took ")
+  expect("T a slow read is said on the console: in one go by its time, a slice per tick by its worst tick",
+    first ~= nil and first:find(" ms in one go (", 1, true) ~= nil and sliced ~= nil and sliced ~= first
+    and sliced:find(" ticks, worst tick ", 1, true) ~= nil, tostring(first) .. " | " .. tostring(sliced))
+  MS_STEP = 1
+  local said = #lines
+  at(3, 11); M.baseFor(z); local spread = drain()
+  MS_STEP = 0
+  local quiet = true
+  for i = said + 1, #lines do if lines[i]:find("base read took", 1, true) then quiet = false end end
+  expect("T a read spread thin is not (every tick under SLOW_MS, however long it all took)", quiet and spread > 1, spread)
   expect("T the sorter's list (it follows King and clears its cache) is never read", listed == 0, listed)
 end
+
+-- =========================== R. the base read: once a game hour, a slice per tick ===========================
+-- King's log, 1 Dec 2026: "scan took" 220-360 ms in one frame, twice most game hours (a pick read the base, then the
+-- hourly pass read it again in the same frame). Now one read an hour, whoever asks first, a few ms a tick; readers keep
+-- the last complete read until the new one is in.
+-- (in a function of its own: the main chunk is near Lua's 200-locals limit)
+local R = (function()
+local OID, oidN = {}, 0
+local function oid(x) if x == nil then return "-" end if not OID[x] then oidN = oidN + 1; OID[x] = oidN end return OID[x] end
+local function firstDiff(a, b)
+  local la, lb = {}, {}
+  for l in (a .. "\n"):gmatch("(.-)\n") do la[#la + 1] = l end
+  for l in (b .. "\n"):gmatch("(.-)\n") do lb[#lb + 1] = l end
+  for i = 1, math.max(#la, #lb) do if la[i] ~= lb[i] then return "line " .. i .. ": " .. tostring(la[i]) .. " | " .. tostring(lb[i]) end end
+  return "same"
+end
+-- a base of 42 boxes holding 30 things each (1260, 4 or 5 a box of each of 7 types, gunpowder cans by the use)
+local RFT = {"Base.ScrapMetal", "Base.Nails", "Base.Plank", "Base.Battery", "Base.GunPowder", "Base.Thread", "Base.SheetMetal"}
+local function bigStore(src)
+  boot(src)
+  local boxes = {BOX, BOX2}
+  for i = 1, 40 do
+    boxes[#boxes + 1] = storeBox(i % 3 == 0 and "shelves" or "crate", 6070 + (i - 1) % 20, 5236 + math.floor((i - 1) / 20))
+  end
+  for _, c in ipairs(boxes) do for j = 1, 30 do put(c, RFT[j % #RFT + 1]) end end
+  local b, z = npc("Sam Smith", {st = "smithing", plan = {{name = "Cut Small Sheets", target = 100000}}})
+  at(3, 9)
+  local bc = M.baseFor(z)   -- the base's first read: in one go
+  return {b = b, z = z, bc = bc, key = bc.key, site = bc.site, boxes = boxes}
+end
+-- the boxes in the walk's order (x, then y, as the read before slicing walked them)
+local function walkOrder(boxes)
+  local s = {}
+  for i, c in ipairs(boxes) do s[i] = c end
+  table.sort(s, function(a, b) if a.sq.x ~= b.sq.x then return a.sq.x < b.sq.x end return a.sq.y < b.sq.y end)
+  return s
+end
+-- an index as text: its boxes in order, then each type's units, items and references (item@box) in order (anyOrder:
+-- the references of a type sorted, for an index the crew added to: those go at the end of their type's list)
+local function snap(bc, anyOrder)
+  local t = {}
+  for _, s in ipairs(bc.list) do t[#t + 1] = "c" .. oid(s.c) end
+  local fts = {}
+  for ft, e in pairs(bc.byType) do if e.items > 0 then fts[#fts + 1] = ft end end
+  table.sort(fts)
+  for _, ft in ipairs(fts) do
+    local e, r = bc.byType[ft], {}
+    for _, x in ipairs(e.refs) do r[#r + 1] = oid(x.it) .. "@" .. oid(x.s.c) end
+    if anyOrder then table.sort(r) end
+    t[#t + 1] = ft .. " " .. e.n .. "/" .. e.items .. " " .. table.concat(r, ",")
+  end
+  return table.concat(t, "\n")
+end
+-- what the boxes hold, as text in the same form (the oracle: built from the boxes, not from the read)
+local function oracle(boxes, anyOrder)
+  local t, by, fts = {}, {}, {}
+  for _, c in ipairs(walkOrder(boxes)) do
+    t[#t + 1] = "c" .. oid(c)
+    for _, it in ipairs(c.items) do
+      local e = by[it.ft]
+      if not e then e = {n = 0, refs = {}}; by[it.ft] = e; fts[#fts + 1] = it.ft end
+      e.n = e.n + (it.ft == "Base.GunPowder" and it.uses or 1)
+      e.refs[#e.refs + 1] = oid(it) .. "@" .. oid(c)
+    end
+  end
+  table.sort(fts)
+  for _, ft in ipairs(fts) do
+    if anyOrder then table.sort(by[ft].refs) end
+    t[#t + 1] = ft .. " " .. by[ft].n .. "/" .. #by[ft].refs .. " " .. table.concat(by[ft].refs, ",")
+  end
+  return table.concat(t, "\n")
+end
+-- the rest of an index: junk, insects, stations, items read, Ammo Maker places
+local function full(bc)
+  local t = {snap(bc)}
+  for _, j in ipairs(bc.junk) do t[#t + 1] = "j" .. oid(j.it) .. " " .. j.ft end
+  for _, j in ipairs(bc.insects) do t[#t + 1] = "i" .. oid(j.it) end
+  local st = {}
+  for k, v in pairs(bc.st or {}) do st[#st + 1] = tostring(k) .. "=" .. tostring(v) end
+  table.sort(st)
+  t[#t + 1] = "st " .. table.concat(st, ",") .. " reads " .. bc.reads .. " feeders " .. #bc.feeders .. " beds " .. #bc.beds
+  return table.concat(t, "\n")
+end
+
+-- one read a game hour: a pick starts it, the hourly pass waits for the same one
+local function scOneRead(src)
+  local w = bigStore(src)
+  local s0, idle = M._scans, onTicks()
+  at(3, 10)
+  local pick = P().PickNext(w.z, w.b)
+  local served = M._bc[w.key] == w.bc and reading() and onTicks() == idle + 1
+  fire("EveryHours")
+  local scansMid = M._scans
+  local ticks = drain()
+  P().PickNext(w.z, w.b); M.baseFor(w.z)
+  return {ok = pick ~= nil and served and scansMid == s0 + 1 and M._scans == s0 + 1 and ticks > 1
+    and M._bc[w.key] ~= w.bc and onTicks() == idle, s0 = s0, mid = scansMid, scans = M._scans, ticks = ticks}
+end
+local o1 = scOneRead()
+expect("R one read a game hour: a pick, then the hourly pass in the same hour read the base once (King's log: twice in a frame)",
+  o1.ok, o1.s0 .. " " .. o1.mid .. " " .. o1.scans .. " ticks " .. o1.ticks)
+
+-- the read spread over ticks: a frozen clock (the work cap stops each slice) and a moving one (1 ms a look at it)
+local function scSlices(src, step)
+  local w = bigStore(src)
+  MS_STEP = step
+  at(3, 10)
+  M.baseFor(w.z)
+  local r = M._reads[w.key]
+  local most, prev, ticks = 0, 0, 0
+  while reading() and ticks < 100000 do
+    fire("OnTick"); ticks = ticks + 1
+    if r.bc.reads - prev > most then most = r.bc.reads - prev end
+    prev = r.bc.reads
+  end
+  MS_STEP = 0
+  return {ticks = ticks, most = most, worst = r and r.worst or -1, reads = r and r.bc.reads or -1, swapped = M._bc[w.key] == (r and r.bc)}
+end
+local fz = scSlices(nil, 0)
+expect("R a frozen clock: the read is spread over ticks by its work cap, no tick reading more than 200 of the 1260 items",
+  fz.ticks >= 8 and fz.most <= 200 and fz.reads == 1260 and fz.swapped, fz.ticks .. " ticks, most " .. fz.most .. ", read " .. fz.reads)
+local mv = scSlices(nil, 1)
+expect("R a moving clock: slices of about SLICE_MS (4 ms), no tick over 7 ms", mv.ticks >= 8 and mv.worst <= M._pipe.PC.SLICE_MS + 3
+  and mv.reads == 1260 and mv.swapped, mv.ticks .. " ticks, worst " .. mv.worst .. " ms")
+
+-- mid-read every reader has the last complete read: picks, batch checks, haveOf, the window's chain and wanted lists
+local function scMid(src)
+  local w = bigStore(src)
+  put(BOX, "Base.SheetMetal", 6)   -- in storage after the hour's read: the next read counts them
+  local old = M.haveOf(w.bc, "sheetmetal")
+  at(3, 10)
+  M.baseFor(w.z)
+  for _ = 1, 3 do fire("OnTick") end
+  local r = M._reads[w.key]
+  local m = {old = old}
+  m.still = reading() and r ~= nil and r.bc.reads > 0 and r.bc.reads < 1260
+  m.served = M.baseFor(w.z) == w.bc and M._bc[w.key] == w.bc
+  m.have = M.haveOf(M.baseFor(w.z), "sheetmetal")
+  m.can = M.canMake(M.baseFor(w.z), "Cut Small Sheets", 1)
+  m.pick = P().PickNext(w.z, w.b)
+  m.views = pcall(M.chainStatus, nil) and pcall(M.wanted, nil)
+  drain()
+  m.after = M.haveOf(M.baseFor(w.z), "sheetmetal")
+  m.ok = m.still and m.served and m.have == old and m.can == true and m.pick ~= nil and m.views
+  return m
+end
+local mr = scMid()
+expect("R mid-read: every reader gets the last complete read (picks, batch checks, the window's chain and wanted lists)",
+  mr.ok, tostring(mr.still) .. " " .. tostring(mr.served) .. " " .. tostring(mr.have) .. "/" .. tostring(mr.old) .. " " .. tostring(mr.can))
+expect("R once the read is in: the new count (6 sheet metal put in after the last read)", mr.after == mr.old + 6, tostring(mr.after))
+
+-- the same index as a read in one go: every box and item in the walk's order, the same junk, stations and cap
+local function scSame(src)
+  local w = bigStore(src)
+  local one, oneFull = snap(w.bc), full(w.bc)
+  at(3, 10); M.baseFor(w.z)
+  local ticks = drain()
+  local sl = M._bc[w.key]
+  return {want = oracle(w.boxes), one = one, sliced = snap(sl), oneFull = oneFull, slFull = full(sl), ticks = ticks}
+end
+local sm = scSame()
+expect("R the read lists every box and item in the walk's order (x, then y): in one go and a slice per tick",
+  sm.one == sm.want and sm.sliced == sm.want and sm.ticks > 1, firstDiff(sm.want, sm.sliced) .. " / " .. firstDiff(sm.want, sm.one))
+expect("R a slice per tick: the same index as in one go (junk, insects, stations, items read)", sm.slFull == sm.oneFull,
+  firstDiff(sm.oneFull, sm.slFull))
+do
+  local w = bigStore()
+  M._pipe.PC.MAX_ITEMS = 500
+  at(3, 10); local one = full(M.scanBase(w.site, nil))
+  at(3, 11); M.baseFor(w.z); drain()
+  local sl = M._bc[w.key]
+  local k = 0
+  for _, l in ipairs(lines) do if l:find("the crew pipelines read the first 500 each hour", 1, true) then k = k + 1 end end
+  expect("R the item cap (6000; 500 here): a sliced read reads the same first 500 as one in one go, said once",
+    sl.reads == 500 and full(sl) == one and k == 1, firstDiff(one, full(sl)) .. " said " .. k)
+end
+
+-- nothing lost: what the crew files or takes while the read runs is in the new read once
+local function scLost(src)
+  local w = bigStore(src)
+  local order = walkOrder(w.boxes)
+  local first, last = order[1], order[#order]
+  for _, c in ipairs(w.boxes) do   -- sheet metal only in the first box the read walks
+    if c ~= first then for k = #c.items, 1, -1 do if c.items[k].ft == "Base.SheetMetal" then c:Remove(c.items[k]) end end end
+  end
+  at(3, 10)
+  M.baseFor(w.z)
+  local r = M._reads[w.key]
+  local t = 0
+  while reading() and not (r.phase == "conts" and r.ci > 6) and t < 1000 do fire("OnTick"); t = t + 1 end
+  local mid = reading() and r.phase == "conts" and r.ci <= #r.w.conts - 2 and r.w.conts[1] == first
+  EmpireSortAll.storage.homeFor = function() return first end
+  local a = M.fileNew(w.bc, "Base.Nails", 2)    -- into a box the read has passed
+  EmpireSortAll.storage.homeFor = function() return last end
+  local b = M.fileNew(w.bc, "Base.Plank", 3)    -- into one it has still to read
+  local used = M.pipeTake(w.z, "Cut Small Sheets", 1) or {}   -- a sheet metal from the box it has passed
+  drain()
+  return {mid = mid, filed = a + b, took = used["Base.SheetMetal"], want = oracle(w.boxes, true), got = snap(M._bc[w.key], true)}
+end
+local lo = scLost()
+expect("R nothing lost: things filed into boxes the read has passed and has still to read, and a sheet metal taken, each count once",
+  lo.mid and lo.filed == 5 and lo.took == 1 and lo.got == lo.want, tostring(lo.mid) .. " filed " .. lo.filed .. " took "
+  .. tostring(lo.took) .. " " .. firstDiff(lo.want, lo.got))
+
+do  -- the day's report waits for the pass, which waits for the hour's read
+  local w = bigStore()
+  at(3, 20)
+  fire("EveryHours")
+  local today = M.today()
+  local before = md.EmpireCrewWork.reported
+  local mid = reading()
+  drain()
+  expect("R at the report hour the day's report comes after the pass on the hour's read", mid and before ~= today
+    and md.EmpireCrewWork.reported == today and M._bc[w.key] ~= w.bc, tostring(before) .. " " .. tostring(md.EmpireCrewWork.reported))
+end
+do  -- a read that stops on an error: the last complete read stays for the hour
+  local w = bigStore()
+  local idle = onTicks()
+  at(3, 10)
+  fire("EveryHours")
+  M._pipe.PC.MAX_ITEMS = {}   -- a broken value: the next slice throws
+  drain()
+  M._pipe.PC.MAX_ITEMS = 6000
+  local s1 = M._scans
+  M.baseFor(w.z)
+  expect("R a read that stops on an error: the last complete read stays for the rest of the hour, said once, the handler off",
+    M._bc[w.key] == w.bc and not reading() and M._scans == s1 and onTicks() == idle
+    and lastLine("the base read stopped (") ~= nil and lastLine("hourly pass error") == nil, lastLine("the base read stopped"))
+end
+do  -- the pipelines switched off mid-read: no read left running
+  local w = bigStore()
+  local idle = onTicks()
+  at(3, 10); M.baseFor(w.z); fire("OnTick")
+  local mid = reading()
+  M.setPipelines(false)
+  expect("R pipelines off mid-read: the read is dropped and the handler is off", mid and not reading() and onTicks() == idle)
+  M.setPipelines(true)
+end
+
+-- =========================== B. a count that is not a number (King's log, 1 Dec 2026) ===========================
+-- "crew pipelines hourly pass error: __mul not defined for operands in haveOf", ~40 times: the hourly pass (breakDown ->
+-- mayBreak -> haveOf) and, in pairs, the window (chainStatus and wanted: the Economy tab and Best jobs).
+local function scBad(src, bad, badPer)
+  boot(src)
+  put(BOX, "Base.ScrapMetal", 5); put(BOX, "Base.SheetMetal", 2)
+  local _, z = npc("Max Mech", {st = "mechanical", plan = {{name = "Salvage Scrap Metal", target = 100}}})
+  at(3, 9)
+  local bc = M.baseFor(z)
+  if bad ~= nil then bc.byType["Base.ScrapMetal"].n = bad end
+  if badPer ~= nil then M.GOODS.scrap[1].per = badPer end
+  local r = {}
+  r.okHave, r.have = pcall(M.haveOf, bc, "scrap")
+  r.okChain = pcall(M.chainStatus, nil)
+  r.okWanted = pcall(M.wanted, nil)
+  fire("EveryHours")   -- the same hour: the pass runs on this read
+  drain()
+  r.passErr = lastLine("hourly pass error")
+  r.ok = r.okHave and r.okChain and r.okWanted and r.passErr == nil
+  return r
+end
+local bt = scBad(nil, {})
+expect("B a count that is not a number (a table): haveOf, the window's lists and the hourly pass go on, the count taken from its items",
+  bt.ok and bt.have == 5 and lastLine("the base index held a count that is not a number for Base.ScrapMetal (table, n = table") ~= nil,
+  tostring(bt.have) .. " " .. tostring(bt.passErr))
+local bw = scBad(nil, "five")
+expect("B a word for a count: the same", bw.ok and bw.have == 5, tostring(bw.have))
+local bn = scBad(nil, 0 / 0)
+expect("B NaN for a count: the same", bn.ok and bn.have == 5, tostring(bn.have))
+local bp = scBad(nil, nil, "x")
+expect("B a good's per that is not a number: counted as 1, said once", bp.ok and bp.have == 5
+  and lastLine("the good scrap has a per that is not a number (string x): counted as 1") ~= nil, tostring(bp.have))
+return {oneRead = scOneRead, slices = scSlices, mid = scMid, same = scSame, lost = scLost, bad = scBad}
+end)()
 
 -- stations on a big base with several floors: only squares with something on them spend the budget
 local function scBigBase(src)
@@ -1586,7 +1886,7 @@ do
   local r = scReload()
   local before = M.shortsByGroup().casings
   put(BOX, AMP .. "CasingBottleneckS", 20)
-  at(3, 10); M.baseFor(r.z)
+  at(3, 10); readIn(r.z)
   expect("T a casings short clears once the casings are in base storage", before ~= nil and M.shortsByGroup().casings == nil, tostring(before))
   boot(nil, {primers = true})
   put(BOX, AMP .. "Salt", 6); put(BOX, AMP .. "Potash", 10)
@@ -1596,7 +1896,7 @@ do
   local short = M.shortsByGroup().electro
   local EL = amPlace("ammomaker_ElectrolysisSetup", "ammoMakerElectrolysisSetups", 6089, 5230)
   EL.sq.power = true
-  at(4, 10); M.baseFor(z)
+  at(4, 10); readIn(z)
   expect("T an Electrolysis Setup short clears once one is built with power", short ~= nil and M.shortsByGroup().electro == nil, tostring(short))
 end
 
@@ -1610,7 +1910,7 @@ do
   put(KEEPBOX, "Base.CarrotSeed", 40)
   put(BOX, "Base.Nettles", 15); put(KEEPBOX, "Base.Nettles", 5); put(BOX, "Base.Comfrey", 8); put(KEEPBOX, "Base.Dung_Cow", 3)
   npc("Sue Sorter", {prog = "NPCHaul"})
-  at(5, 8); fire("EveryHours")
+  at(5, 8); hourly()
   expect("T seeds in a never-salvage box are not fed to the birds", #F1.items == 0 and cntIn(KEEPBOX, "Base.CarrotSeed") == 40, #F1.items)
   expect("T herbs: 10 nettles stay (5 of 15 to the bed), 8 comfrey stay; nothing from the never-salvage box",
     cntIn(BED, "Base.Nettles") == 5 and cntIn(BOX, "Base.Nettles") == 10 and cntIn(KEEPBOX, "Base.Nettles") == 5
@@ -1650,7 +1950,7 @@ expect("L mutation: the chemist's fallback is painkillers again -> the trickle c
   scTrickle(mutate('chemistry = { "Scrounge Gunpowder", "Scavenge Painkillers" }', 'chemistry = "Scavenge Painkillers"')) ~= "Scrounge Gunpowder")
 expect("L mutation: stations ignored -> the furnace check fails",
   not stnOk(scStation({}, mutate('elseif need and need ~= "electro" and M.STATION[need] and ((bc.st or {})[need] or 0) < 1 then', "elseif false then"))))
-expect("L mutation: the base area read every time -> the hourly check fails", not scStnHour(mutate("if not bc or bc.hour ~= hourNow() then bc = scanBase(site, player0()) end", "bc = scanBase(site, player0())")))
+expect("L mutation: the base area read every time -> the hourly check fails", not scStnHour(mutate("if bc.hour ~= hourNow() then whenRead(site, player0()) end", "whenRead(site, player0())")))
 expect("L mutation: each pick forgets the shorts before it -> the smith's station-shorts check fails", (function()
   local r = scStation({}, mutate('local all, gone, any = type(m.shortAll) == "table" and m.shortAll or {}, {}, false', "local all, gone, any = {}, {}, false"))
   return not smithShortsOk(r, workRun(r.z)) end)())
@@ -1703,6 +2003,31 @@ expect("L mutation: protective clothing not kept -> the kit check fails", (funct
   boot(mutate('if cat ~= "Clothing" or fabric == "Base.LeatherStrips" or bite > 10 or scratch > 20 then return nil end', ""))
   return #leaksOf() > 0 end)())
 expect("L mutation: empty squares spend the station budget -> the big-base check fails",
-  not scBigBase(mutate("                        if no > 0 then\n                            left = left - 1", "                        left = left - 1\n                        if no > 0 then")))
+  not scBigBase(mutate("                    if no > 0 then\n                        r.left = r.left - 1", "                    r.left = r.left - 1\n                    if no > 0 then")))
 
+expect("L mutation: the hourly pass reads the base again (in one go) -> the one-read check fails",
+  not R.oneRead(mutate("        if bc and bc.hour == hourNow() and not READS[k] then", "        bc = M.scanBase(g.site, player or player0()); if bc then")).ok)
+expect("L mutation: no work cap -> the frozen-clock check fails", (function()
+  local r = R.slices(mutate("    if r.work >= PC.SLICE_WORK then\n        r.out = true\n    elseif", "    if false then\n        r.out = true\n    elseif"), 0)
+  return not (r.ticks >= 8 and r.most <= 200) end)())
+expect("L mutation: the clock budget ignored -> the moving-clock check fails", (function()
+  local r = R.slices(mutate("if msNow() - r.tick0 >= PC.SLICE_MS then", "if msNow() - r.tick0 >= PC.SLICE_MS * 1000 then"), 1)
+  return not (r.worst <= M._pipe.PC.SLICE_MS + 3) end)())
+expect("L mutation: the new read swapped in at its start -> the mid-read check fails",
+  not R.mid(mutate("    READS[key] = r\n    readQ[#readQ + 1] = key", "    READS[key] = r; BC[key] = r.bc\n    readQ[#readQ + 1] = key")).ok)
+expect("L mutation: the walk by rows (y, then x) -> the walk-order check fails", (function()
+  local r = R.same(mutate("local x, y = x1 + floor(r.si / h), y1 + r.si % h",
+    "local wd = floor(x2 - x1) + 1; local x, y = x1 + r.si % wd, y1 + floor(r.si / wd)"))
+  return not (r.one == r.want and r.sliced == r.want) end)())
+expect("L mutation: no replay at the swap -> the nothing-lost check fails", (function()
+  local r = R.lost(mutate("if not r.sync and replay then replay(r) end", "if false then replay(r) end"))
+  return r.got ~= r.want end)())
+expect("L mutation: a filed item counted again at the swap -> the nothing-lost check fails", (function()
+  local r = R.lost(mutate("if not have[it] and stillIn(s.c, it) then", "if stillIn(s.c, it) then"))
+  return r.got ~= r.want end)())
+expect("L mutation: haveOf as it was (e.n * a.per) -> the bad-count check fails",
+  not R.bad(mutate('if type(a) == "table" then n = n + unitsOf(bc, a.ft) * perOf(key, a) end',
+    "local e = bc.byType[a.ft]; if e then n = n + e.n * a.per end"), {}).ok)
+expect("L mutation: a good's per used as it is -> the bad-per check fails",
+  not R.bad(mutate("local function perOf(key, a)\n", "local function perOf(key, a)\n    do return a.per end\n"), nil, "x").ok)
 realprint(n .. " checks, " .. fails .. " failed")

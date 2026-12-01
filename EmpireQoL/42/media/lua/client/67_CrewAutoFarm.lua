@@ -28,6 +28,10 @@
 --      ingredient, fish or dung crate) or one you told the crew to keep out of is never taken; NPC Crew's own
 --      refusals are respected and the next box is tried. When the crate it set is full (under MOVE_KG free) or gone,
 --      it moves to the next best box. A crate you set, changed or cleared is yours and is never touched.
+--      NEVER AN APPLIANCE (King's log, 1 Dec 2026: the collection crate was set to a Barbecue): a barbecue, stove,
+--      oven, microwave, fireplace, campfire, grill, furnace, forge, kiln, generator and the like (79's
+--      EmpireCrewHandsOff.applianceOf) is never the produce crate; one this file set on one moves to the next best box
+--      (one console line; no box: it stays, said once).
 --      WITH 79 CREW HANDS OFF FILING (EmpireCrewHandsOff.plainDrops(), 1 Dec 2026): the harvest is filed from the
 --      produce crate into the fridge by 79, so the crate goes only on an EMPTY PLAIN Empire box (EmpireCrewHandsOff
 --      .autoBoxOk: no storage tag, not PRIMARY, no type affinity, not a fridge or freezer, nothing in it), never on a
@@ -578,6 +582,14 @@ local function plainFirst()
     return on
 end
 
+-- 79's appliance check: the appliance a container is (a barbecue, stove, oven...), or nil (none without 79)
+local function appliance(c)
+    local H = EmpireCrewHandsOff
+    local w = nil
+    if isFn(H, "applianceOf") then pcall(function() w = H.applianceOf(c) end) end
+    return type(w) == "string" and w or nil
+end
+
 local function plainBox(c)
     local H = EmpireCrewHandsOff
     local yes = true
@@ -632,7 +644,7 @@ local function candidates(a, ctx, site, sk, skip)
     local out = {}
     for _, row in ipairs(storageRows(ctx)) do
         local ad, key = nil, nil
-        if row.c and row.canTag ~= false and row.kind ~= "compost" and (not plainOn or autoBox(row)) then
+        if row.c and row.canTag ~= false and row.kind ~= "compost" and not appliance(row.c) and (not plainOn or autoBox(row)) then
             ad, key = rowKey(a, row)
         end
         if ad and key and key ~= skip and inReach(a, site, ad.x, ad.y) and not busy(a, s, claims, key) then
@@ -681,7 +693,7 @@ local function cratePass(a, ctx, d, site, sk)
         say(ck, where .. "produce crate " .. (rec and "changed" or "set") .. " by hand, so it's yours; it won't be touched")
         return
     end
-    local why = "none"
+    local why, on = "none", nil
     if yk == nil and rec ~= nil then
         local _c, state = resolveKey(a, rec)
         if state == "ok" then
@@ -698,8 +710,11 @@ local function cratePass(a, ctx, d, site, sk)
         if state == "gone" then
             why = "gone"
         elseif c then
+            on = appliance(c)
             local free = roomOf(a, c, nil)
-            if type(free) == "number" and free < CFG.MOVE_KG then
+            if on then
+                why = "appliance"   -- set on a barbecue or the like before appliances were ruled out: it moves
+            elseif type(free) == "number" and free < CFG.MOVE_KG then
                 if plainFirst() then
                     -- 79 empties it every pass: still full means the store has no room; moving it would only spread
                     say(ck, where .. "produce crate is full; it stays where it is (79 files it into the store)")
@@ -739,7 +754,8 @@ local function cratePass(a, ctx, d, site, sk)
             local lead = "produce crate set to "
             if why == "full" then lead = "produce crate was full, moved to "
             elseif why == "gone" then lead = "produce crate was gone, moved to "
-            elseif why == "plain" then lead = "produce crate moved off the food box to " end
+            elseif why == "plain" then lead = "produce crate moved off the food box to "
+            elseif why == "appliance" then lead = "produce crate was on a " .. on .. ", moved to " end
             local kindW = cand.food and "food box" or "no food box with room, nearest box"
             if plainFirst() then kindW = "empty plain box, the harvest is filed into the fridge from there" end
             say(ck, where .. lead .. cand.label .. " (" .. kindW
@@ -751,9 +767,12 @@ local function cratePass(a, ctx, d, site, sk)
     idle[ck] = CFG.IDLE_PASSES
     local lead = "no produce crate yet: "
     if why == "full" then lead = "produce crate is full and " elseif why == "gone" then lead = "produce crate is gone and "
-    elseif why == "plain" then lead = "produce crate stays on a food box: " end
+    elseif why == "plain" then lead = "produce crate stays on a food box: "
+    elseif why == "appliance" then lead = "produce crate stays on a " .. on .. ": " end
     if #list == 0 and plainFirst() then
-        local msg = (why == "gone" and "The produce crate is gone. " or "") .. noBoxText()
+        local msg = (why == "gone" and "The produce crate is gone. " or "")
+            .. (why == "appliance" and ("The produce crate is on a " .. on .. "; it stays there until a box is free. ") or "")
+            .. noBoxText()
         if say(ck, where .. msg) then
             pcall(function()
                 HaloTextHelper.addTextWithArrow(ctx.player or getSpecificPlayer(0), msg, "[br/]", false,

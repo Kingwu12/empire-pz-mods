@@ -53,7 +53,7 @@ local boxes, rowsOrder, notLoaded = {}, {}, {}
 local function box(x, y, o)
   o = o or {}
   local c = {addr = {x = x, y = y, z = 0, idx = 1}, t = o.items or {}, cap = o.cap or 50, used = o.used or 0,
-    kind = o.kind or (o.tags and "tagged") or "general", tags = o.tags, title = o.title or "Crate"}
+    kind = o.kind or (o.tags and "tagged") or "general", tags = o.tags, title = o.title or "Crate", appliance = o.appliance}
   function c:getItems() return setmetatable({t = self.t}, L) end
   c.key = bk(x, y, 0, 1)
   boxes[c.key] = c
@@ -586,6 +586,35 @@ box(110, 100, {title = "Crate"})
 S.storage.yieldCrate = fr.key
 M.auto()
 expect("filing on: King's produce crate on a fridge is never moved", S.storage.yieldCrate == fr.key and #yieldCalls == 0)
+
+-- 18. never an appliance (King's log, 1 Dec 2026: the collection crate was set to a Barbecue): 79's applianceOf
+EmpireCrewHandsOff.applianceOf = function(c) return c.appliance end
+plainOn = false
+reset()
+S = site(100, 100)
+field(S, "F1", 1, 120, 100, 125, 105)
+local bbq = box(121, 101, {title = "Barbecue", appliance = "barbecue"})   -- untagged, empty, right at the field
+plainB = box(110, 100, {title = "Crate"})
+M.auto()
+expect("an empty untagged barbecue at the field is never the produce crate: the crate further off", S.storage.yieldCrate == plainB.key
+  and #yieldCalls == 1)
+reset()
+S = site(100, 100)
+field(S, "F1", 1, 120, 100, 125, 105)
+bbq = box(121, 101, {title = "Barbecue", appliance = "barbecue"})
+plainB = box(110, 100, {title = "Crate"})
+S.storage.yieldCrate = bbq.key; md.EmpireCrewFarmAuto = md.EmpireCrewFarmAuto or {}; md.EmpireCrewFarmAuto.crate = {[SK] = bbq.key}   -- a save where this file had set it on the barbecue
+M.auto()
+expect("our produce crate on a barbecue moves to a box, one line", S.storage.yieldCrate == plainB.key and data().crate[SK] == plainB.key
+  and said("produce crate was on a barbecue, moved to Crate at 110,100") ~= nil)
+reset()
+S = site(100, 100)
+field(S, "F1", 1, 120, 100, 125, 105)
+bbq = box(121, 101, {title = "Barbecue", appliance = "barbecue"})
+S.storage.yieldCrate = bbq.key; md.EmpireCrewFarmAuto = md.EmpireCrewFarmAuto or {}; md.EmpireCrewFarmAuto.crate = {[SK] = bbq.key}
+for _ = 1, 9 do M.auto() end
+expect("no other box: it stays on the barbecue, said once", S.storage.yieldCrate == bbq.key and #yieldCalls == 0
+  and saidN("produce crate stays on a barbecue: no Empire box") == 1)
 EmpireCrewHandsOff = nil
 
 realprint(string.format("%d checks, %d failed", n, fails))
