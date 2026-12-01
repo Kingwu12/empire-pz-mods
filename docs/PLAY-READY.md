@@ -242,6 +242,26 @@ Does a better bed make them happier? Honest answer: NPC Crew has no happiness, a
 
 Console lines start with `[EmpireCrewSleep]`: one per plan on or off and per bed taken or given up. Not seen in play yet: the crew really walking to bed for every kind of job, the 6:00 switch-off, and the night when you sleep through it.
 
+## Best jobs: one click sorts the whole crew (2 Dec)
+
+You said: "i can't just one click assign all to best positions right? most needed things... like right now we have two on foresting... no need like idk everything sitll bit confusing werid".
+
+Now you can. **Empire menu > Crew > Best jobs**, or the **Best jobs** button in the Crew economy window, opens the same window. Read it top down, then press **Assign all**:
+- **The top line counts your crew by area:** "Water 1 | Food 3 | Logs 1 | Benches 4 | Waiting 2 | Following 1". Under it one line: how many move, how many wait for you, how many to-dos, how long food lasts.
+- **One lit line per member who moves:** "Ana  Forester -> Farmer  second one: food lasts 4 days". Amber means they wait for you, blue means they start later by themselves.
+- **For you to do:** one line each (draw a farm field, build a smithing bench...), with an Open button where NPC Crew has a tool for it.
+- **No change:** everyone else, quiet, one line each.
+- **Assign all** moves everyone on a lit line, the most needed job first: water, food, upkeep, raw materials, then the benches. Cancel closes it.
+
+How it decides:
+- **One worker per job first.** A second one only when it's needed: food running short, logs running short, or every needed job already has someone and nothing better is left. The line says which. Two foresters with food for 4 days: the second one goes to the fields.
+- **A member keeps their job only when it's still their best place.** Someone good at their job (level 4 or more) stays unless food is under 3 days or someone else is 3 levels better.
+- **Never moved:** crew following you, on guard, told to stay, on a shift plan, and anyone you keep. **Click a name to keep them where they are**; click again to let them go. Nothing else locks anyone, so a job you gave by hand earlier is sorted too (the preview shows it first).
+- **Away, unwell or asleep crew** are planned and start by themselves when they're back, well, or up at 6:00. Nobody is woken for it.
+- **Re-plan every morning** (on): at 6:00 at most one member moves, only for a clear gain, never anyone you keep or gave a job by hand.
+
+Not seen in play yet: the window in the game's own font (the checks measure a fixed-width font, normal and 2x), NPC Crew's own job windows being noticed, a bench handed from one worker to the next inside one click, and a sleeper's move landing after 6:00. On an older save, a name you clicked before this version is not kept any more: click it again. Console lines start with `[EmpireQoL] Best jobs:`.
+
 ## Why crew show as "away" (30 Nov, night; fixed 1 Dec)
 
 You asked why survivors sometimes show "away" ("Out of range - waiting where you left them") when they never left the base.
