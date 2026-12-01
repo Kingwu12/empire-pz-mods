@@ -481,7 +481,7 @@ function SC.fit()
   ok = chk("3 a Farmer by trade comes first for the fields (3 + 2 over 4)", row(p, "Fay").tier == 2 and job(p, "Fay") == "farm"
     and tostring(row(p, "Fay").why):find("Farming 3, Farmer by trade", 1, true) == 1, rowsText(p) .. " / " .. tostring(row(p, "Fay").why)) and ok
   ok = chk("3 the other free member is named for the next rung (forest area not drawn yet: waits)", job(p, "Gus") == "forest"
-    and row(p, "Gus").state == "waits" and todo(p, "Draw a forest area for the base: Gus (Forester) starts") ~= nil,
+    and row(p, "Gus").state == "waits" and todo(p, "Mark trees to clear for the base: Gus (Forester) starts") ~= nil,
     rowsText(p) .. " / " .. todos(p)) and ok
   -- someone on the wrong food job (fishing 1, farming 7) moves to the one they are good at when food needs only one
   reset()
@@ -588,7 +588,7 @@ function SC.todo()
   local _, iFish = todo(p, "Draw a fishing zone for the base")
   local _, iC = todo(p, "Place an empty box within 45 tiles")
   if iC == 0 then _, iC = todo(p, "Set a collection crate within 45 tiles of the beacon of the base") end
-  local tr, iR = todo(p, "Draw a forest area for the base: ")
+  local tr, iR = todo(p, "Mark trees to clear for the base: ")
   local ts, iS = todo(p, "Build a smithing bench in the base: ")
   local tu, iU = todo(p, "Build a furnace (a primitive one will do) in the base: ")
   local _, iB = todo(p, "Bring cookware (pots, pans, kettles): scrap metal -> bullet heads, nails")
@@ -973,21 +973,25 @@ function SC.ui()
   return ok
 end
 
--- with 63's OPEN.* third value (the real one, not a stand-in): the planner's "Draw a forest area" to-do shows its Open
--- button, and the button starts NPC Crew's forest tool for that base and a member standing in it (the crew window's
--- refusal buttons, 1 Dec 2026)
+-- with 63's OPEN.* third value (the real one, not a stand-in): the planner's "Mark trees to clear" to-do shows its Open
+-- button, and the button opens the Crew economy window's Work areas tab on Clear trees for that base (the crew window's
+-- refusal buttons, 1 Dec 2026; never NPC Crew's planting tool)
 function SC.tool()
   local ok = true
   local began = nil
   local realCommit = I.CommitForestZone
-  BanditsNPCForestCursor = {Begin = function(player, z, kind, opts) began = {player = player, z = z, kind = kind, opts = opts} end}
+  local drawn = nil
+  BanditsNPCForestCursor = {Begin = function(player, z, kind, opts) drawn = kind end}
   I.CommitForestZone = function() return true, "F9" end
+  local E0 = EmpireCrewEconomy
+  local realShow = E0 and E0.showAreas
+  if E0 then E0.showAreas = function(player, o) began = {player = player, o = o}; return true end end
   local S = nil
   local p = PL.plan(PLAYER)
   local win = openPreview("Medium", 1920, 1080, function() S = todoScene() end)
   p = win and win.plan or p
-  local tr = todo(p, "Draw a forest area for the base: ")
-  ok = chk("T the forest to-do carries 63's tool (label, run)", tr ~= nil and type(tr.act) == "table" and tr.act.label == "Draw a forest area"
+  local tr = todo(p, "Mark trees to clear for the base: ")
+  ok = chk("T the forest to-do carries 63's step (label, run)", tr ~= nil and type(tr.act) == "table" and tr.act.label == "Draw where to clear trees"
     and type(tr.act.run) == "function", todos(p)) and ok
   local hit = nil
   if win then
@@ -999,9 +1003,10 @@ function SC.tool()
   ok = chk("T the planner shows that to-do's Open button", hit ~= nil) and ok
   if hit then win.body:onMouseDown(hit.x + 1, hit.y + 1) end
   local sk = S and tk(S.x, S.y, 0)
-  ok = chk("T the button starts NPC Crew's forest tool for that base and one of its members", began ~= nil and began.kind == "forest"
-    and began.player == PLAYER and type(began.opts) == "table" and began.opts.sk == sk and began.z ~= nil and began.z.site == S,
-    began and (tostring(began.kind) .. " " .. tostring(began.opts and began.opts.sk)) or "not started") and ok
+  ok = chk("T the button opens the Work areas tab on Clear trees for that base, no planting tool", began ~= nil
+    and began.player == PLAYER and type(began.o) == "table" and began.o.kind == "clear" and began.o.sk == sk and drawn == nil,
+    began and (tostring(began.o and began.o.kind) .. " " .. tostring(began.o and began.o.sk)) or "not opened") and ok
+  if E0 then E0.showAreas = realShow end
   if win then win:close() end
   BanditsNPCForestCursor = nil
   I.CommitForestZone = realCommit

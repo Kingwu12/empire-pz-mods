@@ -505,8 +505,11 @@ okA, msgA = E.assign(PLAYER, "u-mia", "haul")
 expect("G 63 missing: a reason", okA == false and msgA:find("isn't loaded", 1, true) ~= nil, msgA)
 EmpireCrewJobs = newJobs()
 local ch = E.jobChoices(by.Mia)
-expect("G job choices: trades then base jobs, hers marked", #ch == 5 and ch[1].key == "reloading" and ch[1].current and ch[1].label == "Trade: reloading (now)"
-  and ch[4].label == "Base job: sorting", ch[1].label)
+expect("G job choices: trades then base jobs, hers marked", #ch == 4 and ch[1].key == "reloading" and ch[1].current and ch[1].label == "Trade: reloading (now)"
+  and ch[4].label == "Base job: farming", ch[1].label)
+local sortingOffered = false
+for _, c in ipairs(ch) do if c.key == "haul" or c.label:find("sorting", 1, true) then sortingOffered = true end end
+expect("G no sorting job offered (King runs no sorter; 79 files the goods)", not sortingOffered)
 
 -- ===================== H. her standing order =====================
 local pr = E.planRows("u-mia")
@@ -558,8 +561,8 @@ expect("I opens", E.open(PLAYER) == true)
 local win = E.UI.instance
 expect("I one window, titled, sized to the screen", win and win.title == "Crew economy" and win.width >= 800 and win.width <= 1280
   and win.height >= 600 and win.height <= 800 and UIM[win] and win.resizable == true)
-expect("I three tabs: Crew | Economy | Stock; Crew first", E.UI.TABS[1].label == "Crew" and E.UI.TABS[2].label == "Economy"
-  and E.UI.TABS[3].label == "Stock" and win.tab == "crew" and win.crewView.visible and not win.prodView.visible and not win.stockView.visible)
+expect("I the tabs: Crew | Work areas | Economy | Stock; Crew first", E.UI.TABS[1].label == "Crew" and E.UI.TABS[2].label == "Work areas"
+  and E.UI.TABS[3].label == "Economy" and E.UI.TABS[4].label == "Stock" and win.tab == "crew" and win.crewView.visible and not win.prodView.visible and not win.stockView.visible)
 expect("I a card per worker", win.roster.total == 6 and #win.data.rows == 6 and win.data.rows[1].name == "Charles")
 win:prerender()
 win.header:render()
@@ -568,7 +571,7 @@ expect("I the top tiles: the crew (working, done for today, needs you), days of 
 win.roster:render(); win.detail:render()
 expect("I cards draw: name and status", drew("Mia") and drew("Unwell: starving"))
 expect("I 75's own status text shows (a scavenger out on a run)", drew("Out scavenging") and win.info["u-hal"].kind == "working")
-expect("I the first worker is picked, her job box filled", win.sel == "u-charles" and #win.jobBox.options == 5 and win.jobBox.options[win.jobBox.selected].data == "hunting")
+expect("I the first worker is picked, the job box filled", win.sel == "u-charles" and #win.jobBox.options == 4 and win.jobBox.options[win.jobBox.selected].data == "hunting")
 expect("I her detail: name, wellbeing and why", drew("Charles") and drew("Wellbeing 20%") and tipHas(win.detail, "starving, tired, no bed"))
 local calls0 = collectCalls
 win:update()
@@ -1028,8 +1031,8 @@ local function flowCases()
   chk("a missing station reads none, in red", cr[3].nodes[2].value == "none" and cr[3].nodes[2].tone == "bad")
   chk("a step nobody works reads no one", cr[3].nodes[3].value == "no one" and cr[3].nodes[3].tone == "warn")
   chk("a station to build: no button", cr[3].fix == nil)
-  chk("logs with a forester: draw their forest area", cr[5].fix and cr[5].fix.label == "Draw a forest area" and cr[5].fix.uid == "u-hal"
-    and cr[5].why == "No forest area: Hal has nowhere to cut logs", cr[5].why)
+  chk("logs with a forester: mark trees to clear", cr[5].fix and cr[5].fix.label == "Draw a forest area" and cr[5].fix.uid == "u-hal"
+    and cr[5].why == "No trees marked to clear: Hal has nowhere to cut logs", cr[5].why)
   EmpireCrewJobs.baseStep = function(player, job, setup) stepAsk[#stepAsk + 1] = tostring(job) .. "/" .. tostring(setup); return nil end
   cr = Em.chainRows(chains, rows, PLAYER)
   chk("... the base has one: no button, 75's words", cr[5].fix == nil and cr[5].why == "Bring logs", cr[5].why)

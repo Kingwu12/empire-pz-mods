@@ -436,6 +436,42 @@ Routine.DrinkFromInventory and DrinkAt. Goods and materials are booked when each
 The books keep today and the 7 days before (ModData "EmpireCrewEconomy"). The average is over the whole days on the
 books, so the first day shows today's numbers only.
 
+## Work areas (63_CrewAutoJobs + 78, 1 Dec 2026)
+
+The Crew economy window's **Work areas** tab is where every place the crew work is drawn, seen, given a worker and
+deleted. It drives NPC Crew's own tools and doors; nothing of ours goes into NPC Crew's windows.
+
+- **Left:** the bases (when there is more than one), then the kinds: Clear trees, Plant trees, Wood yard, Fishing spot,
+  Farm field, Animal pen, Water run. Each card says how many areas it has and how many nobody works; the tab's badge
+  counts those.
+- **Right:** one line on what the kind does, its Draw button, then its areas (name, size, how far from the base, who
+  works it), each with **Who works it** and **Delete** (which asks once more).
+- **Draw** opens NPC Crew's own drag tool (the forest tool for clear, plant and yard; the area tool for fish and farm)
+  and the window steps aside. Finish opens it again on the new area with its worker pick open (NPC Crew's own "start
+  now?" question is closed: the worker is picked here). Esc opens it again with "Nothing drawn.". A farm field never
+  opens the crop window: the crop and produce crate are picked for you.
+- **Who works it** lists the crew of that base, best fit first (foresters first for tree areas, the member a refusal
+  came from at the top). A pick gives the area and starts the work through NPC Crew's own calls in its windows' order:
+  ForestAssign, then RequestOrder and ApplyOrder for trees; OrderFish; RequestFarm; RequestLivestock; WaterAssign, then
+  OrderWater. When the member is mid-job or on a shift plan, NPC Crew asks first.
+- **Only in NPC Crew's windows:** pens are drawn with the game's own animal zone tool, so their button opens NPC Crew's
+  Animals tab; a water run's places are picked in NPC Crew's water window. Fish crate (its Fishing tab) and Boil spot
+  (its boil window) are buttons on their kinds. Pens and water runs still list here and get their worker here; water
+  runs delete here, pens have no Delete.
+- **Wood yard:** no worker; every forester stacks logs there and the logs stay on the ground (nothing brings them into
+  storage). With no yard, logs go to the drop crate and into Empire storage.
+- A base job refused for want of an area (a forester with no clearing, a fisher with no spot...) gets a button that opens
+  this tab on that kind, with that member first. A forester with no area gets "Draw where to clear trees".
+- Sorting is no longer offered in the job box (79 files the crew's goods).
+
+Tests: crewsetup_test (63 on the NPC Crew stand-in, tests/chores/npccrew_standin.lua), crewui_test section L (the tab
+clicked through on the real 63, 76 and 78), crewjobs_test section 15.
+
+**Not checked in the game yet (Work areas).** The window opening again after the drag tool's Finish and Esc (its Cancel,
+then one game tick); NPC Crew's "start now?" question closing after our draw; RequestOrder's own question when a member
+is busy; the beacon window opening on its Fishing and Animals tabs; who works a forest area as NPC Crew's UsedBy reports
+it; pen names.
+
 ## Changed from the design
 
 - Hunter hides are Base.DeerLeather_Fur.

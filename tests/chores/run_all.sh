@@ -58,7 +58,7 @@ run crewammo   $Q/60_CrewAmmo.lua tests/chores/crewammo_test.lua
 run crewgear   $Q/61_CrewGear.lua tests/chores/crewgear_test.lua $Q/54_CrewQoL.lua $S/EmpireSortAll_Config.lua
 run crewreloader $Q/62_CrewReloader.lua tests/chores/crewreloader_test.lua
 run crewjobs   $Q/63_CrewAutoJobs.lua tests/chores/crewjobs_test.lua
-run crewsetup  $Q/63_CrewAutoJobs.lua tests/chores/crewsetup_test.lua
+run crewsetup  $Q/63_CrewAutoJobs.lua tests/chores/crewsetup_test.lua tests/chores/npccrew_standin.lua
 run homebags   $Q/64_HomeBags.lua tests/chores/homebags_test.lua $Q/13_AutoChores.lua
 run crewfarm   $Q/65_CrewFarm.lua tests/chores/crewfarm_test.lua EmpireZones/42/media/lua/shared/EmpireZones_Core.lua \
     EmpireZones/42/media/lua/client/EmpireZones_Paint.lua
@@ -71,7 +71,8 @@ run crewtools  $Q/69_CrewRestock.lua tests/chores/crewtools_test.lua $Q/63_CrewA
 run crewwork   $Q/75_CrewWork.lua tests/chores/crewwork_test.lua $Q/62_CrewReloader.lua
 run crewpipes  $Q/75_CrewWork.lua tests/chores/crewpipes_test.lua $Q/62_CrewReloader.lua $Q/76_CrewEconomy.lua
 run crewecon   $Q/76_CrewEconomy.lua tests/chores/crewecon_test.lua $Q/78_CrewEconomyUI.lua
-run crewui     $Q/78_CrewEconomyUI.lua tests/chores/crewui_test.lua $Q/76_CrewEconomy.lua
+run crewui     $Q/78_CrewEconomyUI.lua tests/chores/crewui_test.lua $Q/76_CrewEconomy.lua $Q/63_CrewAutoJobs.lua \
+               tests/chores/npccrew_standin.lua
 run crewplanner $Q/80_CrewPlanner.lua tests/chores/crewplanner_test.lua $Q/63_CrewAutoJobs.lua $Q/76_CrewEconomy.lua \
     $Q/78_CrewEconomyUI.lua
 run kat1      $Q/70_Kat1Suspension.lua tests/chores/kat1_test.lua

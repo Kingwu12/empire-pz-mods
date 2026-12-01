@@ -620,5 +620,26 @@ local h3 = npc("Hal", {site = S, skills = {hauling = 3}})
 EmpireQoL_CrewAutoJobs(P)
 expect("shipped: a base with only storage gives no sorting job", prog(h3) ~= "NPCHaul")
 
+-- 15. (1 Dec 2026) a forester with nowhere to work: the refusal names trees to clear, and its button opens the Crew
+--     economy window's Work areas tab on Clear trees (that member first in its worker pick), never a planting draw
+reset()
+S = site(100, 100, only({"storage", "bins"}))
+local fay, fayZ = npc("Fay", {site = S})
+local okF, msgF, actF = M.assignOne(P, fayZ, "forest")
+expect("forester refusal: trees to clear, with the Work areas button", okF == false and msgF == "Fay: mark trees to clear"
+  and type(actF) == "table" and actF.label == "Draw where to clear trees" and actF.areas == "clear", msgF)
+local shownA = {}
+local savedEcon = EmpireCrewEconomy
+EmpireCrewEconomy = {showAreas = function(pl, o) shownA[#shownA + 1] = o; return true end}
+calls = {}
+local r1, r2, r3 = actF.run(P, fayZ, nil)
+expect("forester refusal: the button opens Work areas on Clear trees, Fay first, nothing drawn or assigned",
+  r1 == true and r3 == "areas" and shownA[1] and shownA[1].kind == "clear" and shownA[1].sk == "100,100,0"
+    and shownA[1].prefer == "Fay" and #calls == 0 and tostring(r2):find("Clear trees", 1, true) ~= nil, tostring(r2))
+EmpireCrewEconomy = nil
+local e1, e2 = actF.run(P, fayZ, nil)
+expect("forester refusal: without the window, said plainly", e1 == false and e2 == "The Crew economy window isn't loaded.", e2)
+EmpireCrewEconomy = savedEcon
+
 realprint(string.format("%d checks, %d failed", n, fails))
 if fails > 0 then os.exit(1) end

@@ -17,14 +17,19 @@
 -- hard: 20 crew with names up to 24 characters, 8 chains of 8 stages with long distinct descriptions, numbers up to
 -- 99999, 8 things to bring back, 10 rare finds with long names; finds0: the same with no finds; off: the production
 -- chains off; error: chainStatus failing; nocrew) x the
--- three tabs, plus scrolled-to-the-end, every chain open, a filter, a long message, an away member and the 3D portrait.
+-- five tabs, plus scrolled-to-the-end, every chain open, a filter, a long message, an away member and the 3D portrait.
 -- 76_CrewEconomy's books are stubbed (crewecon_test covers them); its chain, stock, finds and member logic is real.
+-- The Work areas tab (1 Dec 2026): its data is stubbed per scene (63's own kinds and words); section L runs it end to
+-- end on the real 63, 76 and 78 and the NPC Crew stand-in (tests/chores/npccrew_standin.lua), by clicks.
 -- Run: NODE_PATH=$HOME/node_modules node tests/chores/runner.js EmpireQoL/42/media/lua/client/78_CrewEconomyUI.lua \
---          tests/chores/crewui_test.lua EmpireQoL/42/media/lua/client/76_CrewEconomy.lua [CREWUI_DUMP]
+--          tests/chores/crewui_test.lua EmpireQoL/42/media/lua/client/76_CrewEconomy.lua \
+--          EmpireQoL/42/media/lua/client/63_CrewAutoJobs.lua tests/chores/npccrew_standin.lua [CREWUI_DUMP]
 -- With CREWUI_DUMP the chosen preview scenes' draw lists are printed (@@SCENE / @@R / @@T / @@W lines) for
 -- tools/dev/crewui_preview.py.
 
-local DUMP = (SRC3 == "CREWUI_DUMP")
+local DUMP = (SRC3 == "CREWUI_DUMP" or SRC4 == "CREWUI_DUMP" or SRC5 == "CREWUI_DUMP")
+assert(type(SRC3) == "string" and SRC3:find("EmpireCrewJobs", 1, true) and type(SRC4) == "string" and SRC4:find("BanditsNPC", 1, true),
+  "pass 63_CrewAutoJobs.lua and tests/chores/npccrew_standin.lua after 76_CrewEconomy.lua")
 local realprint = print
 local lines = {}
 function print(...) local t = {}; for i = 1, select("#", ...) do t[#t + 1] = tostring((select(i, ...))) end; lines[#lines + 1] = table.concat(t, " ") end
@@ -369,6 +374,11 @@ assert(load(SRC2, "76_CrewEconomy"))()
 assert(load(SRC, "78_CrewEconomyUI"))()
 local E = EmpireCrewEconomy
 local UI = E.UI
+-- the Work areas tab's kinds, words and buttons, from the real 63 (each scene stubs the areas; section L runs 63 whole)
+EmpireCrewJobs = nil
+assert(load(SRC3, "63_CrewAutoJobs"))()
+local AREA_KINDS, AREA_EXTRA = EmpireCrewJobs.AREA_KINDS, EmpireCrewJobs.AREA_EXTRA
+EmpireCrewJobs = nil
 local CHAIN_CALLS = 0
 local DATA
 local STEPS, STEP_RUNS, PLANNER_OPENS = {}, {}, 0
@@ -416,8 +426,91 @@ local function handsStatus(kind)
               {name = "Scrap Metal", n = 5, from = "collection crate", to = "Crate at 10520,9410"}}}}}
 end
 
+-- the Work areas tab (63's workAreas / areaWorkers, stubbed): demo one base with a few areas, the wood yard and pens
+-- empty; hard three bases with long names, 8 areas of every kind with long names and long worker lists, 20 to pick
+-- from; nocrew no base yet; error 76's wrapper failing (its error text must not reach the screen)
+local AREA_NAMES = {"North ridge pines past the old quarry road", "Clearing 2", "Behind the long red barn and the grain silo",
+  "Riverside willows by the broken footbridge", "Clearing 5", "South field edge", "Old orchard by the farmhouse well", "Clearing 8"}
+local AREA_WORD = {plant = "Forest", yard = "Wood yard", fish = "Fishing spot", farm = "Field", pen = "Pen", water = "Water list"}
+local AREA_SIZE = {"40 x 30 tiles", "312 tiles in 3 parts", "9 x 120 tiles", "12 x 8 tiles"}
+local AREA_WHERE = {"74 tiles north-east of the base", "At the base", "112 tiles south-west of the base", "28 tiles west of the base"}
+local DEMO_AREAS = {
+  clear = {{"Clearing 1", "40 x 30 tiles", "74 tiles north-east of the base", {"Hal"}}, {"Clearing 2", "12 x 8 tiles", "At the base", {}}},
+  plant = {{"Forest 1", "20 x 20 tiles", "31 tiles east of the base", {"Hal"}}},
+  fish = {{"Fishing spot 1", "21 x 11 tiles", "66 tiles south of the base", {"Mia"}}},
+  farm = {{"Field 1", "10 x 10 tiles", "At the base", {"Zoe"}}, {"Field 2", "16 x 6 tiles", "22 tiles north of the base", {}}},
+  water = {{"Water list 1", "3 places to fill", nil, {}}},
+}
+local AREA_CALLS = {}
+local function mkAreas(kind, sk)
+  if kind == "error" then return false, "could not do that: 63_CrewAutoJobs.lua:1290: attempt to index a nil value" end
+  local v = {bases = {}, kinds = {}}
+  local hard = kind ~= "demo"
+  if kind == "nocrew" then
+    v.why = "No crew base yet. Set a beacon and bring the crew home: work areas belong to a base."
+  elseif hard then
+    v.bases = {{sk = "b1", name = "Riverside farmhouse compound by the old mill", n = 12}, {sk = "b2", name = "Base 2", n = 6},
+      {sk = "b3", name = "Muldraugh warehouse district north lot", n = 2}}
+    v.sk = (sk == "b2" or sk == "b3") and sk or "b1"
+  else
+    v.bases = {{sk = "b1", name = "Base 1", n = 5}}
+    v.sk = "b1"
+  end
+  for _, K in ipairs(AREA_KINDS) do
+    local k = {key = K.key, title = K.title, line = K.line, shared = K.shared == true, noDelete = K.noDelete == true,
+      draw = {label = K.draw, tip = K.drawTip or "NPC Crew's own drag tool: drag out the area, then press Finish."},
+      extra = AREA_EXTRA[K.key] or {}, areas = {}}
+    if v.sk and hard then
+      for i = 1, (v.sk == "b3") and 0 or 8 do
+        local nm = AREA_NAMES[i]:gsub("^Clearing", AREA_WORD[K.key] or "Clearing")
+        local ar = {id = K.key .. i, name = nm, size = AREA_SIZE[(i - 1) % 4 + 1], where = AREA_WHERE[(i - 1) % 4 + 1], workers = {}}
+        if K.key == "pen" then ar.size, ar.where = nil, (i % 2 == 1) and "31 tiles from the base" or "At the base" end
+        if K.key == "water" then ar.size, ar.where = (i * 3) .. " places to fill", nil end
+        if K.shared then ar.workers = (i % 2 == 1) and {NAMES[1], NAMES[3]} or {}
+        elseif i % 3 == 1 then ar.workers = {NAMES[1], NAMES[2], NAMES[4]}
+        elseif i % 3 == 0 then ar.workers = {NAMES[i]} end
+        k.areas[i] = ar
+      end
+      if K.key == "fish" then k.note = "No fish crate set yet." end
+    elseif v.sk then
+      for i, a in ipairs(DEMO_AREAS[K.key] or {}) do
+        k.areas[i] = {id = K.key .. i, name = a[1], size = a[2], where = a[3], workers = a[4]}
+      end
+      if K.key == "fish" then k.note = "The fish crate is set." end
+    end
+    v.kinds[#v.kinds + 1] = k
+  end
+  return v
+end
+local function mkPick(kind)
+  if kind == "demo" then
+    return {{uid = "d1", name = "Hal", works = true, doing = true, lv = 4, why = "Works it now"},
+      {uid = "d2", name = "Mia", doing = true, lv = 2, why = "Already a forester"},
+      {uid = "d3", name = "Zoe", lv = 6, why = "Skill 6, now farming"},
+      {uid = "d4", name = "Lucy Grey", lv = 2, why = "Skill 2, now cooking", busy = "in the middle of something"}}
+  end
+  local out = {}
+  for i = 1, 20 do
+    local c = {uid = "u" .. i, name = NAMES[i], works = i == 1, doing = i <= 4, lv = 10 - i % 10}
+    if c.works then c.why = "Works it now"
+    elseif c.doing then c.why = "Already a forester"
+    else c.why = "Skill " .. c.lv .. ", now " .. TRADES[i % 8 + 1] .. " at the bench by the north wall" end
+    if i % 5 == 0 then c.busy = "busy (eating, resting or hurt)" end
+    out[i] = c
+  end
+  return out
+end
+local function stubAreas(kind)
+  E.workAreas = function(pl, sk) return mkAreas(kind, sk) end
+  E.areaWorkers = function() return mkPick(kind) end
+  for _, op in ipairs({"areaDraw", "areaDelete", "areaAssign", "areaExtra"}) do
+    E[op] = function(pl, sk, k, id) AREA_CALLS[#AREA_CALLS + 1] = op .. " " .. tostring(k) .. " " .. tostring(id); return false, "Not in this test." end
+  end
+end
+
 local function setData(kind)
   local d = {}
+  stubAreas(kind)
   HANDS_ON = kind ~= "finds0"
   EmpireCrewHandsOff = {status = function(pl) return handsStatus(kind) end}
   EmpireQoL_CrewHandsOffToggle = function(pl) TOGGLES = TOGGLES + 1; HANDS_ON = not HANDS_ON; return HANDS_ON end
@@ -488,7 +581,7 @@ end
 
 local function openScene(font, w, h, kind, tab)
   if UI.instance then UI.instance:close() end
-  UI.tab, UI.last, UI.expanded, UI.filter, UI.textRead = nil, nil, nil, nil, true
+  UI.tab, UI.last, UI.expanded, UI.filter, UI.textRead, UI.areaKind = nil, nil, nil, nil, true, nil
   E.UICFG.TEXT = font
   E.UICFG.SHARE_W, E.UICFG.SHARE_H = 1, 1
   SCREEN.w, SCREEN.h = w, h
@@ -613,6 +706,36 @@ local function content(win, kind, tab)
         local b = win.tabStrip:badge("hands")
         need(#v.needs == 0 and b == nil or (b and b.n == tostring(#v.needs)), "the Hands off badge counting the amber cards")
         if v.needs[1] then need(shown(v.needs[1].text:sub(1, 12)), "the first amber card") end
+      end
+    end
+  end
+  if tab == "areas" then
+    local v = (win.data or {}).areas or {}
+    local kt, lt = textsOf(win.areaKinds), textsOf(win.areaList)
+    local function shownIn(ts, pre) for _, d in ipairs(ts) do if d.s:sub(1, #pre) == pre then return true end end return false end
+    if kind == "error" then
+      need(shownIn(lt, "Work areas can't be shown right now"), "the Work areas tab's 'can't be shown' line")
+      need(not has("could not do that") and not has("attempt to index"), "no error text on screen")
+    else
+      need(shownIn(kt, "Clear trees"), "the first kind on the left")
+      need(shownIn(lt, "Clear trees") and shownIn(lt, "Fells the wild trees"), "the picked kind's title and what it does")
+      if kind ~= "nocrew" then need(shownIn(lt, "Draw trees to clear"), "the Draw button") end
+      if kind == "nocrew" then
+        need(not shownIn(lt, "Draw trees to clear"), "no Draw with no base")
+        need(shownIn(lt, "No crew base yet"), "the no-base line")
+        need(shownIn(kt, "None yet"), "None yet on the kinds")
+        need(win.tabStrip:badge("areas") == nil, "no Work areas badge with no base")
+      else
+        need(shownIn(lt, "Areas here ("), "the areas heading")
+        need(shownIn(lt, "Worked by: ") or shownIn(lt, "Nobody works it yet"), "who works the first area")
+        need(shownIn(lt, "Who works it") and shownIn(lt, "Delete"), "the Who works it and Delete buttons")
+        local idle = 0
+        for _, k in ipairs(v.kinds or {}) do
+          if not k.shared then for _, a in ipairs(k.areas) do if #a.workers == 0 then idle = idle + 1 end end end
+        end
+        local b = win.tabStrip:badge("areas")
+        need((idle == 0 and b == nil) or (b ~= nil and b.n == tostring(idle)), "the Work areas badge counting areas nobody works")
+        if #(v.bases or {}) > 1 then need(shownIn(kt, "Base") and shownIn(kt, "Riverside"), "the base buttons") end
       end
     end
   end
@@ -769,7 +892,7 @@ local function runScene(font, w, h, kind, tab, extra, label, setup)
       -- in the window's own coordinates (at 1920x1080 the window is centred, not at 0,0)
       local ox, oy = win:absX(), win:absY()
       realprint(string.format("@@SCENE %s %d %d %d", name, win.width, win.height, win:titleBarHeight()))
-      for _, pn in ipairs({"header", "tabStrip", "roster", "detail", "prodView", "stockView", "handsView"}) do
+      for _, pn in ipairs({"header", "tabStrip", "roster", "detail", "prodView", "stockView", "handsView", "areaKinds", "areaList"}) do
         local el = win[pn]
         realprint(string.format("@@P %s %d %d %d %d", pn, el:absX() - ox, el:absY() - oy, el.width, el.height))
       end
@@ -798,7 +921,7 @@ end
 local FONTS = {"Small", "Medium", "Large"}
 local SIZES = {{800, 600}, {1280, 800}}
 local KINDS = {"demo", "hard", "finds0", "off", "error", "nocrew"}
-local TABS = {"crew", "production", "stock", "hands"}
+local TABS = {"crew", "areas", "production", "stock", "hands"}
 local count = 0
 for _, f in ipairs(FONTS) do
   for _, sz in ipairs(SIZES) do
@@ -811,7 +934,7 @@ for _, f in ipairs(FONTS) do
     end
   end
 end
-expect("A 144 scenes laid out", count == 144, count)
+expect("A 180 scenes laid out", count == 180, count)
 
 -- ===================== B. scrolled, opened, filtered, messages, away, portrait =====================
 local function toEnd(p) for _ = 1, 400 do p:onWheel(1, 0) end end
@@ -855,6 +978,64 @@ for _, f in ipairs(FONTS) do
       expect("B " .. name .. ": no overlap, all inside", #p == 0, table.concat(p, " | "))
     end
   end
+end
+
+-- the Work areas tab: a worker pick open (and scrolled to its end), each kind, the lists scrolled to their ends, a
+-- long answer, a Delete asking once more, another base
+local AREA_SCENES = {
+  {"hard", "pick", function(win) win:onAreaPick("clear2") end},
+  {"hard", "pickEnd", function(win) win:onAreaPick("clear2"); toEnd(win.areaList) end},
+  {"hard", "end", function(win) toEnd(win.areaList) end},
+  {"hard", "kindsEnd", function(win) toEnd(win.areaKinds) end},
+  {"hard", "message", function(win)
+     win.areasMsg = {ok = false, text = "That area is outside the work range: its far corner is 112 tiles from the base, the limit is 75."
+       .. " Delete it and draw one closer."}
+     win.areaList:build()
+   end},
+  {"hard", "armed", function(win) win:onAreaDelete("clear1") end},
+  {"hard", "plant", function(win) win:onAreaKind("plant") end},
+  {"hard", "yard", function(win) win:onAreaKind("yard") end},
+  {"hard", "fish", function(win) win:onAreaKind("fish") end},
+  {"hard", "farm", function(win) win:onAreaKind("farm") end},
+  {"hard", "pen", function(win) win:onAreaKind("pen") end},
+  {"hard", "water", function(win) win:onAreaKind("water") end},
+  {"hard", "base3", function(win) win:onAreaBase("b3") end},
+  {"demo", "pick", function(win) win:onAreaPick("clear1") end},
+  {"demo", "fish", function(win) win:onAreaKind("fish") end},
+  {"demo", "yard", function(win) win:onAreaKind("yard") end},
+  {"demo", "pen", function(win) win:onAreaKind("pen") end},
+}
+for _, f in ipairs(FONTS) do
+  for _, sz in ipairs(SIZES) do
+    for _, x in ipairs(AREA_SCENES) do
+      local name, p = runScene(f, sz[1], sz[2], x[1], "areas", x[2], nil, x[3])
+      expect("B " .. name .. ": no overlap, all inside", #p == 0, table.concat(p, " | "))
+    end
+  end
+end
+do
+  -- what the pick and the armed Delete show
+  local _, p = runScene("Medium", 1280, 800, "hard", "areas", "pickCheck", nil, function(win) win:onAreaPick("clear2") end)
+  local w = UI.instance
+  expect("B the pick: its heading, best fit first, a Pick button per row", #p == 0 and has("Who works it? Best fit first:")
+    and has("Works it now") and has("Pick") and w.areaPick == "clear2", table.concat(p, " | "))
+  runScene("Large", 800, 600, "hard", "areas", "pickNarrow", nil, function(win) win:onAreaPick("clear1") end)
+  local more = false
+  for _, d in ipairs(drawn) do if d.k == "text" and d.s:find("and %d+ more") then more = true end end
+  expect("B a narrow window: who works it ends in 'and N more'", more)
+  runScene("Large", 800, 600, "demo", "areas", "pickBusy", nil, function(win) win:onAreaPick("clear1") end)
+  expect("B the pick says busy first", has("In the middle of something.") and has("Lucy Grey"))
+  runScene("Medium", 1280, 800, "hard", "areas", "armedCheck", nil, function(win) win:onAreaDelete("clear1") end)
+  expect("B Delete asks once more: Really delete?, nothing deleted yet", has("Really delete?") and #AREA_CALLS == 0, table.concat(AREA_CALLS, ","))
+  runScene("Medium", 1280, 800, "hard", "areas", "yardCheck", nil, function(win) win:onAreaKind("yard") end)
+  expect("B the wood yard: no Who works it, its foresters as Logs from", not has("Who works it") and has("Logs from: ")
+    and has("logs stay there"))
+  runScene("Medium", 1280, 800, "demo", "areas", "penCheck", nil, function(win) win:onAreaKind("pen") end)
+  expect("B pens: the Animals tab button and how a pen is drawn, no Delete", has("Animals tab (NPC Crew)")
+    and has("animal zone tool") and not has("Delete"))
+  runScene("Medium", 1280, 800, "demo", "areas", "fishCheck", nil, function(win) win:onAreaKind("fish") end)
+  expect("B fishing: the fish crate button and its note", has("Fish crate (NPC Crew)") and has("The fish crate is set."))
+  if UI.instance then UI.instance:close() end
 end
 
 -- a refusal with its next step: the reason and its button under the job row, at full HD and in narrow windows
@@ -1105,7 +1286,7 @@ do
             if d.k == "text" then words[#words + 1] = d.s end
             if not inside(d, winR) then inWin = false end
           end
-        elseif under(d.el, wg.crewView) or under(d.el, wg.prodView) or under(d.el, wg.stockView) then
+        elseif under(d.el, wg.crewView) or under(d.el, wg.prodView) or under(d.el, wg.stockView) or under(d.el, wg.areasView) then
           lastContent = i
         end
       end
@@ -1518,6 +1699,244 @@ local function sectionK(expect)
 end
 sectionK(expect)
 
+-- ===================== L. the Work areas tab, end to end =====================
+-- the real 63, 76 and 78 on the NPC Crew stand-in (tests/chores/npccrew_standin.lua), by clicks on the tab: each kind's
+-- Draw opens NPC Crew's own tool with that kind and the window steps aside; Finish opens it again on the new area with
+-- its worker pick; Pick assigns, then starts, in NPC Crew's order; Delete asks once more, then deletes; Esc says
+-- nothing was drawn; pens, water and the fish crate open NPC Crew's own windows; a forester's refusal button opens this
+-- tab on Clear trees with that member holding the tool; the job box offers no sorting.
+local function sectionL(expect, src, src2, src3)
+  src, src2, src3 = src or SRC, src2 or SRC2, src3 or SRC3
+  -- the game tick (a drag tool's Cancel waits one before the window opens again) and NPC Crew's question box
+  local oldTick = rawget(Events, "OnTick")
+  local ticks = {}
+  rawset(Events, "OnTick", {Add = function(fn) ticks[#ticks + 1] = fn end,
+    Remove = function(fn) for i, f in ipairs(ticks) do if f == fn then table.remove(ticks, i); break end end end})
+  local function tick() local now = {}; for i, f in ipairs(ticks) do now[i] = f end; for _, f in ipairs(now) do f() end end
+  local dialogs = {}
+  ISModalDialog = {}
+  function ISModalDialog.new(cls, x, y, w, h, text)
+    local o = {text = text}
+    function o:destroy() self.destroyed = true end
+    dialogs[#dialogs + 1] = o
+    return o
+  end
+  HaloTextHelper = {addTextWithArrow = function() end, getColorRed = function() return "red" end, getColorGreen = function() return "green" end}
+  local ok, err = pcall(function()
+    local W = assert(load(SRC4, "npccrew_standin"))()
+    if UI and UI.instance then UI.instance:close() end
+    EmpireCrewEconomy, EmpireCrewJobs = nil, nil
+    assert(load(src2, "76_CrewEconomy"))()
+    assert(load(src, "78_CrewEconomyUI"))()
+    E, UI = EmpireCrewEconomy, EmpireCrewEconomy.UI
+    assert(load(src3, "63_CrewAutoJobs"))()
+    local J = EmpireCrewJobs
+    local real = {}
+    for _, op in ipairs({"workAreas", "areaWorkers", "areaDraw", "areaDelete", "areaAssign", "areaExtra", "jobChoices"}) do real[op] = E[op] end
+    -- a base with a forester on a clearing, two more of the crew
+    local B, BK = W.site(500, 500)
+    local hal = W.npc("Hal", B, {prog = "NPCForest", skills = {farming = 1}})
+    W.npc("Fay", B)
+    W.npc("Zoe", B, {skills = {farming = 6, fishing = 4}})
+    local clear1 = W.zone(B, "fclear", 540, 440, 579, 469)
+    hal.forester = {s = BK, c = clear1.fid}
+    -- the window on its demo crew (the other tabs), the areas from the real 63
+    local function openL(kind)
+      if UI.instance then UI.instance:close() end
+      UI.tab, UI.last, UI.expanded, UI.filter, UI.textRead, UI.areaKind = nil, nil, nil, nil, true, nil
+      E.UICFG.TEXT = "Medium"
+      E.UICFG.SHARE_W, E.UICFG.SHARE_H = 1, 1
+      SCREEN.w, SCREEN.h = 1280, 800
+      setData("demo")
+      for op, f in pairs(real) do E[op] = f end
+      EmpireCrewJobs = J
+      E.showAreas(PLAYER, {kind = kind})
+      if UI.instance then frame(UI.instance) end
+      return UI.instance
+    end
+    local function cur() local w = UI.instance; if w then frame(w) end; return w end
+    local function press(pv, kind, data)
+      for _, h in ipairs(pv and pv.hits or {}) do
+        if h.kind == kind and (data == nil or h.data == data) then pv:onMouseDown(h.x + 1, h.y + 1); return true end
+      end
+      return false
+    end
+    local function shown(el, s)
+      for _, d in ipairs(drawn) do if d.k == "text" and d.el == el and d.s:find(s, 1, true) then return true end end
+      return false
+    end
+    local function lastBegin() return W.begins[#W.begins] or {} end
+    -- the areas of a kind the window holds now (its rows), by id
+    local function areasOf(w, key)
+      for _, k in ipairs(((w and w.data or {}).areas or {}).kinds or {}) do
+        if k.key == key then local by = {}; for _, a in ipairs(k.areas or {}) do by[a.id] = a end; return by, #(k.areas or {}) end
+      end
+      return {}, 0
+    end
+
+    local w = openL("clear")
+    expect("L the window opens on Work areas: Clear trees, the base's clearing and who works it", w ~= nil and w.tab == "areas"
+      and w.areaKind == "clear" and w.areaSk == BK and shown(w.areaKinds, "Clear trees") and shown(w.areaList, "Clearing 1")
+      and shown(w.areaList, "Worked by: Hal"), w and w.tab)
+    press(w.areaKinds, "kind", "fish")
+    w = cur()
+    expect("L a kind card shows that kind and its Draw", w.areaKind == "fish" and shown(w.areaList, "Fishing spot")
+      and shown(w.areaList, "Draw a fishing spot"))
+    press(w.areaKinds, "kind", "clear")
+    w = cur()
+    -- Draw trees to clear, Finish: the window opens again on the new clearing with its worker pick
+    W.begins = {}
+    press(w.areaList, "draw")
+    local bg = lastBegin()
+    expect("L Draw trees to clear: NPC Crew's forest tool, kind clear, this base; the window steps aside", bg.tool == "forest"
+      and bg.kind == "clear" and type(bg.opts) == "table" and bg.opts.sk == BK and UI.instance == nil, tostring(bg.kind))
+    W.finishForest(550, 420, 559, 429)
+    local nz = B.zones[#B.zones]
+    w = cur()
+    expect("L Finish: the window opens again on Clear trees, the new clearing picked, its worker pick open", w ~= nil
+      and w.tab == "areas" and w.areaKind == "clear" and nz.kind == "fclear" and w.areaSel == nz.fid and w.areaPick == nz.fid
+      and shown(w.areaList, "Clear trees drawn. Pick who works it.") and shown(w.areaList, "Who works it? Best fit first:"),
+      w and (tostring(w.areaSel) .. " " .. tostring(nz.fid)))
+    expect("L NPC Crew's own start-now question is closed (the worker is picked here)", dialogs[#dialogs] ~= nil
+      and dialogs[#dialogs].destroyed == true)
+    tick()
+    expect("L the tool's own close after Finish changes nothing", UI.instance == w and w.areaPick == nz.fid)
+    -- Pick: assign, then start, in NPC Crew's order
+    W.calls = {}
+    press(w.areaList, "assign", "u-Fay")
+    w = cur()
+    local a1, a2, a3 = W.at("Fay:ForestAssign c " .. tostring(nz.fid)), W.at("Fay:RequestOrder NPCForest"), W.at("Fay:ApplyOrder NPCForest")
+    expect("L Pick: ForestAssign c, then RequestOrder, then ApplyOrder", a1 > 0 and a1 < a2 and a2 < a3, table.concat(W.calls, ","))
+    expect("L the answer and the clearing's worker on the tab, the pick closed", shown(w.areaList, "Fay clears trees there now.")
+      and shown(w.areaList, "Worked by: Fay") and w.areaPick == nil)
+    -- Delete, pressed twice
+    W.calls = {}
+    press(w.areaList, "delete", nz.fid)
+    w = cur()
+    expect("L Delete asks once more, nothing deleted yet", w.areaArm == nz.fid and shown(w.areaList, "Really delete?")
+      and not W.called("ForestZoneDelete " .. tostring(nz.fid)))
+    press(w.areaList, "delete", nz.fid)
+    w = cur()
+    local left, nLeft = areasOf(w, "clear")
+    expect("L pressed again: NPC Crew deletes it, gone from the tab", W.called("ForestZoneDelete " .. tostring(nz.fid))
+      and left[nz.fid] == nil and nLeft == 1 and left[clear1.fid] ~= nil and shown(w.areaList, "Clearing 1"), table.concat(W.calls, ","))
+    -- Draw where to plant, Esc
+    press(w.areaKinds, "kind", "plant")
+    w = cur()
+    W.begins = {}
+    press(w.areaList, "draw")
+    expect("L Draw where to plant: the forest tool, kind forest (planting); the window steps aside", lastBegin().tool == "forest"
+      and lastBegin().kind == "forest" and UI.instance == nil, tostring(lastBegin().kind))
+    W.escape()
+    expect("L Esc: nothing until the next tick", UI.instance == nil)
+    tick()
+    w = cur()
+    expect("L Esc: the window opens again on Plant trees, Nothing drawn", w ~= nil and w.tab == "areas" and w.areaKind == "plant"
+      and shown(w.areaList, "Nothing drawn."))
+    -- the wood yard
+    press(w.areaKinds, "kind", "yard")
+    w = cur()
+    W.begins = {}
+    press(w.areaList, "draw")
+    expect("L Draw a wood yard: the forest tool, kind yard", lastBegin().tool == "forest" and lastBegin().kind == "yard"
+      and UI.instance == nil, tostring(lastBegin().kind))
+    W.escape()
+    tick()
+    w = cur()
+    -- a fishing spot: NPC Crew's area tool, Finish, Pick
+    press(w.areaKinds, "kind", "fish")
+    w = cur()
+    W.begins = {}
+    press(w.areaList, "draw")
+    expect("L Draw a fishing spot: NPC Crew's area tool, kind fish, this base", lastBegin().tool == "zone" and lastBegin().kind == "fish"
+      and lastBegin().site == B and UI.instance == nil)
+    W.finishZone(500, 560, 520, 570)
+    tick()
+    local fz = B.zones[#B.zones]
+    w = cur()
+    local fishBy, nFish = areasOf(w, "fish")
+    expect("L Finish: the window on Fishing spot, the new spot picked, its worker pick open", w ~= nil and w.areaKind == "fish"
+      and fz.kind == "fish" and nFish == 1 and w.areaSel ~= nil and fishBy[w.areaSel] ~= nil and w.areaPick == w.areaSel,
+      w and tostring(w.areaSel))
+    W.calls = {}
+    press(w.areaList, "assign", "u-Zoe")
+    expect("L Pick on a fishing spot: NPC Crew's fishing order", W.called("Zoe:OrderFish"), table.concat(W.calls, ","))
+    w = cur()
+    -- a farm field: the area tool, never the crop window
+    press(w.areaKinds, "kind", "farm")
+    w = cur()
+    W.begins, W.opened = {}, {}
+    press(w.areaList, "draw")
+    expect("L Draw a farm field: the area tool, kind farm; no crop window", lastBegin().tool == "zone" and lastBegin().kind == "farm"
+      and #W.opened == 0 and UI.instance == nil)
+    W.finishZone(480, 480, 489, 489)
+    tick()
+    w = cur()
+    expect("L Finish: the window on Farm field with the new field picked, still no crop window", w ~= nil and w.areaKind == "farm"
+      and #W.opened == 0 and w.areaSel == B.zones[#B.zones].fid, table.concat(W.opened, ","))
+    -- pens, water runs, the fish crate: NPC Crew's own windows
+    press(w.areaKinds, "kind", "pen")
+    w = cur()
+    W.opened = {}
+    press(w.areaList, "draw")
+    expect("L pens: the button opens NPC Crew's Animals tab for this base; the window stays", W.opened[1] == "beacon " .. BK .. " animals"
+      and UI.instance ~= nil, W.opened[1])
+    w = cur()
+    press(w.areaKinds, "kind", "water")
+    w = cur()
+    W.opened = {}
+    press(w.areaList, "draw")
+    press(cur().areaList, "extra", "boil")
+    expect("L water runs: NPC Crew's water window, then its boil window", tostring(W.opened[1]):sub(1, 6) == "water "
+      and tostring(W.opened[2]):sub(1, 5) == "boil ", table.concat(W.opened, ","))
+    w = cur()
+    press(w.areaKinds, "kind", "fish")
+    w = cur()
+    W.opened = {}
+    press(w.areaList, "extra", "crate")
+    expect("L the fish crate: NPC Crew's Fishing tab for this base", W.opened[1] == "beacon " .. BK .. " fishing", W.opened[1])
+    -- a forester's refusal: its button opens this tab on Clear trees at that member's base, that member holding the tool
+    local S2, SK2 = W.site(100, 100)
+    local _, nedZ = W.npc("Ned", S2)
+    local rok, rmsg, rfix = E.assign(PLAYER, "u-Ned", "forest")
+    expect("L a forester with no clearing: refused, with its button", rok == false and rmsg == "Ned: mark trees to clear"
+      and type(rfix) == "table" and rfix.label == "Draw where to clear trees", tostring(rmsg))
+    w = cur()
+    W.begins = {}
+    w.sel = "u-Ned"
+    w:say(false, rmsg, rfix)
+    w:onFix()
+    w = cur()
+    expect("L the button opens Work areas on Clear trees at that base, no tool yet", w ~= nil and w.tab == "areas"
+      and w.areaKind == "clear" and w.areaSk == SK2 and w.areaPrefer == "u-Ned" and #W.begins == 0, w and tostring(w.areaSk))
+    press(w.areaList, "draw")
+    expect("L its Draw: that member holds NPC Crew's tool, kind clear", lastBegin().z == nedZ and lastBegin().kind == "clear")
+    W.escape()
+    tick()
+    -- the job box: no sorting
+    local sorting, bases = false, 0
+    for _, c in ipairs(real.jobChoices(nil) or {}) do
+      if c.key == "haul" or tostring(c.label):lower():find("sorting", 1, true) then sorting = true end
+      if tostring(c.label):find("Base job: ", 1, true) then bases = bases + 1 end
+    end
+    local known = false
+    for _, job in ipairs(J.JOBS or {}) do if job.key == "haul" then known = true end end
+    expect("L the job box offers no sorting (63 still knows the job)", known and bases > 0 and not sorting, bases)
+    if UI.instance then UI.instance:close() end
+  end)
+  expect("L ran to the end", ok, err)
+  rawset(Events, "OnTick", oldTick)
+  BanditsNPC, BanditBrain, BanditsNPCForestCursor, BanditsNPCZoneCursor = nil, nil, nil, nil
+  BanditsNPCFarmCropWindow, BanditsNPCWaterWindow, BanditsNPCBoilWindow, BanditsNPCBeaconWindow = nil, nil, nil, nil
+  ISModalDialog, HaloTextHelper, EmpireCrewJobs = nil, nil, nil
+  if UI and UI.instance then UI.instance:close() end
+  EmpireCrewEconomy = nil
+  assert(load(SRC2, "76_CrewEconomy"))()
+  assert(load(SRC, "78_CrewEconomyUI"))()
+  E, UI = EmpireCrewEconomy, EmpireCrewEconomy.UI
+end
+sectionL(expect)
+
 -- ===================== D. mutations =====================
 local function probe(src, src2)
   local ok, res = pcall(function()
@@ -1627,7 +2046,7 @@ local MUTANTS_J = {
   {"a drag tool from a chain row leaves the window over the world",
    "self:close()\n            return\n        end\n        self.prodMsg = { ok = ok", "return\n        end\n        self.prodMsg = { ok = ok"},
   {"the later answer not on the Economy tab", "    if win.tab ~= \"production\" then win:showTab(\"production\") end\n", ""},
-  {"the answer stays after a tab switch", "if key ~= self.tab then self.prodMsg, self.handsMsg = nil, nil end", ""},
+  {"the answer stays after a tab switch", "if key ~= self.tab then self.prodMsg, self.handsMsg, self.areasMsg, self.areaArm = nil, nil, nil, nil end", ""},
   {"the rare finds cut on one line", "local lines = T.wrap(m.F, value, W - x, 2)", "local lines = T.wrap(m.F, value, W - x, 1)"},
   {"Best jobs never opens the planner", "local ok, err = pcall(P.open, player(self))", "local ok, err = true, nil"},
   {"Best jobs never greyed", "self.jobsBtn:setEnable(has) else", "self.jobsBtn:setEnable(true) else"},
@@ -1683,6 +2102,46 @@ for _, mu in ipairs(MUTANTS_K) do
   else
     local m = base:sub(1, a - 1) .. mu[3] .. base:sub(b2 + 1)
     local res = (mu[4] == 2) and probeK(SRC, m) or probeK(m, SRC2)
+    expect("D mutation '" .. mu[1] .. "' is caught", res == false)
+  end
+end
+-- the Work areas tab (section L) on a mutated window, 76 or 63
+local function probeL(src, src2, src3)
+  local bad = 0
+  sectionL(function(nm, c, dt) if not c then bad = bad + 1; if DEBUGI then realprint("L-probe: " .. nm .. " " .. tostring(dt)) end end end,
+    src, src2, src3)
+  return bad == 0
+end
+local MUTANTS_L = {
+  {"Draw leaves the window over the world", "            self:close()\n            return\n        end\n        areaSay(self, ok, msg)",
+   "            return\n        end\n        areaSay(self, ok, msg)"},
+  {"the answer not on the Work areas tab", "    if win.tab ~= \"areas\" then win:showTab(\"areas\") end\n", ""},
+  {"the new area not picked", "    win.areaSel = o.id\n", "    win.areaSel = nil\n"},
+  {"Delete without asking once more", "if self.areaArm ~= id then", "if false then"},
+  {"Pick does nothing", "elseif h.kind == \"assign\" then win:onAreaAssign(h.data)", "elseif h.kind == \"assign\" then local _ = 0"},
+  {"a kind card does nothing", "if h.kind == \"kind\" then win:onAreaKind(h.data)", "if h.kind == \"kind\" then local _ = 0"},
+  {"sorting offered again (76)", "if job.key ~= \"haul\" then", "if true then", 2},
+  {"Clear trees opens the planting tool (63)", "cursor = \"clear\", fz = \"fclear\", slot = \"c\",",
+   "cursor = \"forest\", fz = \"fclear\", slot = \"c\",", 3},
+  {"a clearing given as a planting slot (63)", "fz = \"fclear\", slot = \"c\",", "fz = \"fclear\", slot = \"f\",", 3},
+  {"assigned but never started (63)", "            pcall(I.ApplyOrder, z, K.prog)\n", "", 3},
+  {"Finish never opens the window again (63)", "local okD, err = pcall(forestDrawn, a2, fl, zombie, r2, asked)", "local okD, err = true, nil", 3},
+  {"Esc never opens the window again (63)", "                if M._flow ~= fl then return end\n", "                if true then return end\n", 3},
+  {"the forester's button opens planting (63)", "SETUP.forest = route(\"clear\", \"Draw where to clear trees\",",
+   "SETUP.forest = route(\"plant\", \"Draw where to clear trees\",", 3},
+  {"the fish crate opens the wrong tab (63)", "beaconTab({ sk = sk }, \"fishing\")", "beaconTab({ sk = sk }, \"animals\")", 3},
+}
+DEBUGI = true
+expect("D the section L probe passes on the real source", probeL() == true)
+DEBUGI = false
+for _, mu in ipairs(MUTANTS_L) do
+  local base = (mu[4] == 2 and SRC2) or (mu[4] == 3 and SRC3) or SRC
+  local a, b2 = base:find(mu[2], 1, true)
+  if not a then expect("D mutation '" .. mu[1] .. "' applies", false)
+  else
+    local m = base:sub(1, a - 1) .. mu[3] .. base:sub(b2 + 1)
+    local res
+    if mu[4] == 2 then res = probeL(SRC, m, SRC3) elseif mu[4] == 3 then res = probeL(SRC, SRC2, m) else res = probeL(m, SRC2, SRC3) end
     expect("D mutation '" .. mu[1] .. "' is caught", res == false)
   end
 end

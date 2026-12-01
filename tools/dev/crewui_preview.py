@@ -67,6 +67,29 @@ PICKS = {
     "hands_800x600_Large_hard": "38-hands-off-long-names-800x600-large.png",
     "hands_800x600_Large_hard_end": "39-hands-off-long-names-scrolled-to-the-end.png",
     "hands_1280x800_Medium_nocrew": "40-hands-off-no-crew.png",
+    # the Work areas tab (1 Dec 2026): no base, a base, long names, every kind, the worker pick, Delete asking, answers
+    "areas_1280x800_Medium_nocrew": "41-areas-no-base.png",
+    "areas_1280x800_Medium_demo": "42-areas-1280x800-medium.png",
+    "areas_1280x800_Medium_hard": "43-areas-long-names-clear.png",
+    "areas_1280x800_Medium_hard_pick": "44-areas-long-names-who-works-it.png",
+    "areas_1280x800_Medium_hard_pickEnd": "45-areas-who-works-it-scrolled-to-the-end.png",
+    "areas_1280x800_Medium_hard_plant": "46-areas-plant.png",
+    "areas_1280x800_Medium_hard_yard": "47-areas-wood-yard.png",
+    "areas_1280x800_Medium_hard_fish": "48-areas-fishing.png",
+    "areas_1280x800_Medium_hard_farm": "49-areas-farm.png",
+    "areas_1280x800_Medium_hard_pen": "50-areas-pens.png",
+    "areas_1280x800_Medium_hard_water": "51-areas-water.png",
+    "areas_1280x800_Medium_hard_armed": "52-areas-delete-asks.png",
+    "areas_1280x800_Medium_hard_message": "53-areas-long-answer.png",
+    "areas_1280x800_Medium_hard_base3": "54-areas-empty-base.png",
+    "areas_1280x800_Medium_demo_pick": "55-areas-who-works-it.png",
+    "areas_1280x800_Medium_error": "56-areas-error.png",
+    "areas_800x600_Large_demo": "57-areas-800x600-large.png",
+    "areas_800x600_Large_hard": "58-areas-long-names-800x600-large.png",
+    "areas_800x600_Large_hard_pick": "59-areas-who-works-it-800x600-large.png",
+    "areas_800x600_Large_nocrew": "60-areas-no-base-800x600-large.png",
+    "areas_800x600_Large_hard_fish": "61-areas-fishing-800x600-large.png",
+    "areas_800x600_Large_demo_pen": "62-areas-pens-800x600-large.png",
 }
 # crops of her profile panel
 # Best jobs (--planner): scene name -> file name
@@ -92,7 +115,8 @@ def run_dump(planner=False):
     env = dict(os.environ)
     env.setdefault("NODE_PATH", os.path.expanduser("~/node_modules"))
     cmd = ["node", os.path.join(ROOT, "tests", "chores", "runner.js"), os.path.join(Q, "78_CrewEconomyUI.lua"),
-           os.path.join(ROOT, "tests", "chores", "crewui_test.lua"), os.path.join(Q, "76_CrewEconomy.lua"), "CREWUI_DUMP"]
+           os.path.join(ROOT, "tests", "chores", "crewui_test.lua"), os.path.join(Q, "76_CrewEconomy.lua"),
+           os.path.join(Q, "63_CrewAutoJobs.lua"), os.path.join(ROOT, "tests", "chores", "npccrew_standin.lua"), "CREWUI_DUMP"]
     if planner:
         cmd = ["node", os.path.join(ROOT, "tests", "chores", "runner.js"), os.path.join(Q, "80_CrewPlanner.lua"),
                os.path.join(ROOT, "tests", "chores", "crewplanner_test.lua"), os.path.join(Q, "63_CrewAutoJobs.lua"),
