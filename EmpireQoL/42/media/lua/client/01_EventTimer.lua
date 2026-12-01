@@ -9,6 +9,9 @@
 -- LIMIT, read this first: EmpireQoL's client files load in filename order and "01_" loads very early, but it
 -- cannot see handlers that mods loaded BEFORE it already added (vanilla's own, and any mod whose folder sorts
 -- earlier). Those are not timed and not in the totals. A firing's total is the sum of the timed handlers only.
+-- 1 Dec: this printed nothing in King's session while the lag went on, so 03_CarLag.lua now times the whole car
+-- entry from outside (ISEnterVehicle.perform holds every mod's OnEnterVehicle handler). Each event's last firing is
+-- kept in EmpireEventTimer.state.last[event] = { total, n, slowest, at } for 03_CarLag's second report line.
 --
 -- NAMING: vanilla's debug UIs read a closure's file with getFilenameOfClosure(closure) and getFirstLineOfClosure
 -- (ObjectViewer.lua guards it with instanceof(item, "LuaClosure")). It is called once, when the handler is
@@ -42,7 +45,7 @@ local CFG = {
 local EVENTS = { "OnEnterVehicle", "OnExitVehicle", "OnSwitchVehicleSeat" }
 
 if EmpireEventTimer ~= nil then return end   -- loaded twice: keep the first wrapping
-local state = { seq = 0, ev = {}, enterAt = nil, armed = false, wrappers = {}, reports = 0 }
+local state = { seq = 0, ev = {}, enterAt = nil, armed = false, wrappers = {}, reports = 0, last = {} }
 EmpireEventTimer = { cfg = CFG, state = state }
 
 local function now() return getTimestampMs() end
@@ -77,13 +80,18 @@ local function rec(name)
 end
 
 report = function(name, r)
-    if r.n > 0 and r.total > CFG.SLOW_MS then
+    if r.n > 0 then
         table.sort(r.top, function(a, b) return a.ms > b.ms end)
         local parts = {}
         for i = 1, math.min(CFG.TOP, #r.top) do parts[i] = string.format("%s %dms", r.top[i].name, r.top[i].ms) end
-        state.reports = state.reports + 1
-        print(string.format("[EmpireEventTimer] %s took %d ms over %d timed handlers; slowest: %s",
-            name, r.total, r.n, table.concat(parts, " | ")))
+        local slowest = table.concat(parts, " | ")
+        -- kept for 03_CarLag's report (its second line), whether or not this firing was slow
+        state.last[name] = { total = r.total, n = r.n, slowest = slowest, at = now() }
+        if r.total > CFG.SLOW_MS then
+            state.reports = state.reports + 1
+            print(string.format("[EmpireEventTimer] %s took %d ms over %d timed handlers; slowest: %s",
+                name, r.total, r.n, slowest))
+        end
     end
     r.last, r.total, r.n, r.top = 0, 0, 0, {}
 end

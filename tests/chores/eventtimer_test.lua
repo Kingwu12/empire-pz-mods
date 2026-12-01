@@ -62,6 +62,9 @@ expect("the reporter removed itself (no per-tick cost afterwards)", #handlers.On
 local stallLines = 0
 for _, l in ipairs(lines) do if l:find("next OnTick") then stallLines = stallLines + 1 end end
 expect("enter->tick of 100 ms is reported as a stall", stallLines == 1)
+local lastE = T.state.last.OnEnterVehicle
+expect("the firing is kept for 03_CarLag: total, count, slowest, time", lastE ~= nil and lastE.total == 37 and lastE.n == 4
+  and lastE.at == 1100 and lastE.slowest:find("^handler #3 20ms") ~= nil)
 
 -- fast firing: silent, and a stall under the limit is silent
 lines = {}
@@ -70,6 +73,7 @@ Events.OnEnterVehicle.Remove(slowB); Events.OnEnterVehicle.Remove(slowA); Events
 fire("OnEnterVehicle", "p", "v"); clock = 2030; fire("OnTick")
 expect("a quick firing and a 30 ms enter->tick print nothing", reports() == 0)
 expect("fast handler still runs after the others were removed", calls.fast == 1)
+expect("a quick firing is kept for 03_CarLag too (not only slow ones)", T.state.last.OnEnterVehicle.total == 0 and T.state.last.OnEnterVehicle.n == 1 and T.state.last.OnEnterVehicle.at == 2030)
 -- the handlers list: early, stamp, wrapper(fast)
 expect("after removing three originals only early + stamp + fast's wrapper remain", #handlers.OnEnterVehicle == 3)
 Events.OnEnterVehicle.Remove(fast)
