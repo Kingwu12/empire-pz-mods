@@ -1263,3 +1263,4 @@ function EmpireQoL_CrewAutoJobsToggle(player) return EmpireCrewJobs.toggleAuto(p
 
 print("[EmpireQoL] Crew auto jobs loaded: Empire menu > Base > Give the crew jobs (own trade first, then sorter, farmer,"
     .. " animal keeper, fisher, forester, water carrier; " .. CFG.MAX_PER_JOB .. " per job), hourly auto for relaxing crew")
+M.OPEN, M.GIVE = OPEN, GIVE
