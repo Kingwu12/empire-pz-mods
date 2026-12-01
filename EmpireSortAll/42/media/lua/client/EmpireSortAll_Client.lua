@@ -3533,12 +3533,17 @@ EmpireSortAll = EmpireSortAll or {}
 -- into a crate, with no tool and nothing lost: its place*BulletsInBox, PlaceBoxesOfAmmoInCarton and
 -- PlaceBoxesOfAmmoInCrates recipes. The tables below are generated from Marz's scripts/MarzWeapons/recipes/
 -- ammunition.txt (1 Dec 2026). One press makes the same swaps across the base's storage: the rounds that go in are the
--- rounds that come out. Each new box, carton or crate goes into the box that held most of what it was packed from
--- (after Numpad 3 that is the Ammo box), and copies are taken from the smallest piles first.
--- KEEPS PACK_RESERVE_ROUNDS loose rounds of each calibre: the trip restock (EmpireQoL 17_PreTripRestock, 40 a gun) and
--- Top off mags only use loose rounds. Less than a full box, carton or crate stays as it is. What you carry, favourites,
--- placed ammo cans, fridges, compost and the boxes F9 skips are left alone. A type the game does not know is skipped.
-local PACK_RESERVE_ROUNDS = 200
+-- rounds that come out. The sum is base-wide: every calibre is counted across ALL the base's storage (shelves, crates,
+-- lockers, placed ammo cans) and packed into the biggest packs it can (crates, then cartons, then boxes). Each new box,
+-- carton or crate goes into the box that held most of what it was packed from (after Numpad 3 that is the Ammo box); when
+-- that one has no room (rounds weigh 0, a box does not) any other base box with room takes it, so one full shelf never
+-- strands a calibre (1 Dec 2026: King's console showed noRoom=12 and 2 left over on every press, and "still had to pack
+-- some myself"). Copies are taken from the smallest piles first.
+-- KEEPS PACK_RESERVE_ROUNDS loose rounds of each calibre, because that is what the trip restock (EmpireQoL
+-- 17_PreTripRestock, 40 a gun) and Top off mags read: they only take loose rounds and never open a box. The crew
+-- (60_CrewAmmo) opens boxes, cartons and crates itself, so it needs no loose stock. Less than a full box stays loose. What
+-- you carry, favourites, fridges, compost and the boxes F9 skips are left alone. A type the game does not know is skipped.
+local PACK_RESERVE_ROUNDS = 40
 local PACK_STAGES   -- set below the tables
 local PACK_BOX = {
     ["SWMG.12Gauge_Shell_Buckshot"] = { "MarzGuns.12Gauge_Box_Buckshot", 25 },
@@ -3621,6 +3626,30 @@ local PACK_CRATE = {
 PACK_STAGES = { { tbl = PACK_BOX, name = "box", keep = PACK_RESERVE_ROUNDS }, { tbl = PACK_CARTON, name = "carton", keep = 0 },
                 { tbl = PACK_CRATE, name = "crate", keep = 0 } }
 
+-- rounds in one copy of any packable type, and which loose round it comes from (for the per-calibre report)
+local PACK_ROUNDS, PACK_ROOT = {}, {}
+for lf, v in pairs(PACK_BOX) do
+    PACK_ROUNDS[lf] = 1; PACK_ROOT[lf] = lf
+    PACK_ROUNDS[v[1]] = v[2]; PACK_ROOT[v[1]] = lf
+    local c = PACK_CARTON[v[1]]
+    if c then
+        PACK_ROUNDS[c[1]] = v[2] * c[2]; PACK_ROOT[c[1]] = lf
+        local k = PACK_CRATE[c[1]]
+        if k then PACK_ROUNDS[k[1]] = v[2] * c[2] * k[2]; PACK_ROOT[k[1]] = lf end
+    end
+end
+local function packName(lf)
+    local n = tostring(lf):gsub("^SWMG%.", ""):gsub("_Bullet", ""):gsub("_Shell", ""):gsub("_Round", ""):gsub("_", " ")
+    return n
+end
+local function packNum(n)
+    local s = tostring(math.floor(n))
+    local out = s
+    repeat s = out; out = s:gsub("^(-?%d+)(%d%d%d)", "%1,%2") until out == s
+    return out
+end
+local function packWord(n, one, many) return n .. " " .. (n == 1 and one or many) end
+
 local function packKnown(memo, ft)
     local v = memo[ft]
     if v == nil then
@@ -3657,7 +3686,7 @@ local function packAmmo(player, opts)
     local stores = collectStorages(player, baseBounds())
     local usable = {}
     for _, st in ipairs(stores) do
-        if not (st.placedAmmo or isComposter(st.ctype) or (st.tag and st.tag.Compost)
+        if not (isComposter(st.ctype) or (st.tag and st.tag.Compost)
                 or isFridge(st.ctype) or isFreezer(st.ctype)) then
             usable[#usable + 1] = st
         end
@@ -3680,6 +3709,20 @@ local function packAmmo(player, opts)
             end
         end
     end
+    -- rounds per calibre before anything is packed (loose + boxes + cartons + crates, all in base storage)
+    local cal = {}   -- loose type -> { rounds =, made = {box,carton,crate}, short = 0 }
+    local function calOf(ft)
+        local lf = PACK_ROOT[ft]
+        local c = cal[lf]
+        if not c then c = { lf = lf, rounds = 0, made = { box = 0, carton = 0, crate = 0 }, short = 0 }; cal[lf] = c end
+        return c
+    end
+    for ft, l in pairs(have) do calOf(ft).rounds = calOf(ft).rounds + #l * PACK_ROUNDS[ft] end
+    -- every box that can take a new pack, once: the box that held the inputs goes first, then the Ammo homes, then the rest
+    local others, othersAmmo = {}, {}
+    for _, st in ipairs(usable) do
+        if st.tag and st.tag.Ammo and not st.placedAmmo then othersAmmo[#othersAmmo + 1] = st else others[#others + 1] = st end
+    end
     local known, made, noRoom, touched = {}, { box = 0, carton = 0, crate = 0 }, 0, {}
     for _, stage in ipairs(PACK_STAGES) do
         local ins = {}
@@ -3700,7 +3743,14 @@ local function packAmmo(player, opts)
                 local rank = {}
                 for i, st in ipairs(holders) do rank[st] = i end
                 reorgSort(l, function(a, b) return rank[a.st] > rank[b.st] end)
-                local i = 1
+                local order, inOrder = {}, {}
+                for _, group in ipairs({ holders, othersAmmo, others }) do
+                    for _, st in ipairs(group) do
+                        if not inOrder[st] then inOrder[st] = true; order[#order + 1] = st end
+                    end
+                end
+                local cantTake = {}   -- boxes that had no room for this pack type (cleared when a source box frees room)
+                local i, done = 1, 0
                 for _ = 1, packs do
                     local batch = {}
                     for k = i, i + per - 1 do batch[#batch + 1] = l[k] end
@@ -3709,29 +3759,36 @@ local function packAmmo(player, opts)
                     local okAll = true
                     for _, e in ipairs(batch) do
                         if not pcall(function() e.st.c:Remove(e.it) end) then okAll = false end
+                        cantTake[e.st] = nil
                     end
                     local dest = nil
                     if okAll then
-                        for _, st in ipairs(holders) do
-                            if packFits(player, st.c, out) then dest = st; break end
+                        for _, st in ipairs(order) do
+                            if not cantTake[st] then
+                                if packFits(player, st.c, out) then dest = st; break end
+                                cantTake[st] = true
+                            end
                         end
                     end
                     if dest and pcall(function() dest.c:addItem(out) end) then
                         i = i + per
+                        done = done + 1
                         made[stage.name] = made[stage.name] + 1
+                        calOf(inFt).made[stage.name] = calOf(inFt).made[stage.name] + 1
                         touched[dest.c] = true
                         for _, e in ipairs(batch) do touched[e.st.c] = true end
                         local nl = have[outFt]
                         if not nl then nl = {}; have[outFt] = nl end
                         nl[#nl + 1] = { it = out, st = dest }
                     else
-                        -- no box has room for it: every copy goes back where it was and this kind stops here
+                        -- no box in the base has room for it: every copy goes back where it was and this kind stops here
                         for _, e in ipairs(batch) do
                             local back = false
                             pcall(function() back = e.st.c:contains(e.it) end)
                             if not back then pcall(function() e.st.c:addItem(e.it) end) end
                         end
                         noRoom = noRoom + 1
+                        calOf(inFt).short = calOf(inFt).short + (packs - done)
                         break
                     end
                 end
@@ -3743,8 +3800,31 @@ local function packAmmo(player, opts)
         end
     end
     local total = made.box + made.carton + made.crate
+    -- one line per calibre that was packed or got stuck: what is now in base storage, biggest pack first
+    local lines, calList = {}, {}
+    for _, c in pairs(cal) do calList[#calList + 1] = c end
+    reorgSort(calList, function(a, b) return a.rounds > b.rounds end)
+    local function nowIn(ft) local l = have[ft]; return l and #l or 0 end
+    for _, c in ipairs(calList) do
+        c.crates, c.cartons, c.boxes, c.loose = 0, 0, 0, nowIn(c.lf)
+        local bx = PACK_BOX[c.lf][1]
+        local ct = PACK_CARTON[bx] and PACK_CARTON[bx][1]
+        local cr = ct and PACK_CRATE[ct] and PACK_CRATE[ct][1]
+        c.boxes, c.cartons, c.crates = nowIn(bx), ct and nowIn(ct) or 0, cr and nowIn(cr) or 0
+        if c.made.box + c.made.carton + c.made.crate > 0 or c.short > 0 then
+            local parts = {}
+            if c.crates > 0 then parts[#parts + 1] = packWord(c.crates, "crate", "crates") end
+            if c.cartons > 0 then parts[#parts + 1] = packWord(c.cartons, "carton", "cartons") end
+            if c.boxes > 0 then parts[#parts + 1] = packWord(c.boxes, "box", "boxes") end
+            parts[#parts + 1] = c.loose .. " loose"
+            local line = packName(c.lf) .. " " .. packNum(c.rounds) .. " rounds -> " .. table.concat(parts, ", ")
+            if c.short > 0 then line = line .. " (no room for " .. c.short .. " more pack" .. (c.short == 1 and "" or "s") .. ")" end
+            lines[#lines + 1] = line
+        end
+    end
     print(string.format("[EmpireSortAll] pack ammo: boxes=%d made: box=%d carton=%d crate=%d noRoom=%d reserve=%d",
         #usable, made.box, made.carton, made.crate, noRoom, PACK_RESERVE_ROUNDS))
+    for _, line in ipairs(lines) do print("[EmpireSortAll] pack ammo: " .. line) end
     if not opts.quiet then
         local msg
         if total == 0 then
@@ -3757,13 +3837,16 @@ local function packAmmo(player, opts)
             msg = "Ammo packed: " .. table.concat(parts, ", ") .. " (" .. PACK_RESERVE_ROUNDS .. " loose rounds kept per calibre)"
         end
         pcall(function() HaloTextHelper.addTextWithArrow(player, msg, "[br/]", false, HaloTextHelper.getColorGreen()) end)
+        for k = 1, math.min(#lines, 4) do
+            pcall(function() HaloTextHelper.addTextWithArrow(player, lines[k], "[br/]", false, HaloTextHelper.getColorWhite()) end)
+        end
         if noRoom > 0 then
-            pcall(function() HaloTextHelper.addTextWithArrow(player, "Some ammo not packed: its boxes are full", "[br/]", false, HaloTextHelper.getColorRed()) end)
+            pcall(function() HaloTextHelper.addTextWithArrow(player, "Some ammo not packed: no box in the base has room for it", "[br/]", false, HaloTextHelper.getColorRed()) end)
         end
     end
     if EmpireBaseCache and EmpireBaseCache.invalidate then pcall(EmpireBaseCache.invalidate) end
     if EmpireSortAll.refreshUI then pcall(EmpireSortAll.refreshUI) end
-    return { made = made, noRoom = noRoom, total = total }
+    return { made = made, noRoom = noRoom, total = total, lines = lines }
 end
 function EmpireSortAll.packAmmo(player, opts) return packAmmo(player, opts) end
 EmpireSortAll._PACK = { box = PACK_BOX, carton = PACK_CARTON, crate = PACK_CRATE, reserve = PACK_RESERVE_ROUNDS }
