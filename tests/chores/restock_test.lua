@@ -86,6 +86,7 @@ local function expect(name, cond) n = n + 1; if cond then print("PASS " .. name)
 local S = EmpireAutoChores.state
 local A = EmpireAutoRestock
 expect("trip kit is off by default (King 1 Dec 2026: \"i think we just dont have it\")", A.cfg.KIT_ENABLED == false)
+expect("gun restock is off by default (King 1 Dec 2026: \"ive always manually being doing it myself it fine... off\")", A.cfg.ENABLED == false)
 local B9, R9 = "Base.9mmClip", "Base.Bullets9mm"
 local B223, R223 = "Base.223Clip", "Base.Bullets223"
 local function reset()
@@ -206,6 +207,8 @@ reset(); P.primary = gun(B9, R9); baseConts[1]:fill(B9, 4, {ammo = 15}):fill(R9,
 fire("OnEnterVehicle", P); expect("restock switched off -> boarding does nothing", #main.list == 0)
 reset(); P.primary = gun(B9, R9); baseConts[1]:fill(B9, 4, {ammo = 15}):fill(R9, 100); S.on = false
 fire("OnEnterVehicle", P); expect("master switch off -> boarding does nothing", #main.list == 0); S.on = true
+reset(); P.primary = gun(B9, R9); baseConts[1]:fill(B9, 4, {ammo = 15}):fill(R9, 100); A.cfg.ENABLED = false
+fire("OnEnterVehicle", P); expect("module switch off (the default) -> boarding does nothing", #main.list == 0)
 reset(); P.primary = gun(B9, R9); baseConts[1]:fill(B9, 4, {ammo = 15}):fill(R9, 100)
 local other = {isLocalPlayer = function() return false end}
 fire("OnEnterVehicle", other); expect("someone else boarding -> nothing", #main.list == 0)
