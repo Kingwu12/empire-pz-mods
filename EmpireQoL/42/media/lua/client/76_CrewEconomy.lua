@@ -77,6 +77,8 @@ M.CFG = {
     LOW_DAYS = 3,        -- food for fewer days than this shows red
     FULL_HOURS = 20,     -- a day with at least this many hourly crew samples counts for "meals a day each, near you"
     NEAR_LOW = 0.6,      -- below this share of crew-time near you, the food line says the crew were mostly out of range
+    FOOD_CARD_DAYS = 5,  -- Hands off: food for fewer days than this is a card that needs you, with the Best jobs button
+    FOOD_RED_DAYS = 2,   -- ... and below this the card is red
 }
 local CFG = M.CFG
 
@@ -277,13 +279,21 @@ end
 
 -- away: a meal charged for time the member spent out of range (a catch-up, not NPC Crew's own meal): booked like any
 -- meal, and also counted in r.ateAway so "meals a day each, near you" leaves it out. day as noteJob's (81_CrewCatchUp
--- books each meal on the day it was for)
-function M.noteAte(brain, ft, away, day)
+-- books each meal on the day it was for). kcal (2 Dec 2026, 84_CrewHunger): the calories eaten, booked in r.kcal (and
+-- r.kcalAway for an away meal) beside the count; noItem: only part of a piece was eaten, so no piece is counted.
+function M.noteAte(brain, ft, away, day, kcal, noItem)
     local d, today = store(), bookDay(day)
     if not (d and today) then return false end
     local r = dayRec(d, today)
-    bump(r.ate, type(ft) == "string" and ft or "?", 1)
-    if away then r.ateAway = (tonumber(r.ateAway) or 0) + 1 end
+    if not noItem then
+        bump(r.ate, type(ft) == "string" and ft or "?", 1)
+        if away then r.ateAway = (tonumber(r.ateAway) or 0) + 1 end
+    end
+    kcal = tonumber(kcal)
+    if kcal and kcal > 0 then
+        r.kcal = (tonumber(r.kcal) or 0) + kcal
+        if away then r.kcalAway = (tonumber(r.kcalAway) or 0) + kcal end
+    end
     return true
 end
 
@@ -307,6 +317,11 @@ function M.hungerModel()
     local B = BanditsNPC
     local N = type(B) == "table" and B.Needs or nil
     if type(N) ~= "table" then return nil end
+    -- 2 Dec 2026: with 84_CrewHunger the crew eat two meals a day by calories; its model says so (realistic = true)
+    if isFn(EmpireCrewHunger, "model") then
+        local ok, m = pcall(EmpireCrewHunger.model)
+        if ok and type(m) == "table" then return m end
+    end
     local rate = type(N.Rate) == "table" and tonumber(N.Rate.hunger) or nil
     local crit = nil
     if isFn(N, "GetCritical") then pcall(function() crit = tonumber(N.GetCritical()) end) end
@@ -356,7 +371,7 @@ function M.noteHour(today)
     if not M._saidHunger then
         M._saidHunger = true
         local m = M.hungerModel()
-        if m then
+        if m and not m.realistic then
             print(TAG .. "NPC Crew hunger: " .. fmt1(m.rate) .. " a game hour x NeedsRateMult " .. fmt1(m.mult) .. ", a meal at "
                 .. fmt1(m.crit) .. (m.every and (": each member near you eats about once every " .. fmt1(m.every) .. " days")
                     or ": needs are off, the crew never eat")
@@ -378,7 +393,7 @@ end
 M._eat = nil
 function M.wrapEat(orig, zArg, ate)
     local function eat(...)
-        local ctx = { fts = {} }
+        local ctx = { fts = {}, kcal = {} }
         local prev = M._eat
         M._eat = ctx
         local ok, r1, r2, r3 = pcall(orig, ...)
@@ -388,7 +403,7 @@ function M.wrapEat(orig, zArg, ate)
             local b = brainOf((select(zArg, ...)))
             pcall(function()
                 if #ctx.fts == 0 then M.noteAte(b, "?") end
-                for i = 1, #ctx.fts do M.noteAte(b, ctx.fts[i]) end
+                for i = 1, #ctx.fts do M.noteAte(b, ctx.fts[i], nil, nil, ctx.kcal[i]) end
             end)
         end
         return r1, r2, r3
@@ -405,14 +420,19 @@ function M.wrapDrink(orig, zArg, drank)
     return drink
 end
 
--- inside an eat call, the item NPC Crew takes out is the meal
+-- inside an eat call, the item NPC Crew takes out is the meal (and its calories, read as it leaves)
 function M.wrapRemoved(orig)
     local function removed(container, item, ...)
         local ctx = M._eat
         if ctx and item then
             pcall(function()
                 local ft = item:getFullType()
-                if type(ft) == "string" then ctx.fts[#ctx.fts + 1] = ft end
+                if type(ft) == "string" then
+                    ctx.fts[#ctx.fts + 1] = ft
+                    local k = nil
+                    pcall(function() k = tonumber(item:getCalories()) end)
+                    if ctx.kcal then ctx.kcal[#ctx.fts] = k end
+                end
             end)
         end
         return orig(container, item, ...)
@@ -503,6 +523,87 @@ function M.foodStock(fresh)
     return n
 end
 
+-- ---------- food in calories (2 Dec 2026, 84_CrewHunger; King: "Realistic, 2 a day") ----------
+-- "23,400 kcal"
+function M.kcalText(v)
+    v = floor((tonumber(v) or 0) + 0.5)
+    local s, out = tostring(math.abs(v)), ""
+    while #s > 3 do out = "," .. s:sub(-3) .. out; s = s:sub(1, -4) end
+    return ((v < 0) and "-" or "") .. s .. out .. " kcal"
+end
+
+-- the calories of one piece the crew may eat (NPC Crew's own question, FoodRules.MayEat as its base scan asks it: no
+-- rotten, no raw meat, nothing marked or sealed), else 0; without those rules every piece that isn't rotten
+local function kcalIfEaten(it)
+    local FR = type(BanditsNPC) == "table" and BanditsNPC.FoodRules or nil
+    local ok = true
+    if isFn(FR, "MayEat") then
+        local g, r = pcall(FR.MayEat, it, nil, true)
+        ok = g and r == true
+    else
+        pcall(function() if it:isRotten() then ok = false end end)
+    end
+    if not ok then return 0 end
+    local k = 0
+    pcall(function() k = tonumber(it:getCalories()) or 0 end)
+    return (k > 0) and k or 0
+end
+
+-- the calories of the food the crew eat in the Empire base's storage (the same containers and kinds as foodStock, each
+-- piece as it is now: half a pot counts half), or nil when storage isn't read yet. Kept STOCK_MS.
+local KCAL = { at = nil, v = nil }
+function M.foodKcal(fresh)
+    local now = nowMs()
+    if not fresh and KCAL.at and now >= KCAL.at and now - KCAL.at < CFG.STOCK_MS then return KCAL.v end
+    local C = EmpireBaseCache
+    if type(C) ~= "table" then return nil end
+    local idx = nil
+    if fresh and isFn(C, "getNear") then pcall(function() idx = C.getNear(false) end) end
+    if not idx and isFn(C, "peek") then pcall(function() idx = C.peek() end) end
+    if not (type(idx) == "table" and type(idx.byType) == "table") then return nil end
+    local types = {}
+    for ft, rec in pairs(idx.byType) do
+        local f = FOOD[ft]
+        if f == nil then
+            f = isFoodType(ft, rec)
+            if f ~= nil then FOOD[ft] = f end
+        end
+        if f and crewEats(ft, rec) then types[ft] = rec end
+    end
+    local seen, total = {}, 0
+    for _, rec in pairs(types) do
+        for _, c in ipairs(type(rec) == "table" and type(rec.containers) == "table" and rec.containers or {}) do
+            if not seen[c] then
+                seen[c] = true
+                pcall(function()
+                    local items = c:getItems()
+                    for i = 0, items:size() - 1 do
+                        local it = items:get(i)
+                        local ft = nil
+                        pcall(function() ft = it:getFullType() end)
+                        if ft and types[ft] then total = total + kcalIfEaten(it) end
+                    end
+                end)
+            end
+        end
+    end
+    KCAL.at, KCAL.v = now, total
+    return total
+end
+
+-- how long the base's food lasts the whole crew: { days, stockKcal, needKcal (the crew's calories a day), crew }, or nil
+-- without 84_CrewHunger. days is nil when storage isn't read or nobody eats (no crew, NPC Crew's needs off).
+function M.foodDays(fresh)
+    local H = EmpireCrewHunger
+    if not (isFn(H, "dayKcal") and isFn(H, "crewCount")) then return nil end
+    local crew, day = nil, 0
+    pcall(function() crew = H.crewCount() end)
+    pcall(function() day = tonumber(H.dayKcal()) or 0 end)
+    local stock = M.foodKcal(fresh)
+    local need = (tonumber(crew) or 0) * day
+    return { days = (stock and need > 0) and (stock / need) or nil, stockKcal = stock, needKcal = need, crew = crew }
+end
+
 -- ---------- 2. data: the economy ----------
 local function addAll(acc, t, mult)
     for k, v in pairs(t or {}) do bump(acc, k, (tonumber(v) or 0) * (mult or 1)) end
@@ -533,11 +634,13 @@ function M.economy(days, fresh)
     local d, today = store(), curDay()
     local res = { today = today, days = 0, inputs = {}, outputs = {}, net = {}, food = {}, water = {}, top = {} }
     if not (d and today) then return res end
-    local T = { ate = {}, used = {}, made = {}, drank = 0 }
-    local A = { ate = {}, used = {}, made = {}, drank = 0 }
+    local T = { ate = {}, used = {}, made = {}, drank = 0, kcal = 0, kDays = 0 }
+    local A = { ate = {}, used = {}, made = {}, drank = 0, kcal = 0, kDays = 0 }
     local function take(acc, r)
         addAll(acc.ate, r.ate); addAll(acc.used, r.used)
         acc.drank = acc.drank + (tonumber(r.drank) or 0)
+        -- calories (84_CrewHunger): a day booked before calories were (pieces eaten, no r.kcal) is left out of their average
+        if r.kcal ~= nil or sumOf(r.ate) == 0 then acc.kcal, acc.kDays = acc.kcal + (tonumber(r.kcal) or 0), acc.kDays + 1 end
         for st, per in pairs(type(r.made) == "table" and r.made or {}) do
             acc.made[st] = acc.made[st] or {}
             addAll(acc.made[st], per)
@@ -607,6 +710,7 @@ function M.economy(days, fresh)
     -- each = meals a day of one member near you, measured over whole sampled days (catch-up meals left out); away = meals
     -- charged for time out of range; model = NPC Crew's own hunger
     local nearH, crewH, eachH, eachM, awayM = 0, 0, 0, 0, 0
+    local eachKH, eachK, awayK = 0, 0, 0   -- the same in calories (84_CrewHunger), days with calories on the books only
     for k = today - days, today do
         local r = d.days[tostring(k)]
         if type(r) == "table" then
@@ -616,7 +720,12 @@ function M.economy(days, fresh)
                 if (tonumber(r.hrs) or 0) >= CFG.FULL_HOURS then
                     eachH = eachH + (tonumber(r.nearH) or 0)
                     eachM = eachM + math.max(0, sumOf(r.ate) - (tonumber(r.ateAway) or 0))
+                    if r.kcal ~= nil then
+                        eachKH = eachKH + (tonumber(r.nearH) or 0)
+                        eachK = eachK + math.max(0, (tonumber(r.kcal) or 0) - (tonumber(r.kcalAway) or 0))
+                    end
                 end
+                awayK = awayK + (tonumber(r.kcalAway) or 0)
             end
         end
     end
@@ -625,6 +734,22 @@ function M.economy(days, fresh)
     fd.each = eachH >= 24 and (eachM / (eachH / 24)) or nil
     fd.away = awayM
     fd.model = M.hungerModel()
+    -- 2 Dec 2026, 84_CrewHunger (King: "Realistic, 2 a day"): a meal is calories (EmpireCrewHunger.MEAL_KCAL, half a day's),
+    -- not a piece, and the food lasts by calories for the whole crew. The pieces stay beside: items, itemsAvg, awayItems.
+    local H = EmpireCrewHunger
+    if type(fd.model) == "table" and fd.model.realistic and isFn(H, "meals") then
+        fd.items, fd.itemsAvg, fd.awayItems = fd.today, fd.avg, awayM
+        fd.kcalToday = T.kcal
+        fd.kcalAvg = (A.kDays > 0) and (A.kcal / A.kDays) or nil
+        fd.today = H.meals(T.kcal)
+        fd.avg = fd.kcalAvg and H.meals(fd.kcalAvg) or nil
+        fd.each = (eachKH >= 24) and (H.meals(eachK) / (eachKH / 24)) or nil
+        fd.away = H.meals(awayK)
+        fd.kcalAway = awayK
+        fd.daysLeft = nil
+        local fdays = M.foodDays(fresh)
+        if fdays then fd.stockKcal, fd.needKcal, fd.crew, fd.daysLeft = fdays.stockKcal, fdays.needKcal, fdays.crew, fdays.days end
+    end
     res.water = { today = T.drank, avg = avg(A.drank) }
     -- the header's top goods a day (the average, or today's count before a whole day is on the books)
     local tops = {}
@@ -2242,7 +2367,9 @@ function M.flow(chains, econ)
     econ = type(econ) == "table" and econ or {}
     local f, w = econ.food or {}, econ.water or {}
     local res = { food = { perDay = f.avg, today = f.today or 0, stock = f.stock, daysLeft = f.daysLeft, near = f.near,
-                           each = f.each, away = f.away, model = f.model },
+                           each = f.each, away = f.away, model = f.model, kcalToday = f.kcalToday, kcalAvg = f.kcalAvg,
+                           stockKcal = f.stockKcal, needKcal = f.needKcal, crew = f.crew, items = f.items,
+                           itemsAvg = f.itemsAvg },
                   water = { perDay = w.avg, today = w.today or 0 }, mats = {}, out = {} }
     if type(chains) == "table" and #chains > 0 then
         local made, taken, seenIn, seenOut, outBy = {}, {}, {}, {}, {}
@@ -2616,6 +2743,17 @@ function M.handsOff(player)
     if type(v) == "table" and type(v.needs) == "table" and isFn(EmpireCrewSleep, "needs") then   -- 81: the Beds line
         pcall(function() for _, n in ipairs(EmpireCrewSleep.needs()) do v.needs[#v.needs + 1] = n end end)
     end
+    -- 84_CrewHunger: how long the food lasts, first (a card below FOOD_CARD_DAYS, else a line)
+    if type(v) == "table" and type(v.needs) == "table" then
+        local ok, c = pcall(M.foodCard, player)
+        if ok and type(c) == "table" then
+            if c.need then table.insert(v.needs, 1, c.need)
+            elseif c.line then
+                v.sections = type(v.sections) == "table" and v.sections or {}
+                table.insert(v.sections, 1, { title = "Food", lines = { c.line } })
+            end
+        end
+    end
     return v
 end
 
@@ -2649,6 +2787,7 @@ function M.foodWords(f, crew)
     if (tonumber(m.perDay) or 0) <= 0 then
         return "NPC Crew's needs are switched off (sandbox NeedsRateMult 0): the crew never get hungry, so they eat nothing."
     end
+    if m.realistic then return M.kcalWords(f, m, crew) end
     local s = {}
     if (tonumber(f.away) or 0) == 0 then
         s[#s + 1] = "The crew only get hungry while near you: NPC Crew stops a member's hunger while out of range."
@@ -2668,6 +2807,67 @@ function M.foodWords(f, crew)
     return table.concat(s, " ")
 end
 
+-- the hover words with 84_CrewHunger: meals by calories, what was eaten this week, how long the base's food lasts
+function M.kcalWords(f, m, crew)
+    local s = {}
+    s[#s + 1] = "Each crew member eats " .. fmt1(m.perDay) .. " meals a day (" .. M.kcalText(m.kcalDay) .. ", "
+        .. M.kcalText(m.mealKcal) .. " a meal), counted by the calories of what they eat: a pot of stew feeds several meals."
+    if f.kcalAvg then
+        s[#s + 1] = "Eaten: " .. M.kcalText(f.kcalAvg) .. " a day this week, " .. M.kcalText(f.kcalToday or 0) .. " today"
+            .. (f.itemsAvg and (" (" .. fmt1(f.itemsAvg) .. " food items a day)") or "") .. "."
+    else
+        s[#s + 1] = "Eaten today: " .. M.kcalText(f.kcalToday or 0) .. "."
+    end
+    if (tonumber(f.away) or 0) == 0 then
+        s[#s + 1] = "The crew only get hungry while near you: NPC Crew stops a member's hunger while out of range."
+        if f.near then s[#s + 1] = "This week they were near you " .. floor(f.near * 100 + 0.5) .. "% of the time." end
+    end
+    if f.each then s[#s + 1] = "Measured near you: " .. fmt1(f.each) .. " meals a day each." end
+    crew = tonumber(f.crew) or tonumber(crew)
+    if crew and crew > 0 then
+        local day = crew * (tonumber(m.kcalDay) or 0)
+        local line = "All " .. crew .. " eat " .. M.kcalText(day) .. " a day"
+        if tonumber(f.stockKcal) and day > 0 then
+            line = line .. "; the food in the base (" .. M.kcalText(f.stockKcal) .. ") lasts about "
+                .. fmt1(f.stockKcal / day) .. " days"
+        end
+        s[#s + 1] = line .. "."
+    end
+    return table.concat(s, " ")
+end
+
+-- ---------- the Hands off food card (2 Dec 2026, 84_CrewHunger) ----------
+-- "Food for N days": the calories of the food the crew eat in storage over what the whole crew eat a day. Below
+-- FOOD_CARD_DAYS it needs you ({ need = card }: Best jobs puts more of the crew on food); below FOOD_RED_DAYS the card is
+-- red (tone "bad"). Otherwise one line in a "Food" section ({ line = ... }). nil without 84_CrewHunger or with no crew.
+local function daysWord(d) local t = fmt1(d); return t .. ((t == "1") and " day" or " days") end
+function M.foodCard(player)
+    local fd = M.foodDays(false)
+    if type(fd) ~= "table" then return nil end
+    local crew = tonumber(fd.crew) or 0
+    if crew <= 0 then return nil end
+    if (tonumber(fd.needKcal) or 0) <= 0 then
+        return { line = { label = "Food", value = "NPC Crew's needs are off: the crew don't eat", tone = "dim" } }
+    end
+    if not fd.stockKcal then
+        return { line = { label = "Food", value = "storage not read yet", tone = "dim" } }
+    end
+    local d = tonumber(fd.days) or 0
+    local eat = "the crew of " .. crew .. " eat " .. M.kcalText(fd.needKcal) .. " a day"
+    local text
+    if fd.stockKcal <= 0 then text = "No food for the crew in storage: " .. eat .. "."
+    else text = "Food for " .. daysWord(d) .. ": " .. M.kcalText(fd.stockKcal) .. " in storage, " .. eat .. "." end
+    if d < CFG.FOOD_CARD_DAYS then
+        local tip = "Each crew member eats 2 meals a day (" .. M.kcalText(fd.needKcal / crew) .. "). Counted: the food the crew"
+            .. " may eat in your Empire base's storage (no rotten or raw food), by its calories. Best jobs puts more of the"
+            .. " crew on food jobs."
+        return { need = { text = text, tip = tip, fix = M.plannerStep(), tone = (d < CFG.FOOD_RED_DAYS) and "bad" or nil,
+                          key = "food" } }
+    end
+    return { line = { label = "Food", value = "for " .. daysWord(d) .. " (" .. M.kcalText(fd.stockKcal) .. " in storage, "
+        .. eat .. ")", tone = "text" } }
+end
+
 -- ---------- the header and row text (also what the tests read) ----------
 local function headerLines(t)
     local f = t.food or {}
@@ -2679,11 +2879,24 @@ local function headerLines(t)
         if (t[k[1]] or 0) > 0 then parts[#parts + 1] = t[k[1]] .. k[2] end
     end
     local l1 = "Crew " .. t.crew .. ":  " .. table.concat(parts, ",  ")
-    local food = "Food: " .. (f.today or 0) .. " meals today"
-        .. (f.avg and (", " .. fmt1(f.avg) .. " a day (7-day" .. (why and ("; " .. why) or "") .. ")")
-            or (why and (" (" .. why .. ")") or ""))
-        .. (f.stock and (",  " .. f.stock .. " food items in storage") or ",  storage not read yet")
-        .. (f.daysLeft and (" = about " .. fmt1(f.daysLeft) .. " days") or "")
+    local m = type(f.model) == "table" and f.model or nil
+    local food
+    if m and m.realistic then
+        -- 84_CrewHunger: meals by calories (a meal is half a day's), the food in storage in days for the whole crew
+        local tail = why and ("; " .. why) or ""
+        local per = fmt1(f.avg or f.today or 0)
+        food = "Food: " .. per .. ((per == "1") and " meal a day" or " meals a day")
+            .. (f.avg and (" (7-day" .. tail .. ")") or (" (today so far" .. tail .. ")"))
+            .. ((f.stockKcal == nil) and ",  storage not read yet"
+                or (",  " .. (f.daysLeft and ("food for about " .. fmt1(f.daysLeft) .. " days ") or "")
+                    .. "(" .. M.kcalText(f.stockKcal) .. " in storage)"))
+    else
+        food = "Food: " .. (f.today or 0) .. " meals today"
+            .. (f.avg and (", " .. fmt1(f.avg) .. " a day (7-day" .. (why and ("; " .. why) or "") .. ")")
+                or (why and (" (" .. why .. ")") or ""))
+            .. (f.stock and (",  " .. f.stock .. " food items in storage") or ",  storage not read yet")
+            .. (f.daysLeft and (" = about " .. fmt1(f.daysLeft) .. " days") or "")
+    end
     local tops = {}
     for _, tp in ipairs(t.top or {}) do tops[#tops + 1] = fmt1(tp.perDay) .. " " .. tp.label end
     local w = t.water or {}
