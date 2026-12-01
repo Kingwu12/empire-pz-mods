@@ -379,7 +379,7 @@ local function seedBooks()
   E.noteJob(charles, {output = "Base.Venison", count = 2, inputs = {}}, "hunting")
   DAY = 10
   E.noteAte(mia, "Base.CannedBeans")
-  E.noteDrank(mia); E.noteDrank(ruby)
+  E.noteDrank(mia, nil, 0.84); E.noteDrank(ruby, nil, 0.5)   -- measured (84_CrewThirst): litres
   E.noteJob(ruby, {output = "SWMG.762x51_Bullet", count = 10, inputs = {}}, "reloading")
 end
 reset()
@@ -391,7 +391,9 @@ local inp = ec.inputs
 expect("D inputs: food by item, most eaten first", inp[1].label == "Beans" and inp[2].label == "Soup" and inp[3].label == "food (kind not seen)",
   (inp[1] or {}).label .. "/" .. tostring((inp[2] or {}).label))
 expect("D beans: 1 today, 2.5 a day", inp[1].today == 1 and near(inp[1].avg, 2.5), tostring(inp[1].avg))
-expect("D water: 2 today, 4 a day", inp[4].kind == "water" and inp[4].today == 2 and near(inp[4].avg, 4), inp[4].label)
+expect("D water in litres: 1.34 l today (two measured drinks), 4.8 l a day (older drinks without litres at NPC Crew's 1.2 l)",
+  inp[4].kind == "water" and near(inp[4].today, 1.34) and near(inp[4].avg, 4.8) and inp[4].label == "Water (litres)"
+  and ec.water.drinks == 2 and near(ec.water.today, 1.34) and near(ec.water.avg, 4.8), inp[4].label)
 expect("D materials: ripped sheets, 2 a day", inp[5].kind == "material" and inp[5].label == "Ripped Sheets" and near(inp[5].avg, 2))
 local out = ec.outputs
 expect("D outputs per trade, biggest first", out[1].label == "5.56 Round" and out[1].trade == "Reloading" and near(out[1].avg, 30)
@@ -457,7 +459,7 @@ expect("E totals: 6 crew, 2 working, 1 done, 1 needs you, 1 unwell, 1 out of ran
 h1, hf, h3 = E.headerLines(tot)
 expect("E header line 1: working, done for today, needs you, then the rest", h1 == "Crew 6:  2 working,  1 done for today,  1 needs you,  1 unwell,  1 out of range", h1)
 expect("E header food line", hf == "Food: 1 meals today, 3.5 a day (7-day),  14 food items in storage = about 4 days", hf)
-expect("E header top goods and water", h3 == "Top goods a day: 30 5.56 Round,  2 Bandage,  1 Venison     Water: 2 drinks today, 4 a day", h3)
+expect("E header top goods and water", h3 == "Top goods a day: 30 5.56 Round,  2 Bandage,  1 Venison     Water: 1.3 l today, 4.8 l a day", h3)
 
 -- ===================== F. a failing NPC Crew call gives a reason, not an error =====================
 BanditsNPC.Production.GetStationType = function() error("npc broke") end
@@ -973,7 +975,7 @@ local function flowCases()
   chk("... without NPC Crew's rules, any food", Em.foodStock(true) == 24, Em.foodStock(true))
   -- the Stock tab has no row per kind of food
   local sr = Em.stockRows(nil, {outputs = {}, inputs = {{kind = "food", ft = "Base.Lollipop", label = "Lollipop", avg = 2},
-    {kind = "water", ft = "water", label = "Water (drinks)", avg = 4}, {kind = "material", ft = "Base.Nails", label = "Nails", avg = 1}}})
+    {kind = "water", ft = "water", label = "Water (litres)", avg = 4}, {kind = "material", ft = "Base.Nails", label = "Nails", avg = 1}}})
   chk("the Stock tab: materials, never a lollipop", #sr == 1 and sr[1].label == "Nails", #sr)
   -- the chains as 75 gives them
   local function st(key, label, kind, o)

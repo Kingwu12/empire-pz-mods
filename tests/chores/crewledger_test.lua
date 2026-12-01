@@ -228,7 +228,8 @@ expect("E ... and one older than the books keep goes nowhere", L.state().days["1
 -- ===================== F. the rows =====================
 -- a week of books: Ana fishes 4 bass a day and the crew eat 3 of them; Ben logs 6 a day and Carl saws 4 into 8 planks;
 -- Gus scavenges 1 lollipop a day and the crew eat 2; nails come 1 a day and Carl's bench takes 5; Fran carries 12
--- drinks of water a day and the crew drink 10
+-- drinks of water a day (kept in NPC Crew's 1.2 l drinks: 14.4 l) and the crew drink 10 of 0.84 l (84_CrewThirst measures
+-- each drink in litres)
 local function week(from, to, opts)
   opts = opts or {}
   for k = from, to do
@@ -242,7 +243,7 @@ local function week(from, to, opts)
     E.noteJob(gus, {name = "Salvage Scrap Metal", output = "Base.Nails", count = 1, inputs = {}}, "salvage", zombie(gus))
     E.noteJob(carl, {name = "Crate", output = "Base.Crate", count = 1, inputs = {["Base.Nails"] = 5}}, "carpentry", zc)
     if not opts.dry then L.gathered(fran, "water", "water", 12) end
-    for _ = 1, 10 do E.noteDrank(fran) end
+    for _ = 1, 10 do E.noteDrank(fran, nil, 0.84) end
     local r = E.state().days[tostring(k)]
     r.hrs, r.crewH, r.nearH = 24, 24 * 12, 24 * 4
   end
@@ -287,8 +288,10 @@ local nails = by["Base.Nails"]
 expect("F nails: a bench takes 5, 1 comes in, 4 in stock: short, 1 day left, red", nails.state == "short" and near(nails.days, 1)
   and nails.tone == "bad" and nails.alarm)
 local water = by["water"]
-expect("F water: carried 12 drinks, 10 drunk; no state (wells and lakes are free)", near(water.inD, 12) and water.state == nil
-  and water.parts[1].key == "drunk" and water.label == "Water (drinks)")
+expect("F water in litres: carried 14.4 l (12 drinks of 1.2 l), 8.4 l drunk; no state (taps, wells and rain are free)",
+  near(water.inD, 14.4) and near(water.outD, 8.4) and water.state == nil
+  and water.parts[1].key == "drunk" and near(water.parts[1].v, 8.4) and water.label == "Water (litres)",
+  tostring(water.inD) .. " " .. tostring(water.outD))
 expect("F a bench good: Planks, Logs 4 -> 8, its stock", (function()
   for _, b in ipairs(mdl.bench) do
     if b.key == "Base.Plank" then return near(b.madeD, 8) and b.inputs[1].label == "Log" and near(b.inputs[1].v, 4) and b.stock == 30 end

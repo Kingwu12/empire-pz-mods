@@ -1955,8 +1955,48 @@ local function scFood(src, src76)
   return r
 end
 
+-- (2 Dec 2026) 84_CrewThirst's water card: the same read sums each type's clean drinking water in litres (e.water,
+-- EmpireCrewThirst.itemLitres), every piece; 84's stock adds those up. No second pass over the boxes.
+local function scWater(src, src84)
+  boot(src)
+  EmpireCrewThirst = nil
+  local f84 = type(SRC4) == "string" and SRC4 ~= "" and load(src84 or SRC4, "84_CrewThirst") or nil
+  local okL, errL = false, "not loaded"
+  if f84 then okL, errL = pcall(f84) end
+  local r = {loaded = okL and type(EmpireCrewThirst) == "table", info = tostring(errL)}
+  if not r.loaded then return r end
+  local function bottle(c, ft, litres, fluid, k)
+    for _ = 1, k do
+      put(c, ft, 1, {cat = "Water", fl = {a = litres, t = fluid},
+        getFluidContainer = function(self)
+          local fl = self.fl
+          return {getAmount = function() return fl.a end,
+                  getPrimaryFluid = function() return {getFluidTypeString = function() return fl.t end} end}
+        end})
+    end
+  end
+  bottle(BOX, "Base.WaterBottle", 0.8, "Water", 600)          -- past the 500 references kept for a type
+  bottle(BOX2, "Base.WaterBottle", 0.5, "Water", 1)
+  bottle(BOX2, "Base.PopBottle", 1.0, "CarbonatedWater", 1)
+  bottle(BOX2, "Base.BleachBottle", 1.5, "Bleach", 2)         -- not water: not counted
+  bottle(BOX2, "Base.WaterPot", 0, "Water", 1)                -- empty: nothing
+  put(BOX2, "Base.Nails", 50)                                 -- holds no fluid
+  local _, z = npc("Sam Smith", {st = "smithing", plan = {{name = "Cut Small Sheets", target = 100}}})
+  at(3, 9)
+  local bc = settle(z) or M.baseFor(z)
+  local wb, pop = bc.byType["Base.WaterBottle"], bc.byType["Base.PopBottle"]
+  r.read = bc.water == true and wb and near(wb.water, 600 * 0.8 + 0.5, 1e-6) and pop and near(pop.water, 1.0)
+    and bc.byType["Base.BleachBottle"].water == nil and bc.byType["Base.WaterPot"].water == nil
+    and bc.byType["Base.Nails"].water == nil
+  local st = EmpireCrewThirst.stock(true)
+  r.sum = st.read == true and near(st.bottlesL, 481.5, 1e-6) and near(st.litres, 481.5, 1e-6) and st.endless == false
+  r.info = tostring(wb and wb.water) .. " " .. tostring(pop and pop.water) .. " " .. tostring(st.bottlesL)
+  EmpireCrewThirst = nil
+  return r
+end
+
 return {oneRead = scOneRead, slices = scSlices, mid = scMid, same = scSame, lost = scLost, bad = scBad, past = scPast,
-  food = scFood}
+  food = scFood, water = scWater}
 end)()
 local fdr = R.food()
 expect("R food: 76 loads beside 75 (4th argument)", fdr.loaded)
@@ -2107,6 +2147,17 @@ expect("L mutation: empty squares spend the station budget -> the big-base check
 expect("L mutation: the hourly pass reads the base again (in one go) -> the one-read check fails",
   not R.oneRead(mutate("\n        local bc = BC[k]\n        if bc and bc.hour == hourNow() and not READS[k] then",
     "\n        local bc = BC[k]\n        bc = M.scanBase(g.site, player or player0()); if bc then")).ok)
+local wtr = R.water()
+expect("R water: 84_CrewThirst loads beside 75 (5th argument)", wtr.loaded, wtr.info)
+expect("R water: the read sums each type's clean water in litres, every piece (600 bottles past 500 references); bleach, an empty pot and nails count nothing",
+  wtr.read, wtr.info)
+expect("R water: 84's stock adds up the reads' litres", wtr.sum, wtr.info)
+expect("L mutation: the read sums no water -> the water read check fails",
+  not R.water(mutate("                if l and l > 0 then e.water = (num(e.water) or 0) + l end\n", "")).read)
+expect("L mutation: water counted whatever the fluid -> the bleach check fails",
+  not R.water(nil, mutate('if t ~= "Water" and t ~= "CarbonatedWater" then return end', "", SRC4)).read)
+expect("L mutation: 84's stock leaves the reads' bottles out -> the stock check fails",
+  not R.water(nil, mutate("st.bottlesL = st.bottlesL + (tonumber(e.water) or 0)", "st.bottlesL = st.bottlesL", SRC4)).sum)
 expect("L mutation: the 6000-item cap back -> the past-6000 count check fails",
   not R.past(mutate("    local function readItem(src, it)\n", "    local function readItem(src, it)\n        if bc.reads >= 6000 then return end\n")).all)
 expect("L mutation: references for every item (no REFS_EACH) -> the references check fails",

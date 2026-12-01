@@ -16,9 +16,9 @@
 --     BanditsNPC.Persistence.Consumed a bundle of logs stacked in the wood yard ("holzplatz", ForestJob.lua:4574 and
 --                                     :4613), the forester's own trip and the wood yard's carry spells (82) alike
 --     BanditsNPC.Water.PourInto       the water carrier filling a barrel (Programs.lua:7609, Water.lua:3141; the
---                                     poured amount measured in the barrel, booked in drinks of NPC Crew's 1.2 l,
---                                     Routine.lua:1848) and the animal keeper's milk barrel (only "milk"). Troughs and
---                                     the cook's pot are not gathering.
+--                                     poured amount measured in the barrel, kept in drinks of NPC Crew's 1.2 l,
+--                                     Routine.lua:1847, and shown in litres) and the animal keeper's milk barrel (only
+--                                     "milk"). Troughs and the cook's pot are not gathering.
 --     BanditsNPC.Livestock.NestCollect eggs put straight into the crate or left at its door (LivestockEggs.lua:918);
 --                                     eggs carried in the bag are booked when they are put in the crate (MoveItem).
 --   EmpireCrewEconomy.noteJob is wrapped as a decorator (its body untouched): a batch with no materials on a scavenging
@@ -60,7 +60,7 @@ for k, v in pairs({
     SHORT_DAYS = 3,        -- a good that lasts this many days or less is short (red)
     STEADY = 0.05,         -- a day's net within this much (or STEADY_SHARE of the flow) is steady
     STEADY_SHARE = 0.05,
-    L_PER_DRINK = 1.2,     -- litres in one of NPC Crew's drinks (Routine.lua:1848)
+    L_PER_DRINK = 1.2,     -- litres in one of NPC Crew's drinks (Routine.lua:1847): the unit gathered water is kept in
     ROLE_MS = 10000,       -- a crate's role is asked again after this long
 }) do
     if L.CFG[k] == nil then L.CFG[k] = v end
@@ -527,7 +527,11 @@ local function addDay(G, O, r, m)
     end
     for job, per in pairs(type(r.got) == "table" and r.got or {}) do
         if type(per) == "table" then
-            for ft, n in pairs(per) do n = num(n); if n and n > 0 then bump(g(ft).job, tostring(job), n) end end
+            for ft, n in pairs(per) do
+                n = num(n)
+                if n and ft == "water" then n = n * CFG.L_PER_DRINK end   -- kept in drinks, shown in litres
+                if n and n > 0 then bump(g(ft).job, tostring(job), n) end
+            end
         end
     end
     local free = (m and type(m.free) == "table") and m.free or {}
@@ -579,7 +583,10 @@ local function addDay(G, O, r, m)
             if rest > 0.0001 then local x = g(ft); x.used = x.used + rest end
         end
     end
-    local dr = num(r.drank) or 0
+    -- water drunk in litres (84_CrewThirst measures each drink; 76's litresOf counts an older drink as 1.2 l)
+    local Ec = EmpireCrewEconomy
+    local dr = (type(Ec) == "table" and type(Ec.litresOf) == "function") and (num(Ec.litresOf(r)) or 0)
+        or (num(r.drank) or 0) * CFG.L_PER_DRINK
     if dr > 0 then local x = g("water"); x.drank = x.drank + dr end
 end
 
@@ -815,7 +822,7 @@ function L.model(data)
         row.group = "food"
         row.meals = { avg = num(f.avg), today = num(f.today) or 0 }
         if real then
-            -- the row counts pieces (what comes in, the stock, the bar), so its name says so, as water's says drinks
+            -- the row counts pieces (what comes in, the stock, the bar), so its name says so, as water's says litres
             row.meals, row.kcal, row.label = real.meals, real, "All food (pieces)"
             if row.state ~= "up" then
                 local days = real.days
@@ -835,7 +842,7 @@ function L.model(data)
         local xa, xt = GA[ft], GT[ft]
         if ft ~= "?" and (freeOf(xa) + freeOf(xt)) > 0 then
             local row = rowOf(ft, xa, xt, nd, stockOf(read, ft), { noState = ft == "water" })
-            if ft == "water" then row.label = "Water (drinks)"
+            if ft == "water" then row.label = "Water (litres)"
             elseif ft == "milk" then row.label = "Milk (litres)" end
             row.group = isFood[ft] and "food" or ((ft == "water") and "water" or (isFuel(ft) and "fuel" or "good"))
             res.free[#res.free + 1] = row

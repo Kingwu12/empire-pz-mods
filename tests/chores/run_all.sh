@@ -70,12 +70,14 @@ run crewrestock $Q/69_CrewRestock.lua tests/chores/crewrestock_test.lua $Q/63_Cr
 run crewtools  $Q/69_CrewRestock.lua tests/chores/crewtools_test.lua $Q/63_CrewAutoJobs.lua
 run woodyard   $Q/82_CrewWoodYard.lua tests/chores/woodyard_test.lua $Q/76_CrewEconomy.lua
 run crewwork   $Q/75_CrewWork.lua tests/chores/crewwork_test.lua $Q/62_CrewReloader.lua
-run crewpipes  $Q/75_CrewWork.lua tests/chores/crewpipes_test.lua $Q/62_CrewReloader.lua $Q/76_CrewEconomy.lua
+run crewpipes  $Q/75_CrewWork.lua tests/chores/crewpipes_test.lua $Q/62_CrewReloader.lua $Q/76_CrewEconomy.lua \
+    $Q/84_CrewThirst.lua
 run crewecon   $Q/76_CrewEconomy.lua tests/chores/crewecon_test.lua $Q/78_CrewEconomyUI.lua $Q/84_CrewLedger.lua
 run crewcatchup $Q/81_CrewCatchUp.lua tests/chores/crewcatchup_test.lua $Q/75_CrewWork.lua $Q/62_CrewReloader.lua \
-    $Q/76_CrewEconomy.lua $Q/84_CrewHunger.lua
+    $Q/76_CrewEconomy.lua $Q/84_CrewHunger.lua $Q/84_CrewThirst.lua
 run crewawaywork $Q/84_CrewAwayWork.lua tests/chores/crewawaywork_test.lua $Q/76_CrewEconomy.lua
 run crewhunger $Q/84_CrewHunger.lua tests/chores/crewhunger_test.lua $Q/76_CrewEconomy.lua
+run crewthirst $Q/84_CrewThirst.lua tests/chores/crewthirst_test.lua $Q/76_CrewEconomy.lua
 run crewui     $Q/78_CrewEconomyUI.lua tests/chores/crewui_test.lua $Q/76_CrewEconomy.lua $Q/63_CrewAutoJobs.lua \
                tests/chores/npccrew_standin.lua $Q/84_CrewLedger.lua
 run crewledger $Q/84_CrewLedger.lua tests/chores/crewledger_test.lua $Q/76_CrewEconomy.lua

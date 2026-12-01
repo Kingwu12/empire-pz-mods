@@ -207,6 +207,7 @@ M.PREFER = { reloading = { "5.56x45mm (Marz)", "7.62x51mm (Marz)" } }
 M.PAUSE = {
     workdone   = { text = "Done for today -- work points are spent. More tomorrow.", word = "points spent" },
     workhungry = { text = "Too hungry to work -- needs a meal first.", word = "too hungry" },
+    workthirsty = { text = "Too thirsty to work -- needs water first.", word = "too thirsty" },
     worktired  = { text = "Too tired to work -- needs sleep first.", word = "too tired" },
     workoff    = { text = "Crew work days are off (Empire menu).", word = "work days off" },
     workshort  = { text = "Short of materials -- the base has too little for these lines.", word = "short of materials" },
@@ -1202,7 +1203,9 @@ local ticking, onTick = false, nil
 local replay   -- below (after indexAdd)
 -- food (2 Dec 2026, 84_CrewHunger): the read sums the calories the crew may eat of each food type (e.food, e.kcal), by
 -- 76_CrewEconomy's own rule (kcalIfEaten: NPC Crew's FoodRules.MayEat, then the piece's calories as it is now), so the
--- Hands off food card and Best jobs read the food in calories from this read instead of walking the boxes again
+-- Hands off food card and Best jobs read the food in calories from this read instead of walking the boxes again.
+-- water (2 Dec 2026, 84_CrewThirst): the same read sums the clean drinking water in each type's items (e.water, litres;
+-- EmpireCrewThirst.itemLitres: a table read for a type that holds no fluid), for the Hands off water card
 local FOODT = {}   -- full type -> is it food (instanceof Food), once known
 
 -- a read of a base: the crew part at once (a few members); the base area's squares, their boxes, the sorter's bins
@@ -1211,6 +1214,8 @@ local function newRead(site, player, sync)
     M._scans = (M._scans or 0) + 1
     local Ec = EmpireCrewEconomy
     local kcalOf = (type(Ec) == "table" and type(Ec.kcalIfEaten) == "function") and Ec.kcalIfEaten or nil
+    local Th = EmpireCrewThirst
+    local waterOf = (type(Th) == "table" and type(Th.itemLitres) == "function") and Th.itemLitres or nil
     local B = BanditsNPC
     local St, Base = B and B.Storage, B and B.Base
     local P = pipeData() or { marks = {} }
@@ -1219,6 +1224,7 @@ local function newRead(site, player, sync)
     local r = { bc = bc, site = site, player = player, sync = sync == true, phase = "done", cbs = {}, adds = {},
         took = {}, ms = 0, ticks = 0, worst = 0 }
     bc.kcal = kcalOf ~= nil   -- food types carry e.food, e.kcal
+    bc.water = waterOf ~= nil   -- types holding clean water carry e.water (litres)
     pcall(function() bc.zone = Base.Zone(site) end)
     if not bc.zone then return r end
     local claims, data = {}, {}
@@ -1321,6 +1327,10 @@ local function newRead(site, player, sync)
                     pcall(function() k = tonumber(kcalOf(it)) or 0 end)
                     e.food, e.kcal = true, (num(e.kcal) or 0) + k
                 end
+            end
+            if waterOf then
+                local l = waterOf(it, ft)   -- never throws
+                if l and l > 0 then e.water = (num(e.water) or 0) + l end
             end
             if #e.refs < PC.REFS_EACH and bc.refs < PC.MAX_REFS then
                 e.refs[#e.refs + 1] = { s = src, it = it, u = u }
@@ -3451,7 +3461,8 @@ end
 local function blockCode(b, m)
     if not M.isOn() then return "workoff" end
     local nd = needsOf(b)
-    if nd.hunger >= CFG.STARVING or nd.thirst >= CFG.STARVING then return "workhungry" end
+    if nd.hunger >= CFG.STARVING then return "workhungry" end
+    if nd.thirst >= CFG.STARVING then return "workthirsty" end
     if nd.fatigue >= CFG.EXHAUSTED then return "worktired" end
     return nil
 end
