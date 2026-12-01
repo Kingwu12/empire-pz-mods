@@ -1085,6 +1085,165 @@ local function probeFlow(src)
   return ok and res
 end
 
+-- ===================== U. the food line says why it is low (1 Dec 2026) =====================
+-- King: "it just doesnt look sright beacuse right now wit like over a dozen crew its showing consuming0.8 food a day".
+-- NPC Crew's own numbers (3.14.93.1): hunger 1.2 a game hour x NeedsRateMult (shared/BanditsNPCNeeds.lua:34, :481), a meal
+-- at GetCritical() 70 (shared/BanditsNPCRoutine.lua:685), and no hunger without a body (BodySeen). The books now note who
+-- is near you every game hour, and the food line says so.
+local function foodCases(src, src2, report)
+  local keepSO = getSandboxOptions
+  local function needs(N) BanditsNPC.Needs = N or {Rate = {hunger = 1.2}, GetCritical = function() return 70 end} end
+  local function crewOf(nn, nearN)
+    local list = {}
+    for i = 1, nn do
+      local b = {npcUid = "u-c" .. i, fullname = "Crew " .. i, program = {name = "NPCWork"}}
+      list[i] = {b = b, z = (i <= nearN) and z(b) or nil}
+    end
+    return list
+  end
+  local Em
+  local function sampleDay(k, hrs, meals, awayMeals)
+    DAY = k
+    for _ = 1, hrs do Em.noteHour() end
+    for _ = 1, meals do Em.noteAte(nil, "Base.CannedBeans") end
+    for _ = 1, (awayMeals or 0) do Em.noteAte(nil, "Base.CannedBeans", true) end
+  end
+  local function hasShe(s) s = " " .. tostring(s) .. " "; return s:find("[^%a][Ss]he[^%a]") or s:find("[^%a][Hh]ers?[^%a]") end
+  local ok, err = pcall(function()
+    -- 1. NPC Crew's hunger as numbers
+    reset(src, src2)
+    Em = EmpireCrewEconomy
+    report("no NPC Crew needs: no model, no words", Em.hungerModel() == nil and Em.foodWords({near = 0.2}, 14) == "")
+    needs()
+    local m = Em.hungerModel()
+    report("the default: 1.2 a game hour, a meal at 70, about every 2.4 days", m and near(m.perDay, 1.2 * 24 / 70)
+      and near(m.every, 70 / 28.8) and m.mult == 1 and Em.fmt1(m.every) == "2.4", m and m.every)
+    getSandboxOptions = function() return {getOptionByName = function(_, nm)
+      if nm == "BanditsNPC.NeedsRateMult" then return {getValue = function() return 0.5 end} end end} end
+    m = Em.hungerModel()
+    report("the live sandbox NeedsRateMult (0.5): every 4.9 days", m and m.mult == 0.5 and Em.fmt1(m.every) == "4.9", m and m.every)
+    BanditsNPC.OptStore = function() return {NeedsRateMult = 2} end
+    m = Em.hungerModel()
+    report("a world rule in NPC Crew's OptStore wins (2): every 1.2 days", m and m.mult == 2 and Em.fmt1(m.every) == "1.2", m and m.mult)
+    BanditsNPC.OptStore = function() return {NeedsRateMult = 9} end
+    report("NeedsRateMult kept to 0..5 like NPC Crew", Em.hungerModel().mult == 5)
+    BanditsNPC.OptStore = function() return {NeedsRateMult = 0} end
+    m = Em.hungerModel()
+    report("NeedsRateMult 0: no meals, no 'every'", m.perDay == 0 and m.every == nil)
+    report("... the reason says the needs are off", Em.foodWhy({model = m, near = 0.9}) == "NPC Crew's needs are off"
+      and Em.foodWords({model = m}, 14):find("switched off", 1, true) == 22, Em.foodWords({model = m}, 14))
+    BanditsNPC.OptStore = nil
+    getSandboxOptions = keepSO
+
+    -- 2. the hourly sample: who is near you (Squad.Collect: a body that is not away), from the hourly hook
+    reset(src, src2)
+    Em = EmpireCrewEconomy
+    needs()
+    fire("EveryHours")
+    local r = Em.state().days["10"]
+    report("the hourly hook samples the crew: 6 on the roster, 5 near you (Zoe is out of range)", r.hrs == 1 and r.crewH == 6
+      and r.nearH == 5, tostring(r.hrs) .. "/" .. tostring(r.crewH) .. "/" .. tostring(r.nearH))
+    report("... and says NPC Crew's hunger once", lastLine("NPC Crew hunger:") == "[EmpireCrewEconomy] NPC Crew hunger: 1.2 a game hour"
+      .. " x NeedsRateMult 1, a meal at 70: each member near you eats about once every 2.4 days; 5 of 6 crew near you this hour",
+      lastLine("NPC Crew hunger:"))
+    fire("EveryHours")
+    local said = 0
+    for _, l in ipairs(lines) do if l:find("NPC Crew hunger:", 1, true) then said = said + 1 end end
+    report("... once a session, not every hour", said == 1 and Em.state().days["10"].hrs == 2, said)
+    mp = true
+    report("multiplayer: no sample", Em.noteHour() == false and Em.state().days["10"].hrs == 2)
+    mp = false
+    local keepQ = BanditsNPC.Squad
+    BanditsNPC.Squad = {Collect = function() error("squad broke") end}
+    report("a broken crew list: no sample, no error", Em.noteHour() == false and pcall(fire, "EveryHours")
+      and Em.state().days["10"].hrs == 2)
+    BanditsNPC.Squad = keepQ
+
+    -- 3. King's case: 14 crew, 3 of them near you; a part day (the first), six whole days, today so far
+    reset(src, src2)
+    Em = EmpireCrewEconomy
+    needs()
+    crew = crewOf(14, 3)
+    sampleDay(3, 5, 3)
+    for k = 4, 9 do sampleDay(k, 24, (k == 6) and 2 or 1) end
+    sampleDay(10, 6, 0)
+    local ec = Em.economy(7)
+    local f = ec.food
+    report("the meals a day stay what was eaten: 10 in 7 days", ec.days == 7 and near(f.avg, 10 / 7), f.avg)
+    report("crew near you 3 of 14 of the time", near(f.near, 3 / 14), f.near)
+    report("meals a day each near you, over the whole days only: 7 / (6 days x 3)", near(f.each, 7 / 18), f.each)
+    report("no catch-up meals", f.away == 0)
+    report("the short reason", Em.foodWhy(f) == "crew near you 21% of the time", Em.foodWhy(f))
+    local _, hf = Em.headerLines(Em.totals(Em.workerRows(), ec))
+    report("the header food line says it", hf == "Food: 0 meals today, 1.4 a day (7-day; crew near you 21% of the time),  14 food"
+      .. " items in storage = about 9.8 days", hf)
+    local words = Em.foodWords(f, 14)
+    report("the hover says it in full", words == "The crew only get hungry while near you: NPC Crew stops a member's hunger while"
+      .. " out of range. This week they were near you 21% of the time. Near you, each eats about once every 2.4 days (measured:"
+      .. " 0.4 meals a day each). All 14 at home eat about 5.4 meals a day; the food in the base lasts about 2.6 days with"
+      .. " everyone home.", words)
+    report("player text never says she or her", not hasShe(words) and not hasShe(Em.foodWhy(f)) and not hasShe(hf))
+    local fl = Em.flow(nil, ec)
+    report("the Economy tab's food line carries the reason", near(fl.food.near, 3 / 14) and near(fl.food.each, 7 / 18)
+      and fl.food.away == 0 and fl.food.model and Em.foodWhy(fl.food) == "crew near you 21% of the time")
+    -- catch-up meals (charged for time out of range) count as meals, not as meals near you, and the reason goes
+    DAY = 7; Em.noteAte(nil, "Base.CannedBeans", true); Em.noteAte(nil, "Base.CannedBeans", true); DAY = 10
+    ec = Em.economy(7)
+    f = ec.food
+    report("catch-up meals: booked as meals, left out of meals each", near(f.avg, 12 / 7) and near(f.each, 7 / 18) and f.away == 2,
+      tostring(f.avg) .. " " .. tostring(f.each))
+    words = Em.foodWords(f, 14)
+    report("catch-up meals booked: no 'out of range' reason", Em.foodWhy(f) == nil and not words:find("only get hungry", 1, true)
+      and words:find("All 14 at home eat about 5.4 meals a day", 1, true) ~= nil, words)
+    -- the whole crew near you: no reason
+    reset(src, src2)
+    Em = EmpireCrewEconomy
+    needs()
+    crew = crewOf(14, 14)
+    for k = 4, 9 do sampleDay(k, 24, 6) end
+    DAY = 10
+    f = Em.economy(7).food
+    report("all near you: no short reason; each 6 / 14", Em.foodWhy(f) == nil and near(f.near, 1) and near(f.each, 6 / 14), f.each)
+    report("... before a whole day sampled: NPC Crew's own rate", Em.foodWords({model = Em.hungerModel()}, 14) == "The crew only get"
+      .. " hungry while near you: NPC Crew stops a member's hunger while out of range. Near you, each eats about once every 2.4"
+      .. " days. All 14 at home eat about 5.8 meals a day.", Em.foodWords({model = Em.hungerModel()}, 14))
+
+    -- 4. the window: the Food lasts tile and the Economy tab's food line
+    reset(src, src2)
+    Em = EmpireCrewEconomy
+    needs()
+    seedBooks()
+    crew[2].z, crew[3].z, crew[4].z = nil, nil, nil   -- Ruby, Charles and Hal out of range: 2 of 6 near you
+    for k = 8, 9 do DAY = k; for _ = 1, 24 do Em.noteHour() end end
+    DAY = 10
+    drawn = {}
+    getPlayerScreenWidth = function() return 1920 end   -- a 1920 x 1080 screen: the window at its widest, two columns
+    getPlayerScreenHeight = function() return 1080 end
+    Em.open(PLAYER)
+    getPlayerScreenWidth, getPlayerScreenHeight = nil, nil
+    local wn = Em.UI.instance
+    local tl = Em.UI.tiles(wn.data)
+    report("the Food lasts tile's hover says why", tl[2].tip:find("This week they were near you 33% of the time.", 1, true) ~= nil
+      and tl[2].tip:find("All 6 at home eat about", 1, true) ~= nil, tl[2].tip)
+    clickHit(wn.tabStrip, "tab", "production")
+    drawn = {}
+    wn.prodView:render()
+    report("the Economy tab's food line: the reason beside it", drew("crew near you 33% of the time") ~= nil, table.concat(drawn, " | "))
+    report("... and in its hover", tipHas(wn.prodView, "This week they were near you 33% of the time.") ~= nil)
+    wn:close()
+  end)
+  getSandboxOptions = keepSO
+  getPlayerScreenWidth, getPlayerScreenHeight = nil, nil
+  BanditsNPC.OptStore = nil
+  if not ok then report("the food scene runs", false, err) end
+end
+foodCases(SRC, SRC2, function(name, c, d) expect("U " .. name, c, d) end)
+local function probeFood(src, src2)
+  local bad = 0
+  local ok = pcall(foodCases, src, src2, function(_, c) if not c then bad = bad + 1 end end)
+  return ok and bad == 0
+end
+
 -- ===================== K. mutations =====================
 local function probe(src, src2)
   local ok, res = pcall(function()
@@ -1157,6 +1316,7 @@ expect("K the stock probe passes on the real source", probeStock(SRC) == true)
 expect("K the status probe passes on the real source", probeStatus(SRC) == true)
 expect("K the out-of-range probe passes on the real source", probeAway(SRC) == true)
 expect("K the Economy tab probe passes on the real source", probeFlow(SRC) == true)
+expect("K the food-reason probe passes on the real source", probeFood(SRC, SRC2) == true)
 local MUTANTS = {
   {"a refused meal is booked", "        if ate(r1) then\n", "        if true then\n"},
   {"a meal whose item wasn't seen goes uncounted", 'if #ctx.fts == 0 then M.noteAte(b, "?") end', ""},
@@ -1203,16 +1363,36 @@ local MUTANTS = {
   {"a missing station reads as a count", '(k > 0) and ("x" .. floor(k)) or "none"', '"x" .. floor(k)', 6},
   {"a member's step runs without them", "    if nxt.uid then return M.runSetup(player, nxt.uid, nxt) end\n", "", 6},
   {"the base step's answer never reaches the tab", "pcall(M.showStep, player, ok == true, tostring(msg or \"\"))", "local _ = 0", 6},
+  -- U. the food line's reason (7: 76 changed, 8: 78 changed)
+  {"the hourly crew sample never runs", "            if today then pcall(M.noteHour, today) end", "", 7},
+  {"a member out of range counts as near you", "if e.zombie and not e.away then near = near + 1 end", "near = near + 1", 7},
+  {"a part day counts for meals each", "if (tonumber(r.hrs) or 0) >= CFG.FULL_HOURS then", "if true then", 7},
+  {"catch-up meals count as meals near you", "eachM = eachM + math.max(0, sumOf(r.ate) - (tonumber(r.ateAway) or 0))",
+   "eachM = eachM + sumOf(r.ate)", 7},
+  {"meals each over the whole crew, not the ones near you", "eachH = eachH + (tonumber(r.nearH) or 0)",
+   "eachH = eachH + (tonumber(r.crewH) or 0)", 7},
+  {"a catch-up meal is not marked", "if away then r.ateAway = (tonumber(r.ateAway) or 0) + 1 end", "", 7},
+  {"the out-of-range reason with catch-up meals booked", "if f.near and f.near < CFG.NEAR_LOW and (tonumber(f.away) or 0) == 0 then",
+   "if f.near and f.near < CFG.NEAR_LOW then", 7},
+  {"NeedsRateMult left out", "local perDay = rate * mult * 24 / crit", "local perDay = rate * 24 / crit", 7},
+  {"NPC Crew's world rule ignored", 'if isFn(B, "OptStore") then', "if false then", 7},
+  {"the header food line without the reason", '" a day (7-day" .. (why and ("; " .. why) or "") .. ")")', '" a day (7-day)")', 7},
+  {"the Economy tab's food line loses the reason", "daysLeft = f.daysLeft, near = f.near,", "daysLeft = f.daysLeft, near = nil,", 7},
+  {"the hunger line said every hour", "        M._saidHunger = true\n", "", 7},
+  {"the Food lasts hover without the reason", '" meals a day." .. (fw ~= "" and (" " .. fw) or "") }', '" meals a day." }', 8},
+  {"no reason beside the food line", 'noteLong = why and (note .. "; " .. why) or nil,', "noteLong = nil,", 8},
+  {"the food line's hover without the reason", '                .. (words ~= "" and (" " .. words) or "") }', "                }", 8},
 }
 for _, mu in ipairs(MUTANTS) do
-  local base = (mu[4] == 2) and SRC2 or SRC
+  local base = (mu[4] == 2 or mu[4] == 8) and SRC2 or SRC
   local a, b2 = base:find(mu[2], 1, true)
   if not a then expect("K mutation '" .. mu[1] .. "' applies", false)
   else
     local m = base:sub(1, a - 1) .. mu[3] .. base:sub(b2 + 1)
     local res
     if mu[4] == 2 then res = probe(SRC, m) elseif mu[4] == 3 then res = probeStock(m) elseif mu[4] == 4 then res = probeStatus(m)
-    elseif mu[4] == 5 then res = probeAway(m) elseif mu[4] == 6 then res = probeFlow(m) else res = probe(m, SRC2) end
+    elseif mu[4] == 5 then res = probeAway(m) elseif mu[4] == 6 then res = probeFlow(m)
+    elseif mu[4] == 7 then res = probeFood(m, SRC2) elseif mu[4] == 8 then res = probeFood(SRC, m) else res = probe(m, SRC2) end
     expect("K mutation '" .. mu[1] .. "' is caught", res == false)
   end
 end

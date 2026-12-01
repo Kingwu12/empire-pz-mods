@@ -442,9 +442,10 @@ function UI.tiles(d)
     local fv, fc = "not read yet", C.dim
     if f.daysLeft then fv, fc = UI.daysText(f.daysLeft), daysCol(f.daysLeft)
     elseif f.stock then fv, fc = f.stock .. " items", C.text end
+    local fw = M.foodWords and M.foodWords(f, crew) or ""
     tiles[2] = { label = L[2], value = fv, col = fc,
         tip = "Food items in base storage: " .. tostring(f.stock or "not read yet") .. ". The crew eat "
-            .. M.fmt1(f.avg or f.today or 0) .. " meals a day." }
+            .. M.fmt1(f.avg or f.today or 0) .. " meals a day." .. (fw ~= "" and (" " .. fw) or "") }
     local first = nil
     for _, r in ipairs(d.stock or {}) do if r.daysLeft then first = r; break end end
     local soon = first and (", " .. UI.daysShort(first.daysLeft))
@@ -1592,10 +1593,15 @@ function UI.buildProd()
         if f.daysLeft then note, noteCol = "lasts " .. UI.daysText(f.daysLeft), daysCol(f.daysLeft)
         elseif f.stock then note, noteCol = f.stock .. " in the base", C.dim
         else note, noteCol = "storage not read yet", C.dim end
+        -- the reason beside it when there is room (crew mostly out of range), the whole of it in the hover
+        local why = M.foodWhy and M.foodWhy(f) or nil
+        local words = M.foodWords and M.foodWords(f, (d.totals or {}).crew) or ""
         inL[1] = { name = "Food", value = M.fmt1(f.perDay or f.today or 0) .. " meals", today = f.today, note = note, noteCol = noteCol,
+            noteLong = why and (note .. "; " .. why) or nil,
             tip = "Meals a day (7-day average): " .. M.fmt1(f.perDay or f.today or 0) .. "; " .. tostring(f.today or 0) .. " today."
                 .. " Food the crew eat in the base: " .. tostring(f.stock or "not read yet")
-                .. (f.daysLeft and (", about " .. UI.daysText(f.daysLeft) .. " at this rate") or "") .. "." }
+                .. (f.daysLeft and (", about " .. UI.daysText(f.daysLeft) .. " at this rate") or "") .. "."
+                .. (words ~= "" and (" " .. words) or "") }
         local w = fl.water or {}
         inL[2] = { name = "Water", value = M.fmt1(w.perDay or w.today or 0) .. " drinks", today = w.today,
             tip = "Drinks of water a day (7-day average): " .. M.fmt1(w.perDay or w.today or 0) .. "; " .. tostring(w.today or 0) .. " today." }
@@ -1684,7 +1690,8 @@ function UI.buildProd()
             local ns = T.fit(m.F, l.name, nameMax)
             p:text(ns, x + P, ty, (l.empty or l.more) and C.dim or C.text, m.F)
             local ex = x + P + T.w(m.F, ns) + 2 * G
-            if l.note and ex + T.w(m.F, l.note) <= x + P + nameMax then p:text(l.note, ex, ty, l.noteCol or C.dim, m.F) end
+            local nt = (l.noteLong and ex + T.w(m.F, l.noteLong) <= x + P + nameMax) and l.noteLong or l.note
+            if nt and ex + T.w(m.F, nt) <= x + P + nameMax then p:text(nt, ex, ty, l.noteCol or C.dim, m.F) end
             if l.list then p:text(T.fit(m.F, l.list, right - ex), ex, ty, C.dim, m.F) end
             if l.tip then p:hit(x, y, cw, lh, "line", l, l.tip) end
         end
