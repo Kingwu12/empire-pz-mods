@@ -38,6 +38,9 @@
 --      slowest link (75's bottleneck, else the first step nobody works) with its reason and, when King has something
 --      to do, its button (stepFor: the Animals tab, Best jobs, 63's forest-area tool); a trade with no chains starts
 --      with who works it.
+--   2d (1 Dec, the Hands off tab): handsOff(player) -- 79_CrewHandsOff's status as lines: its state and one sentence,
+--      what only King can do (a box to place, a pen two crew bases share, a pen with no keeper) with the button that
+--      helps, then the crates, the pens and what was filed lately; handsOffToggle(player) -- its switch.
 --   3. CONTROLS: assign(player, uid, job) -- a trade or a base job through 63_CrewAutoJobs.assignOne, the very doors
 --      the hourly auto-jobs pass uses (NPC Crew's profession switch, then bench, takeover, crate, standing order, Auto;
 --      or the base job's order), same console line and halo; setTarget / moveLine / addLine on her standing order
@@ -45,7 +48,7 @@
 --      -- a chain row's button: a member's step through runSetup, the base's own with no member, its later answer
 --      shown on the Economy tab (showStep, 78). "Best jobs" (the window's tab row, the Empire menu) is
 --      EmpireCrewPlanner.open (80_CrewPlanner).
---   4. THE WINDOW is 78_CrewEconomyUI (Crew | Economy | Stock). EmpireCrewWork.openReport(player) (the Empire menu's
+--   4. THE WINDOW is 78_CrewEconomyUI (Crew | Economy | Stock | Hands off). EmpireCrewWork.openReport(player) (the Empire menu's
 --      button) calls EmpireCrewEconomy.open, which 78 defines.
 --
 -- DESIGN: the references studied for the window are internal only and are never named in this repo.
@@ -1939,6 +1942,187 @@ function M.runStep(player, nxt)
         return false, "NPC Crew's window didn't open: " .. tostring(r1)
     end
     return r1 == true, tostring(r2 or ""), r3
+end
+
+-- ---------- the Hands off tab (79_CrewHandsOff) ----------
+-- King: "ok add the hands off section and switch now". What the crew's automation does without a click (their goods
+-- filed into the Empire store, their crates set, every pen given a keeper, trough roles and manure raking), what it
+-- needs from King, and its switch. handsOffView(status, player) turns EmpireCrewHandsOff.status into lines:
+--   { state = "on" | "off" | "missing" | "disabled" | "nocrew" | "nobase", switch (the switch can be pressed), head (one
+--     sentence: what it does now), notes = { dim lines }, needs = { { text, tip, fix } }, sections = { { title, lines =
+--     { { label, value, tone, tip } } } } }.
+-- A need is something only King can do (place a box, set up a pen two crew bases share, find a keeper); its fix is the
+-- button that helps (the Animals tab, Best jobs), or none. Nothing here writes.
+local HANDS_HEAD = {
+    on = "ON: the crew's goods go into your storage (fresh food to the fridge, meat and fish to the freezer, the rest"
+        .. " to its box), and their crates and pens are set up for you. What you set by hand stays yours.",
+    off = "OFF: the crew keep their goods in their own crates, and nothing is set up for you.",
+}
+M.HANDS_HEAD = HANDS_HEAD
+
+local function plural(n, one, many) return n .. " " .. ((n == 1) and one or (many or (one .. "s"))) end
+
+local function crateText(c)
+    if type(c) ~= "table" then return nil end
+    local at = str(c.box) or (str(c.where) and ("a box at " .. c.where)) or "a box"
+    return at .. ((c.by == "auto") and ", set for you" or ", set by you")
+end
+
+local function troughText(z)
+    if z.loaded == false then return "troughs: out of range" end
+    local w, f, n = 0, 0, 0
+    for _, t in ipairs(z.troughs or {}) do
+        if t.role == "w" then w = w + 1 elseif t.role == "f" then f = f + 1 else n = n + 1 end
+    end
+    if w + f + n == 0 then return "no troughs" end
+    local parts = {}
+    if w > 0 then parts[#parts + 1] = w .. " water" end
+    if f > 0 then parts[#parts + 1] = f .. " feed" end
+    if n > 0 then parts[#parts + 1] = n .. " not set" end
+    return "troughs: " .. table.concat(parts, ", ")
+end
+
+function M.handsOffView(st, player)
+    local v = { state = "missing", switch = false, notes = {}, needs = {}, sections = {} }
+    if type(st) ~= "table" then
+        v.head = "Hands off isn't loaded (Empire QoL's 79_CrewHandsOff)."
+        return v
+    end
+    if st.enabled == false then
+        v.state, v.head = "disabled", "Hands off is turned off in this build of Empire QoL."
+        return v
+    end
+    v.switch = true
+    v.on = st.auto ~= false
+    if str(st.why) then
+        v.state, v.head = "nocrew", "Hands off needs NPC Crew: " .. tostring(st.why) .. "."
+        return v
+    end
+    v.state = v.on and "on" or "off"
+    v.head = v.on and HANDS_HEAD.on or HANDS_HEAD.off
+    local bases = type(st.bases) == "table" and st.bases or {}
+    if #bases == 0 then
+        v.state = "nobase"
+        v.notes[1] = "No crew base yet: once your crew have a base, its crates and pens show here."
+        return v
+    end
+    if v.on and st.inBase == false then
+        v.notes[#v.notes + 1] = "Filing runs while you're in your Empire base: until you're back, the crew's goods wait"
+            .. " in their crates."
+    end
+    local range = num(st.range) or 45
+    local many = #bases > 1
+    local keeperWarned = false
+    for i, b in ipairs(bases) do
+        local where = many and ("Crew base " .. i .. ": ") or ""
+        local zones = type(b.zones) == "table" and b.zones or {}
+        local own = 0
+        for _, z in ipairs(zones) do if not z.shared then own = own + 1 end end
+        -- what only King can do
+        if v.on then
+            if not b.collection then
+                v.needs[#v.needs + 1] = { text = where .. "No collection crate: place an empty box within " .. range
+                    .. " tiles of the crew base.", tip = "The crew drop what they make into it. Hands off takes the nearest"
+                    .. " empty plain box (no storage tag, not a fridge) within " .. range .. " tiles." }
+            end
+            if own > 0 and not b.dung then
+                v.needs[#v.needs + 1] = { text = where .. "No manure crate: place an empty box near the pens.",
+                    tip = "The animal keepers rake manure into it; the ammo chain turns it into nitre." }
+            end
+            local n = num(b.stuck) or 0
+            if n > 0 then
+                v.needs[#v.needs + 1] = { text = where .. plural(floor(n), "item") .. " in the crew's crates "
+                    .. ((n == 1) and "has" or "have") .. " no storage with room: free some space, or tag a box for "
+                    .. ((n == 1) and "it." or "them."), tip = "They stay in the crew's crates until a box for them has room." }
+            end
+            for _, z in ipairs(zones) do
+                local pen = "Pen \"" .. tostring(z.name or "?") .. "\""
+                if z.shared then
+                    local fix = nil
+                    local J = Jobs()
+                    if isFn(J, "baseStep") then
+                        local ok, a = pcall(J.baseStep, player, nil, "animals")
+                        if ok and type(a) == "table" then fix = a end
+                    end
+                    v.needs[#v.needs + 1] = { text = where .. pen .. " is in reach of two crew bases, so it's yours to set"
+                        .. " up: its keeper, troughs and manure raking.", fix = fix,
+                        tip = "A pen two crew bases both count is never changed by hands off." }
+                elseif st.keeperOff then
+                    if not keeperWarned then
+                        keeperWarned = true
+                        v.needs[#v.needs + 1] = { text = "NPC Crew's animal keeping is switched off, so no pen is set up.",
+                            tip = "Turn it on in NPC Crew's own settings." }
+                    end
+                elseif #(z.keepers or {}) == 0 then
+                    v.needs[#v.needs + 1] = { text = where .. pen .. " has no keeper: nobody in this base keeps animals.",
+                        fix = M.plannerStep(), tip = "Best jobs makes someone an animal keeper when a pen needs one." }
+                end
+            end
+        end
+        -- the crates
+        local title = many and ("Crew base " .. i .. ": crates") or "Crates"
+        local lines = {}
+        local function crate(label, c, always, missing)
+            local t = crateText(c)
+            if t then lines[#lines + 1] = { label = label, value = t, tone = "text" }
+            elseif always then lines[#lines + 1] = { label = label, value = missing or "none yet", tone = v.on and "warn" or "dim" } end
+        end
+        crate("Collection crate", b.collection, true)
+        crate("Produce crate", b.produce, false)
+        crate("Fish crate", b.fish, false)
+        crate("Manure crate", b.dung, own > 0)
+        if type(b.extra) == "table" and #b.extra > 0 then
+            local names = {}
+            for _, c in ipairs(b.extra) do names[#names + 1] = str(c.box) or str(c.where) or "a box" end
+            lines[#lines + 1] = { label = "More collection crates", value = table.concat(names, "; "), tone = "text" }
+        end
+        v.sections[#v.sections + 1] = { title = title, lines = lines }
+        -- the pens
+        lines = {}
+        for _, z in ipairs(zones) do
+            local val
+            if z.shared then
+                val = "in reach of two crew bases: yours to set up"
+            else
+                local ks = z.keepers or {}
+                local who = (#ks == 0) and "no keeper" or ((#ks == 1) and (tostring(ks[1]) .. " keeps it")
+                    or (table.concat(ks, ", ") .. " keep it"))
+                val = who .. "; raking " .. (z.raking and "on" or "off") .. "; " .. troughText(z)
+            end
+            lines[#lines + 1] = { label = tostring(z.name or "?"), value = val,
+                tone = (z.shared or #(z.keepers or {}) == 0) and "warn" or "text" }
+        end
+        if #lines == 0 then lines[1] = { label = "None", value = "no animal pen in reach of this base", tone = "dim" } end
+        v.sections[#v.sections + 1] = { title = many and ("Crew base " .. i .. ": pens") or "Pens", lines = lines }
+        -- what was filed lately (this session)
+        lines = {}
+        for _, e in ipairs(type(b.filed) == "table" and b.filed or {}) do
+            local n = floor(num(e.n) or 1)
+            lines[#lines + 1] = { label = n .. " " .. tostring(e.name or "?"), value = "into " .. tostring(e.to or "?")
+                .. " (from the " .. tostring(e.from or "crew's crate") .. ")", tone = "text" }
+        end
+        if #lines == 0 then
+            lines[1] = { label = "Nothing yet", value = v.on and "the crew's goods show here as they are filed" or "filing is off",
+                tone = "dim" }
+        end
+        v.sections[#v.sections + 1] = { title = many and ("Crew base " .. i .. ": filed lately") or "Filed lately", lines = lines }
+    end
+    return v
+end
+
+-- the tab's data: EmpireCrewHandsOff.status, read once (the window calls it with every refresh)
+function M.handsOff(player)
+    local H = EmpireCrewHandsOff
+    if not isFn(H, "status") then return M.handsOffView(nil, player) end
+    return M.handsOffView(H.status(player), player)
+end
+
+-- the tab's switch: 79's toggle (its halo says ON / OFF)
+function M.handsOffToggle(player)
+    if mpClient() then return false, "Hands off works in single player only" end
+    if type(EmpireQoL_CrewHandsOffToggle) ~= "function" then return false, "Hands off isn't loaded" end
+    local on = EmpireQoL_CrewHandsOffToggle(player)
+    return true, on and "Hands off is on." or "Hands off is off."
 end
 
 -- ---------- the header and row text (also what the tests read) ----------

@@ -373,8 +373,54 @@ local CHAIN_CALLS = 0
 local DATA
 local STEPS, STEP_RUNS, PLANNER_OPENS = {}, {}, 0
 
+-- the Hands off tab (79_CrewHandsOff's status): demo a believable base with three things for King, hard three
+-- bases with long names and everything at once, finds0 the demo switched off, off no crew base yet, error a status
+-- that fails, nocrew NPC Crew not running
+HANDS_ON, TOGGLES = true, 0
+local function handsStatus(kind)
+  if kind == "error" then error("status broke") end
+  if kind == "nocrew" then return {on = false, auto = HANDS_ON, enabled = true, bases = {}, range = 45, why = "NPC Crew isn't running"} end
+  if kind == "off" then return {on = HANDS_ON, auto = HANDS_ON, enabled = true, bases = {}, range = 45, inBase = true} end
+  if kind == "hard" then
+    local bases = {}
+    for b = 1, 3 do
+      local zones, filed, extra = {}, {}, {}
+      for z = 1, 6 do
+        local ks = {}
+        if z % 3 ~= 0 then for k = 1, 4 do ks[k] = "Bartholomew-Alexander " .. b .. z .. k end end
+        zones[z] = {lead = z, name = "The long eastern paddock number " .. b .. "-" .. z, shared = (z == 5), keepers = ks,
+          raking = z % 2 == 0, loaded = z ~= 4, troughs = {{key = "a", role = "w"}, {key = "b", role = "f"}, {key = "c"}}}
+      end
+      for f = 1, 12 do
+        filed[f] = {name = "Canned Corned Beef with a very long name " .. f, n = 99999, from = "collection crate",
+          to = "Industrial Refrigerator at 10512,9420"}
+      end
+      for e = 1, 3 do extra[e] = {key = "e" .. e, where = "105" .. e .. "0,9420,0", by = "you", box = "Military Crate at 105" .. e .. "0,9420"} end
+      bases[b] = {key = "b" .. b, zones = zones, filed = filed, extra = extra, stuck = 1234,
+        collection = (b ~= 2) and {key = "c", where = "10512,9420,0", by = "auto", box = "Large Wooden Storage Crate at 10512,9420"} or nil,
+        produce = {key = "p", where = "10508,9431,0", by = "you", box = "Wooden Crate at 10508,9431"},
+        fish = {key = "f", where = "10509,9431,1", by = "you"}, dung = nil}
+    end
+    return {on = HANDS_ON, auto = HANDS_ON, enabled = true, bases = bases, range = 45, inBase = false}
+  end
+  return {on = HANDS_ON, auto = HANDS_ON, enabled = true, range = 45, inBase = true, keeperOff = false, bases = {
+    {key = "10500x9400x0", extra = {}, stuck = 3,
+     collection = {key = "k1", where = "10512,9420,0", by = "auto", box = "Crate at 10512,9420"},
+     produce = {key = "k2", where = "10508,9431,0", by = "you", box = "Wooden Crate at 10508,9431"},
+     zones = {
+       {lead = 1, name = "Chicken coop", keepers = {"Mia"}, raking = true, loaded = true,
+        troughs = {{key = "t1", role = "w", by = "auto"}, {key = "t2", role = "f", by = "auto"}}},
+       {lead = 2, name = "Cow pasture", shared = true, keepers = {}, troughs = {}, loaded = true}},
+     filed = {{name = "Carrots", n = 12, from = "collection crate", to = "Fridge at 10515,9422"},
+              {name = "Raw Chicken", n = 2, from = "produce crate", to = "Freezer at 10516,9422"},
+              {name = "Scrap Metal", n = 5, from = "collection crate", to = "Crate at 10520,9410"}}}}}
+end
+
 local function setData(kind)
   local d = {}
+  HANDS_ON = kind ~= "finds0"
+  EmpireCrewHandsOff = {status = function(pl) return handsStatus(kind) end}
+  EmpireQoL_CrewHandsOffToggle = function(pl) TOGGLES = TOGGLES + 1; HANDS_ON = not HANDS_ON; return HANDS_ON end
   if kind == "demo" then
     local rows, chains, wanted, finds, plan, econ = demoData()
     d.rows, d.econ = rows, econ
@@ -554,6 +600,22 @@ local function content(win, kind, tab)
     for _, d in ipairs(ht) do if d.s:sub(-#t3.keep) == t3.keep then ok = true end end
     need(ok, "the days on the 'Runs out first' tile")
   end
+  if tab == "hands" then
+    local v = win.data and win.data.hands
+    local ts = textsOf(win.handsView)
+    local function shown(pre) for _, d in ipairs(ts) do if d.s:sub(1, #pre) == pre then return true end end return false end
+    if kind == "error" then need(v == nil and shown("Hands off can't be shown"), "the Hands off tab's 'can't be shown' line")
+    else
+      need(v ~= nil, "the Hands off data")
+      if v then
+        need(not v.switch or shown("Hands off: ON") or shown("Hands off: OFF"), "the Hands off switch")
+        need(shown(v.head:sub(1, 12)), "the Hands off sentence")
+        local b = win.tabStrip:badge("hands")
+        need(#v.needs == 0 and b == nil or (b and b.n == tostring(#v.needs)), "the Hands off badge counting the amber cards")
+        if v.needs[1] then need(shown(v.needs[1].text:sub(1, 12)), "the first amber card") end
+      end
+    end
+  end
   if kind == "nocrew" then
     for _, d in ipairs(ht) do
       if (d.s == "no crew yet" or d.s == "nothing") and not sameCol(d.col, C.dim) then miss[#miss + 1] = "'" .. d.s .. "' in grey" end
@@ -707,7 +769,7 @@ local function runScene(font, w, h, kind, tab, extra, label, setup)
       -- in the window's own coordinates (at 1920x1080 the window is centred, not at 0,0)
       local ox, oy = win:absX(), win:absY()
       realprint(string.format("@@SCENE %s %d %d %d", name, win.width, win.height, win:titleBarHeight()))
-      for _, pn in ipairs({"header", "tabStrip", "roster", "detail", "prodView", "stockView"}) do
+      for _, pn in ipairs({"header", "tabStrip", "roster", "detail", "prodView", "stockView", "handsView"}) do
         local el = win[pn]
         realprint(string.format("@@P %s %d %d %d %d", pn, el:absX() - ox, el:absY() - oy, el.width, el.height))
       end
@@ -736,7 +798,7 @@ end
 local FONTS = {"Small", "Medium", "Large"}
 local SIZES = {{800, 600}, {1280, 800}}
 local KINDS = {"demo", "hard", "finds0", "off", "error", "nocrew"}
-local TABS = {"crew", "production", "stock"}
+local TABS = {"crew", "production", "stock", "hands"}
 local count = 0
 for _, f in ipairs(FONTS) do
   for _, sz in ipairs(SIZES) do
@@ -749,7 +811,7 @@ for _, f in ipairs(FONTS) do
     end
   end
 end
-expect("A 108 scenes laid out", count == 108, count)
+expect("A 144 scenes laid out", count == 144, count)
 
 -- ===================== B. scrolled, opened, filtered, messages, away, portrait =====================
 local function toEnd(p) for _ = 1, 400 do p:onWheel(1, 0) end end
@@ -784,6 +846,7 @@ local EXTRA = {
    end},
   {"stock", "end", function(win) toEnd(win.stockView) end},
   {"stock", "raw", function(win) win.filter = "raw"; win.stockView:build() end},
+  {"hands", "end", function(win) toEnd(win.handsView) end},
 }
 for _, f in ipairs(FONTS) do
   for _, sz in ipairs(SIZES) do
@@ -1320,6 +1383,141 @@ local function sectionJ(expect)
 end
 sectionJ(expect)
 
+-- ===================== K. the Hands off tab =====================
+-- King: "ok add the hands off section and switch now". The switch flips 79's automatic mode and the tab follows; the
+-- amber cards are what only King can do, each with the button that helps; the crates, pens and filed goods read as a
+-- label and its value; the whole list scrolls to its last line; 76's view says plainly when it can't work.
+local function sectionK(expect)
+  local function hitOf(pv, kind, pred)
+    for _, h in ipairs(pv.hits) do if h.kind == kind and (not pred or pred(h)) then return h end end
+    return nil
+  end
+  local function press(pv, h) if h then pv:onMouseDown(h.x + 1, h.y + 1) end end
+  local function textsHere(el, pre, col)
+    for _, d in ipairs(drawn) do
+      if d.k == "text" and d.el == el and d.s:sub(1, #pre) == pre and (not col or sameCol(d.col, col)) then return d end
+    end
+    return nil
+  end
+  local C = UI.C
+  STEPS, STEP_RUNS, PLANNER_OPENS, TOGGLES = {}, {}, 0, 0
+  local w = openScene("Medium", 1920, 1080, "demo", "hands")
+  frame(w)
+  local hv = w.handsView
+  expect("K the tab is called Hands off, its badge counts the three amber cards", has("Hands off")
+    and w.tabStrip:badge("hands") ~= nil and w.tabStrip:badge("hands").n == "3", w.tabStrip:badge("hands") and w.tabStrip:badge("hands").n)
+  expect("K the switch reads ON, lit green", textsHere(hv, "Hands off: ON") ~= nil and hasFill(C.on, hv))
+  expect("K the sentence says what it does", textsHere(hv, "ON: the crew's goods go into your storage") ~= nil)
+  expect("K needs: no manure crate (the base has its own pen)", textsHere(hv, "No manure crate: place an empty box near the") ~= nil)
+  expect("K needs: goods with no storage that has room", textsHere(hv, "3 items in the crew's crates have no storage") ~= nil)
+  expect("K needs: the pen two crew bases share, with the Animals tab button", textsHere(hv, "Pen \"Cow pasture\" is in reach") ~= nil
+    and textsHere(hv, "Open the Animals tab", C.white) ~= nil)
+  expect("K no amber card for what is set up (the collection crate, the coop's keeper)", not has("No collection crate")
+    and not has("has no keeper"))
+  expect("K crates: which box, set for you or by you", textsHere(hv, "Crate at 10512,9420, set for you") ~= nil
+    and textsHere(hv, "Wooden Crate at 10508,9431, set by you") ~= nil and textsHere(hv, "none yet", C.warn) ~= nil)
+  expect("K pens: keeper, raking and troughs in plain words", textsHere(hv, "Mia keeps it; raking on; troughs: 1 water, 1 feed") ~= nil
+    and textsHere(hv, "in reach of two crew bases: yours to set up", C.warn) ~= nil)
+  expect("K filed lately: how many of what, into which box, from which crate", textsHere(hv, "12 Carrots") ~= nil
+    and textsHere(hv, "into Fridge at 10515,9422 (from the collection crate)") ~= nil)
+  expect("K no coordinates key or item id on screen", not has("10500x9400x0") and not has("Base."))
+  -- the Animals tab button
+  press(hv, hitOf(hv, "fix"))
+  frame(w)
+  expect("K the button opens NPC Crew's Animals tab and its answer shows here", STEP_RUNS[1] == "animals"
+    and textsHere(w.handsView, "NPC Crew's Animals tab is open.", C.ok) ~= nil, table.concat(STEP_RUNS, ","))
+  -- the switch
+  press(w.handsView, hitOf(w.handsView, "toggle"))
+  frame(w)
+  expect("K the switch flips hands off and the tab follows: OFF, no amber cards, no badge", TOGGLES == 1 and HANDS_ON == false
+    and textsHere(w.handsView, "Hands off: OFF") ~= nil and textsHere(w.handsView, "OFF: the crew keep their goods") ~= nil
+    and not has("No manure crate") and w.tabStrip:badge("hands") == nil, TOGGLES)
+  press(w.handsView, hitOf(w.handsView, "toggle"))
+  frame(w)
+  expect("K and back ON", TOGGLES == 2 and HANDS_ON == true and textsHere(w.handsView, "Hands off: ON") ~= nil)
+  press(w.handsView, hitOf(w.handsView, "fix"))
+  w:showTab("crew")
+  expect("K a tab switch clears the answer", w.handsMsg == nil)
+  w:close()
+  -- everything at once: three bases, the list scrolls to its last filed line, nothing overlaps at any position
+  local wh = openScene("Large", 800, 600, "hard", "hands")
+  frame(wh)
+  local okAll, last = true, nil
+  for _ = 1, 400 do
+    local p = problems(wh)
+    if #p > 0 then okAll = false; last = table.concat(p, " | "); break end
+    local before = wh.handsView.first
+    wh.handsView:onWheel(1, 0)
+    frame(wh)
+    if wh.handsView.first == before then break end
+  end
+  expect("K three bases, Large text at 800x600: clean at every scroll position", okAll, last)
+  local hv2 = wh.handsView
+  expect("K scrolled to the end: the very last line is on screen, a long name cut short", textsHere(hv2, "99999 Canned") ~= nil
+    and hv2.first == hv2.lastFirst and hv2.first + hv2.fit - 1 == hv2.total, hv2.first .. "+" .. hv2.fit .. "/" .. hv2.total)
+  wh.handsView.first = 1
+  wh.handsView:build()
+  frame(wh)
+  expect("K away from the Empire base: says filing waits", textsHere(wh.handsView, "Filing runs while you're in your Empire") ~= nil)
+  local v = wh.data.hands
+  local noBox, noKeeper = 0, 0
+  for _, nd in ipairs(v.needs) do
+    if nd.text:find("Crew base 2: No collection crate: place an empty box within 45 tiles", 1, true) then noBox = noBox + 1 end
+    if nd.text:find("has no keeper", 1, true) then noKeeper = noKeeper + 1 end
+  end
+  expect("K a base with no collection crate asks for a box (only that base)", noBox == 1, noBox)
+  expect("K each pen with no keeper gets a card (two a base)", noKeeper == 6, noKeeper)
+  wh:close()
+  -- 76's view on its own: each state says so plainly
+  local V = E.handsOffView
+  local a = V(nil)
+  expect("K 76: hands off not loaded says so, no switch", a.state == "missing" and a.switch == false and a.head:find("isn't loaded", 1, true) ~= nil)
+  a = V({enabled = false, bases = {}})
+  expect("K 76: turned off in the build, no switch", a.state == "disabled" and a.switch == false)
+  a = V({enabled = true, auto = true, why = "NPC Crew isn't running", bases = {}})
+  expect("K 76: no NPC Crew says why", a.state == "nocrew" and a.head == "Hands off needs NPC Crew: NPC Crew isn't running.")
+  a = V({enabled = true, auto = true, bases = {}})
+  expect("K 76: no crew base yet", a.state == "nobase" and a.notes[1]:find("No crew base yet", 1, true) ~= nil and #a.needs == 0)
+  HANDS_ON = true
+  local st = handsStatus("demo")
+  st.keeperOff = true
+  st.bases[1].zones[2] = {lead = 3, name = "Goat pen", keepers = {}, troughs = {}, loaded = true}
+  st.bases[1].zones[3] = {lead = 4, name = "Pig pen", keepers = {}, troughs = {}, loaded = false}
+  a = V(st)
+  local ko, nk = 0, 0
+  for _, nd in ipairs(a.needs) do
+    if nd.text:find("animal keeping is switched off", 1, true) then ko = ko + 1 end
+    if nd.text:find("has no keeper", 1, true) then nk = nk + 1 end
+  end
+  expect("K 76: NPC Crew's animal keeping off: one card, no keeper cards", ko == 1 and nk == 0, ko .. "/" .. nk)
+  local pigLine = nil
+  for _, sec in ipairs(a.sections) do for _, l in ipairs(sec.lines) do if l.label == "Pig pen" then pigLine = l.value end end end
+  expect("K 76: a pen out of range says so instead of 'no troughs'", pigLine and pigLine:find("troughs: out of range", 1, true) ~= nil, pigLine)
+  local keepPlanner = EmpireCrewPlanner
+  st.keeperOff = false
+  EmpireCrewPlanner = {open = function() return true end}
+  a = V(st)
+  local withBtn = 0
+  for _, nd in ipairs(a.needs) do
+    if nd.text:find("has no keeper", 1, true) and nd.fix and nd.fix.label == "Best jobs" then withBtn = withBtn + 1 end
+  end
+  expect("K 76: a pen with no keeper: its card has Best jobs (the planner is there)", withBtn == 2, withBtn)
+  EmpireCrewPlanner = nil
+  a = V(st)
+  local fixless, cards = true, 0
+  for _, nd in ipairs(a.needs) do
+    if nd.text:find("has no keeper", 1, true) then cards = cards + 1; if nd.fix then fixless = false end end
+  end
+  expect("K 76: without the planner the no-keeper card has no dead button", fixless and cards == 2, cards)
+  EmpireCrewPlanner = keepPlanner
+  local keepToggle = EmpireQoL_CrewHandsOffToggle
+  EmpireQoL_CrewHandsOffToggle = nil
+  local ok2, msg2 = E.handsOffToggle(PLAYER)
+  expect("K 76: the switch without 79 says so", ok2 == false and msg2 == "Hands off isn't loaded")
+  EmpireQoL_CrewHandsOffToggle = keepToggle
+end
+sectionK(expect)
+
 -- ===================== D. mutations =====================
 local function probe(src, src2)
   local ok, res = pcall(function()
@@ -1429,10 +1627,11 @@ local MUTANTS_J = {
   {"a drag tool from a chain row leaves the window over the world",
    "self:close()\n            return\n        end\n        self.prodMsg = { ok = ok", "return\n        end\n        self.prodMsg = { ok = ok"},
   {"the later answer not on the Economy tab", "    if win.tab ~= \"production\" then win:showTab(\"production\") end\n", ""},
-  {"the answer stays after a tab switch", "if key ~= self.tab then self.prodMsg = nil end", ""},
+  {"the answer stays after a tab switch", "if key ~= self.tab then self.prodMsg, self.handsMsg = nil, nil end", ""},
   {"the rare finds cut on one line", "local lines = T.wrap(m.F, value, W - x, 2)", "local lines = T.wrap(m.F, value, W - x, 1)"},
   {"Best jobs never opens the planner", "local ok, err = pcall(P.open, player(self))", "local ok, err = true, nil"},
   {"Best jobs never greyed", "self.jobsBtn:setEnable(has) else", "self.jobsBtn:setEnable(true) else"},
+  {"a tab runs out of its strip at big fonts", "if total(hf, short, tp) <= self.width then break end", "break"},
   {"the badge counts every chain", "do if r.slow then n = n + 1 end end", "do n = n + 1 end"},
   {"the ledger's food line per item (76: the Stock tab's fallback rows)", "if e.kind == \"material\" and e.ft ~= \"?\" then",
    "if e.ft ~= \"?\" then", 2},
@@ -1444,6 +1643,46 @@ for _, mu in ipairs(MUTANTS_J) do
   else
     local m = base:sub(1, a - 1) .. mu[3] .. base:sub(b2 + 1)
     local res = (mu[4] == 2) and probeJ(SRC, m) or probeJ(m, SRC2)
+    expect("D mutation '" .. mu[1] .. "' is caught", res == false)
+  end
+end
+-- the Hands off tab (section K) on a mutated window or 76
+local function probeK(src, src2)
+  local bad = 0
+  local ok, err = pcall(function()
+    if UI and UI.instance then UI.instance:close() end
+    EmpireCrewEconomy = nil
+    assert(load(src2 or SRC2, "76_CrewEconomy"))()
+    assert(load(src or SRC, "78_CrewEconomyUI"))()
+    E, UI = EmpireCrewEconomy, EmpireCrewEconomy.UI
+    sectionK(function(nm, c, dt) if not c then bad = bad + 1; if DEBUGI then realprint("K-probe: " .. nm .. " " .. tostring(dt)) end end end)
+  end)
+  if DEBUGI and not ok then realprint("K-probe error " .. tostring(err)) end
+  return ok and bad == 0
+end
+DEBUGI = true
+expect("D the section K probe passes on the real source", probeK() == true)
+DEBUGI = false
+local MUTANTS_K = {
+  {"the switch does nothing", "win:onHandsToggle()", "local _ = 0"},
+  {"the tab never follows the switch", "self.handsMsg = (not ok) and { ok = false, text = tostring(msg or \"\") } or nil\n        self:refresh(false)",
+   "self.handsMsg = (not ok) and { ok = false, text = tostring(msg or \"\") } or nil"},
+  {"a need's button does nothing", "win:onHandsFix(h.data)", "local _ = 0"},
+  {"the badge counts nothing", "local n = #(((d.hands or {}).needs) or {})", "local n = 0"},
+  {"the amber cards stay when switched off (76)", "        if v.on then\n            if not b.collection then", "        if true then\n            if not b.collection then", 2},
+  {"the shared pen gets no button (76)", "                        if ok and type(a) == \"table\" then fix = a end", "", 2},
+  {"no manure-crate card (76)", "if own > 0 and not b.dung then", "if false then", 2},
+  {"one keeping-off card per pen (76)", "if not keeperWarned then", "if true then", 2},
+  {"filed lines never shown (76)", "        for _, e in ipairs(type(b.filed) == \"table\" and b.filed or {}) do", "        for _, e in ipairs({}) do", 2},
+  {"the tab not shown", "self.handsView:setVisible(key == \"hands\")", "self.handsView:setVisible(false)"},
+}
+for _, mu in ipairs(MUTANTS_K) do
+  local base = (mu[4] == 2) and SRC2 or SRC
+  local a, b2 = base:find(mu[2], 1, true)
+  if not a then expect("D mutation '" .. mu[1] .. "' applies", false)
+  else
+    local m = base:sub(1, a - 1) .. mu[3] .. base:sub(b2 + 1)
+    local res = (mu[4] == 2) and probeK(SRC, m) or probeK(m, SRC2)
     expect("D mutation '" .. mu[1] .. "' is caught", res == false)
   end
 end

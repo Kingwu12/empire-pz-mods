@@ -552,6 +552,10 @@ expect("nothing can move: runs on passes 1, 3, 7, 15, 27 (waits 2, 4, 8, then 12
   table.concat(ran, ",") == "1,3,7,15,27")
 expect("a run that moved nothing never touches the base index", inval == 0 and runs[#runs].keepCache == true)
 expect("one line for it, not one per run", saidN("1 item(s) in the crew's crates have no Empire home with room yet") == 1)
+local function stBase(st, key) for _, b in ipairs(st.bases) do if b.key == key then return b end end return nil end
+local stA = M.status(P)
+expect("status: the base whose crate has nothing that can move says how many (stuck); the other base says nothing",
+  stBase(stA, "100,100,0") and stBase(stA, "100,100,0").stuck == 1 and stBase(stA, "130,100,0") and stBase(stA, "130,100,0").stuck == nil)
 put(intake2, item("Base.Wool"))
 local r0 = #runs
 M.auto()
@@ -560,6 +564,12 @@ expect("something new in a crate: the next pass runs at once, the base index is 
 r0 = #runs
 M.auto()
 expect("... and the wait starts over", #runs == r0 + 1)
+stA = M.status(P)
+expect("status: stuck stays on the base still stuck, clears on the one that moved", stBase(stA, "100,100,0").stuck == 1
+  and stBase(stA, "130,100,0").stuck == nil)
+put(gen, stuck); put(intake, item("Base.Wool"))
+M.auto()
+expect("status: once something from that crate moves, stuck clears", stBase(M.status(P), "100,100,0").stuck == nil)
 
 -- 3. the collection crate: the nearest EMPTY PLAIN box with room, never a fridge, compost bin, tagged, PRIMARY, affinity,
 -- busy, kept-out box or one with things in it
@@ -916,6 +926,13 @@ expect("status: crates with where and by whom", b1 and b1.key == SK and b1.colle
   and b1.produce.by == "you" and b1.dung.where == "119,119,0" and b1.dung.by == "auto" and b1.fish == nil and #comp2.t == 0)
 expect("status: each zone's keepers, raking, slaughter and trough roles", z1 and z1.name == "Cow pen" and z1.keepers[1] == "Kim"
   and z1.raking == true and z1.slaughter == false and z1.troughs[1].role == "w" and z1.troughs[1].by == "auto")
+expect("status: the crate's box name for the window, the zone loaded, range, in base, keeping on", b1.collection.box ~= nil
+  and b1.collection.box:find("101,100", 1, true) ~= nil and z1.loaded == true and st.range == M.cfg.RANGE and st.inBase == true
+  and st.keeperOff == false, b1.collection.box)
+inBase, keeperOn = false, false
+st = M.status(P)
+expect("status: away from the Empire base says so; NPC Crew's animal keeping off says so", st.inBase == false and st.keeperOff == true)
+inBase, keeperOn = true, true
 local before = #intakeCalls + #ruleCalls
 fire("EveryTenMinutes")
 expect("every 10 game minutes: a pass (nothing new to do)", #intakeCalls + #ruleCalls == before)

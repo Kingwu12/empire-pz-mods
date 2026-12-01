@@ -416,6 +416,9 @@ local function gather(a)
                 m.cur, m.by63 = m.st, true
             elseif pj == "trade" then
                 if m.st then m.cur = m.st else m.kept = "at a bench with no trade" end
+            elseif pj == "haul" then
+                -- (1 Dec 2026) no sorter any more: someone sorting counts as free and is planned onto a real job
+                m.free = true
             elseif pj then
                 m.cur = pj
             elseif m.prog == nil or FREE_WORD[m.prog] then
@@ -836,9 +839,9 @@ local function ladder(P, B)
     -- water: only with a water list (that is how the base says it needs a carrier)
     baseSlot(P, B, "water", T_WATER, WHY.water, { readyOnly = true })
     foodSlots(P, B)
-    -- upkeep: one sorter while the storage system is on
-    local h = openOf(P, B, "haul")
-    if h.ok or (h.why and h.why ~= "switch the crew storage system on") then baseSlot(P, B, "haul", T_UPKEEP, WHY.haul) end
+    -- upkeep: no sorter (1 Dec 2026, King: "why do we need sorter? ... we dont need sorter beacuse of our empire sort").
+    -- Empire Sort keeps the base's storage, and hands off files the crew's crates into it, so NPC Crew's Sorter job
+    -- would only take a worker off the chains. A member already sorting is planned onto a real job.
     -- raw materials
     baseSlot(P, B, "forest", T_RAW, WHY.forest)
     local W = P.W

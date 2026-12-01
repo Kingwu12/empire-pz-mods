@@ -598,9 +598,17 @@ function SC.todo()
     and not tr.text:find("tiles", 1, true), todos(p)) and ok
   ok = chk("6 to-do: the furnace 75 says is missing, for the planned smith", tu ~= nil
     and tu.text:find("(Smith) needs it for bullet heads", 1, true) ~= nil, todos(p)) and ok
-  ok = chk("6 to-do: the smithing bench, the fishing zone, the collection crate, a thing to bring", ts ~= nil and iFish > 0 and iC > 0
-    and iB > 0, todos(p)) and ok
-  ok = chk("6 to-dos in chain order: food, storage, raw, processing", iF < iC and iFish < iC and iC < iR and iR < iS and iS < iU and iU < iB,
+  -- (1 Dec 2026) no sorter any more (King: Empire Sort does it), so no collection-crate to-do from one: hands off sets
+  -- that crate and its own tab asks for a box when there is none
+  ok = chk("6 to-do: the smithing bench, the fishing zone, a thing to bring; no sorter's crate to-do", ts ~= nil and iFish > 0
+    and iB > 0 and iC == 0 and not todos(p):find("Sorter", 1, true) and countJob(p, "haul") == 0, todos(p)) and ok
+  -- a member sorting today (the old plan, or set by hand in NPC Crew) is planned onto a real job
+  todoScene()
+  for _, z in ipairs(crew) do if z.brain.fullname == "Kai" then z.brain.program = {name = "NPCHaul"}; z.brain.haulSiteKey = "100,100,0" end end
+  local pk = PL.plan(PLAYER)
+  ok = chk("6 a member sorting today gets a real job, marked as a change Apply makes", job(pk, "Kai") ~= nil and job(pk, "Kai") ~= "haul"
+    and row(pk, "Kai").changed == true, rowsText(pk)) and ok
+  ok = chk("6 to-dos in chain order: food, raw, processing", iF > 0 and iF < iR and iFish < iR and iR < iS and iS < iU and iU < iB,
     todos(p)) and ok
   ok = chk("6 a station from 75's wanted list is not said twice", select(2, todos(p):gsub("furnace", "")) == 1, todos(p)) and ok
   ok = chk("6 the NPC Crew tool comes with the farm line (OPEN's third value)", tf ~= nil and type(tf.act) == "function"

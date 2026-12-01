@@ -10,7 +10,7 @@
 -- THE WINDOW (Empire menu > Crew economy; EmpireCrewEconomy.open, called by EmpireCrewWork.openReport):
 --   Top: five tiles (crew at work, how long the food lasts, what runs out first, what to bring back, water a day).
 --   When five do not fit at the window's text size they use smaller text, then two rows: a tile is never dropped.
---   The tab row holds the "Work days" and "Text size" buttons. Then three tabs:
+--   The tab row holds the "Best jobs", "Work days" and "Text size" buttons. Then four tabs:
 --   1. CREW. A scrolling roster of cards (round initials avatar, name, a short trade chip, a status line of up to two
 --      lines with a coloured dot: working / short / idle / resting / unwell / away). The name gets its width first.
 --      The selected member on the right: a big portrait (the game's 3D model of her, her initials until it draws),
@@ -31,6 +31,12 @@
 --   3. STOCK. One table: good (its kind as a short tag), in stock, made, used and net a day, days left ("steady" when
 --      it neither grows nor shrinks, "growing" when it grows), soonest to run out first, net green or red; a filter
 --      for raw / goods / loot. "-" is the one empty mark: not counted, or nothing made or used.
+--   4. HANDS OFF (1 Dec; King: "ok add the hands off section and switch now"). The switch (79_CrewHandsOff's toggle,
+--      green when on) and one sentence on what it does now; what only King can do as amber cards (a box to place, a
+--      pen two crew bases share, a pen with no keeper, goods with no storage that has room), each with the button that
+--      helps when there is one (the Animals tab, Best jobs); then the crates (which box, set for you or by you), the
+--      pens (keepers, raking, trough roles) and what was filed lately, a label and its value a line. The tab's name
+--      counts the amber cards.
 -- LAYOUT: every text is placed from measured sizes (getTextManager():MeasureStringX / getFontHeight) and cut with
 --   "..." to fit; numbers are right-aligned; row heights come from the font height. Lists scroll a whole card or row at
 --   a time (the mouse wheel, or a click on the bar), so nothing is ever half drawn. The window can be resized
@@ -685,15 +691,19 @@ function UI.buildHeader()
 end
 
 -- ---------- the tab strip ----------
-UI.TABS = { { key = "crew", label = "Crew" }, { key = "production", label = "Economy" }, { key = "stock", label = "Stock" } }
+UI.TABS = { { key = "crew", label = "Crew" }, { key = "production", label = "Economy", short = "Econ" },
+    { key = "stock", label = "Stock" }, { key = "hands", label = "Hands off", short = "Hands" } }
 -- a short hint beside the tabs (a shorter one when it does not fit); the whole sentence is its hover
-UI.TAB_HINT = { crew = "Click a card for details.", production = "Red holds a chain up.", stock = "Soonest to run out first." }
-UI.TAB_HINT_SHORT = { crew = "Pick a card.", production = "Red: held up.", stock = "Soonest first." }
+UI.TAB_HINT = { crew = "Click a card for details.", production = "Red holds a chain up.", stock = "Soonest to run out first.",
+    hands = "Amber needs you." }
+UI.TAB_HINT_SHORT = { crew = "Pick a card.", production = "Red: held up.", stock = "Soonest first.", hands = "Amber: you." }
 UI.TAB_TIP = {
     crew = "Click a card for details. Assign changes the job; the standing order is what gets kept in stock.",
     production = "What goes into the pipeline and what comes out, a day (the 7-day average; today in small). Under it each"
         .. " chain step by step: red holds it up, with the reason and the button that sets it right.",
     stock = "Everything the crew make or use, soonest to run out first. Net is made minus used, a day.",
+    hands = "What the crew do without a click: their goods filed into your storage, their crates set up, and every pen"
+        .. " given a keeper, trough roles and manure raking. Amber lines are what only you can do.",
 }
 
 function UI.buildTabs()
@@ -708,6 +718,9 @@ function UI.buildTabs()
             local n = 0
             for _, r in ipairs(d.chainRows or {}) do if r.slow then n = n + 1 end end
             return n > 0 and { n = tostring(n), col = C.redBtn } or nil
+        elseif key == "hands" then
+            local n = #(((d.hands or {}).needs) or {})
+            return n > 0 and { n = tostring(n), col = C.amberFill } or nil
         end
         local n = 0
         for _, r in ipairs(d.stock or {}) do if r.daysLeft and r.daysLeft < CFG.LOW_DAYS then n = n + 1 end end
@@ -718,18 +731,37 @@ function UI.buildTabs()
         local win = self.win
         local m = win.m
         local x = 0
-        local hf = win.tabF or m.H
+        -- the window's tab font; when the tabs do not fit the strip (big font scales, a narrow window): smaller text,
+        -- then the short names, then less padding. A tab never runs out of its strip.
+        local badges = {}
+        for _, t in ipairs(UI.TABS) do badges[t.key] = self:badge(t.key) end
+        local function total(f, short, pad)
+            local s = 0
+            for _, t in ipairs(UI.TABS) do
+                local b = badges[t.key]
+                s = s + T.w(f, short and (t.short or t.label) or t.label) + 2 * pad + m.gap
+                    + (b and (T.w(m.F, b.n) + 2 * m.bp + m.gap) or 0)
+            end
+            return s
+        end
+        local hf, short, tp = win.tabF or m.H, false, m.pad
+        for _, o in ipairs({ { hf }, { m.F }, { T.font(DOWN[m.key]) }, { T.font("Small") }, { T.font("Small"), true },
+                             { T.font("Small"), true, m.bp } }) do
+            hf, short, tp = o[1], o[2] == true, o[3] or m.pad
+            if total(hf, short, tp) <= self.width then break end
+        end
         local ty = floor((self.height - T.h(hf)) / 2)
         for _, t in ipairs(UI.TABS) do
-            local b = self:badge(t.key)
+            local b = badges[t.key]
+            local label = short and (t.short or t.label) or t.label
             local bw = b and (T.w(m.F, b.n) + 2 * m.bp) or 0
-            local w = T.w(hf, t.label) + 2 * m.pad + (b and (bw + m.gap) or 0)
+            local w = T.w(hf, label) + 2 * tp + (b and (bw + m.gap) or 0)
             local on = win.tab == t.key
             self:fill(x, 0, w, self.height, on and C.tabOn or C.tab, 0.92)
             self:line(x, 0, w, self.height, on and C.selLine or C.line, 0.8)
-            self:text(t.label, x + m.pad, ty, on and C.white or C.text, hf)
+            self:text(label, x + tp, ty, on and C.white or C.text, hf)
             if b then
-                local bx = x + m.pad + T.w(hf, t.label) + m.gap
+                local bx = x + tp + T.w(hf, label) + m.gap
                 local by = floor((self.height - m.fh) / 2)
                 self:fill(bx, by - 1, bw, m.fh + 2, b.col, 0.95)
                 self:text(b.n, bx + m.bp, by, C.white, m.F)
@@ -742,6 +774,7 @@ function UI.buildTabs()
         local hint = UI.TAB_HINT[win.tab] or ""
         if win.tab == "crew" and #((win.data or {}).rows or {}) == 0 then hint = "" end
         if win.tab == "production" and not self:badge("production") then hint = "" end
+        if win.tab == "hands" and not self:badge("hands") then hint = "" end
         if T.w(m.F, hint) > self.width - hx then hint = UI.TAB_HINT_SHORT[win.tab] or "" end
         if hint ~= "" and T.w(m.F, hint) <= self.width - hx then
             self:text(hint, hx, floor((self.height - m.fh) / 2), C.dim, m.F)
@@ -2011,6 +2044,163 @@ function UI.buildStock()
     return St
 end
 
+-- ---------- Hands off tab (79_CrewHandsOff) ----------
+-- King: "ok add the hands off section and switch now". Top: the switch (lit green when on) and one sentence on what it
+-- does now. Then what only King can do, amber, each with the button that helps when there is one; then the crates,
+-- the pens and what was filed lately, a label and its value a line. One list of whole blocks, scrolled a block at a
+-- time like the Economy tab.
+function UI.buildHands()
+    local Hn = UI.Panel:derive("EmpireCrewEconHands")
+    UI.Hands = Hn
+
+    function Hn:build()
+        self:begin()
+        local win = self.win
+        local m = win.m
+        local G, P = m.gap, m.pad
+        local W = self.width - m.sb - G
+        local v = (win.data or {}).hands or { switch = false, notes = {}, needs = {}, sections = {},
+            head = "Hands off can't be shown right now." }
+        local blocks = {}
+        -- the switch and its sentence (up to three lines beside it, the whole in the hover)
+        local sw = v.switch and (math.max(T.w(m.F, "Hands off: OFF"), T.w(m.F, "Hands off: ON")) + 2 * P) or 0
+        local tx = (sw > 0) and (sw + G) or 0
+        local headLines = T.wrap(m.F, v.head or "", math.max(20, W - tx), 3)
+        local below = 0
+        if tx > 0 and table.concat(headLines, " ") ~= (v.head or "") then
+            -- (1 Dec 2026) too long beside the switch at big text: the whole sentence under it, full width
+            headLines = T.wrap(m.F, v.head or "", W, 6)
+            below = m.btnH + G
+            tx = 0
+        end
+        local topH = math.max((sw > 0) and m.btnH or 0, below + #headLines * m.fh)
+        blocks[#blocks + 1] = { h = topH + G, draw = function(p, y)
+            if sw > 0 then
+                local on = v.on == true
+                local col = on and C.on or C.tab
+                p:fill(0, y, sw, m.btnH, col, 0.95)
+                p:line(0, y, sw, m.btnH, on and C.selLine or C.line, 0.9)
+                local s = on and "Hands off: ON" or "Hands off: OFF"
+                p:text(s, floor((sw - T.w(m.F, s)) / 2), y + floor((m.btnH - m.fh) / 2), C.white, m.F)
+                p:hit(0, y, sw, m.btnH, "toggle", nil, on and "Turn hands off OFF: the crew keep their goods in their own"
+                    .. " crates and nothing is set up for you." or "Turn hands off ON: the crew's goods go into your storage,"
+                    .. " and their crates and pens are set up for you.")
+            end
+            local hy = (below > 0) and (y + below) or (y + ((#headLines * m.fh < topH) and floor((topH - #headLines * m.fh) / 2) or 0))
+            for i, l in ipairs(headLines) do p:text(l, tx, hy + (i - 1) * m.fh, (v.state == "on") and C.text or C.dim, m.F) end
+            if #headLines > 0 then p:hit(tx, hy, W - tx, #headLines * m.fh, "head", nil, v.head) end
+        end }
+        -- the answer of a button pressed here
+        local msg = win.handsMsg
+        if msg and msg.text ~= "" then
+            local lines = T.wrap(m.F, msg.text, W, 2)
+            blocks[#blocks + 1] = { h = #lines * m.fh + G, draw = function(p, y)
+                for i, l in ipairs(lines) do p:text(l, 0, y + (i - 1) * m.fh, msg.ok and C.ok or C.bad, m.F) end
+            end }
+        end
+        for _, n in ipairs(v.notes or {}) do
+            local lines = T.wrap(m.F, n, W, 2)
+            blocks[#blocks + 1] = { h = #lines * m.fh + G, draw = function(p, y)
+                for i, l in ipairs(lines) do p:text(l, 0, y + (i - 1) * m.fh, C.dim, m.F) end
+            end }
+        end
+        -- what only King can do: an amber card each, its button at the right
+        local needs = v.needs or {}
+        if #needs > 0 then
+            blocks[#blocks + 1] = { h = m.fh + G, draw = function(p, y)
+                p:text("Needs you (" .. #needs .. ")", 0, y, C.warn, m.F)
+            end }
+        end
+        for _, nd in ipairs(needs) do
+            local fw = nd.fix and (T.w(m.F, nd.fix.label) + 2 * P) or 0
+            local textW = W - 2 * m.bp - ((fw > 0) and (fw + G) or 0)
+            local lines = T.wrap(m.F, nd.text, math.max(20, textW), 4)
+            local cut = table.concat(lines, " ") ~= nd.text
+            local ch = math.max(#lines * m.fh, (fw > 0) and m.btnH or 0) + 2 * m.bp
+            blocks[#blocks + 1] = { h = ch + G, draw = function(p, y)
+                p:fill(0, y, W, ch, C.amberFill, 0.55)
+                p:line(0, y, W, ch, C.amberLine, 0.8)
+                local ty = y + floor((ch - #lines * m.fh) / 2)
+                for i, l in ipairs(lines) do p:text(l, m.bp, ty + (i - 1) * m.fh, C.text, m.F) end
+                p:hit(0, y, W - ((fw > 0) and (fw + m.bp) or 0), ch, "need", nd, cut and (nd.text .. " " .. (nd.tip or "")) or nd.tip)
+                if fw > 0 then
+                    local bx, by = W - m.bp - fw, y + floor((ch - m.btnH) / 2)
+                    p:fill(bx, by, fw, m.btnH, C.on, 0.95)
+                    p:line(bx, by, fw, m.btnH, C.selLine, 0.9)
+                    p:text(nd.fix.label, bx + floor((fw - T.w(m.F, nd.fix.label)) / 2), by + floor((m.btnH - m.fh) / 2), C.white, m.F)
+                    p:hit(bx, by, fw, m.btnH, "fix", nd.fix, nd.fix.tip)
+                end
+            end }
+        end
+        -- the crates, the pens, what was filed: a heading, then a label and its value a line (one label column)
+        local lw = 0
+        for _, sec in ipairs(v.sections or {}) do
+            for _, l in ipairs(sec.lines or {}) do lw = math.max(lw, T.w(m.F, l.label)) end
+        end
+        lw = math.min(lw, floor(W * 0.36))
+        local vx = lw + 2 * P
+        for k, sec in ipairs(v.sections or {}) do
+            blocks[#blocks + 1] = { h = m.fh + G + ((k > 1 or #needs > 0) and G or 0), draw = function(p, y)
+                local hy = y + ((k > 1 or #needs > 0) and G or 0)
+                p:text(T.fit(m.F, sec.title, W), 0, hy, C.white, m.F)
+                p:fill(0, hy + m.fh + 1, W, 1, C.line, 0.8)
+            end }
+            for i, l in ipairs(sec.lines or {}) do
+                local vl = T.wrap(m.F, l.value or "", math.max(20, W - vx - P), 3)
+                local rh = #vl * m.fh + 2 * m.bp
+                blocks[#blocks + 1] = { h = rh, draw = function(p, y)
+                    if i % 2 == 0 then p:fill(0, y, W, rh, C.zebra, 0.8) end
+                    local ls = T.fit(m.F, l.label, lw)
+                    p:text(ls, P, y + m.bp, C.dim, m.F)
+                    for j, vs in ipairs(vl) do p:text(vs, vx, y + m.bp + (j - 1) * m.fh, (l.tone and C[l.tone]) or C.text, m.F) end
+                    if ls ~= l.label or table.concat(vl, " ") ~= l.value then
+                        p:hit(0, y, W, rh, "line", l, l.label .. ": " .. l.value .. ".")
+                    end
+                end }
+            end
+        end
+        -- whole blocks, scrolled a block at a time
+        local h = self.height
+        local acc, lastFirst = 0, #blocks
+        for k = #blocks, 1, -1 do
+            if acc + blocks[k].h > h then break end
+            acc = acc + blocks[k].h
+            lastFirst = k
+        end
+        self.lastFirst = math.max(1, lastFirst)
+        self.first = clamp(self.first or 1, 1, self.lastFirst)
+        local y, fit = 0, 0
+        for k = self.first, #blocks do
+            if y + blocks[k].h > h then break end
+            blocks[k].draw(self, y)
+            y = y + blocks[k].h
+            fit = fit + 1
+        end
+        self.fit, self.total = fit, #blocks
+        D.scrollbar(self, self.width - m.sb, 0, m.sb, h, self.first, #blocks - self.lastFirst + 1, #blocks)
+    end
+
+    function Hn:onHit(h, x, y)
+        local win = self.win
+        if h.kind == "toggle" then
+            win:onHandsToggle()
+        elseif h.kind == "fix" then
+            win:onHandsFix(h.data)
+        elseif h.kind == "scroll" then
+            local d = h.data
+            if y < d.ty then self.first = clamp((self.first or 1) - math.max(1, (self.fit or 1) - 1), 1, self.lastFirst or 1)
+            elseif y > d.ty + d.th then self.first = clamp((self.first or 1) + math.max(1, (self.fit or 1) - 1), 1, self.lastFirst or 1) end
+            self:build()
+        end
+    end
+
+    function Hn:onWheel(dir)
+        self.first = clamp((self.first or 1) + dir, 1, self.lastFirst or 1)
+        self:build()
+    end
+    return Hn
+end
+
 -- ---------- the window ----------
 function UI.buildWindow()
     local Win = ISCollapsableWindow:derive("EmpireCrewEconomyUI")
@@ -2058,6 +2248,7 @@ function UI.buildWindow()
         self.detail:createWidgets()
         self.prodView = add(self, UI.Prod:new(0, 0, 10, 10, self))
         self.stockView = add(self, UI.Stock:new(0, 0, 10, 10, self))
+        self.handsView = add(self, UI.Hands:new(0, 0, 10, 10, self))
         -- the tab row last: its hover box hangs over the content below it and must draw on top
         self.tabStrip = add(self, UI.Tabs:new(0, 0, 10, 10, self))
         self:layout()
@@ -2117,7 +2308,7 @@ function UI.buildWindow()
         local cy = ty + tabH + G
         if not fits then cy = by + m.btnH + G end
         local ch = H - cy - P - rh
-        for _, v in ipairs({ self.crewView, self.prodView, self.stockView }) do set(v, P, cy, W - 2 * P, ch) end
+        for _, v in ipairs({ self.crewView, self.prodView, self.stockView, self.handsView }) do set(v, P, cy, W - 2 * P, ch) end
         self:layoutCrew()
         self.laidW, self.laidH = W, H
     end
@@ -2150,7 +2341,8 @@ function UI.buildWindow()
         local c = on and C.on or C.off
         self.workBtn.backgroundColor = { r = c[1], g = c[2], b = c[3], a = 0.9 }
         -- the header, the tab row and the shown tab only: a hidden tab is built when it is shown (showTab refreshes)
-        local shown = { crew = { self.roster, self.detail }, production = { self.prodView }, stock = { self.stockView } }
+        local shown = { crew = { self.roster, self.detail }, production = { self.prodView }, stock = { self.stockView },
+                        hands = { self.handsView } }
         local list = { self.header, self.tabStrip }
         for _, p in ipairs(shown[self.tab] or shown.crew) do list[#list + 1] = p end
         for _, p in ipairs(list) do
@@ -2195,6 +2387,8 @@ function UI.buildWindow()
         -- the Economy tab: what goes in and comes out, and each chain as a row with its slowest link
         d.flow = safe("flow", {}, M.flow, d.chains, d.econ) or {}
         d.chainRows = safe("chain rows", {}, M.chainRows, d.chains or d.fallback, d.rows, player) or {}
+        -- the Hands off tab: what 79 has set up and what only King can do (its badge counts those)
+        d.hands = safe("hands off", nil, M.handsOff, player)
         self.data = d
         self.tileList = UI.tiles(d)
         self.info = {}
@@ -2274,11 +2468,12 @@ function UI.buildWindow()
         local ok = false
         for _, t in ipairs(UI.TABS) do if t.key == key then ok = true end end
         if not ok then key = "crew" end
-        if key ~= self.tab then self.prodMsg = nil end
+        if key ~= self.tab then self.prodMsg, self.handsMsg = nil, nil end
         self.tab, UI.tab = key, key
         self.crewView:setVisible(key == "crew")
         self.prodView:setVisible(key == "production")
         self.stockView:setVisible(key == "stock")
+        self.handsView:setVisible(key == "hands")
         if key == "crew" then UI.portraitClaim(self.detail, opening and "open" or "tab") else UI.portraitHide(self.detail) end
         if opening then self:rebuild() else self:refresh(false) end
     end
@@ -2366,6 +2561,25 @@ function UI.buildWindow()
         if not (type(P) == "table" and type(P.open) == "function") then return end
         local ok, err = pcall(P.open, player(self))
         if not ok then print(TAG .. "the job planner didn't open: " .. tostring(err)) end
+    end
+
+    -- the Hands off tab's switch (79's toggle, its halo says ON / OFF) and a need's button (the Animals tab, Best jobs)
+    function Win:onHandsToggle()
+        local ok, msg = M.handsOffToggle(player(self))
+        self.handsMsg = (not ok) and { ok = false, text = tostring(msg or "") } or nil
+        self:refresh(false)
+    end
+
+    function Win:onHandsFix(fix)
+        if type(fix) ~= "table" then return end
+        local ok, msg, how = M.runStep(player(self), fix)
+        if ok and how == "tool" then
+            print(TAG .. tostring(msg))
+            self:close()
+            return
+        end
+        self.handsMsg = { ok = ok, text = tostring(msg or "") }
+        self:refresh(false)
     end
 
     -- the right-hand buttons' words: whole, or short when the row is tight; Best jobs greyed (with why) without 80
@@ -2460,7 +2674,7 @@ function UI.build()
     end
     local ok, err = pcall(function()
         UI.buildPanel(); UI.buildHeader(); UI.buildTabs(); UI.buildRoster(); UI.buildDetail(); UI.buildProd()
-        UI.buildStock(); UI.buildWindow()
+        UI.buildStock(); UI.buildHands(); UI.buildWindow()
     end)
     if not ok then
         print(TAG .. "could not build the window: " .. tostring(err))
@@ -2547,4 +2761,4 @@ function M.open(player)
     return true
 end
 
-print("[EmpireQoL] Crew economy window: Crew | Production | Stock (Empire menu > Crew economy)")
+print("[EmpireQoL] Crew economy window: Crew | Economy | Stock | Hands off (Empire menu > Crew economy)")

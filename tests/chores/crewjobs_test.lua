@@ -228,6 +228,10 @@ local M = EmpireCrewJobs
 expect("loads: menu global, hourly pass registered, ready with NPC Crew", type(EmpireQoL_CrewAutoJobs) == "function"
   and #hourFns == 1 and M.ready() == true)
 expect("automatic mode is on by default", M.isAuto() == true)
+-- (1 Dec 2026) King: "why do we need sorter? ... we dont need sorter beacuse of our empire sort". The shipped default is
+-- no sorter (section 13). Sections 1-11 run with one sorter allowed, so the sorter door stays tested if it is turned on.
+local SHIPPED_SORTERS = M.cfg.MAX_SORTERS
+M.cfg.MAX_SORTERS = 1
 
 -- 1. her own trade: free bench in the base -> bench, crate, standing order, Auto, in that order
 reset()
@@ -593,6 +597,28 @@ expect("without NPC Crew: not ready", M.ready() == false)
 EmpireQoL_CrewAutoJobs(P)
 expect("without NPC Crew: says so", lastHalo().msg == "Crew jobs: NPC Crew isn't running")
 BanditsNPC = saved
+
+-- 13. the shipped default: no sorter. Empire Sort keeps the base storage and hands off files the crew's crates into it
+M.cfg.MAX_SORTERS = SHIPPED_SORTERS
+expect("shipped: no sorters at all", SHIPPED_SORTERS == 0)
+reset()
+S = site(100, 100, only({"storage", "bins", "fields", "crops"}))
+local an2 = npc("Ann", {site = S, skills = {hauling = 9, farming = 1}})
+EmpireQoL_CrewAutoJobs(P)
+expect("shipped: the best hauler is not made a sorter, she farms", prog(an2) == "NPCFarm" and #(function()
+  local c = {}; for _, x in ipairs(calls) do if x == "Ann|OrderHaul" or tostring(x):find("OrderHaul", 1, true) then c[#c + 1] = x end end
+  return c end)() == 0)
+reset()
+S = site(100, 100, FULL)
+local ra2 = npc("Ray", {site = S, prog = "NPCRelax", skills = {hauling = 4}})
+fireHour()
+expect("shipped: hourly gives the relaxing one a real job, never sorting", prog(ra2) ~= "NPCHaul" and prog(ra2) ~= "NPCRelax"
+  and not tostring(lastHalo().msg):find("sorting", 1, true), prog(ra2))
+reset()
+S = site(100, 100, only({"storage", "bins"}))
+local h3 = npc("Hal", {site = S, skills = {hauling = 3}})
+EmpireQoL_CrewAutoJobs(P)
+expect("shipped: a base with only storage gives no sorting job", prog(h3) ~= "NPCHaul")
 
 realprint(string.format("%d checks, %d failed", n, fails))
 if fails > 0 then os.exit(1) end

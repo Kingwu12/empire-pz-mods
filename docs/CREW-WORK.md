@@ -423,6 +423,11 @@ Empire menu > Crew economy. One wide window (1180 x 720), a header and two tabs.
 - **Economy tab:** IN (food eaten by item, water, materials used), OUT (goods made per trade) and NET (made minus used,
   per item), each for today and as a day on the 7-day average. Green is a gain, red a loss. A pipeline batch is booked
   with the items it took from storage.
+- **Hands off tab:** the switch (the same one as "Crew hands off" in the Empire menu) and one sentence on what it does.
+  Amber cards are what only you can do, each with the button that helps: no collection or manure crate, goods with no
+  storage that has room, a pen two crew bases share (Open the Animals tab), a pen with no keeper (Best jobs). Then the
+  crates (which box, set for you or by you), the pens (keeper, raking, troughs) and what was filed lately. Filing runs
+  only while you are in your Empire base.
 
 How the books are kept: meals are **counted, not estimated**. NPC Crew's eat calls (Routine.EatFromInventory /
 EatFromContainer) take the food out of a container and call Storage.TellServerRemoved for it; the window books the item
@@ -467,7 +472,8 @@ same without the window. Single player only.
 1. **Survival.** A water carrier, only when the base has a water list. Then food: farmer, animal keeper (only with an
    animal zone), the hunter's work line, fisher, one cook. One food worker per 5 crew. One more under 7 days of food, a
    third of the crew under 3 days, one fewer from 14 days (76's books: meals eaten a day against food in storage).
-2. **Upkeep.** One sorter while the crew storage system is on.
+2. **Upkeep.** No sorter (King, 1 Dec 2026): Empire Sort keeps the base storage and hands off files the crew's
+   crates into it, so nobody is put on NPC Crew's Sorter job (Best jobs or the hourly pass). A member sorting today gets a real job.
 3. **Raw materials.** A forester, then the scavenging trades (75's work lines) that have a free bench. A trade the ammo
    chain waits on goes first.
 4. **Processing.** The ammo chain's makers: medic (nitre, gunpowder), smith (heads, casings), reloader. One more worker

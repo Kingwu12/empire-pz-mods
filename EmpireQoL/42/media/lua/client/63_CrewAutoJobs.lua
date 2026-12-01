@@ -58,7 +58,7 @@ local M = EmpireCrewJobs
 
 local CFG = {
     MAX_PER_JOB   = 2,      -- crew on one base job (farm, animals, fish, forest, water) before it counts as full
-    MAX_SORTERS   = 1,      -- sorters per base
+    MAX_SORTERS   = 0,      -- sorters per base: none (1 Dec 2026, King: Empire Sort and hands off do it)
     DEFAULT_LINES = 3,      -- standing-order lines a new worker gets when her plan is empty
     STOCK_BATCHES = 4,      -- "keep in stock" target = this many batches of the line's output ...
     STOCK_BATCHES_FOOD = 8, -- ... this many for food and medicine (the crew eat and use them up, see FOOD_MED) ...

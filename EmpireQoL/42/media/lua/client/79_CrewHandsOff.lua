@@ -103,10 +103,11 @@ local FEED_GROUPS = { feed = true, grass = true, sheaf = true }   -- animal feed
 local told = {}   -- key -> the last line printed for it: one line per change
 local idle = {}   -- key -> passes left before a crate with no box is looked at again
 local last = {}   -- sk -> the last items filed { name, from, to }
+local stuck = {}  -- sk -> items in the crew's crates the last filing run found no Empire home with room for
 local seedSet = nil
 local backoff = {}   -- Empire base key -> { gap, skip, seen = { [item id] = true } }: filing runs that moved nothing
 
-function M.resetSession() told, idle, last, seedSet, backoff = {}, {}, {}, nil, {} end
+function M.resetSession() told, idle, last, stuck, seedSet, backoff = {}, {}, {}, {}, nil, {} end
 
 local function isFn(t, k) return type(t) == "table" and type(t[k]) == "function" end
 
@@ -1222,9 +1223,11 @@ local function fileRun(a, ctx)
     for _, sk in ipairs(order) do
         local r = per[sk]
         if r.moved == 0 then
+            stuck[sk] = r.n
             say(sk .. "|file", "beacon " .. sk .. ": " .. r.n .. " item(s) in the crew's crates have no Empire home with room yet")
         else
             told[sk .. "|file"] = nil
+            stuck[sk] = nil
             local mem = sub(last, sk)
             local parts = {}
             for _, gr in ipairs(r.order) do
@@ -1285,7 +1288,13 @@ end
 local function crateInfo(a, key, by)
     if type(key) ~= "string" or key == "" then return nil end
     local x, y, z = keyXY(a, key)
-    return { key = key, where = x and (math.floor(x) .. "," .. math.floor(y) .. "," .. math.floor(z)) or key, by = by }
+    local box = nil
+    pcall(function()
+        local c = resolveKey(a, key)
+        if c then box = where(c) end
+    end)
+    return { key = key, where = x and (math.floor(x) .. "," .. math.floor(y) .. "," .. math.floor(z)) or key, by = by,
+             box = box }
 end
 
 -- Per crew base: { key, collection, produce, fish, dung (each { key, where = "x,y,z", by = "auto" | "you" } or nil),
@@ -1293,10 +1302,17 @@ end
 --   keepers = { names }, raking, slaughter,
 --   troughs = { { key, role = "w" | "f" | nil, by } } } }, filed = { { name, n, from, to }, newest first } }.
 -- on = filing is on. Cheap: saved data, NPC Crew's cached zone list, and the troughs of loaded zones.
+-- (1 Dec 2026, for the crew window's Hands off tab) also: each crate's box name when its tile is loaded (box =
+-- "Crate at x,y"), stuck (items the last filing run found no Empire home with room for), each zone's loaded flag
+-- (false: its troughs are not read), keeperOff (NPC Crew's animal keeping is switched off), inBase (the player stands
+-- in an Empire base: filing runs only then) and range (tiles from the beacon a crate is looked for in).
 function M.status(player)
-    local out = { on = M.filing(), auto = M.isAuto(), enabled = CFG.ENABLED, bases = {} }
+    local out = { on = M.filing(), auto = M.isAuto(), enabled = CFG.ENABLED, bases = {}, range = CFG.RANGE }
+    if not player then pcall(function() player = getSpecificPlayer(0) end) end
+    out.inBase = player ~= nil and activeBase(player) ~= nil
     local a, why = api()
     if not a then out.why = why; return out end
+    out.keeperOff = not keeperOn(a)
     local d = store() or {}
     local farm = nil
     pcall(function() farm = ModData.getOrCreate("EmpireCrewFarmAuto") end)
@@ -1312,7 +1328,7 @@ function M.status(player)
                     produce = crateInfo(a, s.yieldCrate, by(s.yieldCrate, farmCrate[sk])),
                     fish = crateInfo(a, s.fishCrate, "you"),
                     dung = crateInfo(a, s.dungCrate, by(s.dungCrate, (d.dung or {})[sk])),
-                    extra = {}, zones = {}, filed = {} }
+                    extra = {}, zones = {}, filed = {}, stuck = stuck[sk] }
         if type(s.intakes) == "table" then
             for k in pairs(s.intakes) do
                 if k ~= s.intake then b.extra[#b.extra + 1] = crateInfo(a, k, "you") end
@@ -1320,7 +1336,8 @@ function M.status(player)
         end
         local tOurs = type(d.trough) == "table" and d.trough[sk] or {}
         for _, g in ipairs(bySite[sk] or zonesOf(a, site)) do
-            local z = { lead = g.lead, name = zoneName(g), shared = shared(owners, g), keepers = {}, troughs = {} }
+            local z = { lead = g.lead, name = zoneName(g), shared = shared(owners, g), keepers = {}, troughs = {},
+                        loaded = g.loaded ~= false }
             pcall(function()
                 for _, e in ipairs(a.Lv.KeepersOf(site, g.lead) or {}) do z.keepers[#z.keepers + 1] = tostring(e.name or "?") end
             end)
