@@ -75,6 +75,8 @@ M.CFG = {
     STOCK_MS = 5000,     -- "have N" in her standing order is read from base storage at most this often per item
     TOP = 3,             -- goods named in the header
     LOW_DAYS = 3,        -- food for fewer days than this shows red
+    FULL_HOURS = 20,     -- a day with at least this many hourly crew samples counts for "meals a day each, near you"
+    NEAR_LOW = 0.6,      -- below this share of crew-time near you, the food line says the crew were mostly out of range
 }
 local CFG = M.CFG
 
@@ -241,11 +243,94 @@ function M.noteJob(brain, job, st, zombie)
     return true
 end
 
-function M.noteAte(brain, ft)
+-- away: a meal charged for time the member spent out of range (a catch-up, not NPC Crew's own meal): booked like any
+-- meal, and also counted in r.ateAway so "meals a day each, near you" leaves it out
+function M.noteAte(brain, ft, away)
     local d, today = store(), curDay()
     if not (d and today) then return false end
-    bump(dayRec(d, today).ate, type(ft) == "string" and ft or "?", 1)
+    local r = dayRec(d, today)
+    bump(r.ate, type(ft) == "string" and ft or "?", 1)
+    if away then r.ateAway = (tonumber(r.ateAway) or 0) + 1 end
     return true
+end
+
+-- ---------- who was near you (1 Dec 2026) ----------
+-- King: "it just doesnt look sright beacuse right now wit like over a dozen crew its showing consuming0.8 food a day".
+-- NPC Crew 3.14.93.1 (read in its source): a member's hunger rises Rate.hunger = 1.2 a game hour times the sandbox
+-- NeedsRateMult (shared/BanditsNPCNeeds.lua:34, :481), and the member eats one item at Needs.GetCritical() = 70, or 40
+-- while relaxing (shared/BanditsNPCRoutine.lua:685-690); the meal takes hunger back down by 100 (shared/BanditsNPCPrograms.lua
+-- :5047 / :5129). So one member eats about once every 2.4 game days (70 / 1.2 = 58 hours), not once a day. And hunger only
+-- rises while the member's body exists (shared/BanditsNPCNeeds.lua:5-12, BodySeen): out of range the time is skipped.
+-- The meals counted are all of them (the only two eat calls are hooked); the number is low because of those two rules.
+-- So every game hour the books note who is near you (NPC Crew's own list, Squad.Collect: a body that is not away), and the
+-- food line says how much of the time the crew were near you, how often each eats near you, and what the whole crew eats
+-- at home.
+
+-- NPC Crew's hunger as numbers: { rate, mult, crit, perDay (meals a game day of one member near you), every (game days
+-- between two meals, nil when needs are off) }, or nil without NPC Crew. NeedsRateMult is read the way NPC Crew reads it
+-- (rateMult, shared/BanditsNPCNeeds.lua:158): a world rule in its OptStore, the live sandbox option, then SandboxVars;
+-- 0..5. High affinity slows it to as little as 0.6 times (shared/BanditsNPCAffinity.lua:107), so "about".
+function M.hungerModel()
+    local B = BanditsNPC
+    local N = type(B) == "table" and B.Needs or nil
+    if type(N) ~= "table" then return nil end
+    local rate = type(N.Rate) == "table" and tonumber(N.Rate.hunger) or nil
+    local crit = nil
+    if isFn(N, "GetCritical") then pcall(function() crit = tonumber(N.GetCritical()) end) end
+    crit = crit or tonumber(N.Critical)
+    if not (rate and crit and crit > 0) then return nil end
+    local mult = nil
+    if isFn(B, "OptStore") then
+        pcall(function() local st = B.OptStore(); if type(st) == "table" then mult = tonumber(st.NeedsRateMult) end end)
+    end
+    if mult == nil then
+        pcall(function()
+            local o = getSandboxOptions():getOptionByName("BanditsNPC.NeedsRateMult")
+            if o then mult = tonumber(o:getValue()) end
+        end)
+    end
+    if mult == nil and isFn(B, "Opt") then pcall(function() mult = tonumber(B.Opt("NeedsRateMult", 1.0)) end) end
+    if mult == nil or mult ~= mult then mult = 1 end
+    mult = math.max(0, math.min(5, mult))
+    local perDay = rate * mult * 24 / crit
+    return { rate = rate, mult = mult, crit = crit, perDay = perDay, every = perDay > 0 and (1 / perDay) or nil }
+end
+
+-- one hourly sample into the day's books: r.hrs (samples), r.crewH (members on the roster), r.nearH (members near you,
+-- the ones whose hunger runs). Single player; false when NPC Crew's list can't be read.
+function M.noteHour(today)
+    if mpClient() then return false end
+    local Q = type(BanditsNPC) == "table" and BanditsNPC.Squad or nil
+    if not isFn(Q, "Collect") then return false end
+    local d = store()
+    today = today or curDay()
+    if not (d and today) then return false end
+    local list = nil
+    pcall(function() list = Q.Collect(nil) end)
+    if type(list) ~= "table" then return false end
+    local crew, near = 0, 0
+    for _, e in ipairs(list) do
+        if type(e) == "table" then
+            crew = crew + 1
+            if e.zombie and not e.away then near = near + 1 end
+        end
+    end
+    local r = dayRec(d, today)
+    r.hrs = (tonumber(r.hrs) or 0) + 1
+    r.crewH = (tonumber(r.crewH) or 0) + crew
+    r.nearH = (tonumber(r.nearH) or 0) + near
+    -- once a session: NPC Crew's hunger as this game has it (nothing else prints NeedsRateMult)
+    if not M._saidHunger then
+        M._saidHunger = true
+        local m = M.hungerModel()
+        if m then
+            print(TAG .. "NPC Crew hunger: " .. fmt1(m.rate) .. " a game hour x NeedsRateMult " .. fmt1(m.mult) .. ", a meal at "
+                .. fmt1(m.crit) .. (m.every and (": each member near you eats about once every " .. fmt1(m.every) .. " days")
+                    or ": needs are off, the crew never eat")
+                .. "; " .. near .. " of " .. crew .. " crew near you this hour")
+        end
+    end
+    return true, near, crew
 end
 
 function M.noteDrank(brain)
@@ -485,6 +570,28 @@ function M.economy(days, fresh)
     local rate = (eatenA and eatenA > 0) and eatenA or (eatenT > 0 and eatenT or nil)
     res.food = { today = eatenT, avg = eatenA, stock = stock, daysLeft = (stock and rate) and (stock / rate) or nil,
                  unseen = ((T.ate["?"] or 0) + (A.ate["?"] or 0)) > 0 }
+    -- who was near you (the hourly samples, M.noteHour): near = share of crew-time near you over the window and today;
+    -- each = meals a day of one member near you, measured over whole sampled days (catch-up meals left out); away = meals
+    -- charged for time out of range; model = NPC Crew's own hunger
+    local nearH, crewH, eachH, eachM, awayM = 0, 0, 0, 0, 0
+    for k = today - days, today do
+        local r = d.days[tostring(k)]
+        if type(r) == "table" then
+            nearH, crewH = nearH + (tonumber(r.nearH) or 0), crewH + (tonumber(r.crewH) or 0)
+            if k < today then
+                awayM = awayM + (tonumber(r.ateAway) or 0)
+                if (tonumber(r.hrs) or 0) >= CFG.FULL_HOURS then
+                    eachH = eachH + (tonumber(r.nearH) or 0)
+                    eachM = eachM + math.max(0, sumOf(r.ate) - (tonumber(r.ateAway) or 0))
+                end
+            end
+        end
+    end
+    local fd = res.food
+    fd.near = crewH > 0 and (nearH / crewH) or nil
+    fd.each = eachH >= 24 and (eachM / (eachH / 24)) or nil
+    fd.away = awayM
+    fd.model = M.hungerModel()
     res.water = { today = T.drank, avg = avg(A.drank) }
     -- the header's top goods a day (the average, or today's count before a whole day is on the books)
     local tops = {}
@@ -1775,7 +1882,8 @@ end
 function M.flow(chains, econ)
     econ = type(econ) == "table" and econ or {}
     local f, w = econ.food or {}, econ.water or {}
-    local res = { food = { perDay = f.avg, today = f.today or 0, stock = f.stock, daysLeft = f.daysLeft },
+    local res = { food = { perDay = f.avg, today = f.today or 0, stock = f.stock, daysLeft = f.daysLeft, near = f.near,
+                           each = f.each, away = f.away, model = f.model },
                   water = { perDay = w.avg, today = w.today or 0 }, mats = {}, out = {} }
     if type(chains) == "table" and #chains > 0 then
         local made, taken, seenIn, seenOut, outBy = {}, {}, {}, {}, {}
@@ -2146,9 +2254,51 @@ function M.handsOffToggle(player)
     return true, on and "Hands off is on." or "Hands off is off."
 end
 
+-- ---------- the food line's reason (1 Dec 2026) ----------
+-- short, for the header and the Economy tab's food line, or nil: NPC Crew's needs are off, or the crew were mostly out
+-- of range (their hunger stood still) and no catch-up meals were booked for that time
+function M.foodWhy(f)
+    f = type(f) == "table" and f or {}
+    local m = f.model
+    if type(m) == "table" and (tonumber(m.perDay) or 0) <= 0 then return "NPC Crew's needs are off" end
+    if f.near and f.near < CFG.NEAR_LOW and (tonumber(f.away) or 0) == 0 then
+        return "crew near you " .. floor(f.near * 100 + 0.5) .. "% of the time"
+    end
+    return nil
+end
+
+-- in full, for the hover text: why the number is what it is, how often each member eats, what the whole crew eats at
+-- home (crew: how many are on the roster), and how long the base's food lasts then. "" without NPC Crew.
+function M.foodWords(f, crew)
+    f = type(f) == "table" and f or {}
+    local m = f.model
+    if type(m) ~= "table" then return "" end
+    if (tonumber(m.perDay) or 0) <= 0 then
+        return "NPC Crew's needs are switched off (sandbox NeedsRateMult 0): the crew never get hungry, so they eat nothing."
+    end
+    local s = {}
+    if (tonumber(f.away) or 0) == 0 then
+        s[#s + 1] = "The crew only get hungry while near you: NPC Crew stops a member's hunger while out of range."
+        if f.near then s[#s + 1] = "This week they were near you " .. floor(f.near * 100 + 0.5) .. "% of the time." end
+    end
+    s[#s + 1] = "Near you, each eats about once every " .. fmt1(m.every) .. " days"
+        .. (f.each and (" (measured: " .. fmt1(f.each) .. " meals a day each)") or "") .. "."
+    crew = tonumber(crew)
+    if crew and crew > 0 then
+        local home = crew * (f.each or m.perDay)
+        local line = "All " .. crew .. " at home eat about " .. fmt1(home) .. " meals a day"
+        if tonumber(f.stock) and home > 0 then
+            line = line .. "; the food in the base lasts about " .. fmt1(f.stock / home) .. " days with everyone home"
+        end
+        s[#s + 1] = line .. "."
+    end
+    return table.concat(s, " ")
+end
+
 -- ---------- the header and row text (also what the tests read) ----------
 local function headerLines(t)
     local f = t.food or {}
+    local why = M.foodWhy(f)
     -- "6 working, 2 done for today, 1 needs you"; the rest only when there are some
     local parts = { (t.working or 0) .. " working" }
     for _, k in ipairs({ { "done", " done for today" }, { "needs", " needs you" }, { "resting", " resting" },
@@ -2157,7 +2307,8 @@ local function headerLines(t)
     end
     local l1 = "Crew " .. t.crew .. ":  " .. table.concat(parts, ",  ")
     local food = "Food: " .. (f.today or 0) .. " meals today"
-        .. (f.avg and (", " .. fmt1(f.avg) .. " a day (7-day)") or "")
+        .. (f.avg and (", " .. fmt1(f.avg) .. " a day (7-day" .. (why and ("; " .. why) or "") .. ")")
+            or (why and (" (" .. why .. ")") or ""))
         .. (f.stock and (",  " .. f.stock .. " food items in storage") or ",  storage not read yet")
         .. (f.daysLeft and (" = about " .. fmt1(f.daysLeft) .. " days") or "")
     local tops = {}
@@ -2188,6 +2339,7 @@ if not M._hooked and type(Events) == "table" then
         local ok = pcall(function()
             local d, today = store(), curDay()
             if d and today then dayRec(d, today); M.prune(today) end
+            if today then pcall(M.noteHour, today) end   -- who is near you this hour (the food line's reason)
         end)
         if not ok then return end
     end) end)
