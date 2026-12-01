@@ -276,9 +276,29 @@ What happens now, with nothing to click:
 - **Hands off tab:** when the food in storage lasts under 5 days, a card says so ("Food for 3.4 days: ...") with a Best jobs button. Under 2 days the card and the tab's badge are red. With 5 days or more it is one line at the top.
 - **Best jobs** plans food workers from the same days: "Food lasts 6 days (8 meals a day, 52,800 kcal in storage)".
 
-Thirst is not changed: a crew member drinks when thirst reaches 70, about every day and a half, which is about 0.6 l of water a day. Realistic would be about 2 l a day. Say if you want that too.
+Water is realistic too now: see the next section.
 
 Console: one `[EmpireCrewHunger]` line a game, "realistic: 2 meals a day (2200 kcal), 5.83 a game hour, NeedsRateMult 1". Not seen in play yet: it was tested against stand-ins of NPC Crew. Watch the first real week: the stew keeping its rest (also after a reload), the food card's days, and a member who runs out of food.
+
+## The crew drink like people: 2 l a day (2 Dec)
+
+You said: "yes make water realistic".
+
+Before: a crew member drank about 0.6 l of water a day, and any sip counted as a full drink.
+
+What happens now, with nothing to click:
+- **Each crew member drinks about 2 l a day.** They get thirsty about every 10 hours and drink 0.84 l. Relaxing, they drink smaller amounts more often.
+- **A drink is what it holds.** From bottles they drink what they need, bottle after bottle. A barrel with only a little left gives only that, and they look for water somewhere else. The water really leaves the barrel, sink or bottle.
+- **Taps on running water and wells are free and endless.** Your save turns the water off on day 120. After that, rain barrels and stored water bottles are what the crew drink.
+- **Out of water:** they stay thirsty, and from 90 thirst they do no work ("Too thirsty to work -- needs water first."). They don't keep walking to an empty barrel.
+- **While you're away:** the same 2 l a day comes out of the base's water for the days missed.
+- **Hands off tab:** right under the food, "Water for 3.3 days: 20 l stored, the crew of 3 drink 6 l a day." Under 5 days it is a card; under 2 days it is red. With running taps it says "the taps run: free and endless".
+- **Crew economy window:** water is in litres: "Water: 1.3 l today, 4.8 l a day".
+- **NPC Crew's needs rate setting (NeedsRateMult)** no longer changes how fast they get thirsty. At 0 they never get thirsty (NPC Crew's own off switch).
+
+Not counted on the card: water left in sinks, toilets and baths after the shutoff, so the card may say fewer days than you have. Frozen barrels in winter are not handled and not seen yet.
+
+Console: one `[EmpireCrewThirst]` line a game, "realistic: 2 l a day, 6.94 a game hour, NeedsRateMult 1". Not seen in play yet: it was tested against stand-ins of NPC Crew. Watch: a barrel going down about 0.84 l a drink, the card's days after day 120, and a member who runs out of water.
 
 ## The crew go to bed at night, each in a bed of their own (1 Dec, night)
 
@@ -328,6 +348,17 @@ You asked why survivors sometimes show "away" ("Out of range - waiting where you
 - **What you do now:** nothing. A post at the far edge of the base comes back once you are close enough for that spot to load. "Bring here / unstick" on a roster card still works, and a worker you bring over goes back to their job by themselves about 20 seconds after they reach the base. Press Follow on their card if you want them to keep following you.
 - **New recruits:** they follow you at first. After half an hour in the base they go relax there and the hourly job pass gives them a job. Press Follow on their card to keep one with you. In the Crew economy window, anyone following you or staying put says so, with a "Give a job" button.
 - **In console.txt:** `[EmpireCrewPresence]` lines say each rebuild (name, post, how far), each worker put back after Bring here and each recruit sent to relax. The `[EmpireCrewAway]` lines still say who went away and when they came back.
+
+## Crew who slept upstairs come back (2 Dec)
+
+You said: "and many npc are missing didn't we say we fix this". The rule stays: everyone is in the world whenever you're in the base.
+
+- **What went wrong.** Your 2 Dec console had six crew (Lincoln, Mia, Luca, Charles, Noah, Gabriel) whose saved spot was an upstairs bed. When the base unloads while someone sleeps, NPC Crew saves the bed itself as their spot, and it only rebuilds someone on a tile you can stand on. A bed isn't one, so it said no every time, and our fix gave up after five tries without telling you. Wyatt and Lucy, whose spots were open floor, came back fine.
+- **Now:** a missing member whose spot is a bed or furniture, or a tile someone else already has, gets the nearest free floor in the same room, each their own tile. They come back there and walk to bed at night as usual. The new spot is saved, so a reload keeps it.
+- **If someone still isn't back** after five tries, their card in the crew window says "Not back" with the reason in plain words, what you can do, and a **Bring here** button that builds them next to you (they keep their job). It keeps trying once a minute while you're in the base.
+- **Bring here on someone asleep:** they go back to bed by themselves once they're in the base, unless it's morning by then; then their day job takes over.
+- **In console.txt:** `[EmpireCrewPresence]` lines say each spot moved (old spot, why, new spot), each refusal with NPC Crew's own answer and the plain reason, and when someone is not back after five tries.
+- **Not seen in play yet:** that the game agrees with the test about which tiles are free and reachable, and that the six come back next to their beds on your save.
 
 ## Cleared trees end up tied in the wood yard (1 Dec, night)
 
@@ -415,7 +446,7 @@ Not checked in the game yet: that NPC Crew's catches, harvests, eggs, logs and w
 You said: "also teh crew away thing is kinda fucked beacuse they stop logging when im away... like do they still do the jbo? didnt we say we can fake it by sure we dont render it but it all calculates after them rendering in?"
 
 - **Yes, now they do.** While you're away the game doesn't run the base, so nobody there works. When a crew member's body loads in at the base again, the days they missed are worked out in one go, at the same rates as live work: the same points, skill, lines and keep targets, and inputs taken from base storage. A smith away three days comes back with the same nails as three days worked in front of you.
-- **They eat and drink from the base for those days:** two meals a day by calories, as at home (see "The crew eat like people" above), and a drink every day or two. With no food or no water in the base they work less, and not at all once starving or parched.
+- **They eat and drink from the base for those days:** two meals a day by calories, as at home (see "The crew eat like people" above), and about 2 l of water a day. With no food or no water in the base they work less, and not at all once starving or parched.
 - **Up to 7 days.** A longer trip pays the last week.
 - **What you see:** a note over your head, "While you were away: Sam made 120 nails", with "(short of sheet metal)" when something ran out, and "While you were away: 2 horde nights came to the base" when a horde night hit it. The crew window's Made today tip shows the same for a day. Console lines start with `[EmpireCrewCatchUp]`.
 - **Not caught up:** fishers (NPC Crew already does that itself), farmers and animal keepers (the game grows crops and moves animals on while you're away anyway), cooking and other recipes that use NPC Crew's own crates, and the hunter's fresh meat (it would arrive days old in a warm box). Foresters: see below.

@@ -466,8 +466,12 @@ function UI.tiles(d)
         tip = w1 and (w1.label .. (w1.examples and (": " .. w1.examples) or "") .. (w1.feeds and (". Feeds " .. w1.feeds) or "")
             .. ". The crew still work without it; it makes them produce more.") or "Nothing the crew need from outside right now." }
     local wt = (d.econ and d.econ.water) or {}
-    tiles[5] = { label = L[5], value = M.fmt1(wt.avg or wt.today or 0) .. " drinks", col = C.text,
-        tip = "Drinks of water today: " .. tostring(wt.today or 0) .. "." }
+    -- 84_CrewThirst: litres; the hover says how long the base's water lasts
+    local wl = (wt.endless and ((wt.endlessWhat == "well") and " A well: free and endless." or " The taps run: free and endless."))
+        or (wt.daysLeft and (" Stored: " .. M.fmt1(wt.stockL or 0) .. " l, " .. UI.daysText(wt.daysLeft) .. " for the crew."))
+        or ""
+    tiles[5] = { label = L[5], value = M.fmt1(wt.avg or wt.today or 0) .. " l", col = C.text,
+        tip = "Water drunk today: " .. M.fmt1(wt.today or 0) .. " l." .. wl }
     return tiles
 end
 
@@ -1822,7 +1826,7 @@ function UI.buildProd()
         if r.state then s = s .. " " .. string.upper(EmpireCrewLedger.stateWords(r.state, r.days):sub(1, 1))
             .. EmpireCrewLedger.stateWords(r.state, r.days):sub(2) .. "." end
         if r.ft == "water" then
-            s = s .. " Water is counted in drinks (NPC Crew's 1.2 l each). What is not carried comes from wells, lakes and rain."
+            s = s .. " Water is counted in litres. What is not carried comes from taps, wells and rain."
         end
         return s .. " Click for who brings it in and where it goes."
     end

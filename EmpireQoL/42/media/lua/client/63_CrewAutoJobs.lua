@@ -32,11 +32,19 @@
 --   (NPCWork, Auto on, lines, an ingredient crate) first gets her crate restocked from base storage (69_CrewRestock).
 --   Then, when she is not mid-batch, delivering, eating or otherwise busy (the guards above) and NPC Crew's own
 --   planner (Production.PickNext) says all her lines are met ("done") or she has no materials ("nomats"), she joins
---   the free crew of her base for a BASE JOB (step 2 only; her bench, crate and lines stay hers). Who we moved is saved
+--   the free crew of her base for a BASE JOB (step 2 only; her bench, crate and lines stay hers), but only one the base
+--   is short of: a food job while food lasts under FOOD_WARN days, the forest while logs run short (JOBS STAY PUT
+--   below). Work points spent for today or work days off: she stays at her bench. Who we moved is saved
 --   (ModData EmpireCrewJobs.moved). Each pass, a member we moved who is still on that job and free gets her crate
---   restocked, and once PickNext finds a line to make, Production.SetAuto puts her back at her bench. If the player
+--   restocked, and once PickNext finds a line to make, or the base is no longer short of what that job makes (food for
+--   FOOD_PLENTY days, logs not short), Production.SetAuto puts her back at her bench. If the player
 --   gives her another job, or she leaves her standing order, our claim on her ends: she is never moved back. Nobody
 --   the player put on a job by hand is ever moved back, and a worker with no base job free stays at her bench.
+--   JOBS STAY PUT (2 Dec 2026, King: "i dont like how jobs keeps switching... like fisher had so many people go into it...
+--   even with 50 days of food left"): a job gets more people only when the base is short of what it makes. Crew with no
+--   job get a food job (farm, animals, fish) while food lasts under FOOD_WARN days (80's line, "food lasts N days" from
+--   76's books), only a first one on it while the days are not known yet, none from FOOD_WARN days: Best jobs (80)
+--   sizes food from there. The console says "no job here needs more hands (food lasts 41 days)".
 --   TOOLS (1 Dec 2026; every pass, and right after assignOne gives a base job, so also the Crew economy window and the
 --   Best jobs planner): every loaded crew member of yours on a forester, fisher or farmer job, not in a car, goes through
 --   69's EmpireCrewRestock.tools at the base of her job: no tool for it on her or in NPC Crew's own store -> one carried
@@ -1674,6 +1682,104 @@ local function wants(a, ctx, job, round)
     return round <= cap and not ctx.blocked[job.key] and heldBy(ctx.h, ctx.sk, job.key) < round and jobOpen(a, ctx, job)
 end
 
+-- ---------- jobs stay put (2 Dec 2026) ----------
+-- King, 2 Dec 2026: "i dont like how jobs keeps switching... like fisher had so many people go into it... even with 50
+-- days of food left". A job gets more people only when the base is short of what it makes: food (farm, animals, fish)
+-- by the days of food on 76's books (the "food lasts N days" Best jobs shows, read once a pass), logs by 75's chain
+-- status (80's logsShort). The food lines are 80's own (EmpireCrewPlanner.cfg), these are the fallbacks.
+CFG.FOOD_WARN, CFG.FOOD_PLENTY = 7, 14
+local FOOD_JOB = { farm = true, livestock = true, fish = true }
+local PROG_KEY = { NPCHaul = "haul", NPCFarm = "farm", NPCLivestock = "livestock", NPCFish = "fish",
+                   NPCForest = "forest", NPCWater = "water" }
+
+local function foodLine(k)
+    local P = EmpireCrewPlanner
+    local v = type(P) == "table" and type(P.cfg) == "table" and tonumber(P.cfg[k]) or nil
+    return v or CFG[k]
+end
+
+local function daysWord(v)
+    if v < 1 then return "under a day" end
+    local n = math.floor(v)
+    return n .. (n == 1 and " day" or " days")
+end
+
+-- what the base is short of, read at most once a pass: { days = food days or nil (not known), logs = true/false }
+local function needOf(pass)
+    local nd = pass.need
+    if nd then return nd end
+    nd = {}
+    pass.need = nd
+    local E = EmpireCrewEconomy
+    if isFn(E, "economy") then
+        local ok, res = pcall(E.economy)
+        local f = ok and type(res) == "table" and type(res.food) == "table" and res.food or nil
+        nd.days = f and tonumber(f.daysLeft) or nil
+    end
+    return nd
+end
+
+local function logsShortNow(pass)
+    local nd = needOf(pass)
+    if nd.logs == nil then
+        nd.logs = false
+        local W, P = EmpireCrewWork, EmpireCrewPlanner
+        if isFn(W, "chainStatus") and isFn(P, "logsShort") then
+            local ok, ch = pcall(W.chainStatus, pass.player)
+            if ok and type(ch) == "table" then
+                local ok2, short = pcall(P.logsShort, ch)
+                nd.logs = ok2 and short == true
+            end
+        end
+    end
+    return nd.logs
+end
+
+local function foodText(pass)
+    local d = needOf(pass).days
+    return d and ("food lasts " .. daysWord(d)) or "food days not known yet"
+end
+
+-- how many workers this job may have for this member (0: not for them):
+--   a trade worker whose bench has nothing to do now (m.bench): a food job only while food lasts under FOOD_WARN days,
+--   the forest only while logs run short, nothing else: she stays at her bench;
+--   crew with no job (relaxing; a click also takes following and staying crew): a food job while food lasts under
+--   FOOD_WARN days, only a first one on it while the days are not known yet, none from FOOD_WARN days (Best jobs sizes
+--   food from there, through Assign all and the morning re-plan); every other job as before.
+local function jobCap(ctx, job, m)
+    local max = (job.key == "haul") and CFG.MAX_SORTERS or CFG.MAX_PER_JOB
+    local food = FOOD_JOB[job.key]
+    local cap = max
+    if m.bench then
+        if food then
+            local d = needOf(ctx.pass).days
+            cap = (d ~= nil and d < foodLine("FOOD_WARN")) and max or 0
+        elseif job.key == "forest" then cap = logsShortNow(ctx.pass) and max or 0
+        else cap = 0 end
+    elseif food then
+        local d = needOf(ctx.pass).days
+        if d == nil then cap = math.min(1, max)
+        elseif d >= foodLine("FOOD_WARN") then cap = 0 end
+    end
+    return cap
+end
+
+-- a member we moved off her idle bench: nil while the base still needs her there, else why she goes back. Food until
+-- it lasts FOOD_PLENTY days (a wide band, so nobody bounces), logs while they run short, any other job never.
+local function noNeed(pass, prog)
+    local key = PROG_KEY[prog or ""]
+    if FOOD_JOB[key or ""] then
+        local d = needOf(pass).days
+        if d ~= nil and d < foodLine("FOOD_PLENTY") then return nil end
+        return foodText(pass) .. ", nobody more is needed on food"
+    end
+    if key == "forest" then
+        if logsShortNow(pass) then return nil end
+        return "logs are not short, nobody more is needed in the forest"
+    end
+    return "nobody more is needed on that job"
+end
+
 -- one worker for one job through NPC Crew's door; a refusal is noted and the member stays free for other jobs
 local function tryPair(a, ctx, job, m, out)
     m.tried[job.key] = true
@@ -1709,8 +1815,13 @@ local function fillJobs(a, ctx, idle, out)
                     for i = 1, #idle do
                         local m = idle[i]
                         if not m.done and not m.tried[job.key] then
-                            local lv = lvOf(a, m, job.skill)
-                            if lv > bestLv then bestJ, bestM, bestLv = job, m, lv end
+                            if round <= jobCap(ctx, job, m) then
+                                local lv = lvOf(a, m, job.skill)
+                                if lv > bestLv then bestJ, bestM, bestLv = job, m, lv end
+                            else
+                                ctx.held = ctx.held or {}
+                                ctx.held[FOOD_JOB[job.key] and "food" or job.key] = true
+                            end
                         end
                     end
                 end
@@ -1729,6 +1840,10 @@ local function baseHint(a, ctx)
         if jobOpen(a, ctx, job) and not ctx.blocked[job.key] then anyOpen = true
         elseif ctx.open[job.key].why then whys[#whys + 1] = ctx.open[job.key].why end
     end
+    if ctx.held then   -- an open job held back because the base is not short of what it makes (jobCap)
+        local why = ctx.held.food and foodText(ctx.pass) or (ctx.held.forest and "logs are not short") or nil
+        return "no job here needs more hands" .. (why and (" (" .. why .. ")") or "")
+    end
     if anyOpen then return "every job at this base has its crew" end
     if #whys == 0 then return "this base has no work set up yet" end
     return whys[1] .. (whys[2] and (" or " .. whys[2]) or "")
@@ -1739,16 +1854,17 @@ end
 -- who has no materials even after a restock, takes a base job until her trade has work again; then she goes back.
 -- PickNext's reasons (Production.lua:7063) that mean "nothing to make here now"; every other reason (no site, crate
 -- gone, recipe list missing ...) is something for the player to fix, so she is left at her bench.
+-- (2 Dec 2026, King: "i dont like how jobs keeps switching") keep = she stays at her bench whatever the base needs: work
+-- points spent or work days off are a rest, not a reason to change jobs (she works again tomorrow). The others move only
+-- to a base job the base is short of (jobCap: food under FOOD_WARN days, logs short), never fishing as a filler.
 local BENCH_IDLE = {
     done   = { move = "standing order met, back to the bench when stock drops", stay = "the standing order is met" },
     nomats = { move = "no materials for the standing order in base storage, back to the bench when they come",
                stay = "no materials for the standing order in base storage" },
     -- 75_CrewWork's pause codes (1 Dec 2026): her work points for today are spent, or crew work days are off. Too hungry
     -- or too tired is not here: NPC Crew's routine feeds or beds her, and she stays at her bench.
-    workdone = { move = "done for today (work points spent), back to the bench tomorrow",
-                 stay = "work points for today are spent" },
-    workoff  = { move = "crew work days are off, back to the bench when they are on",
-                 stay = "crew work days are off" },
+    workdone = { keep = true, stay = "work points for today are spent, back to work tomorrow" },
+    workoff  = { keep = true, stay = "crew work days are off, back to work when they are on" },
     -- crew pipelines: base storage is short of what her lines take, and her trade has no fallback left to run
     workshort = { move = "short of materials for the trade, back to the bench when they come",
                   stay = "short of materials for the trade" },
@@ -1853,11 +1969,12 @@ local function toolOne(a, pass, e)
     end
 end
 
--- back to her bench: Production.SetAuto(z, true) (Production.lua:6718, as giveTrade) switches her to NPCWork
-local function sendBack(a, out, m, r)
+-- back to her bench: Production.SetAuto(z, true) (Production.lua:6718, as giveTrade) switches her to NPCWork.
+-- why: said instead of the line below its target (the base no longer needs her on the base job, noNeed)
+local function sendBack(a, out, m, r, why)
     local ok, on, msg = pcall(a.P.SetAuto, m.z, true)
     if ok and on == true then
-        local what = type(r) == "table" and type(r.name) == "string" and (r.name .. " is below its target") or nil
+        local what = type(r) == "table" and type(r.name) == "string" and (r.name .. " is below its target") or why
         given(out, m, "back to " .. (TRADE_WORD[m.st] or "the bench"), what)
         return true
     end
@@ -1869,8 +1986,11 @@ local function sendBack(a, out, m, r)
 end
 
 -- Every loaded crew member at a base on her standing order gets her crate restocked. Then:
---   moved by us earlier, still on that job, and her trade has work again -> back to her bench;
---   at her bench with nothing to make -> returned in idle[siteKey] for a base job (runSite, no trade step).
+--   moved by us earlier, still on that job, and her trade has work again, or the base no longer needs her on that job
+--   (noNeed) -> back to her bench;
+--   at her bench with work points spent or work days off -> she stays there (out.stay), never moved;
+--   at her bench with nothing else to make -> returned in idle[siteKey] for a base job the base is short of (runSite).
+-- A member we moved who stands outside the base area (a fishing spot past its edge) is checked at the base of her record.
 -- The player changing the job of someone we moved ends our claim on her for good.
 -- (a member a step, 2 Dec 2026: the hourly pass runs a slice of steps a tick, a click all at once; the same steps)
 local function tradeStart()
@@ -1888,6 +2008,13 @@ local function tradeOne(a, pass, out, t, e)
         local rec = uid and moved[uid] or nil
         local site, sk = nil, nil
         if prog and standingOrder(b) and (type(rec) == "table" or prog == "NPCWork") then site, sk = baseOf(a, z) end
+        if not site and type(rec) == "table" and prog == rec.prog and type(rec.sk) == "string" and isFn(a.R, "Sites")
+                and standingOrder(b) then
+            -- BeaconRegistry.Sites() (BanditsNPCBeaconRegistry.lua:46): her record's base, by its key
+            local s = nil
+            pcall(function() s = a.R.Sites()[rec.sk] end)
+            if type(s) == "table" and s.x and s.y then site, sk = s, rec.sk end
+        end
         local m = site and { e = e, b = b, z = z, uid = uid, name = tostring(b.fullname or e.name or "?"), site = site,
                              sk = sk, st = stationOf(a, b), tried = {}, lv = {}, bench = true } or nil
         if type(rec) == "table" and prog then
@@ -1896,8 +2023,10 @@ local function tradeOne(a, pass, out, t, e)
             elseif m and not working(a, z, b) then
                 restock(pass, m)
                 local r = nextLine(a, z, b)
-                if r or boilWanted(a, b) then
-                    sendBack(a, out, m, r)
+                local why = nil
+                if not (r or boilWanted(a, b)) then why = noNeed(pass, rec.prog) end
+                if r or why or boilWanted(a, b) then
+                    sendBack(a, out, m, r, why)
                     forget[#forget + 1] = uid
                 end
             end
@@ -1908,7 +2037,9 @@ local function tradeOne(a, pass, out, t, e)
             if not working(a, z, b) and not boilWanted(a, b) then
                 local r, why = nextLine(a, z, b)
                 local idleWhy = (not r) and BENCH_IDLE[why or ""] or nil
-                if idleWhy then
+                if idleWhy and idleWhy.keep then
+                    out.stay[#out.stay + 1] = { uid = m.uid, name = m.name, why = idleWhy.stay }
+                elseif idleWhy then
                     m.tradeWhy, m.stayWhy = idleWhy.move, idleWhy.stay
                     if not idle[sk] then idle[sk] = { site = site, list = {} }; idleOrder[#idleOrder + 1] = sk end
                     local l = idle[sk].list

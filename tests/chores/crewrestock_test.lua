@@ -204,7 +204,8 @@ BanditsNPC = {
     if (z or 0) ~= (zone.z or 0) then return false end
     for _, p in ipairs(zone.parts) do if x >= p.x1 and x < p.x2 + 1 and y >= p.y1 and y < p.y2 + 1 then return true end end
     return false end},
-  BeaconRegistry = {KeyFor = function(x, y, z) return x .. "," .. y .. "," .. (z or 0) end},
+  BeaconRegistry = {KeyFor = function(x, y, z) return x .. "," .. y .. "," .. (z or 0) end,
+    Sites = function() local t = {}; if theSite then t[theSite.x .. "," .. theSite.y .. ",0"] = theSite end; return t end},
   Squad = {Collect = function() local out = {}
     for _, e in ipairs(crew) do out[#out + 1] = {brain = e.brain, zombie = (not e.away) and e.zombie or nil, away = e.away, name = e.brain.fullname} end
     return out end},
@@ -218,7 +219,12 @@ BanditsNPC = {
 }
 BanditBrain = {Get = function(z) return z and z.brain end}
 
+-- (2 Dec 2026, King: "jobs stay put") 63 moves a bench worker to a base job only while the base is short of what that
+-- job makes: food by 76's food days (stand-in below). Sections run with food for 2 days unless they set FOOD_DAYS.
+local FOOD_DAYS = 2
+EmpireCrewEconomy = {economy = function() return {food = {daysLeft = FOOD_DAYS}} end}
 local function reset()
+  FOOD_DAYS = 2
   crew, calls, stock, refuse, rows, world, halos, lines = {}, {}, {}, {}, {}, {}, {}, {}
   refuseAuto, moveMode, pickCalls = nil, nil, 0
   md.EmpireCrewJobs = {}
@@ -463,8 +469,10 @@ for _, l in ipairs(lines8) do got8[#got8 + 1] = l.name .. "=" .. l.target end
 expect("targets: painkillers 8 batches (16), antibiotics 8 (8), gunpowder 4 (8)",
   table.concat(got8, ",") == "Painkillers=16,Antibiotics=8,Gunpowder Batch=8")
 
--- 9. (1 Dec 2026) crew work days: a work line (no inputs) is never restocked; her points spent -> a base job until
---    tomorrow; too hungry -> she stays at her bench (NPC Crew's routine feeds her)
+-- 9. (1 Dec 2026) crew work days: a work line (no inputs) is never restocked; too hungry -> she stays at her bench (NPC
+--    Crew's routine feeds her). (2 Dec 2026, King: "i dont like how jobs keeps switching") points spent or work days off
+--    -> she stays at her bench too (a rest, she works again tomorrow), never a base job; short of materials -> a base
+--    job only while the base is short of what it makes
 reset()
 S = site(100, 100, {fishZone = {kind = "fish"}})
 crate = cont("crate", 103, 100)
@@ -477,13 +485,18 @@ expect("work line: nothing carried to her crate for a line with no inputs", #cra
 expect("too hungry: she stays at her bench", prog(wen) == "NPCWork" and not called("Wen:OrderFish"))
 wen.workPause = "workdone"
 fireHour()
-expect("points spent: she takes a base job (fishing), bench, crate and lines kept", prog(wen) == "NPCFish" and wen.prodAuto == true
-  and wen.prodCrate == key(103, 100, 0, 1) and wen.prodPlan[1].target == 20)
+expect("points spent, food short: she stays at her bench, not moved, nothing saved; bench, crate and lines kept",
+  prog(wen) == "NPCWork" and not called("Wen:OrderFish") and (md.EmpireCrewJobs.moved or {})["uid-Wen"] == nil
+  and wen.prodAuto == true and wen.prodCrate == key(103, 100, 0, 1) and wen.prodPlan[1].target == 20)
 expect("points spent: console says why",
-  lastLine("Wen -> fishing (trade: done for today (work points spent), back to the bench tomorrow)") ~= nil)
+  lastLine("Wen: stays at the bench, work points for today are spent, back to work tomorrow") ~= nil)
+wen.workPause = "workoff"
+fireHour()
+expect("work days off: she stays at her bench too, and the console says why", prog(wen) == "NPCWork"
+  and not called("Wen:OrderFish") and lastLine("Wen: stays at the bench, crew work days are off, back to work when they are on") ~= nil)
 wen.workPause = nil
 fireHour()
-expect("next day, points back: back at her bench", prog(wen) == "NPCWork")
+expect("next day, points back: at her bench", prog(wen) == "NPCWork")
 -- crew pipelines: base storage short of what her lines take and no fallback left -> a base job until materials come
 wen.workPause = "workshort"
 fireHour()
@@ -492,6 +505,12 @@ expect("short of materials: she takes a base job, and the console says why", pro
 wen.workPause = nil
 fireHour()
 expect("materials back: back at her bench", prog(wen) == "NPCWork")
+FOOD_DAYS = 41
+wen.workPause = "workshort"
+fireHour()
+expect("short of materials, food for 41 days: she stays at her bench, and the console says why", prog(wen) == "NPCWork"
+  and lastLine("Wen: stays at the bench, short of materials for the trade; no job here needs more hands (food lasts 41 days)") ~= nil)
+wen.workPause = nil
 table.remove(Prod.Recipes.science)
 
 -- 10. (2 Dec 2026) King's log: base storage was read three times a game hour, each in one frame; this file's read (the
@@ -588,6 +607,124 @@ for _, mu in ipairs(SMU) do
   end
 end
 reload(SRC)
+
+-- 11. (2 Dec 2026, King: "fisher had so many people go into it... even with 50 days of food left") jobs stay put
+local function sci2(name, x, o)
+  o = o or {}
+  cont("crate", x, 100)
+  o.st, o.crate, o.site = "science", key(x, 100, 0, 1), o.site or theSite
+  o.plan = o.plan or {{name = "Painkillers", target = 8}}
+  return npc(name, o)
+end
+-- standing order met (done) and no materials (nomats), food for 41 days: both stay at the bench, one line each
+local function stayScene()
+  reset()
+  FOOD_DAYS = 41
+  site(100, 100, {fishZone = {kind = "fish"}})
+  stock["Base.Pills"] = 8
+  local una = sci2("Una", 103)
+  local vi = sci2("Vi", 104, {plan = {{name = "Antibiotics", target = 4}}})
+  J.run(PL, false)
+  return {
+    stay = prog(una) == "NPCWork" and prog(vi) == "NPCWork" and not called("Una:OrderFish") and not called("Vi:OrderFish")
+      and (function() for _ in pairs(md.EmpireCrewJobs.moved or {}) do return false end return true end)(),
+    line = lastLine("Una: stays at the bench, the standing order is met; no job here needs more hands (food lasts 41 days)") ~= nil
+      and lastLine("Vi: stays at the bench, no materials for the standing order in base storage; no job here needs more hands (food lasts 41 days)") ~= nil,
+  }
+end
+-- borrowed at 2 days of food (standing order met), food rises to 10 days (no bounce), then 41: back at her bench
+local function backScene(outside)
+  reset()
+  site(100, 100, {fishZone = {kind = "fish"}})
+  stock["Base.Pills"] = 8
+  local nm = outside and "Xyla" or "Yara"
+  local w, wZ = sci2(nm, 103)
+  fireHour()
+  local r = {fished = prog(w) == "NPCFish" and (md.EmpireCrewJobs.moved or {})["uid-" .. nm] ~= nil}
+  if outside then wZ.atBase = false end          -- at a fishing spot past the base area's edge
+  FOOD_DAYS = 10
+  calls = {}
+  fireHour()
+  r.band = prog(w) == "NPCFish" and #calls == 0
+  FOOD_DAYS = 41
+  fireHour()
+  r.back = prog(w) == "NPCWork" and called(nm .. ":SetAuto") and (md.EmpireCrewJobs.moved or {})["uid-" .. nm] == nil
+  r.line = lastLine(nm .. " -> back to science (food lasts 41 days, nobody more is needed on food)") ~= nil
+  return r
+end
+-- moved by the old rule on spent work points (King's save: Savannah, Wyatt), food for 41 days: back at her bench
+local function oldScene()
+  reset()
+  FOOD_DAYS = 41
+  site(100, 100, {fishZone = {kind = "fish"}})
+  local sav = sci2("Sav", 103, {prog = "NPCFish"})
+  sav.fishSite, sav.workPause = "100,100,0", "workdone"
+  md.EmpireCrewJobs.moved = {["uid-Sav"] = {prog = "NPCFish", sk = "100,100,0"}}
+  fireHour()
+  return {back = prog(sav) == "NPCWork" and md.EmpireCrewJobs.moved["uid-Sav"] == nil}
+end
+-- points spent with food short: never moved (King's console: Wyatt "-> forester", then "-> fishing", the same day)
+local function restScene()
+  reset()
+  site(100, 100, {fishZone = {kind = "fish"}})
+  local zed = sci2("Zed", 103)
+  zed.workPause = "workdone"
+  fireHour()
+  fireHour()
+  return {stay = prog(zed) == "NPCWork" and not called("Zed:OrderFish") and (md.EmpireCrewJobs.moved or {})["uid-Zed"] == nil}
+end
+local st = stayScene()
+expect("food for 41 days: standing order met or no materials, she stays at her bench, nothing saved", st.stay)
+expect("food for 41 days: one plain line each says why", st.line)
+local bk = backScene(false)
+expect("food for 2 days, standing order met: she helps on food (fishing), her move saved", bk.fished)
+expect("food back up to 10 days: she keeps fishing (no bouncing back and forth)", bk.band)
+expect("food for 41 days: back at her bench through SetAuto, our record gone", bk.back)
+expect("food for 41 days: the console says why she went back", bk.line)
+local bo = backScene(true)
+expect("outside the base area (a fishing spot past its edge): checked at her record's base, back at her bench",
+  bo.fished and bo.band and bo.back)
+local od = oldScene()
+expect("moved by the old rule on spent points: back at her bench once food is plenty", od.back)
+local rs = restScene()
+expect("points spent, food short: never moved over two passes", rs.stay)
+local function load63(src)
+  for i = #hourFns, 1, -1 do hourFns[i] = nil end
+  EmpireCrewJobs = nil
+  assert(load(src, "63_CrewAutoJobs"))()
+  J = EmpireCrewJobs
+end
+local JMU = {
+  {"points spent moves her again (the old rule)",
+    "    workdone = { keep = true, stay = \"work points for today are spent, back to work tomorrow\" },",
+    "    workdone = { move = \"done for today (work points spent), back to the bench tomorrow\", stay = \"work points for today are spent\" },",
+    restScene, function(x) return x.stay end},
+  {"a bench worker goes fishing with food plenty", "            cap = (d ~= nil and d < foodLine(\"FOOD_WARN\")) and max or 0",
+    "            cap = max", stayScene, function(x) return x.stay end},
+  {"a borrowed worker stays on the base job while her bench has nothing to make",
+    "                if not (r or boilWanted(a, b)) then why = noNeed(pass, rec.prog) end\n", "",
+    function() return backScene(false) end, function(x) return x.back end},
+  {"the old workdone record never comes back",
+    "                if not (r or boilWanted(a, b)) then why = noNeed(pass, rec.prog) end\n", "",
+    oldScene, function(x) return x.back end},
+  {"back at FOOD_WARN days (bouncing)", "        if d ~= nil and d < foodLine(\"FOOD_PLENTY\") then return nil end",
+    "        if d ~= nil and d < foodLine(\"FOOD_WARN\") then return nil end", function() return backScene(false) end,
+    function(x) return x.band end},
+  {"outside the base area: never checked", "        if not site and type(rec) == \"table\" and prog == rec.prog",
+    "        if false and not site and type(rec) == \"table\" and prog == rec.prog", function() return backScene(true) end,
+    function(x) return x.back end},
+}
+for _, mu in ipairs(JMU) do
+  local a, b = SRC2:find(mu[2], 1, true)
+  local ok = a ~= nil and SRC2:find(mu[2], b + 1, true) == nil
+  expect("mutation '" .. mu[1] .. "' applies", ok)
+  if ok then
+    load63(SRC2:sub(1, a - 1) .. mu[3] .. SRC2:sub(b + 1))
+    local okR, x = pcall(mu[4])
+    expect("mutation '" .. mu[1] .. "' caught", not (okR and mu[5](x)))
+  end
+end
+load63(SRC2)
 
 realprint(string.format("%d checks, %d failed", n, fails))
 if fails > 0 then os.exit(1) end

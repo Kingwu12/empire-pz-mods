@@ -75,6 +75,12 @@ PICKS = {
     "hands_800x600_Large_hard": "38-hands-off-long-names-800x600-large.png",
     "hands_800x600_Large_hard_end": "39-hands-off-long-names-scrolled-to-the-end.png",
     "hands_1280x800_Medium_nocrew": "40-hands-off-no-crew.png",
+    # realistic water (84_CrewThirst, 2 Dec 2026): the red water card under the food card, the Water line under the
+    # Food line at large text, the taps line, the "Water a day" tile in litres
+    "hands_1280x800_Medium_demo_water": "w1-hands-off-water-card-1280x800-medium.png",
+    "hands_800x600_Large_demo_waterline": "w2-hands-off-water-line-800x600-large.png",
+    "hands_1280x800_Medium_demo_taps": "w3-hands-off-taps-1280x800-medium.png",
+    "production_1280x800_Medium_demo_water": "w4-economy-water-litres-1280x800-medium.png",
     # the Work areas tab (1 Dec 2026): no base, a base, long names, every kind, the worker pick, Delete asking, answers
     "areas_1280x800_Medium_nocrew": "41-areas-no-base.png",
     "areas_1280x800_Medium_demo": "42-areas-1280x800-medium.png",
@@ -98,6 +104,10 @@ PICKS = {
     "areas_800x600_Large_nocrew": "60-areas-no-base-800x600-large.png",
     "areas_800x600_Large_hard_fish": "61-areas-fishing-800x600-large.png",
     "areas_800x600_Large_demo_pen": "62-areas-pens-800x600-large.png",
+    # a member not back at their post after five tries (82, 2 Dec 2026): why, what to do, Bring here
+    "crew_1920x1080_Medium_demo_stuck": "s1-crew-not-back-bring-here-1920x1080-medium.png",
+    "crew_800x600_Large_demo_stuck": "s2-crew-not-back-bring-here-800x600-large.png",
+    "crew_1280x800_Small_demo_stuck": "s3-crew-not-back-bring-here-1280x800-small.png",
 }
 # crops of her profile panel
 # Best jobs (--planner): scene name -> file name
@@ -121,6 +131,7 @@ DETAILS = [
     ("crew_1280x800_Medium_demo", "18-detail-panel-medium.png"),
     ("crew_800x600_Large_demo", "27-detail-panel-800x600-large.png"),
     ("crew_1280x800_Medium_demo_portrait", "28-detail-portrait-stand-in.png"),
+    ("crew_1280x800_Large_demo_stuck", "s4-detail-not-back-1280x800-large.png"),
 ]
 
 

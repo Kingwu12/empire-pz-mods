@@ -16,11 +16,13 @@
 -- Run: NODE_PATH=$HOME/node_modules node tests/chores/runner.js EmpireQoL/42/media/lua/client/81_CrewCatchUp.lua \
 --          tests/chores/crewcatchup_test.lua EmpireQoL/42/media/lua/client/75_CrewWork.lua \
 --          EmpireQoL/42/media/lua/client/62_CrewReloader.lua EmpireQoL/42/media/lua/client/76_CrewEconomy.lua \
---          EmpireQoL/42/media/lua/client/84_CrewHunger.lua
+--          EmpireQoL/42/media/lua/client/84_CrewHunger.lua EmpireQoL/42/media/lua/client/84_CrewThirst.lua
+-- 2 Dec 2026: with 84_CrewThirst (the 7th argument) a day away is 2 l of water, each drink paid by its litres (W below).
 assert(type(SRC2) == "string" and SRC2:find("EmpireCrewWork", 1, true), "75_CrewWork.lua as the 3rd argument")
 assert(type(SRC3) == "string" and SRC3:find("EmpireCrewReloader", 1, true), "62_CrewReloader.lua as the 4th argument")
 assert(type(SRC4) == "string" and SRC4:find("EmpireCrewEconomy", 1, true), "76_CrewEconomy.lua as the 5th argument")
 assert(type(SRC5) == "string" and SRC5:find("EmpireCrewHunger", 1, true), "84_CrewHunger.lua as the 6th argument")
+assert(type(SRC6) == "string" and SRC6:find("EmpireCrewThirst", 1, true), "84_CrewThirst.lua as the 7th argument")
 local lines = {}
 local realprint = print
 function print(...) local t = {}; for i = 1, select("#", ...) do t[#t + 1] = tostring((select(i, ...))) end; lines[#lines + 1] = table.concat(t, " ") end
@@ -421,7 +423,7 @@ local function econMock()
   EmpireCrewEconomy = {
     noteJob = function(b, job, st, z, day) BOOK.job[#BOOK.job + 1] = {b = b, out = job.output, n = job.count, st = st, day = day} end,
     noteAte = function(b, ft, away, day) BOOK.ate[#BOOK.ate + 1] = {b = b, ft = ft, away = away, day = day} end,
-    noteDrank = function(b, day) BOOK.drank[#BOOK.drank + 1] = {b = b, day = day} end,
+    noteDrank = function(b, day, l) BOOK.drank[#BOOK.drank + 1] = {b = b, day = day, l = l} end,
   }
 end
 local function booked(kind, day) local k = 0; for _, x in ipairs(BOOK[kind]) do if x.day == day then k = k + 1 end end return k end
@@ -442,6 +444,7 @@ local function boot(o)
     if o.pipes == false then md.EmpireCrewWork.pipes = false end
   end
   EmpireCrewReloader, EmpireCrewWork, EmpireCrewEconomy, EmpireCrewCatchUp, EmpireCrewHunger = nil, nil, nil, nil, nil
+  EmpireCrewThirst = nil
   EmpireSortAll = {storage = {}}   -- the sorter without its homeFor (o.homeFor plays the sorter's)
   if o.homeFor then EmpireSortAll.storage.homeFor = o.homeFor end
   MS_STEP = 0
@@ -469,8 +472,10 @@ local function boot(o)
     BanditsNPC.Needs = {Rate = {hunger = o.rate or 1.2, thirst = 2.0}, Critical = crit, GetCritical = function() return crit end}
   end
   BanditsNPC.OptStore = function() return {NeedsRateMult = NEEDS_MULT} end
-  BanditsNPC.Base.SpotsCached = function() return {water = SPOTS} end
+  BanditsNPC.Base.SpotsCached = function() return {bathroom = SPOTS} end   -- NPC Crew's list: "bathroom" (Base.lua:46)
   BanditsNPC.Base.P = {water = function(x) return type(x) == "table" and x.water == true end}
+  -- o.clean == false: NPC Crew's CleanWaterAt calls every spot not clean (a lake: tainted)
+  BanditsNPC.Routine = (o.clean == false) and {CleanWaterAt = function() return false end} or nil
   BanditsNPC.Water = {IsVessel = function(x) return x.vessel == true end, IsEndless = function(x) return x.endless == true end,
     HasFluid = function(x) if x.vessel then return (x.amt or 0) > 0 end return true end}
   BanditsNPC.FoodRules = o.fr
@@ -491,6 +496,7 @@ local function boot(o)
   M = EmpireCrewWork
   if o.econ then assert(load(SRC4, "76_CrewEconomy"))() else econMock() end
   if o.hunger then assert(load(o.src84 or SRC5, "84_CrewHunger"))() end
+  if o.thirst then assert(load(o.src84t or SRC6, "84_CrewThirst"))() end
   local g, err2 = load(o.src or SRC, "81_CrewCatchUp")
   if not g then error(err2) end
   g()
@@ -568,7 +574,8 @@ local function haloText() local t = {}; for _, h in ipairs(halos) do t[#t + 1] =
 local function scA(o)
   o = o or {}
   boot({src = o.src, src75 = o.src75, pipes = o.pipes or false, needs = o.needs, homeFor = o.homeFor, water = o.water,
-    litres = o.litres, fr = o.fr, econ = o.econ, rate = o.rate, crit = o.crit, noNeeds = o.noNeeds, hunger = o.hunger, src84 = o.src84})
+    litres = o.litres, fr = o.fr, econ = o.econ, rate = o.rate, crit = o.crit, noNeeds = o.noNeeds, hunger = o.hunger, src84 = o.src84,
+    thirst = o.thirst, src84t = o.src84t, clean = o.clean})
   for k, v in pairs(o.cfg or {}) do C.CFG[k] = v end
   for _, x in ipairs(o.food or {}) do put(x.box or BOX2, x.ft, x.n, food(x.ft, x.o)) end
   local b, z = npc(o.name or "Sam Smith", {st = o.st or "smithing", plan = rcopy(o.plan or SMITH), prog = o.prog})
@@ -886,6 +893,69 @@ do
     and cnt("Base.TinnedBeans") == 4, off.console)
 end
 
+-- =========================== W. realistic water (84_CrewThirst): 2 l a day, a drink paid by its litres ===========================
+local function cHas(r, x) return r.console ~= nil and r.console:find(x, 1, true) ~= nil end
+local function drawnOf()
+  for _, sq in pairs(SQ) do for _, x in ipairs(sq.objs) do if x.vessel then return x end end end
+  return nil
+end
+local function bookedL(day)
+  local l = 0
+  for _, x in ipairs(BOOK.drank) do if day == nil or x.day == day then l = l + (tonumber(x.l) or 0) end end
+  return l
+end
+local function lakeRun(o) o = o or {}; o.thirst = true; o.food = o.food or {{ft = "Base.TinnedBeans", n = 2}}; return needsRun(o) end
+local function barrelRun(o)
+  o = o or {}
+  o.thirst, o.back, o.water, o.litres = true, 7, "barrel", 2
+  o.food = {{ft = "Base.TinnedBeans", n = 5}}
+  return needsRun(o)
+end
+do
+  needsRun({thirst = true, water = "none"})
+  expect("W 84 loaded: a day's thirst is 166.7 (2 l at NPC Crew's 0.012 l a point), drink at 70", near(C.needRates().thirst, 2.0 / 0.012, 1e-6)
+    and C.needRates().at == 70 and near(C.needRates().hunger, 28.8))
+  scA({thirst = true, needs = 3, water = "none"})
+  expect("W NeedsRateMult 3: still 166.7 (divided out)", near(C.needRates().thirst, 2.0 / 0.012, 1e-6))
+  local lk = lakeRun()
+  expect("W three days by the lake: 7 drinks of 0.84 l (2 + 2 + 3), 5.88 l, thirst 10 left (0.12 l): 2 l a day",
+    cHas(lk, "drank 7;") and #BOOK.drank == 7 and near(bookedL(), 5.88, 1e-6)
+    and booked("drank", 2) == 2 and booked("drank", 3) == 2 and booked("drank", 4) == 3, lk.console)
+  expect("W the lake (endless) is never short", cHas(lk, "short of: nothing"), lk.console)
+  local br = barrelRun()
+  local bar = drawnOf()
+  expect("W a 2 l barrel: 0.84, 0.84, then the last 0.32 l (a part, paid as 26.7 points), then empty: short of water",
+    bar and #bar.drawn == 3 and near(bar.drawn[1], 0.84) and near(bar.drawn[2], 0.84) and near(bar.drawn[3], 0.32)
+    and near(bar.amt, 0) and cHas(br, "drank 3,") and cHas(br, "short of: water"), bar and joined(bar.drawn))
+  expect("W the books: 2 l in litres (0.84 + 0.84 on day 2, 0.32 on day 3)", near(bookedL(), 2.0, 1e-6) and near(bookedL(2), 1.68, 1e-6)
+    and near(bookedL(3), 0.32, 1e-6), bookedL())
+  -- a 1 l barrel first, a lake after it: the barrel's last 0.16 l pays 13.3 points, so the member drinks again the same hour
+  local function mixRun(o)
+    o = o or {}
+    o.thirst, o.water, o.litres = true, "barrel", 1
+    o.food = {{ft = "Base.TinnedBeans", n = 2}}
+    o.before = function() waterAt(6090, 5230) end
+    return needsRun(o)
+  end
+  local mx = mixRun()
+  local mb = drawnOf()
+  expect("W a 1 l barrel, then the lake: day 2 drinks 0.84 + 0.16 (the barrel's last, a part) + 0.84 (lake); days 3 and 4 two each",
+    mb and #mb.drawn == 2 and near(mb.drawn[2], 0.16) and booked("drank", 2) == 3 and booked("drank", 3) == 2
+    and booked("drank", 4) == 2 and near(bookedL(2), 1.84, 1e-6) and cHas(mx, "short of: nothing"), mx.console)
+  local dirty = lakeRun({clean = false})
+  expect("W a lake that isn't clean (NPC Crew's CleanWaterAt): nothing drunk, short of water", cHas(dirty, "drank 0")
+    and cHas(dirty, "short of: water"), dirty.console)
+  local off = scA({thirst = true, needs = 0, water = "barrel", litres = 2})
+  local offBar = drawnOf()
+  expect("W NeedsRateMult 0: needs off, nothing drunk, the barrel untouched", cHas(off, "drank 0") and offBar and #offBar.drawn == 0,
+    off.console)
+  lakeRun({econ = true})
+  local E = EmpireCrewEconomy
+  local d2, d4 = E.state().days["2"], E.state().days["4"]
+  expect("W the real books (76): day 2 two drinks, 1.68 l; day 4 three, 2.52 l", d2 and d4 and d2.drank == 2 and d2.wn == 2
+    and near(d2.water, 1.68, 1e-6) and d4.drank == 3 and near(d4.water, 2.52, 1e-6), d2 and d2.water)
+end
+
 -- =========================== L. mutations (the checks catch a broken file) ===========================
 local function mutate(from, to, src)
   src = src or SRC
@@ -941,6 +1011,28 @@ expect("L mutation: 84's day of hunger not read -> the pot check fails",
 expect("L mutation: no part eaten in place -> the tins check fails",
   not consoleHas(needsRun({hunger = true, food = {{ft = "Base.TinnedBeans", n = 12}}, src = mutate(
     "local part = kc and H.eatPart(it, need - ate, kc) or nil", "local part = nil")}), "ate 6, drank 1, short of: nothing"))
+
+expect("L mutation: the water spots read from a 'water' list (NPC Crew has none) -> the lake check fails",
+  not consoleHas(lakeRun({src = mutate('type(spots.bathroom) == "table") and spots.bathroom', 'type(spots.water) == "table") and spots.water')}),
+    "drank 7;"))
+expect("L mutation: the realistic water day not used -> the lake check fails",
+  not consoleHas(lakeRun({src = mutate("        t = thirstDay(job, r)\n", "        t = t\n")}), "drank 7;"))
+expect("L mutation: 84's day of thirst not read -> the lake check fails",
+  not consoleHas(lakeRun({src = mutate('if isFn(Th, "dayRise") then pcall(function() tDay = tonumber(Th.dayRise()) or tDay end) end', "")}),
+    "drank 7;"))
+expect("L mutation: a drink pays 100 whatever its litres -> the barrel-then-lake check fails", (function()
+  needsRun({thirst = true, water = "barrel", litres = 1, food = {{ft = "Base.TinnedBeans", n = 2}},
+    before = function() waterAt(6090, 5230) end,
+    src = mutate("t = math.max(0, t - (tonumber(Th.points(l)) or 0))", "t = math.max(0, t - 100)")})
+  return booked("drank", 2) ~= 3
+end)())
+expect("L mutation: a part of a barrel counted as the whole drink -> the books check fails", (function()
+  barrelRun({src = mutate("            got = move\n", "            got = liters\n")})
+  return not near(bookedL(), 2.0, 1e-6)
+end)())
+expect("L mutation: spots not checked for clean water -> the dirty-lake check fails",
+  not consoleHas(lakeRun({clean = false, src = mutate('if isFn(R, "CleanWaterAt") then pcall(function() clean = R.CleanWaterAt(s) == true end) end', "")}),
+    "drank 0"))
 
 realprint(n .. " checks, " .. fails .. " failed")
 if fails > 0 then os.exit(1) end
