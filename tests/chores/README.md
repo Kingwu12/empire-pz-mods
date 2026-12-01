@@ -61,10 +61,11 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   frame with little timed Lua is called engine-side, a slow perform is called Lua; prints only over 100 ms or one call
   over 30 ms (100 ms exactly and five 10 ms calls stay quiet), at most 2 lines, the second from 01_EventTimer; the at-once
   line for a slow right-click names the outermost call; no OnTick handler outside a window; a 12 s gap counts as a pause;
-  the Remove/Add swap of the three registered ISVehicleMenu handlers, and no swap (field left alone) without Remove, when a
-  mod repointed the field after load, or when the file is unknown; missing vanilla functions skipped. Nine mutations each
+  the swap of the three registered ISVehicleMenu handlers is off by default (nothing swapped, fields untouched, a car
+  right-click still opens the window); turned on, the Remove/Add swap, and no swap (field left alone) without Remove, when
+  a mod repointed the field after load, or when the file is unknown; missing vanilla functions skipped. Ten mutations each
   break it (wrap at load, tick handler never removed, perform tick unmarked, every window reported, totals instead of one
-  call, swap without the file check, errors swallowed, anyone's E press, nested calls counted twice). Not checked: the real
+  call, swap without the file check, errors swallowed, anyone's E press, swap on by default, nested calls counted twice). Not checked: the real
   game (whether Events.X.Remove/Add from Lua swaps a vanilla handler, what getFilenameOfClosure returns there).
 - `cheats_test.lua` (50_Cheats): Numpad 4 / 6 and the right-click submenu open the vanilla item list and spawn-vehicle windows; one vehicle window at a time; a missing vanilla UI never throws.
 - `houserules_test.lua` (77_HouseRules, 1 Dec): at game start a save that breaks King's no-respawn / no-new-zombies rules is fixed and saved once

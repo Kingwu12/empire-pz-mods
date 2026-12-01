@@ -18,14 +18,16 @@
 -- are the other car keys (engine, heater, horn, seat menu) and run on every key press, so they open the window only
 -- when one call is slow.
 --
--- REGISTERED HANDLERS: vanilla registered ISVehicleMenu.OnFillWorldObjectContextMenu / onKeyPressed /
--- onKeyStartPressed with Events.X.Add(fn) at load; replacing the table field does not change the registered handler.
--- For those three, Remove the original from the event and Add the wrapper, but only when the original is surely the
--- registered one: Events.X.Remove exists, the field still holds the function it held when this file loaded, and
--- getFilenameOfClosure says it was defined in Vehicles/ISUI/ISVehicleMenu.lua (the file whose last lines register it).
--- Otherwise the field is left alone: a wrapper the event never calls would only break a later Events.X.Remove(field).
--- Side effect: the wrapper is added at the end of the event's list, so vanilla's car entries can move below other
--- mods' entries in the right-click menu. CFG.SWAP_EVENTS = false turns the swaps off.
+-- REGISTERED HANDLERS, SWAP OFF BY DEFAULT: vanilla registered ISVehicleMenu.OnFillWorldObjectContextMenu /
+-- onKeyPressed / onKeyStartPressed with Events.X.Add(fn) at load; replacing the table field does not change the
+-- registered handler. A swap (Remove the original from the event, Add the wrapper) would time them, but it adds the
+-- wrapper at the end of the event's list, so vanilla's car entries would move below other mods' entries in the
+-- right-click menu King uses all the time. So CFG.SWAP_EVENTS is false and those three are not wrapped at all; the
+-- timing still comes through createMenu (the whole right-click build) and onEnter (the E press), which need no swap.
+-- With SWAP_EVENTS = true a swap happens only when the original is surely the registered one: Events.X.Remove
+-- exists, the field still holds the function it held when this file loaded, and getFilenameOfClosure says it was
+-- defined in Vehicles/ISUI/ISVehicleMenu.lua (the file whose last lines register it). Otherwise the field is left
+-- alone: a wrapper the event never calls would only break a later Events.X.Remove(field).
 --
 -- THE CAR WINDOW opens when King's own character presses E on a car (onEnter), right-clicks a car
 -- (FillMenuOutsideVehicle, not the joypad test pass), opens the V car menu, or an enter action is made or starts
@@ -51,8 +53,8 @@
 -- ERRORS: the original is called directly (no pcall), so its errors propagate exactly as before (a call that throws
 -- is not timed). Our own bookkeeping runs under pcall and can never break the call.
 --
--- UNVERIFIED IN GAME: the event swap (Remove/Add of a vanilla handler from Lua); the path getFilenameOfClosure gives
--- for a vanilla file (if it gives none, nothing is swapped); that the Java side finds ISEnterVehicle.start / perform
+-- UNVERIFIED IN GAME: the event swap, if turned on (Remove/Add of a vanilla handler from Lua, and the path
+-- getFilenameOfClosure gives for a vanilla file: if it gives none, nothing is swapped); that the Java side finds ISEnterVehicle.start / perform
 -- through the action's class after game start (likely: mods that override timed-action methods rely on the same
 -- lookup, and the action is only made when King presses E); that the E key reaches ISVehicleMenu.onEnter through
 -- OnUseVehicle (the Java trigger was not read); and whether OnTick runs while paused (a gap of 10 s or more is
@@ -67,7 +69,7 @@ local CFG = {
     MAX_MS           = 30000,  -- hard cap on one window
     PAUSE_MS         = 10000,  -- a gap this long is a pause or alt-tab, not a hitch: skipped
     TOP              = 6,      -- functions named in the report
-    SWAP_EVENTS      = true,   -- Remove/Add swap for the three registered ISVehicleMenu handlers
+    SWAP_EVENTS      = false,  -- Remove/Add swap for the three registered ISVehicleMenu handlers (moves car menu entries)
 }
 
 if EmpireCarLag ~= nil then return end   -- loaded twice: keep the first
@@ -330,12 +332,12 @@ local function install()
     S.installed = true
     for _, sp in ipairs(SPECS) do
         local ok, res = pcall(installOne, sp)
-        if not ok or res ~= true then
+        if not ok or (res ~= true and res ~= "swap off") then
             S.notWrapped[#S.notWrapped + 1] = sp[1] .. "." .. sp[2] .. " (" .. (ok and tostring(res) or ("error: " .. tostring(res))) .. ")"
         end
     end
-    print(string.format("[EmpireCarLag] watching %d car functions from game start (event swaps %d of 3)%s. Prints when the seconds around getting into a car have a frame over %d ms or one call over %d ms.",
-        #S.entries, S.swapped, #S.notWrapped > 0 and ("; not wrapped: " .. table.concat(S.notWrapped, ", ")) or "",
+    print(string.format("[EmpireCarLag] watching %d car functions from game start (%s)%s. Prints when the seconds around getting into a car have a frame over %d ms or one call over %d ms.",
+        #S.entries, CFG.SWAP_EVENTS and string.format("event swaps %d of 3", S.swapped) or "event swaps off", #S.notWrapped > 0 and ("; not wrapped: " .. table.concat(S.notWrapped, ", ")) or "",
         CFG.GAP_MS, CFG.FN_MS))
 end
 

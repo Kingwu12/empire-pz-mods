@@ -119,6 +119,7 @@ local function ourTicks() return count("OnTick", EmpireCarLag.state.onTick) end
 local function suite(src, expect)
   -- ===== A. wrapped at OnGameStart, around what is there by then =====
   local C = boot(src, { beforeStart = function()
+    EmpireCarLag.cfg.SWAP_EVENTS = true   -- the swap tests below; the default (off) is checked in K
     local vanillaPerform = ISEnterVehicle.perform
     calls.modPerformFn = function(self, ...) calls.modPerform = (calls.modPerform or 0) + 1; return vanillaPerform(self, ...) end
     ISEnterVehicle.perform = calls.modPerformFn   -- a mod overrides perform after EmpireQoL loaded
@@ -312,6 +313,7 @@ local function suite(src, expect)
 
   -- ===== J. a swap that is not safe leaves the field alone =====
   C = boot(src, { noRemove = true, beforeStart = function()
+    EmpireCarLag.cfg.SWAP_EVENTS = true
     calls.modKey = function(key) calls.modKeyGot = key end
     ISVehicleMenu.onKeyStartPressed = calls.modKey            -- repointed after EmpireQoL loaded
     files[ISVehicleMenu.OnFillWorldObjectContextMenu] = nil   -- the game cannot say where this one came from
@@ -331,13 +333,22 @@ local function suite(src, expect)
   runToClose()
 
   -- ===== K. missing vanilla functions, swaps switched off =====
-  C = boot(src, { noExit = true, noRadialOutside = true, beforeStart = function() EmpireCarLag.cfg.SWAP_EVENTS = false end })
+  C = boot(src, { noExit = true, noRadialOutside = true })
+  expect("K the swap is off by default", C.cfg.SWAP_EVENTS == false)
+  local fillK, keyK, keyStartK = ISVehicleMenu.OnFillWorldObjectContextMenu, ISVehicleMenu.onKeyPressed, ISVehicleMenu.onKeyStartPressed
   local okStart = pcall(gameStart)
+  expect("K default: nothing swapped, the three fields and their events untouched", C.state.swapped == 0
+    and ISVehicleMenu.OnFillWorldObjectContextMenu == fillK and count("OnFillWorldObjectContextMenu", fillK) == 1
+    and ISVehicleMenu.onKeyPressed == keyK and count("OnKeyPressed", keyK) == 1
+    and ISVehicleMenu.onKeyStartPressed == keyStartK and count("OnKeyStartPressed", keyStartK) == 1)
   expect("K missing functions are skipped without error", okStart and C.state.installed and ISExitVehicle == nil
     and ISVehicleMenu.showRadialMenuOutside == nil)
-  expect("K the install line names them", anyLine("watching 10 car functions") ~= nil
-    and anyLine("ISExitVehicle.perform (missing)") ~= nil and anyLine("ISVehicleMenu.showRadialMenuOutside (missing)") ~= nil
-    and anyLine("ISVehicleMenu.onKeyPressed (swap off)") ~= nil)
+  expect("K the install line says swaps off and names only the missing ones",
+    anyLine("watching 10 car functions from game start (event swaps off); not wrapped: ISExitVehicle.perform (missing), ISVehicleMenu.showRadialMenuOutside (missing).") ~= nil)
+  ISWorldObjectContextMenu.createMenu(0, "car", 1, 1)
+  expect("K default: a car right-click still opens the window (createMenu and FillMenuOutsideVehicle need no swap)",
+    C.state.win ~= nil and C.state.win.cause == "FillMenuOutsideVehicle")
+  runToClose()
   ISVehicleMenu.onEnter(PLAYER, "veh", 0)
   expect("K entering still opens the window", C.state.win ~= nil)
   runToClose()
@@ -373,6 +384,7 @@ local MUTANTS = {
   { "swaps without the file check", "if not definedIn(cur, VMENU_FILE) then", "if false then" },
   { "the original's errors are swallowed", "return after(t0, top, mine, orig(...))", "return after(t0, top, mine, pcall(orig, ...))" },
   { "anyone's E press opens a window", "local function gateArg1(chr) return isMe(chr) end", "local function gateArg1(chr) return true end" },
+  { "the swap on by default", "SWAP_EVENTS      = false,", "SWAP_EVENTS      = true," },
   { "nested calls counted twice in the frame", "if top then w.lua = w.lua + ms end", "w.lua = w.lua + ms" },
 }
 for _, mu in ipairs(MUTANTS) do
