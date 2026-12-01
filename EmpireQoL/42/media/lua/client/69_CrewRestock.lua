@@ -41,11 +41,18 @@
 --   lines feeding a workshop. Ours: no new walking, the hourly pass moves the goods straight into her crate through NPC
 --   Crew's own item move (as its sorter's deliveries do), so her planner sees them on its next look.
 -- PERFORMANCE: nothing per frame. Only on the hourly pass or a click, and only for workers on a standing order at a
---   base. The storage of a base is read at most once per pass and only when some worker there is short of something:
---   one Empire storage list plus NPC Crew's bin list, one index of their items by type. Per worker: her plan lines, her
---   crate, the index lookups for what she is short of, at most MAX_MOVES moves.
+--   base. Since 2 Dec 2026 (King's log: 63's hourly line at 424 ms) the storage of a base is not read here at all:
+--   75_CrewWork reads each crew base once a game hour, a slice a tick (EmpireCrewWork.storeOf), and this file indexes
+--   that read (its boxes in the crew base's zone; up to 500 item references per type, every item counted; moves told
+--   back to 75 with taken). 63's hourly pass waits for that read. Only with no read of the base yet (a click in the
+--   first seconds after loading) or without 75 does it read the storage itself, as before: one Empire storage list
+--   plus NPC Crew's bin list. Per worker: her plan lines, her crate, the index lookups for what she is short of, at
+--   most MAX_MOVES moves.
+-- DIFFERENT from the old read: the boxes are 75's (the crew base's zone inside the sorter's sweep), so no GUARD type is
+--   taken from a box marked keep, nothing from an Ammo Maker feeder, and a type with more than 500 pieces at the base
+--   shows its first 500 to a worker (the count stays whole); a tool type is tried on its first TOOL_TRY pieces.
 -- UNVERIFIED in game: that St.MoveItem from a fridge into a crate keeps the item's freshness and counts as hers on
---   the planner's next look; that EmpireSortAll.storage.list from the hourly pass sees the same boxes as the window;
+--   the planner's next look; that 75's read of the base from the hourly pass sees the same boxes as the window;
 --   St.RoomFor asked with the worker as the character; the whole thing against NPC Crew 3.14.93.1 in a real save.
 --   Tools: St.MoveItem from a box into a crew member's bag and the job picking the tool up on its next look; Persistence's
 --   Reconciled / RestoreOpen answering as read; Farm.StatusOf still showing the wait reason at the hourly pass ("digging by
