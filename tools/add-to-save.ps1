@@ -10,10 +10,13 @@
 #   .\tools\add-to-save.ps1            # newest save, preset EmpirePlay
 #   .\tools\add-to-save.ps1 -DryRun    # only show what would be added
 #   .\tools\add-to-save.ps1 -Save 'Riverside'   # a save by folder name
+#   .\tools\add-to-save.ps1 -Remove 'GenRange,ProximityInventory'   # take those mod ids OUT of the save's list
+#       (same backup first; with -Remove nothing is added; works with -DryRun and -Save too)
 param(
     [string]$Preset = 'EmpirePlay',
     [string]$Save = '',
     [switch]$DryRun,
+    [string]$Remove = '',
     [string]$ZomboidDir = (Join-Path $env:USERPROFILE 'Zomboid'),
     [string]$WorkshopDir = ''
 )
@@ -66,7 +69,7 @@ foreach ($root in @($WorkshopDir, (Join-Path $ZomboidDir 'Workshop'), (Join-Path
         }
     }
 }
-if ($installed.Count -eq 0) { throw 'found no installed mods (Steam Workshop folder not found?)' }
+if ($installed.Count -eq 0 -and -not $Remove) { throw 'found no installed mods (Steam Workshop folder not found?)' }
 
 # ---- merge --------------------------------------------------------------------------------------
 $raw = [System.IO.File]::ReadAllBytes($modsTxt)
@@ -83,19 +86,35 @@ $slash = ''
 for ($i = $start + 1; $i -lt $end; $i++) {
     if ($lines[$i] -match '^\s*mod\s*=\s*(\\?)(.+?),?\s*$') { if ($Matches[1]) { $slash = '\' }; $have.Add($Matches[2].Trim()) }
 }
-$added = @(); $skipped = @()
-for ($k = 0; $k -lt $want.Count; $k++) {
-    $m = $want[$k]
-    if ($have.Contains($m)) { continue }
-    if (-not $installed.ContainsKey($m)) { $skipped += $m; continue }
-    $at = 0
-    for ($j = $k - 1; $j -ge 0; $j--) { $p = $have.IndexOf($want[$j]); if ($p -ge 0) { $at = $p + 1; break } }
-    $have.Insert($at, $m); $added += $m
+if ($Remove) {
+    $drop = @($Remove -split '[,;]+' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    $keep = New-Object System.Collections.Generic.List[string]
+    $gone = @(); $kept = @()
+    foreach ($m in $have) {
+        if ($drop -contains $m) { $gone += $m } else { $keep.Add($m) }
+    }
+    $notFound = @($drop | Where-Object { $have -notcontains $_ })
+    if ($notFound.Count) { "not in this save's list, nothing to remove: $($notFound -join ', ')" }
+    if ($gone.Count -eq 0) { 'nothing to remove'; return }
+    "removing $($gone.Count): $($gone -join ', ')"
+    if ($DryRun) { '(dry run: nothing written)'; return }
+    $have = $keep
+} else {
+    $added = @(); $skipped = @()
+    for ($k = 0; $k -lt $want.Count; $k++) {
+        $m = $want[$k]
+        if ($have.Contains($m)) { continue }
+        if (-not $installed.ContainsKey($m)) { $skipped += $m; continue }
+        $at = 0
+        for ($j = $k - 1; $j -ge 0; $j--) { $p = $have.IndexOf($want[$j]); if ($p -ge 0) { $at = $p + 1; break } }
+        $have.Insert($at, $m); $added += $m
+    }
+    if ($skipped.Count) { "not installed yet, so not added (subscribe, let Steam finish, run again): $($skipped -join ', ')" }
+    if ($added.Count -eq 0) { 'nothing to add: the save already has every installed mod of the preset'; return }
+    "adding $($added.Count): $($added -join ', ')"
+    if ($DryRun) { '(dry run: nothing written)'; return }
+
 }
-if ($skipped.Count) { "not installed yet, so not added (subscribe, let Steam finish, run again): $($skipped -join ', ')" }
-if ($added.Count -eq 0) { 'nothing to add: the save already has every installed mod of the preset'; return }
-"adding $($added.Count): $($added -join ', ')"
-if ($DryRun) { '(dry run: nothing written)'; return }
 
 $out = New-Object System.Collections.Generic.List[string]
 for ($i = 0; $i -le $start; $i++) { $out.Add($lines[$i]) }

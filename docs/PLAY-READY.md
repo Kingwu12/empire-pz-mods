@@ -232,6 +232,50 @@ You asked why survivors sometimes show "away" ("Out of range - waiting where you
 - **What to do:** walk to where she was posted and wait about 10 seconds, or press "Bring here / unstick" on her card in the crew roster.
 - **To find the real cause:** our pack now writes one console line each time a crew member goes away or comes back (`[EmpireCrewAway]`): where her post is, how far you are, whether that spot is loaded, and whether you're in the base. It changes nothing in the game. I'll read these lines after you next play.
 
+## Crew work days: the crew bring goods in every day, and one window runs the crew economy (1 Dec)
+
+You said: "make them basically stable source of income... they work and just gather and get those things instead of just being a crafting transform", "we want them to keep crafting 5.56 and 7.62 51s", and for the window: "show me what input im putting like what food consuming... and what output im getting... who is doing what job and see their stats and conditions and also assign them and see how much they produce".
+
+How the crew work now:
+- **Every trade worker brings goods in each day** without materials: the reloader makes ammo with no gunpowder, the hunter brings meat, hides and bones, the mechanic scrap and sheet metal, the carpenter planks and nails, medicine bandages and pills, and so on. The old material lines are still in each list.
+- **How much depends on her:** skill (grows with the days she works), wellbeing (fed, watered, rested, not bored, clean, her own bed, not hurt, no crew death this week) and her bench (better bench, more goods). Starving or exhausted: no work that day.
+- **When her points for the day are spent** she says "Done for today" and does a base job (sorting, fishing...) until tomorrow. Her "keep N in stock" still stops her when the shelves are full.
+- **The reloader** has 5.56 (keep 2000) and 7.62x51 (keep 1000) at the top of her order, and they take turns. 7.62x51 needs the powered tier-3 press, so Mia on a tier-1 bench makes 5.56 until the press is built.
+- **At 20:00** one line tells you what each worker brought in that day.
+
+**Empire menu > Crew economy** opens one wide window:
+- **Top:** how many crew, how many working, idle, unwell; meals a day against the food in base storage ("about 4 days" of food, red under 3); the top goods a day; drinks of water; and the "Work days: ON/OFF" switch.
+- **Workers tab:** one row each: her job and bench, what she is doing or why she is not ("points spent", "shelves full", "starving", "no bench"), skill and days to the next level, work points, wellbeing and why, and what she made today and this week. Hover a row for her wellbeing.
+- **Change her job:** click her row, pick a trade or a base job in the box on the right, press **Assign**. It is the same as "Give the crew jobs", for her alone: a new trade changes her profession, then she gets a free bench (or one from an old trade), her crate, a standing order and Auto. If she can't, the window says why ("in the middle of a craft", "no free bench", "outside the base area").
+- **Change what she makes:** her standing order is under the job box. Pick a line, type a number and press **Set keep**; **Up** / **Down** set the order; **Take out** removes it; pick one in the bottom box and press **Add line** (work lines first).
+- **Economy tab:** what goes in (each food eaten, water, materials), what comes out (each good, per trade) and the difference, for today and as a day on the 7-day average. Meals are counted as the crew eat, not guessed. The first day shows today only.
+
+Not checked in the game yet: the window's look and widths on your screen, that meals and drinks really get counted in the live game, and Assign in the live game (all tested against a stand-in of NPC Crew). If a meal shows as "food (kind not seen)", the count is right but the food's name was not caught.
+
+## New mods and house rules (1 Dec, evening)
+
+New mods (nothing is on the PC yet; steps in `docs/ADD-MODS-2026-12-01.md`):
+- **Military Drop** (with Tooltiplib, Belt Walkie-Talkie, Signal Smoke): call a supply airdrop from a military radio. Set to bring no guard zombies.
+- **Zombie Visibility Fix (+ Stair-O-Vision):** a fix for how zombies are seen, including on stairs; replaces the old Check Around.
+- **Julles Tanker Trucks:** tanker vehicles to find, loot and haul. Only in areas you have not explored yet.
+- **Second Back Slot:** one more slot on your back for a second long gun. Check your hotbar keys once.
+- **Johnson's Weapon Racks:** buildable gun racks and cabinets for weapons and ammo.
+- **Barricade The Door:** lock a door with a chair so it takes zombies longer to get in.
+
+Removed from the mod list, each for one reason:
+- **ProximityInventory:** our own base registry already does what it did.
+- **KnownAndCollected (and its patch):** a duplicate of Has Been Read, and it threw a warning.
+- **GenRange:** a duplicate of Better Generator Info.
+- **IMWSEnergyDrinks (old id):** kept for now. It is the old copy of Energy Drinks, but taking it out could delete its drinks from your world, so we test that first.
+- **Dead Workshop items** (Guns of 93, Knox Survivors, Check Around and 12 more): not enabled anyway; unsubscribed to free disk space.
+
+House rules (your words: "we never want respawn... there are soo many zombies on map to clear anyways" and "we dont want randomly spawning zombies"). The game enforces them at every start (`77_HouseRules`):
+- Zombies never respawn, and cleared areas do not refill from outside (migration off, no shuffling into empty cells).
+- The zombie count does not climb with the days (population peak is held at the starting level).
+- Reactive Sound Events no longer spawns zombie or scream scenes (corpses, loot and gunfights stay).
+- Military Drop brings no guard zombies.
+- Changes reach cells you have not loaded yet; a cell you already visited keeps the zombies it has.
+
 ## Removing stairs you built wrong (1 Dec, evening)
 
 You said: "i buitl a stair wrong but can't get rid of it."
@@ -249,7 +293,7 @@ You asked: "the empire menu is getting hectic and large... the base zone hide an
 - **Base outline is one switch now.** It replaces the old Show and Hide pair.
 - **Actions sit below in four columns:** Base, Crew (and You), Vehicle, Travel (and Cheats). Clicking one runs it and closes the menu.
 - **Labels are short; hover a button to see what it does.** Delete vehicle and Clear this room are tinted red.
-- **Crew report** sits in the Crew column. It lights up once the crew work days are in.
+- **Crew economy** sits in the Crew column and opens the crew economy window (see the crew work days section).
 - The numpad keys still work, and a button shows its key.
 
 ## Crew jobs take benches from old trades; crated ammo counts (1 Dec, afternoon)

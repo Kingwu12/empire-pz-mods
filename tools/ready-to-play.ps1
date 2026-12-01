@@ -132,7 +132,12 @@ $wsId = @{ VB_CommonSense = '3750253491'; EvolvingTraitsWorld = '2914075159'; H_
            ammomaker = '2788256295';         # Ammo Maker: craft gunpowder and ammo from scratch (Guns of Marz has its own API table for it)
            # Guns of Marz stack (27 Nov 2026; replaces Guns of 93)
            SWMG = '3722064198'; GunsOfMarz = '3722134990'; HeavyOrdnance = '3802070967';
-           ReloadBackAgain = '3837229266'; GunHitFix42_22 = '3837999415' }
+           ReloadBackAgain = '3837229266'; GunHitFix42_22 = '3837999415';
+           # 1 Dec 2026 first wave (the Second Back Slot 3819163031 and Barricade The Door 3807705597 mod ids are read from mod.info)
+           TooltipLib = '3694097672'; batman_SignalSmoke = '3811010882'; batman_BeltRadio = '3817018338';
+           batman_MilitaryDrop = '3811752923'; ZombieVisibilityFix = '3814073243'; JullesLiquidTankers = '3833260073';
+           SuporteFuzis = '3835057498';
+           PZAttachTwoWeaponsOnBack = '3819163031'; BarricadeTheDoor = '3807705597' }
 $auditCsv = Join-Path $presetSrc 'pack-audit.csv'
 if (Test-Path $auditCsv) { foreach ($r in (Import-Csv $auditCsv)) { if (-not $wsId.ContainsKey($r.mod_id)) { $wsId[$r.mod_id] = $r.workshop_id } } }
 

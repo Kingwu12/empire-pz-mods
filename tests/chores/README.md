@@ -47,11 +47,18 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   tonight (greyed while OFF, while a horde runs or on an MP client). (1 Dec, evening) The wide layout: wider than tall,
   the switch strip above four action columns, every button with a hover tip, red for Delete / Clear this room, switches
   lit green when on and dark when off, Base outline as one switch (also without EmpireZonesPaint.isShown), Easy aim and
-  walls switches in place, Crew report greyed until 75_CrewWork is in (mutations: no green, outline never hides,
+  walls switches in place, Crew economy greyed until 75_CrewWork is in (mutations: no green, outline never hides,
   switches close the menu).
 - `waypoints_test.lua` (18_Waypoints): seed, save/update/cap, chase and re-entry guards, truck carry (world-delta transform with physics offsets, relative layout vs saved truck spot, seat re-entry, missing truck, trailer refusal; long trips through the vehicle database: out of the seat, row written with no square, out of the world, jump after STASH_TICKS, found by database id under a new runtime id, trailer rows, no-sqlId and failed-write fallbacks, level height in metres), which vehicle qualifies, Numpad 1 home/back, blocked-arrival search, right-click menu, world-map right-click, the landing outline (a wall, a straddled fence or a parked vehicle under the truck moves it to the nearest clear spot; none in reach leaves it and points at Unstick), the vanilla exit and seat steps (outside/Idle before the jump, inside/idle seat anim/OnEnterVehicle on arrival). Engine behaviour of the real teleport is NOT covered: read the `[EmpireWaypoints]` lines in console.txt after the first trip.
 - `loothaul_test.lua` (53_LootHaul): haul a building into the truck value first (rotten food, clothes, junk, bags, held items, power boxes and worn bags left), floors, a refusing box, the 8-tile reach outside, which vehicle, moving a load, a hitched trailer, seats kept clear, the 600-a-click cap, and (1 Dec) a plank then 700 rounds through a copy of the game's quicksort with a depth guard (with a mutation showing the old sort overflows).
 - `cheats_test.lua` (50_Cheats): Numpad 4 / 6 and the right-click submenu open the vanilla item list and spawn-vehicle windows; one vehicle window at a time; a missing vanilla UI never throws.
+- `houserules_test.lua` (77_HouseRules, 1 Dec): at game start a save that breaks King's no-respawn / no-new-zombies rules is fixed and saved once
+  (ZombieMigrate off, RedistributeHours 0, population peak down to the start multiplier, Reactive Sound Events zombie and scream scenes off,
+  Military Drop guards 0, respawn back to None), values already fine are not rewritten (second start writes nothing, no toLua), a peak below the start
+  is not raised, missing ReactiveSE / MilitaryDrop options are skipped, bare option names are found, an MP client does nothing, a throwing `set` is
+  caught and counted, MetaEvent / generator fuel / gunfight scene untouched. Four mutations each break it: drop the "is it already fine" check (4 checks
+  fail), drop the MP-client guard (MP check fails), drop the pcall around set (failure-count check fails), compare the peak with `>= 0` instead of
+  `> start` (2 checks fail). The real option names (`ZombieConfig.` prefix or not) are only confirmed in game: read the `[EmpireHouseRules]` lines in console.txt.
 - `zone_test.lua`: EmpireBases.getEmpireZoneBase cache and EmpireZones.version invalidation; the yard (30 Nov): the box
   grown by the yard with the painted box kept, inYard (6 out in, 7 out not, ground floor only), farm tiles cut out, worked
   out once per change, the 6 -> 10 -> 3 -> off cycle, a truck docking in the yard.
@@ -121,6 +128,7 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   farmers keep their work tool); favourites, broken, wet or bloody pieces are never used, nothing goes to two people, and what
   she takes off goes back into the box (mutations: favourite check, margin, empty-bag rule, wear-before-remove, used mark).
 - `crewreloader_test.lua` (62_CrewReloader): Guns of Marz reloader lines only for rounds in the game, no duplicates on reload,
+  no inputs (since 1 Dec: work lines paid by 75's work points; pistol and intermediate rifle tier 1, full-power rifle tier 3),
   PlanRowsMax / editor snapshot / plan lines see them, MP and no-Marz leave the list alone; standing-order stock counts boxes
   (x count), cartons (x12) and Guns of Marz crates (x4 cartons, only when the crate type exists), never double-counted
   (mutations).
@@ -129,15 +137,38 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   forester and water carrier by skill, one per job before any doubles, shift plans and busy crew skipped with the reason,
   the hourly pass only for crew relaxing at base, auto off, MP, NPC Crew refusals; a bench held only by someone's
   parked (old) trade is taken over through NPC Crew's ReleaseBench when no bench is free, never a bench in use
-  (mutations).
+  (mutations). Since 1 Dec: assignOne (the Crew economy window's Assign) switches her profession through NPC Crew's
+  SwitchTrade, then the same bench chain / base-job order, console lines and halo as the pass; every refusal is a reason
+  (mid-craft, busy, outside a base, unknown job, unloaded, MP); with crew work days on, work lines come first (5.56 and
+  7.62x51 first, with their keep targets; 7.62x51 only on a tier-3 bench), off gives the old lines.
+- `crewwork_test.lua` (75_CrewWork + 62_CrewReloader): crew work days. Work lines registered once (23 lines, 3 not in the
+  game), daily work points = 10 x skill x wellbeing x bench with carry-over, the PickNext gate (rotation, hunger,
+  material lines untouched, the plan put back even on a throw), tier 3 vs 1, Start capped by points, an old frozen job,
+  OutputMult; on/off; skill growth from days worked, hourly wellbeing samples, nothing per frame; the one-time migration and
+  the 20:00 report; crew deaths lower wellbeing for a week; MP / late load / fail-closed; every started batch handed to the
+  crew economy books (76); openReport falls back to the console (mutations: no deduction, no rotation, no hunger gate,
+  plan not restored, Produce not capped, running batch charged).
+- `crewecon_test.lua` (76_CrewEconomy): the Crew economy window. Meals booked by item from the TellServerRemoved inside
+  NPC Crew's eat calls (a refused meal, a removal outside a meal, an unseen item), drinks from bottle and tap; batches
+  booked per trade and per worker; economy: food / water / materials in, goods out per trade, net per item, today and the
+  7-day average over days on the books, days of food left from base storage (food only); worker rows (job, bench tier,
+  skill progress, points, wellbeing words, working / idle / unwell / away and why, made today and in 7 days); totals and
+  header; Assign calls 63's assignOne with her body; standing-order rows, add / move / keep / take out; a failing NPC Crew
+  or 75 / 63 call gives a reason, never an error; the window builds with mock widgets, refreshes at most once a second,
+  keeps the selection (mutations: refused meal booked, unseen meal dropped, context left open, wrong average, brain
+  instead of body, refresh every frame).
 - `homebags_test.lua` (64_HomeBags + 13_AutoChores): what you take out of a kept bag goes back after two idle looks (not during
-- `crewrestock_test.lua` (69_CrewRestock + 63_CrewAutoJobs): a trade worker below her stock target gets up to 3 batches of inputs carried from base storage into her crate (never from other crates, compost, stoves, vehicles, bags, the player or favourites; stops when the crate is full or at 40 items); idle workers ("done"/"nomats") go to a base job and come back when there is work; crew the player moved are never pulled back.
   a timed action, not from your hands, belt, worn or favourites), an ejected mag goes to the pouch holding that kind, a kept bag
   inside a plain backpack, a bag you moved it to on purpose makes it forget, full or refusing bags, the bag off you, the 2 s
   throttle, a failed add loses nothing, MP off, and the auto sort skipping what is waiting (mutations: grace, busy, forget, mag type).
   Since 30 Nov night also: a transfer you make yourself into your inventory (no other kind of action queued after it) keeps the
   item out, a mag too and several at once; a transfer queued for a craft still returns; dragging into a kept bag marks nothing;
   put back by hand it is remembered again; an unreadable queue counts as the game's move; the transfer hook goes in once.
+- `crewrestock_test.lua` (69_CrewRestock + 63_CrewAutoJobs): a trade worker below her stock target gets up to 3 batches of
+  inputs carried from base storage into her crate (never from other crates, compost, stoves, vehicles, bags, the player or
+  favourites; stops when the crate is full or at 40 items); idle workers ("done"/"nomats") go to a base job and come back
+  when there is work; crew the player moved are never pulled back. Since 1 Dec: a work line (no inputs) is never restocked,
+  "points spent" (75's workdone) sends her to a base job until tomorrow, "too hungry" keeps her at her bench.
 - `kat1_test.lua` (70_Kat1Suspension): KI5 General Fixes' MAN KAT1 anti-sinking patch runs at world load though its
   sandbox option is off in the save, whichever file hears the event first, patched once and never stacked, one console
   line with the suspension before and after; nothing without KI5 General Fixes or without the KAT1, a failing patch

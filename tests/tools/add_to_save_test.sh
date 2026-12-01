@@ -43,5 +43,20 @@ check "second run adds nothing" '[[ "$out" == *"nothing to add"* ]]'
 out=$(pwsh -NoProfile -File "$T/repo/tools/add-to-save.ps1" -ZomboidDir "$Z" -WorkshopDir "$W" -Save Old -DryRun 2>&1)
 check "-Save picks a save by name" '[[ "$out" == *"Old"* && "$out" == *"adding 4"* ]]'
 
+# -Remove: dry run writes nothing, a real run drops only the named ids, keeps order, backs up, adds nothing
+before=$(cat "$f")
+out=$(pwsh -NoProfile -File "$T/repo/tools/add-to-save.ps1" -ZomboidDir "$Z" -WorkshopDir "$W" -Remove 'Extra, Nope' -DryRun 2>&1)
+check "-Remove dry run names what it would remove" '[[ "$out" == *"removing 1: Extra"* && "$out" == *"Nope"* ]]'
+check "-Remove dry run writes nothing" '[ "$(cat "$f")" = "$before" ]'
+nbak=$(ls "$Z"/Saves/Sandbox/Riverside/mods.txt.bak-* | wc -l)
+sleep 1
+out=$(pwsh -NoProfile -File "$T/repo/tools/add-to-save.ps1" -ZomboidDir "$Z" -WorkshopDir "$W" -Remove 'Extra' 2>&1)
+order=$(grep -oE 'mod = \\?[A-Za-z]+' "$f" | sed 's/mod = \\\?//' | tr '\n' ' ')
+check "-Remove drops only the named mod, order kept" '[ "$order" = "A Solar B EmpireQoL EmpireSortAll " ]'
+check "-Remove makes a new backup of the old list" '[ "$(ls "$Z"/Saves/Sandbox/Riverside/mods.txt.bak-* | wc -l)" -eq $((nbak + 1)) ]'
+check "-Remove keeps the backslash style and maps" 'grep -q "mod = \\\\Solar," "$f" && grep -q "map = Muldraugh, KY," "$f"'
+out=$(pwsh -NoProfile -File "$T/repo/tools/add-to-save.ps1" -ZomboidDir "$Z" -WorkshopDir "$W" -Remove 'Extra' 2>&1)
+check "-Remove of an id that is gone says nothing to remove" '[[ "$out" == *"nothing to remove"* ]]'
+
 [ $fail -eq 0 ] && echo "ok   add_to_save" || echo "FAIL add_to_save"
 exit $fail

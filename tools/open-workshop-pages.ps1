@@ -7,51 +7,38 @@
 # Run it in PowerShell on the PC. Afterwards: .\tools\ready-to-play.ps1
 param([switch]$List)
 
+# 1 Dec 2026 (docs/ADD-MODS-2026-12-01.md, docs/PACK-REVIEW-2026-12-01.md sections 3 and 4): the first wave of new
+# mods, then the dead Workshop items still on disk. Earlier waves are all subscribed already.
 $items = @(
-    @('3149613879', 'Subscribe',   'Louisville Shipping Port (the port map with the shipping containers)'),
-    @('2852704777', 'Subscribe',   "Simon MD's Tiles (tile pack the port needs, 809 MB)"),
-    @('2879745353', 'Subscribe',   'Melos Tiles for Miles Tilepack (tile pack, 1.6 GB)'),
-    @('3628736763', 'Subscribe',   'Community Tile Pack (tile pack, 220 MB)'),
-    @('2337452747', 'Subscribe',   'Daddy Dirkie dirks tiles (tile pack, 64 MB)'),
-    @('2599752664', 'Subscribe',   "Dylan's Tile Pack (tile pack, 71 MB)"),
-    @('2384329562', 'Subscribe',   "throttlekitty's tiles (tile pack, 10 MB)"),
-    @('3750253491', 'Subscribe',   'Common Sense B42.20+ (VB_CommonSense)'),
-    @('2914075159', 'Subscribe',   'Evolving Traits World'),
-    @('3268487204', 'Subscribe',   'Bandits NPC'),
-    @('3800132623', 'Subscribe',   'NPC Crew'),
-    @('3737864976', 'Subscribe',   'H.E.C.U. B42.20 (replaces the old H.E.C.U.)'),
-    @('3808100388', 'Subscribe',   'KI5 Vehicle Performance Patch'),
-    @('3789366983', 'Subscribe',   'KI5 General Fixes'),
-    @('3452711271', 'UNSUBSCRIBE', 'OLD H.E.C.U. (two items with one mod id fight each other)'),
-    # 27 Nov 2026: the gun stack moved from Guns of 93 to Guns of Marz (docs/PLAY-READY.md "Guns")
-    @('3722064198', 'Subscribe',   'Gunworks Framework (mod id SWMG; Guns of Marz needs it)'),
-    @('3722134990', 'Subscribe',   'Guns of Marz (mod ids GunsOfMarz and MarzGuns; enable only GunsOfMarz, the new version)'),
-    @('3802070967', 'Subscribe',   'Gunworks Heavy Ordnance (RPG-7 rocket launcher; needs the Framework)'),
-    @('3837229266', 'Subscribe',   'Reload Your Weapons Again (fixes reload errors in ALICE-pack style gear)'),
-    @('3837999415', 'Subscribe',   'Gun Hit Fix 42.22 (bullets that connect always do damage)'),
-    # 29 Nov 2026: solar and base-building additions (docs/PLAY-READY.md "Solar and the 29 Nov additions")
-    @('3725311427', 'Subscribe',   'Plysken Solar Revolution (mod id PSR: solar panels and battery banks)'),
-    @('515555911',  'Subscribe',   'More Builds (B42 furniture, storage, lights and walls to build)'),
-    @('3629835761', 'Subscribe',   'Ladders?! B42.22+ (enable only Ladders4222)'),
-    @('3006882690', 'Subscribe',   'Repair Wall (right-click a damaged wall to repair it)'),
-    @('3002666175', 'Subscribe',   'Show Wall Health (wall and gate HP)'),
-    @('3596827035', 'Subscribe',   'ShelterHold: Beehive (bees and honey)'),
-    @('3388183573', 'Subscribe',   'Auto Tailoring (one button patches clothes)'),
-    @('2866258937', 'Subscribe',   'Mini Health Panel (wounds on the HUD)'),
-    @('2845952197', 'Subscribe',   'Read While Walking'),
-    # 30 Nov 2026: more military and civilian vehicles, all KI5 (docs/PLAY-READY.md "More vehicles")
-    @('2785549133', 'Subscribe',   "'74 AM General M151A2 MUTT (military jeep)"),
-    @('2897390033', 'Subscribe',   "'97 ADI Bushmaster (armoured military truck)"),
-    @('3787530735', 'Subscribe',   "'62 Daimler Ferret (armoured scout car)"),
-    @('2805630347', 'Subscribe',   "'84 Mercedes Benz W460 (G-Wagen, military variant too)"),
-    @('3428008364', 'Subscribe',   "'86 Chevrolet CUCVs + M101A2 trailer (military pickups)"),
-    @('3196180339', 'Subscribe',   "'87 Chevrolet Suburban"),
-    @('3409287192', 'Subscribe',   "'84 Jeep XJ Cherokee"),
-    @('2886832257', 'Subscribe',   "'82 Jeep J10 (pickup)"),
-    @('2886833398', 'Subscribe',   "'89 Ford Bronco"),
-    @('3287727378', 'Subscribe',   "'92 Jeep YJ Wrangler"),
-    @('2952802178', 'Subscribe',   "'90 Ford F350 Ambulance")
-    # Guns of 93 (3183820077) and its Ammo Loot Drop (3404184088) stay installed as a fallback until Guns of Marz has been played; unsubscribe them after.
+    @('3694097672', 'Subscribe',   'Tooltiplib (mod id TooltipLib; Military Drop needs it)'),
+    @('3811010882', 'Subscribe',   'Signal Smoke (mod id batman_SignalSmoke; Military Drop needs it)'),
+    @('3817018338', 'Subscribe',   'Belt Walkie-Talkie (mod id batman_BeltRadio; Military Drop needs it)'),
+    @('3811752923', 'Subscribe',   'Military Drop - Radio Supply Airdrops (mod id batman_MilitaryDrop; skip the separate Jammer mod)'),
+    @('3814073243', 'Subscribe',   'Zombie Visibility Fix + Stair-O-Vision (mod id ZombieVisibilityFix)'),
+    @('3833260073', 'Subscribe',   "Julles Tanker Trucks (mod id JullesLiquidTankers, 49 MB)"),
+    @('3819163031', 'Subscribe',   'Second Back Slot (mod id PZAttachTwoWeaponsOnBack)'),
+    @('3835057498', 'Subscribe',   "Johnson's Weapon Racks (mod id SuporteFuzis; choose Subscribe to Just This Item: its Viewpoint Support add-on pulls in Project Viewpoint and the ZombieBuddy Java loader)"),
+    @('3807705597', 'Subscribe',   'Barricade The Door (mod id BarricadeTheDoor)'),
+    # dead items, none enabled in the save; each is only listed while it is still installed
+    @('3183820077', 'UNSUBSCRIBE', 'Guns of 93 (78 MB; replaced by Guns of Marz)'),
+    @('3404184088', 'UNSUBSCRIBE', 'Ammo Loot Drop for Guns of 93 (0.3 MB; needs Guns of 93)'),
+    @('3749727604', 'UNSUBSCRIBE', 'Knox Survivors (6.8 MB; replaced by NPC Crew)'),
+    @('1299328280', 'UNSUBSCRIBE', 'More Traits Legacy (11.3 MB)'),
+    @('2875848298', 'UNSUBSCRIBE', 'old Common Sense (3.0 MB; the pack uses Common Sense B42.20+)'),
+    @('3300688173', 'UNSUBSCRIBE', 'Check Around (16.3 MB; deprecated, Zombie Visibility Fix replaces it)'),
+    @('2705406713', 'UNSUBSCRIBE', 'Military Tool Kit (31.5 MB)'),
+    @('3363546437', 'UNSUBSCRIBE', "Erika's Furniture Store (8.9 MB)"),
+    @('3387539308', 'UNSUBSCRIBE', 'Auto Mechanics (0.8 MB)'),
+    @('2366717227', 'UNSUBSCRIBE', 'Swap It (0.2 MB)'),
+    @('3056481712', 'UNSUBSCRIBE', 'On the Door (5.4 MB)'),
+    @('2883755057', 'UNSUBSCRIBE', '41.78+ Propane Torch Fix (0.0 MB)'),
+    @('3394588830', 'UNSUBSCRIBE', 'old Simple Flashlight on Belt (0.2 MB)'),
+    @('2920899878', 'UNSUBSCRIBE', 'Load All Magazines (0.2 MB)'),
+    @('3119788162', 'UNSUBSCRIBE', 'Every Texture Optimized (269 MB)'),
+    # pulled in by Weapon Racks' Subscribe to all on 1 Dec; never enable (Java agent + native dll)
+    @('3842220650', 'UNSUBSCRIBE', "Johnson's Weapon Racks - Viewpoint Support (3.8 MB)"),
+    @('3809306528', 'UNSUBSCRIBE', 'Project Viewpoint (37.5 MB; needs ZombieBuddy)'),
+    @('3619862853', 'UNSUBSCRIBE', 'ZombieBuddy (14.5 MB; Java agent loader)')
 )
 
 # Skip what is already done: find the Workshop folder in the Steam libraries.
