@@ -21,7 +21,7 @@
 --      wardrobes are left to the mod, which closes both halves as you pass. Boxes already open in the save close the
 --      next time you walk past them.
 --
--- DESIGN (proven pattern, internal note): The Sims and Stardew Valley open a fridge or chest only while its menu is
+-- DESIGN (proven pattern, internal note): a fridge or chest is open only while its menu is
 -- up and shut it the moment you step away; that is the rule King asked for.
 --
 -- PERFORMANCE: nothing per frame while no box is open. Noting a box happens when the loot window changes what it shows

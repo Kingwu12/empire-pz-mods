@@ -3,7 +3,7 @@
 -- "which base am I standing in". Base #1 ("Main") is seeded automatically from the
 -- SuperbSurvivors base rectangle you already highlighted; extra bases live in our
 -- own save data, so we support more than SSC's single base. Used by F9 sort, and
--- later by craft/build, to pool the WHOLE base (Fallout-style) only while you're in it.
+-- later by craft/build, to pool the WHOLE base (shared base pool) only while you're in it.
 -- Bounds shape: { name, x1, x2, y1, y2, z }.
 
 EmpireBases = EmpireBases or {}

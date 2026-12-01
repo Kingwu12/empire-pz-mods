@@ -22,9 +22,9 @@
 --    Skipped and said in the console: crew that already carry a gun, crew set to melee only, a hand-over in flight,
 --    an old body (NPC Crew's own refusal), anyone far from the base.
 --
--- DESIGN (references, internal only): RimWorld's stockpile priority + "pawns pick their own gear" and Dwarf Fortress
---   squad uniforms (you set it once, the crew equips from storage), State of Decay 2's "equip from locker" button (one
---   press, best-for-them pick, ammo comes with the gun), Factorio's copy-paste settings (one click labels many boxes
+-- DESIGN (references, internal only): stockpile priority + "members pick their own gear" and
+--   squad uniforms (you set it once, the crew equips from storage), an "equip from locker" button (one
+--   press, best-for-them pick, ammo comes with the gun), copy-paste settings (one click labels many boxes
 --   from what you already set). Ours: two Empire menu buttons, a halo with the result and one console line per action.
 -- PERFORMANCE: nothing runs per frame, per tick or on a timer. Each button does one pass on click: Label reads the
 --   Storage overview rows once (EmpireSortAll.storage.list) and writes only boxes that change; Arm reads the base index

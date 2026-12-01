@@ -25,8 +25,8 @@
 --   pieces up to twice the yard apart; a piece still cut off gets a one-tile link to the nearest joined piece when the gap
 --   is at most LINK_MAX tiles and the piece budget allows (a link stays inside the range: it runs between two pieces that
 --   are both in range). The console line says how many painted tiles are joined now.
--- DESIGN (references, internal only): RimWorld's home area, marked automatically from what the colony builds and still
---   editable by hand; Factorio's construction area, which follows the roboports you place instead of being drawn.
+-- DESIGN (references, internal only): a home area, marked automatically from what the colony builds and still
+--   editable by hand; a construction area that follows the pieces you place instead of being drawn.
 -- UNVERIFIED IN THE ENGINE: that Zones.Set takes the pieces on King's save (the "[EmpireCrewBase]" console line gives the
 --   pieces, tiles, joined tiles and any refusal); that Zones.Remove followed by Zones.Set keeps the crew's spots and jobs
 --   (it drops NPC Crew's furniture scan, which rebuilds); that the crew then eats from base boxes and refills ammo (needs

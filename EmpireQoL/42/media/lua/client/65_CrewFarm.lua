@@ -24,7 +24,7 @@
 -- WHAT THE FARMER USES (read in NPC Crew 3.14.93, not changed here): seeds and buckets come from the beacon's base storage
 -- wherever the field is (inside the base area or not); water comes from a river, lake or tap within 45 tiles of the
 -- farmer's bed, or from a rain barrel at the field.
--- DESIGN (references, internal only): RimWorld's growing zone (paint the area, the colonists sow and harvest it); Banished's
+-- DESIGN (references, internal only): a growing zone (paint the area, the colonists sow and harvest it) and a
 -- crop field (a drawn rectangle that a set of farmers owns).
 -- UNVERIFIED IN THE GAME: that Zones.Set takes the fields on King's save (the "[EmpireCrewFarm]" console line gives fields,
 -- tiles and every refusal with its reason); that a field removed and made again (King changed that part of the farm) needs

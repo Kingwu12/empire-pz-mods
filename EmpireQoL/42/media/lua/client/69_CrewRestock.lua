@@ -21,7 +21,7 @@
 --   Why this is needed: NPC Crew's own supply (the sorter's SupplyNeed) only fetches from labelled crew bins, so a hunter
 --   whose steaks sit in the kitchen fridge stands at her bench on "no materials" for ever.
 --
--- DESIGN (references, internal only): RimWorld's haulers bringing ingredients to a bill's stockpile, Fallout 4 supply
+-- DESIGN (references, internal only): haulers bringing ingredients to a bill's stockpile, supply
 --   lines feeding a workshop. Ours: no new walking, the hourly pass moves the goods straight into her crate through NPC
 --   Crew's own item move (as its sorter's deliveries do), so her planner sees them on its next look.
 -- PERFORMANCE: nothing per frame. Only on the hourly pass or a click, and only for workers on a standing order at a

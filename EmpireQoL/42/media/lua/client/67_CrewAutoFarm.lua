@@ -32,8 +32,8 @@
 --   AUTOMATIC MODE: on by default. EmpireCrewFarmAuto.setAuto / isAuto / toggleAuto (EmpireQoL_CrewAutoFarmToggle), saved
 --   in the save's ModData.
 --
--- DESIGN (references, internal only): RimWorld growing zones (a zone holds one plant, colonists sow it from stock and
---   haul the harvest to the nearest stockpile that takes it), Stardew Valley auto-seeding mods (sow what you have the
+-- DESIGN (references, internal only): growing zones (a zone holds one plant, colonists sow it from stock and
+--   haul the harvest to the nearest stockpile that takes it) and auto-seeding (sow what you have the
 --   most of, in season). Ours: NPC Crew's own doors for every write, and a remembered "ours" mark per field and per
 --   crate so a choice made by hand always wins (the same rule as 59 Crew auto base).
 -- PERFORMANCE: nothing per frame or per tick (the start countdown removes itself). One pass every 10 game minutes. A
