@@ -29,9 +29,16 @@
 --   under FOOD_LOW days, 2 under FOOD_WARN); (b) the forest when 75's chain status says logs are short (a maker short
 --   of logs, or logs the build chain's bottleneck); then a needed job that can't start yet (they keep what they do
 --   until it can, and King gets a to-do); then food by the days (1 under FOOD_PLENTY or while the days are not known
---   yet, none from FOOD_PLENTY); (c) the raw-material trades with a free bench; (d) any job that is ready, one nobody
---   has before a second one on a job. A second one's row says why ("second one: logs run short"). A member left over
---   keeps the job they do now.
+--   yet, none from FOOD_PLENTY); (c) the raw-material trades with a free bench; (d) crew with no job only: a job but
+--   food that is ready and nobody has (never a second one "because nothing else is ready"). A second one's row says
+--   why ("second one: logs run short"). A member left over keeps the job they do now, and the row says so ("keeps
+--   their job: food lasts 41 days"; Assign all prints the same line on the console); one with no job relaxes.
+--   JOBS STAY PUT (2 Dec 2026, King: "i dont like how jobs keeps switching... like fisher had so many people go into
+--   it... even with 50 days of food left"): a job gets more people only when the base is short of what it makes. With
+--   food for FOOD_PLENTY days or more nobody is added to food: the food slots keep who holds them (nobody off another
+--   job, nobody relaxing), no spare goes there. A move that waits (pending) is dropped by an Assign all whose plan
+--   keeps that member, and when it can start it is made only if a plan made then still wants it ("stays Forester, the
+--   planned move to Fisher is not needed now (food lasts 41 days)").
 --   FIT: each slot takes the member who fits it best: NPC Crew's own skill for base jobs (Skills.LevelRO) and
 --   +PROF_BONUS when the profession matches (a Farmer on the fields); for trades 75's trade level (its record, else
 --   SKILL_FIT when the old job fits, else SKILL_START) and +PROF_BONUS for the same profession.
@@ -795,7 +802,7 @@ local function foodSlots(P, B)
         if n < F or m.pinned then
             -- not levelled in this food job and clearly better at another one that is ready here: that one instead
             local better = nil
-            if not m.pinned then
+            if not m.pinned and not P.foodPlenty then
                 local _, lv = fitOf(P, m, m.cur)
                 local bestF = nil
                 if lv < CFG.KEEP_LEVEL then
@@ -821,6 +828,8 @@ local function foodSlots(P, B)
             n = n + 1
         end
     end
+    -- (2 Dec 2026, jobs stay put) food for FOOD_PLENTY days or more: the food jobs keep who holds them, nobody is added
+    if P.foodPlenty then return end
     local W = workApi()
     local function avail(key)
         if key == "hunting" then return W ~= nil end
@@ -942,6 +951,9 @@ local function scoreOf(P, m, key) return fitOf(P, m, key) + stayOf(P, m, key) en
 -- only for an urgent slot (food short) or a clear gain (SWAP_GAIN levels)
 local function canMove(P, m, s)
     if m.kept or m.pinned then return false end
+    -- (2 Dec 2026, King: "fisher had so many people go into it... even with 50 days of food left") food for FOOD_PLENTY
+    -- days or more: a food slot takes only the member on that job now, never someone off another job or relaxing
+    if s.food and P.foodPlenty and m.cur ~= s.key then return false end
     if not m.claimed or m.cur == s.key then return true end
     if s.urgent then return true end
     local _, lv = fitOf(P, m, m.cur)
@@ -965,6 +977,8 @@ end
 M.spareFood = spareFood
 
 local function isFood(key) return FOOD_CAP[key] ~= nil end
+local SPARE_OTHER = {}   -- SPARE without the food jobs
+for _, k in ipairs(SPARE) do if not isFood(k) then SPARE_OTHER[#SPARE_OTHER + 1] = k end end
 
 local function fill(P, B)
     -- 1. kept members (pinned) hold their job's slot (with none they stay where they are all the same)
@@ -1067,14 +1081,15 @@ local function fill(P, B)
         if not W then return false end
         return (takeBench(P, B, key, true))
     end
-    local function round(keys, limit, whyOf, onlyNew)
+    -- freeOnly: only members with no job now (relaxing, or sorting, which is no job any more)
+    local function round(keys, limit, whyOf, onlyNew, freeOnly)
         local placed = 0
         while placed < limit do
             local bm, bk, bs = nil, nil, nil
             for _, k in ipairs(keys) do
                 if (not onlyNew or (count[k] or 0) == 0) and (not isFood(k) or (count[k] or 0) < FOOD_CAP[k]) and room(k) then
                     for _, m in ipairs(spare) do
-                        if not m.slot then
+                        if not m.slot and not (freeOnly and m.cur) then
                             local sc = scoreOf(P, m, k)
                             if bs == nil or sc > bs then bm, bk, bs = m, k, sc end
                         end
@@ -1097,9 +1112,11 @@ local function fill(P, B)
     waitSlots(count)
     if not foodShort then food() end
     if W then round(RAW_TRADES, 99, function(k) return WHY[k] or "raw materials" end) end
-    local anyWhy = function(k) return (isFood(k) and P.food.why) or WHY[k] or "every needed job has someone" end
-    round(SPARE, 99, anyWhy, true)
-    round(SPARE, 99, function() return "nothing else is ready" end)
+    -- (2 Dec 2026, King: "jobs stay put") the last round never adds to food (only food() above does, sized by the days)
+    -- and never moves a member who has a job: they keep it. Only crew with no job take a job that is ready and nobody
+    -- has; nobody is put on a job as a second one because "nothing else is ready" (the old last round): they relax.
+    local anyWhy = function(k) return WHY[k] or "every needed job has someone" end
+    round(SPARE_OTHER, 99, anyWhy, true, true)
 end
 
 -- ---------- rows and to-dos ----------
@@ -1197,10 +1214,13 @@ local function rowOf(P, B, m)
     if not job then
         r.jobWord, r.state = nowWord(m), "free"
         r.note = B and "nothing ready for them here" or "not at a crew base"
+        if B and P.foodPlenty then r.note = "nothing needs more hands: " .. tostring(P.food.why) end
         return r
     end
     r.skill = skillText(P, m, job)
     r.why = (s and s.why) or "nothing better for them here"
+    -- (2 Dec 2026) left over: they keep the job they do now, and the row says why in one plain line
+    if not s and B then r.keeps = "keeps their job: " .. (P.foodPlenty and tostring(P.food.why) or "nothing else needs them") end
     if r.changed then
         r.ready = s == nil or s.ready
         r.need, r.act = s and s.need, s and s.act
@@ -1410,6 +1430,7 @@ function M.plan(player)
     local P = { a = a, W = workApi(), player = player, food = foodInfo(), rows = plan.rows,
                 pass = { used = {}, taken = takenTiles(list), entries = {} } }
     plan.food = P.food
+    P.foodPlenty = P.food.days ~= nil and P.food.days >= CFG.FOOD_PLENTY
     chainInfo(P, player)
     P.extra = chainNeeds(P)
     P.logsShort = logsShort(P.chains)
@@ -1559,6 +1580,8 @@ local function applyRows(player, rows, tag)
     -- trade leavers first: their bench is free for the next one
     local first, rest = {}, {}
     for _, r in ipairs(rows) do
+        -- (2 Dec 2026) this plan keeps them where they are: a move an earlier plan left waiting is dropped
+        if not r.changed and r.uid then d.pending[r.uid] = nil end
         if r.changed and r.state ~= "pinned" and r.state ~= "kept" and r.state ~= "free" then
             if r.now and not BASE_JOB[r.now] then first[#first + 1] = r else rest[#rest + 1] = r end
         end
@@ -1621,6 +1644,10 @@ function M.apply(player, plan)
         return { moved = {}, waiting = {}, failed = {}, lines = { tostring(plan and plan.why or "no plan") } }
     end
     local res = applyRows(player, plan.rows)
+    -- one console line per member left on their job (King: "jobs stay put")
+    for _, r in ipairs(plan.rows) do
+        if r.keeps and not r.changed then print(LOG .. r.name .. ": " .. r.keeps) end
+    end
     local msg
     if #res.moved > 0 then msg = "Best jobs: " .. names(res.moved, 3)
     elseif #res.waiting > 0 then msg = "Best jobs: nothing moved now"
@@ -1650,6 +1677,20 @@ local function retryPending(player)
     for uid in pairs(d.pending) do keys[#keys + 1] = uid end
     local pass = { used = {}, taken = takenTiles(list), entries = {} }
     local done = {}
+    -- (2 Dec 2026, King: Lucy went "Forester -> Fisher (planned, now it can start)" with 41 days of food) a move planned
+    -- earlier is made only when a plan made now still wants it: the base may no longer be short of what that job makes
+    local fresh = nil
+    local function stillWanted(uid, job)
+        if fresh == nil then
+            local ok, pl = pcall(M.plan, player)
+            fresh = (ok and type(pl) == "table" and pl.ok) and pl or false
+        end
+        if not fresh then return true end   -- no plan now (NPC Crew not ready): as planned
+        for _, r in ipairs(fresh.rows) do
+            if r.uid == uid then return r.changed == true and r.job == job, r end
+        end
+        return false
+    end
     quietHalos(function()
         for _, uid in ipairs(keys) do
             local p = d.pending[uid]
@@ -1674,7 +1715,15 @@ local function retryPending(player)
                     end
                     ready = own
                 end
-                if ready then
+                local want, row = true, nil
+                if ready then want, row = stillWanted(uid, p.job) end
+                if ready and not want then
+                    d.pending[uid] = nil
+                    local why = row and (row.keeps or row.note) or nil
+                    if FOOD_CAP[p.job] and fresh and fresh.food and fresh.food.why then why = fresh.food.why end
+                    print(LOG .. m.name .. ": stays " .. nowWord(m) .. ", the planned move to " .. (ROLE[p.job] or p.job)
+                        .. " is not needed now" .. (why and (" (" .. tostring(why) .. ")") or ""))
+                elseif ready then
                     local ok, yes = pcall(a.J.assignOne, player, m.z, p.job)
                     if ok and yes == true then
                         d.pending[uid], d.ours[uid], d.hand[uid] = nil, p.job, nil
@@ -1788,6 +1837,7 @@ local function buildUI()
     -- an unchanged row's quiet note: kept here, an order's note, why a second one is there, else the skill
     local function noteOf(r)
         if r.state == "pinned" then return "kept here", C.info end
+        if r.keeps then return r.keeps, C.dim end
         if r.state == "kept" or r.state == "free" then return tostring(r.note or ""), C.faint end
         if (r.nth or 1) > 1 then return tostring(r.why or ""), C.dim end
         return tostring(r.skill or ""), C.faint

@@ -473,9 +473,15 @@ The old material lines stay in each trade's list for anyone who wants them, and 
 
 - Her standing order (NPC Crew's Job tab) still says what to make and "keep N in stock" still stops her when the
   shelves are full. Work lines take turns, so 7.62x51 is not starved by 5.56.
-- When her points are spent she stops with "Done for today", and Crew jobs gives her a base job (sorting, farming,
-  fishing...) until her points come back the next day. Too hungry or too tired: she stays at her bench; NPC Crew's own
-  routine feeds or beds her.
+- When her points are spent she stops with "Done for today" and stays at her bench until they come back the next day;
+  work days off the same (King, 2 Dec 2026: jobs stay put). Too hungry or too tired: she stays at her bench; NPC Crew's
+  own routine feeds or beds her.
+- Crew jobs lends a trade worker to a base job only when her bench has nothing to make (standing order met, no
+  materials, short of materials) and the base is short of what that job makes: food under 7 days (76's food days), the
+  forest while logs run short. Otherwise she stays at her bench and the console says why ("no job here needs more hands
+  (food lasts 41 days)"). She goes back when her bench has work again, or once the base is no longer short (food for 14
+  days or more, logs fine), also from a fishing spot past the base area's edge. The hourly pass puts crew relaxing at a
+  base on food only under 7 days (one per food job while the days are not known yet); from there Best jobs sizes food.
 - At 20:00 one console line and one halo: "Crew day 52: Mia 40 x 5.56x45mm (skill 3, fed, rested); Charles 3 venison;
   Noah 0 (starving)".
 - One-time switch on the first load: the reloader gets 5.56 (keep 2000) and 7.62x51 (keep 1000) at the top of her
@@ -1055,10 +1061,13 @@ job only when it is still the best place for them.
 3. a needed job that can't start yet: they keep what they do until it can, and King gets a to-do;
 4. food by the days: 1 under 14 days or while the days are not known yet, none from 14 days;
 5. the raw-material trades with a free bench;
-6. any ready job, one nobody has before a second one on a job (two per base job at most).
+6. crew with no job only: a ready job nobody has.
 
-A second one's row says why: "second one: food lasts 4 days", "second one: logs run short", "second one: nothing else
-is ready". A member left over keeps the job they do now.
+Jobs stay put (King, 2 Dec 2026): nobody is put on a job as a second one because nothing else is ready, and from 14
+days of food nobody is put on food at all (no new food slot, and a food slot is only for the member on it now). A
+second one's row says why: "second one: food lasts 4 days", "second one: logs run short". A member left over keeps the
+job they do now, and the row says so in one line, "keeps their job: food lasts 41 days" (Assign all prints the same
+line on the console); one with no job relaxes ("nothing needs more hands: food lasts 41 days").
 
 **Who gets which job.**
 
@@ -1078,7 +1087,9 @@ is ready". A member left over keeps the job they do now.
 - **Away, unwell or asleep** (outside the base area or not loaded; starving, parched, exhausted, knocked down; in bed
   on 81's night plan, 22:00 to 6:00): planned, and the row says "starts when back", "starts when well" or "asleep
   until 6:00". Busy right now (eating, resting or hurt, in the middle of something, in a vehicle, a bench hand-over):
-  planned, starts after. All of them are tried again every game hour for 3 days.
+  planned, starts after. All of them are tried again every game hour for 3 days, and made only if a plan made then
+  still wants the move; otherwise it is dropped with one line ("Lucy: stays Forester, the planned move to Fisher is not
+  needed now (food lasts 41 days)"). An Assign all whose plan leaves a member where they are drops their waiting move.
 
 **For you to do.** A planned job that can't start yet gets one line saying what to do, where, and who starts then:
 

@@ -625,12 +625,16 @@ function SC.double()
     rowsText(p) .. " / " .. tostring(row(p, "Ana").why)) and ok
   WS.chains = build(false)
   p = PL.plan(PLAYER)
-  ok = chk("14 logs fine, food plenty: the second forester takes a job nobody has (fishing), not a second forester",
-    p.logsShort == false and countJob(p, "forest") == 1 and job(p, "Ana") == "fish", rowsText(p)) and ok
+  -- (2 Dec 2026, King: "fisher had so many people go into it... even with 50 days of food left") no longer "the second
+  -- forester takes a job nobody has (fishing)": jobs stay put, and fishing is never the filler
+  ok = chk("14 logs fine, food plenty: the second forester keeps her job, nobody is sent fishing, the row says why",
+    p.logsShort == false and countJob(p, "forest") == 2 and countJob(p, "fish") == 0 and job(p, "Ana") == "forest"
+    and row(p, "Ana").changed == false and row(p, "Ana").keeps == "keeps their job: food lasts 30 days",
+    rowsText(p) .. " / " .. tostring(row(p, "Ana").keeps)) and ok
   ok = chk("14 the plan's top line counts crew by area", (function()
     local t = {}
     for _, c in ipairs(p.strip or {}) do t[c.word] = c.n end
-    return t.Food == 2 and t.Logs == 1 and t.Benches == 3
+    return t.Food == 1 and t.Logs == 2 and t.Benches == 3
   end)(), (function() local t = {}; for _, c in ipairs(p.strip or {}) do t[#t + 1] = c.word .. " " .. c.n end; return table.concat(t, ", ") end)()) and ok
   -- every needed job has someone and nothing else is ready: the second one stays, and says so
   reset()
@@ -643,8 +647,139 @@ function SC.double()
   npc("Bo", {site = S, prog = "NPCForest", skills = {strength = 5}})
   p = PL.plan(PLAYER)
   ok = chk("14 nothing better left: the second forester stays and the row says so", job(p, "Ana") == "forest"
-    and row(p, "Ana").changed == false and row(p, "Ana").why == "second one: nothing else is ready",
-    rowsText(p) .. " / " .. tostring(row(p, "Ana").why)) and ok
+    and row(p, "Ana").changed == false and row(p, "Ana").keeps == "keeps their job: food lasts 30 days",
+    rowsText(p) .. " / " .. tostring(row(p, "Ana").keeps)) and ok
+  return ok
+end
+
+-- 15. jobs stay put (King, 2 Dec 2026: "fisher had so many people go into it... even with 50 days of food left"): with
+-- food for FOOD_PLENTY days or more nobody is put on a food job, neither off another job nor from relaxing; food gets
+-- more people only when it runs short, sized by the days
+local FOOD_KEYS = { farm = true, fish = true, livestock = true, hunting = true, cooking = true }
+local function countFood(p) local c = 0; for _, r in ipairs(p.rows) do if r.job and FOOD_KEYS[r.job] then c = c + 1 end end return c end
+local function plentyCrew()
+  reset()
+  local S = site(100, 100, with(FIELDS, FISH, FOREST))
+  WS.on = false
+  npc("Cy", {site = S, prog = "NPCFarm", skills = {farming = 6}})
+  npc("Dee", {site = S, prog = "NPCFish", skills = {fishing = 6}})
+  npc("Bo", {site = S, prog = "NPCForest", skills = {strength = 5}})
+  local ana = npc("Ana", {site = S, prog = "NPCForest", skills = {strength = 3, fishing = 8}})
+  local mia = npc("Mia", {site = S, skills = {fishing = 9, farming = 9}})
+  return ana, mia
+end
+function SC.plenty()
+  local ok = true
+  local ana, mia = plentyCrew()
+  FOOD = {daysLeft = 41, stock = 410, avg = 10}
+  local p = PL.plan(PLAYER)
+  ok = chk("15 41 days of food: no more fishers or farmers (the one on each stays)", countJob(p, "fish") == 1
+    and countJob(p, "farm") == 1 and job(p, "Dee") == "fish" and job(p, "Cy") == "farm", rowsText(p)) and ok
+  ok = chk("15 41 days: the second forester (a good fisher) keeps her job, and the row says why in one line",
+    job(p, "Ana") == "forest" and row(p, "Ana").changed == false and row(p, "Ana").keeps == "keeps their job: food lasts 41 days",
+    rowsText(p) .. " / " .. tostring(row(p, "Ana").keeps)) and ok
+  ok = chk("15 41 days: a relaxing member (the best fisher and farmer) is not put on food, and the row says why",
+    not FOOD_KEYS[job(p, "Mia") or ""] and (job(p, "Mia") ~= nil or row(p, "Mia").note == "nothing needs more hands: food lasts 41 days"),
+    rowsText(p) .. " / " .. tostring(row(p, "Mia").note)) and ok
+  assigned, lines = {}, {}
+  PL.apply(PLAYER, p)
+  local foodMoves = 0
+  for _, s in ipairs(assigned) do local k = s:match(">(.+)$"); if FOOD_KEYS[k or ""] then foodMoves = foodMoves + 1 end end
+  ok = chk("15 Assign all moves nobody to food, and prints one plain line for the member who stays", foodMoves == 0
+    and prog(ana) == "NPCForest" and prog(mia) ~= "NPCFish" and prog(mia) ~= "NPCFarm"
+    and logHas("Best jobs: Ana: keeps their job: food lasts 41 days") ~= nil,
+    table.concat(assigned, ",") .. " / " .. table.concat(lines, " | ")) and ok
+  -- a poor fisher on the job and a far better one relaxing, 41 days: still one fisher (the slot is the fisher's, nobody
+  -- takes it over and leaves two on fishing)
+  reset()
+  local S = site(100, 100, with(FIELDS, FISH, FOREST))
+  WS.on = false
+  FOOD = {daysLeft = 41, stock = 410, avg = 10}
+  npc("Dee", {site = S, prog = "NPCFish", skills = {fishing = 2}})
+  npc("Bo", {site = S, prog = "NPCForest", skills = {strength = 5}})
+  npc("Mia", {site = S, skills = {fishing = 9}})
+  p = PL.plan(PLAYER)
+  ok = chk("15 41 days, a poor fisher and a great one relaxing: still one fisher, the one on it", countJob(p, "fish") == 1
+    and job(p, "Dee") == "fish" and not FOOD_KEYS[job(p, "Mia") or ""], rowsText(p)) and ok
+  -- nobody on food at all, 41 days: nobody is put on food until it runs short
+  reset()
+  S = site(100, 100, with(FIELDS, FISH, FOREST))
+  WS.on = false
+  FOOD = {daysLeft = 41, stock = 410, avg = 10}
+  npc("Bo", {site = S, prog = "NPCForest", skills = {strength = 5}})
+  npc("Kit", {site = S, prog = "NPCForest", skills = {strength = 4}})
+  npc("Mia", {site = S, skills = {farming = 9, fishing = 9}})
+  p = PL.plan(PLAYER)
+  ok = chk("15 41 days and nobody on food: nobody is put on food, and the plan says no food job is short of crew",
+    countFood(p) == 0 and shortOf(p):find("Farmer", 1, true) == nil and shortOf(p):find("Fisher", 1, true) == nil,
+    rowsText(p) .. " / short: " .. shortOf(p)) and ok
+  -- 2 days: food short, the food jobs do get extra crew (the relaxing one and the second forester)
+  plentyCrew()
+  FOOD = {daysLeft = 2, stock = 20, avg = 10}
+  p = PL.plan(PLAYER)
+  ok = chk("15 2 days of food: food jobs get extra crew (relaxing and the second forester)", countFood(p) >= 4
+    and FOOD_KEYS[job(p, "Mia") or ""] and FOOD_KEYS[job(p, "Ana") or ""] and row(p, "Ana").changed == true,
+    rowsText(p)) and ok
+  -- food days not known yet: at most one more on food (here the fisher keeps fishing), nobody pulled off a job for it
+  plentyCrew()
+  FOOD = {}
+  p = PL.plan(PLAYER)
+  ok = chk("15 food days not known: at most one more on food, the fisher stays, the second forester keeps her job",
+    countFood(p) <= 3 and job(p, "Dee") == "fish" and job(p, "Ana") == "forest", rowsText(p)) and ok
+  return ok
+end
+
+-- 16. a move planned earlier (pending) is made only when the base still needs it (King's console, 2 Dec 2026: "Lucy
+-- Price: Forester -> Fisher (planned, now it can start)" with 41 days of food)
+local function lucyCrew(days)
+  reset()
+  local S = site(100, 100, with(FIELDS, FISH, FOREST))
+  WS.on = false
+  FOOD = {daysLeft = days, stock = days * 10, avg = 10}
+  npc("Cy", {site = S, prog = "NPCFarm", skills = {farming = 6}})
+  npc("Dee", {site = S, prog = "NPCFish", skills = {fishing = 6}})
+  npc("Bo", {site = S, prog = "NPCForest", skills = {strength = 5}})
+  local lucy, lucyZ = npc("Lucy", {site = S, prog = "NPCForest", skills = {strength = 3, fishing = 7}, atBase = false})
+  GAMEH = 24 * 40 + 14   -- past the morning re-plan's hours: only the pending try runs
+  return lucy, lucyZ
+end
+function SC.pending()
+  local ok = true
+  local lucy, lucyZ = lucyCrew(4)
+  local p = PL.plan(PLAYER)
+  local to = job(p, "Lucy")
+  ok = chk("16 food for 4 days: the second forester is planned onto food, away so it waits", FOOD_KEYS[to or ""]
+    and row(p, "Lucy").state == "away", rowsText(p)) and ok
+  assigned = {}
+  PL.apply(PLAYER, p)
+  ok = chk("16 Assign all leaves it pending", #assigned == 0 and PL.status().pending == 1, table.concat(assigned, ",")) and ok
+  -- food is plenty by the time she is back: the planned move is dropped, she stays a forester, one plain line says why
+  FOOD = {daysLeft = 41, stock = 410, avg = 10}
+  lucyZ.atBase = true
+  lines, assigned = {}, {}
+  PL.hourly()
+  local role = (to == "fish") and "Fisher" or "Farmer"
+  ok = chk("16 back with 41 days of food: the planned move is not made, she stays a forester", prog(lucy) == "NPCForest"
+    and #assigned == 0 and PL.status().pending == 0
+    and logHas("Best jobs: Lucy: stays Forester, the planned move to " .. role .. " is not needed now (food lasts 41 days)") ~= nil
+    and logHas("(planned, now it can start)") == nil, table.concat(assigned, ",") .. " / " .. table.concat(lines, " | ")) and ok
+  -- food still short when she is back: the planned move is made
+  lucy, lucyZ = lucyCrew(4)
+  PL.apply(PLAYER, PL.plan(PLAYER))
+  lucyZ.atBase = true
+  lines, assigned = {}, {}
+  PL.hourly()
+  ok = chk("16 back with food still short: the planned move is made", #assigned == 1 and assigned[1]:find("^Lucy>") ~= nil
+    and prog(lucy) ~= "NPCForest" and PL.status().pending == 0 and logHas("(planned, now it can start)") ~= nil,
+    table.concat(assigned, ",") .. " / " .. table.concat(lines, " | ")) and ok
+  -- Assign all with a plan that keeps her where she is drops the waiting move at once
+  lucy, lucyZ = lucyCrew(4)
+  PL.apply(PLAYER, PL.plan(PLAYER))
+  FOOD = {daysLeft = 41, stock = 410, avg = 10}
+  lines = {}
+  PL.apply(PLAYER, PL.plan(PLAYER))
+  ok = chk("16 Assign all whose plan keeps her drops the waiting move", (md.EmpireCrewPlanner.pending or {}).Lucy == nil
+    and logHas("Best jobs: Lucy: keeps their job: food lasts 41 days") ~= nil, table.concat(lines, " | ")) and ok
   return ok
 end
 
@@ -1268,7 +1403,7 @@ function SC.tool()
 end
 
 -- ===================== run =====================
-for _, k in ipairs({"food", "bottleneck", "fit", "keep", "hand", "double", "todo", "apply", "morning", "away", "kept", "asleep", "ui", "tool"}) do
+for _, k in ipairs({"food", "bottleneck", "fit", "keep", "hand", "double", "plenty", "pending", "todo", "apply", "morning", "away", "kept", "asleep", "ui", "tool"}) do
   local okR, err = pcall(SC[k])
   if not okR then expect("scenario " .. k .. " ran", false, err) end
 end
@@ -1329,6 +1464,19 @@ local MUTANTS = {
     {{"    if foodShort then food() end\n", "    round(SPARE, 99, function() return \"nothing else is ready\" end)\n    if foodShort then food() end\n"}}},
   {"logs running short not seen", "double", {{"    if P.logsShort then round({ \"forest\" }", "    if false then round({ \"forest\" }"}}},
   {"a second one's row doesn't say why", "double", {{"            r.why = (ORDINAL[r.nth] or \"another\") .. \" one: \" .. tostring(r.why or \"\")\n", ""}}},
+  -- (2 Dec 2026, King: "jobs stay put")
+  {"spare crew fill fishing with food plenty (the old last rounds)", "plenty",
+    {{"    round(SPARE_OTHER, 99, anyWhy, true, true)", "    round(SPARE, 99, anyWhy, true)\n    round(SPARE, 99, function() return \"nothing else is ready\" end)"}}},
+  {"a food slot taken over by someone else with food plenty (two on fishing)", "plenty",
+    {{"    if s.food and P.foodPlenty and m.cur ~= s.key then return false end\n", ""}}},
+  {"new food slots with food plenty", "plenty",
+    {{"    if P.foodPlenty then return end\n    local W = workApi()", "    local W = workApi()"}}},
+  {"the member who stays has no line saying why", "plenty",
+    {{"    if not s and B then r.keeps = \"keeps their job: \"", "    if false then r.keeps = \"keeps their job: \""}}},
+  {"a pending move made without asking if it is still needed", "pending",
+    {{"                if ready then want, row = stillWanted(uid, p.job) end\n", ""}}},
+  {"Assign all leaves an old pending move waiting", "pending",
+    {{"        if not r.changed and r.uid then d.pending[r.uid] = nil end\n", ""}}},
   {"no to-do for a job that can't start", "todo", {{"if not s.ready and s.member and s.need and not s.member.pinned then", "if false then"}}},
   {"no station to-dos from 75", "todo", {{"    chainTodos(P, todo)\n", ""}}},
   {"to-dos not in chain order", "todo", {{"while j >= 1 and todo[j].ord > v.ord do", "while false do"}}},

@@ -232,6 +232,10 @@ expect("automatic mode is on by default", M.isAuto() == true)
 -- no sorter (section 13). Sections 1-11 run with one sorter allowed, so the sorter door stays tested if it is turned on.
 local SHIPPED_SORTERS = M.cfg.MAX_SORTERS
 M.cfg.MAX_SORTERS = 1
+-- (2 Dec 2026, King: "jobs stay put") a second one on a food job only while food runs short (76's food days). Sections
+-- 1-16 run with food for 2 days, so doubling up stays tested; section 17 runs food plenty and food days not known.
+local FOOD_DAYS = 2
+EmpireCrewEconomy = {economy = function() return {food = {daysLeft = FOOD_DAYS}} end}
 
 -- 1. her own trade: free bench in the base -> bench, crate, standing order, Auto, in that order
 reset()
@@ -764,6 +768,41 @@ expect("base read first: nothing given until 75's read of the member's base is i
 expect("base read first: the read's tick has spent its share, the pass starts on the next tick", rd.waitTick)
 expect("base read first: then the pass runs and gives the job", rd.after)
 
+-- 17. (2 Dec 2026, King: "fisher had so many people go into it... even with 50 days of food left") jobs stay put: with
+--     food for FOOD_WARN days or more nobody relaxing is put on a food job (click and hourly pass alike; Best jobs sizes
+--     food from there); food days not known: one per food job, no doubling; food short: doubling as before
+local function foodScene(days, viaHour)
+  local J = EmpireCrewJobs
+  J._lastRun(false)
+  reset()
+  getTimestampMs, tickFns, WH = nil, {}, WH + 1
+  local saved = FOOD_DAYS
+  FOOD_DAYS = days
+  local S1 = site(100, 100, only({"fields", "crops", "fishZone"}))
+  local bs = {npc("Pia", {site = S1, prog = "NPCRelax", skills = {fishing = 9}}),
+    npc("Quin", {site = S1, prog = "NPCRelax", skills = {fishing = 8}}),
+    (npc("Rue", {site = S1, prog = "NPCRelax", skills = {farming = 7}}))}
+  if viaHour then fireHour() else EmpireQoL_CrewAutoJobs(P) end
+  FOOD_DAYS = saved
+  local r = {food = 0, fish = 0, info = sig(bs) .. " || " .. table.concat(lines, " / ")}
+  for _, b in ipairs(bs) do
+    if prog(b) == "NPCFish" or prog(b) == "NPCFarm" then r.food = r.food + 1 end
+    if prog(b) == "NPCFish" then r.fish = r.fish + 1 end
+  end
+  return r
+end
+local f41 = foodScene(41)
+expect("food for 41 days, a click: nobody relaxing is put on fishing or farming", f41.food == 0, f41.info)
+expect("food for 41 days: the console says why, in one plain line",
+  lastLine("Pia: no job, no job here needs more hands (food lasts 41 days)") ~= nil, f41.info)
+local h41 = foodScene(41, true)
+expect("food for 41 days, the hourly pass: nobody relaxing is put on food", h41.food == 0, h41.info)
+local fNil = foodScene(nil)
+expect("food days not known: the first fisher and farmer only, nobody doubles up", fNil.fish == 1 and fNil.food == 2
+  and lastLine("Quin: no job, no job here needs more hands (food days not known yet)") ~= nil, fNil.info)
+local f2 = foodScene(2, true)
+expect("food for 2 days: food jobs get extra crew (a second fisher)", f2.fish == 2 and f2.food == 3, f2.info)
+
 -- mutants: each must make a check above fail
 local function mutate(old, new)
   local a, b = SRC:find(old, 1, true)
@@ -784,6 +823,13 @@ local MU = {
     function(r) return r.first and r.caught end},
   {"the pass does not wait for the base read", "    if not isFn(W, \"afterReads\") then jobRun(job, true); return end",
     "    if true then jobRun(job, true); return end", function(r) return r.before end, nil, readScene},
+  -- (2 Dec 2026, King: "jobs stay put")
+  {"relaxing crew put on food with 41 days of food", "        elseif d >= foodLine(\"FOOD_WARN\") then cap = 0 end\n", "        end\n",
+    function(r) return r.food == 0 end, nil, function() return foodScene(41, true) end},
+  {"food days not known: a second fisher anyway", "        if d == nil then cap = math.min(1, max)",
+    "        if d == nil then cap = max", function(r) return r.fish == 1 end, nil, function() return foodScene(nil) end},
+  {"food short: no second one on food", "    elseif food then\n        local d = needOf(ctx.pass).days\n",
+    "    elseif food then\n        local d = 99\n", function(r) return r.fish == 2 end, nil, function() return foodScene(2, true) end},
 }
 for _, mu in ipairs(MU) do
   local src = mutate(mu[2], mu[3])
