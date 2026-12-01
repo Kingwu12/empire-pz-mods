@@ -128,7 +128,7 @@ assert(load(SRC, "62_CrewReloader"))()
 local list = Pr.Recipes.reloading
 expect("A 17 lines added (19 calibres, 9x39 and .45-70 not in this game)", EmpireCrewReloader.added == 17 and #list == 25)
 expect("A one quiet load line", countLines("[EmpireQoL] Crew reloader: ") == 1
-  and lastLine("[EmpireQoL] Crew reloader: added 17 Guns of Marz lines to the reloader (2 not in this game, 0 already there); ammo boxes and cartons count toward standing orders") ~= nil)
+  and lastLine("[EmpireQoL] Crew reloader: added 17 Guns of Marz lines to the reloader (2 not in this game, 0 already there); ammo boxes, cartons and crates count toward standing orders") ~= nil)
 local vanillaKept = true
 for i = 1, 8 do if list[i] ~= vanillaObjs[i] then vanillaKept = false end end
 expect("A the 8 vanilla lines stay first, the same tables", vanillaKept and list[1].name == "9mm Rounds" and list[8].name == "Bulk Shotgun")
@@ -219,6 +219,17 @@ UNSURE = {["SWMG.9x19_Bullet"] = true, ["MarzGuns.9x19_Box"] = true}
 local _, u3, k3 = Pr.StockOf(site, "SWMG.9x19_Bullet")
 expect("C the round's own unsure key wins", u3 == true and k3 == "unloaded:SWMG.9x19_Bullet")
 UNSURE = {}
+-- 1 Dec 2026: Pack ammo packs cartons into crates (X_Carton -> X_Crate, 4 cartons); a crate counts as 4 x 12 boxes
+SCRIPTS["MarzGuns.9x19_Crate"] = true
+EmpireCrewReloader.refresh()
+STORE["MarzGuns.9x19_Crate"] = 2
+expect("C a crate counts as 4 cartons: 780 + 2 x 4 x 12 x 50 = 5580", Pr.StockOf(site, "SWMG.9x19_Bullet") == 5580)
+STORE["Base.Bullets9mmCrate"] = 3
+expect("C no crate type for a carton not named _Carton (vanilla 9mm unchanged)", Pr.StockOf(site, "Base.Bullets9mm") == 105)
+SCRIPTS["MarzGuns.9x19_Crate"] = nil
+EmpireCrewReloader.refresh()
+expect("C a crate type this game doesn't have is never counted", Pr.StockOf(site, "SWMG.9x19_Bullet") == 780)
+STORE["MarzGuns.9x19_Crate"], STORE["Base.Bullets9mmCrate"] = nil, nil
 -- the standing order: PickNext crafts while have < target
 local function wouldCraft(stockFn, target) local have = stockFn(site, "SWMG.9x19_Bullet"); return have < target end
 expect("C standing order 'keep 500': full shelves of boxes stop the reloader (NPC Crew alone saw 30 and crafted)",

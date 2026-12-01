@@ -72,7 +72,7 @@ local function npc(name, o)
   o = o or {}
   local b = {fullname = name, npcUid = name, recruited = true, program = {name = o.prog or "NPCCompanion"},
     skills = o.skills or {}, trade = o.trade, weapons = o.weapons, workstation = o.ws, fishSite = o.fishSite,
-    jobBack = o.jobBack and {name = o.jobBack} or nil, schedule = o.sched and {enabled = true} or nil}
+    jobBack = o.jobBack and {name = o.jobBack} or nil, schedule = o.sched and {enabled = true} or nil, tradeSlots = o.slots}
   local z = {brain = b, site = o.site, atBase = o.atBase ~= false}
   function z:getX() return 100 end function z:getY() return 100 end function z:getZ() return 0 end
   function z:getVehicle() return o.vehicle end
@@ -156,8 +156,23 @@ function Prod.SetAuto(z, on) local b = z.brain; call(z, "SetAuto")
   Prod.EnsureCrate(z, b); if type(b.prodCrate) ~= "string" then return false, "Assign an ingredient crate first" end
   b.prodAuto = true; setProg(z, "NPCWork"); return true, "On it" end
 function Prod.OutputMintable(ft) return ft ~= "Base.Missing" end
-function Prod.BenchOwner(z, x, y, zz) for _, e in ipairs(crew) do local ws = e.brain.workstation
-  if e.zombie ~= z and ws and ws.x == x and ws.y == y and (ws.z or 0) == (zz or 0) then return e.brain.fullname end end return nil end
+local function sameWs(ws, x, y, zz) return type(ws) == "table" and ws.x == x and ws.y == y and (ws.z or 0) == (zz or 0) end
+function Prod.BenchOwner(z, x, y, zz) for _, e in ipairs(crew) do
+  if e.zombie ~= z then
+    if sameWs(e.brain.workstation, x, y, zz) then return e.brain.fullname end
+    for _, sl in pairs(e.brain.tradeSlots or {}) do if sameWs(sl.workstation, x, y, zz) then return e.brain.fullname end end
+  end end return nil end
+local released = {}
+function Prod.ReleaseBench(x, y, zz, keepId)   -- NPC Crew 5857: everybody but keepId lets go, live field and parked slots
+  released[#released + 1] = tk(x, y, zz) .. " keep " .. tostring(keepId)
+  for _, e in ipairs(crew) do if e.brain.npcUid ~= keepId then
+    if sameWs(e.brain.workstation, x, y, zz) then e.brain.workstation = nil; e.brain.prodCrate = nil; e.brain.prodAuto = false end
+    for _, sl in pairs(e.brain.tradeSlots or {}) do
+      if sameWs(sl.workstation, x, y, zz) then sl.workstation = nil; sl.prodCrate = nil; sl.prodAuto = false end end
+  end end
+  return 1
+end
+BanditUtils = {GetCharacterID = function(z) return z.brain.npcUid end}
 local origCursor = Prod.BeginPlaceSupplyCrate
 
 local haulOn = true
@@ -350,6 +365,54 @@ local sam4 = npc("Sam", {trade = "Reloader", site = S})
 EmpireQoL_CrewAutoJobs(P)
 expect("a bench someone has (any tile of it) is not handed out again", sam4.workstation == nil
   and lastLine("Sam: no job, every reloading bench here is taken, build another") ~= nil)
+
+-- 7b. 1 Dec 2026 (King: "it says no bench found but i literally have all the job stations"): a bench held only by
+--     someone's PARKED trade (Lucy the cook still had the mechanic's bench in tradeSlots) is taken over; a live one never
+reset()
+S = site(100, 100)
+put(104, 100, 0, obj({md = {npcWorkstation = "reloading", npcWorkstationTier = 2}}))
+crates[tk(104, 100, 0)] = "bin:105,100,0"
+local lucy = npc("Lucy", {trade = "Cook", site = S, prog = "NPCGuard", slots = {reloading = {workstation = {x = 104, y = 100, z = 0},
+  prodCrate = "bin:105,100,0", prodAuto = false}}})
+local sam5 = npc("Sam", {trade = "Reloader", site = S})
+released = {}
+EmpireQoL_CrewAutoJobs(P)
+expect("parked claim: NPC Crew's takeover keeps only her", released[1] == "104,100,0 keep Sam")
+expect("parked claim: the bench is hers, Lucy's old slot let go", sam5.workstation ~= nil and sam5.workstation.x == 104
+  and lucy.tradeSlots.reloading.workstation == nil and called("Sam:AssignStationAt 104,100,0"))
+expect("parked claim: the console says whose it was", lastLine("Sam -> reloading (reloading bench at 104,100,0, taken over from Lucy's old reloading trade") ~= nil)
+reset()
+S = site(100, 100)
+put(104, 100, 0, obj({md = {npcWorkstation = "reloading", npcWorkstationTier = 1}}))
+put(110, 100, 0, obj({md = {npcWorkstation = "reloading", npcWorkstationTier = 2}}))
+crates[tk(110, 100, 0)] = "bin:111,100,0"
+npc("Lucy", {trade = "Cook", site = S, prog = "NPCGuard", slots = {reloading = {workstation = {x = 110, y = 100, z = 0}}}})
+local sam6 = npc("Sam", {trade = "Reloader", site = S})
+released = {}
+EmpireQoL_CrewAutoJobs(P)
+expect("a free bench beats a parked one, even of a lower tier: nothing taken over", #released == 0
+  and sam6.workstation ~= nil and sam6.workstation.x == 104)
+reset()
+S = site(100, 100)
+put(104, 100, 0, obj({md = {npcWorkstation = "reloading", npcWorkstationTier = 2}}))
+npc("Ada", {trade = "Reloader", site = S, prog = "NPCGuard", ws = {x = 104, y = 100, z = 0},
+  slots = {cooking = {workstation = {x = 104, y = 100, z = 0}}}})
+local sam7 = npc("Sam", {trade = "Reloader", site = S})
+released = {}
+EmpireQoL_CrewAutoJobs(P)
+expect("a bench someone works now is never taken over, even when also parked", #released == 0 and sam7.workstation == nil
+  and lastLine("Sam: no job, every reloading bench here is taken, build another") ~= nil)
+reset()
+S = site(100, 100)
+put(104, 100, 0, obj({md = {npcWorkstation = "reloading", npcWorkstationTier = 2}}))
+npc("Lucy", {trade = "Cook", site = S, prog = "NPCGuard", slots = {reloading = {workstation = {x = 104, y = 100, z = 0}}}})
+local sam8 = npc("Sam", {trade = "Reloader", site = S})
+local savedRel = Prod.ReleaseBench
+Prod.ReleaseBench = function() return 0 end   -- NPC Crew lets nobody go
+EmpireQoL_CrewAutoJobs(P)
+Prod.ReleaseBench = savedRel
+expect("takeover refused: she gets no bench and the line says who holds it", sam8.workstation == nil
+  and lastLine("Sam: no job, her reloading bench at 104,100,0 is still held by Lucy (an old trade of hers)") ~= nil)
 
 -- 8. hourly: only crew relaxing at a base
 reset()

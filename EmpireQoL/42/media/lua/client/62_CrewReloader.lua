@@ -25,7 +25,8 @@
 --      Loaded twice, it adds nothing new. Never touches a vanilla line or a saved plan line. Multiplayer: no lines (the
 --      server's recipe list rules there, and a dedicated server never loads client files).
 --   2. STOCK: Production.StockOf is wrapped so that, for a round NPC Crew knows a box of (BanditsNPC.AMMO_BOXES; Guns of
---      Marz boxes are added by 60_CrewAmmo), each box counts as its rounds and each carton (AMMO_CARTONS) as 12 boxes,
+--      Marz boxes are added by 60_CrewAmmo), each box counts as its rounds, each carton (AMMO_CARTONS) as 12 boxes and
+--      each Guns of Marz crate (the carton's "_Crate", what Pack ammo makes; 1 Dec 2026) as 4 cartons,
 --      in the same places the round is counted (bins, intake, crew bags, goods in flight), with "some crate not loaded"
 --      carried over. Every other type goes straight to NPC Crew. One answer for every reader (PickNext, SupplyNeed,
 --      the plan window, the Production tab), so the window shows the number the reloader acts on.
@@ -47,6 +48,7 @@ local R = EmpireCrewReloader
 local LOG = "[EmpireQoL] Crew reloader: "
 local STATION = "reloading"
 local CARTON_BOXES = 12   -- boxes per carton: the number NPC Crew's own code uses (Interact SyncAmmo, AmmoPackOf)
+local CRATE_CARTONS = 4   -- cartons per Guns of Marz crate (its open-crate recipe; 60_CrewAmmo opens them the same way)
 local GP, SCRAP, SHEET = "Base.GunPowder", "Base.ScrapMetal", "Base.SmallSheetMetal"
 
 -- name: shown in the crew's recipe list and the key of a standing-order line (never rename one);
@@ -163,7 +165,15 @@ function R.packsOf(ft)
             out[#out + 1] = { ft = box, mult = per }
             if cartons then
                 for carton, bx in pairs(cartons) do
-                    if bx == box and type(carton) == "string" then out[#out + 1] = { ft = carton, mult = per * CARTON_BOXES } end
+                    if bx == box and type(carton) == "string" then
+                        out[#out + 1] = { ft = carton, mult = per * CARTON_BOXES }
+                        -- 1 Dec 2026: the Pack ammo button packs cartons into crates ("X_Carton" -> "X_Crate"); a crated
+                        -- stock read 0 and the reloader would have crafted on past her "keep N" for ever
+                        local crate = carton:find("_Carton$") and (carton:gsub("_Carton$", "_Crate")) or nil
+                        if crate and itemExists(crate) then
+                            out[#out + 1] = { ft = crate, mult = per * CARTON_BOXES * CRATE_CARTONS }
+                        end
+                    end
                 end
             end
         end
@@ -235,7 +245,7 @@ if not R._hooked and Events and Events.OnGameStart then
     R._hooked = true
     Events.OnGameStart.Add(function() pcall(R.onGameStart) end)
 end
-local stockNote = wrapped and "; ammo boxes and cartons count toward standing orders" or ""
+local stockNote = wrapped and "; ammo boxes, cartons and crates count toward standing orders" or ""
 if type(added) == "number" then
     print(string.format("%sadded %d Guns of Marz lines to the reloader (%d not in this game, %d already there)%s",
         LOG, added, missing, already, stockNote))

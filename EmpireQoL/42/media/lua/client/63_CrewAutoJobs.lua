@@ -311,16 +311,27 @@ local function addHolder(h, sk, job)
     h.per[sk][job] = (h.per[sk][job] or 0) + 1
 end
 
--- every bench tile a crew member (here or away) already has, as her current or a parked trade's workstation
+-- every bench tile a crew member (here or away) already has: t[tile] = { live = true } for the trade she is on now,
+-- or { who = name } when it is only a PARKED trade's bench (brain.tradeSlots: a trade she is not on). 1 Dec 2026, King:
+-- "when i give crew jobs it says no bench found but i literally have all the job stations at the base" -- Lucy, a cook,
+-- still held the mechanic's bench and the chemistry bench through trades she had once been put on, so Luca the mechanic
+-- found "every mechanic's bench here is taken". A parked claim is now taken over (NPC Crew's own takeover, ReleaseBench)
+-- when no bench of the type is free; a bench someone works right now never is.
 local function takenTiles(entries)
     local t = {}
-    local function mark(ws) if type(ws) == "table" and ws.x and ws.y then t[tileKey(ws.x, ws.y, ws.z)] = true end end
+    local function mark(ws, live, who)
+        if not (type(ws) == "table" and ws.x and ws.y) then return end
+        local k = tileKey(ws.x, ws.y, ws.z)
+        if live then t[k] = { live = true }
+        elseif not t[k] then t[k] = { who = who } end
+    end
     for i = 1, #entries do
         local b = liveBrain(entries[i])
         if b then
-            mark(b.workstation)
+            local who = b.fullname or entries[i].name or "?"
+            mark(b.workstation, true, who)
             if type(b.tradeSlots) == "table" then
-                for _, s in pairs(b.tradeSlots) do if type(s) == "table" then mark(s.workstation) end end
+                for _, s in pairs(b.tradeSlots) do if type(s) == "table" then mark(s.workstation, false, who) end end
             end
         end
     end
@@ -406,32 +417,53 @@ end
 local function benchesOf(a, ctx)
     if not ctx.benches then
         local found = scanBenches(a, ctx.site, ctx.wantCook)
-        found.takenG = {}
-        for tk in pairs(ctx.pass.taken) do
+        found.takenG = {}   -- gid -> { live = true } or { who = name of a parked claim } (a live claim wins)
+        for tk, c in pairs(ctx.pass.taken) do
             local g = found.tileGid[tk]
-            if g then found.takenG[g] = true end
+            if g and not (found.takenG[g] and found.takenG[g].live) then found.takenG[g] = c end
         end
         ctx.benches = found
     end
     return ctx.benches
 end
 
--- the best free bench of a type (highest tier), and whether the base has one of that type at all
+-- the best free bench of a type (highest tier), and whether the base has one of that type at all. With none free, the
+-- best one held only by someone's parked trade, and whose claim it is (the caller takes it over).
 local function pickBench(a, ctx, st, z)
     local found = benchesOf(a, ctx)
-    local best, any = nil, false
+    local best, any, parked, parkedWho = nil, false, nil, nil
     for i = 1, #found.list do
         local bn = found.list[i]
-        if bn.st == st then
-            any = true
-            if not found.takenG[bn.gid] and not ctx.pass.used[bn.gid] and not (best and best.tier >= bn.tier) then
+        if bn.st == st then any = true end
+        if bn.st == st and not ctx.pass.used[bn.gid] then
+            local c = found.takenG[bn.gid]
+            if not c and not (best and best.tier >= bn.tier) then
                 local who = nil
                 if isFn(a.P, "BenchOwner") then pcall(function() who = a.P.BenchOwner(z, bn.x, bn.y, bn.z) end) end
                 if not who then best = bn end
+            elseif c and not c.live and not (parked and parked.tier >= bn.tier) then
+                parked, parkedWho = bn, c.who
             end
         end
     end
-    return best, any
+    if best then return best, any end
+    return parked, any, parkedWho
+end
+M.pickBench = pickBench
+
+-- hand a bench held only by a parked trade to her: NPC Crew's own takeover (Production.ReleaseBench, the Job tab's
+-- "Take it over?" yes), which lets everybody but her go of it, crate included. True when nobody holds it any more.
+local function takeOver(a, m, bench)
+    local P = a.P
+    if not isFn(P, "ReleaseBench") then return false end
+    local keep = nil
+    pcall(function() keep = BanditUtils.GetCharacterID(m.z) end)
+    if keep == nil then return false end
+    local ok = pcall(P.ReleaseBench, bench.x, bench.y, bench.z, keep)
+    if not ok then return false end
+    local who = nil
+    if isFn(P, "BenchOwner") then pcall(function() who = P.BenchOwner(m.z, bench.x, bench.y, bench.z) end) end
+    return who == nil
 end
 
 -- ---------- standing-order lines ----------
@@ -597,14 +629,19 @@ local function giveTrade(a, ctx, m)
         end
         where = "her own " .. label
     else
-        local bench, any = pickBench(a, ctx, st, m.z)
+        local bench, any, parkedBy = pickBench(a, ctx, st, m.z)
         if not bench then
             if any then return nil, "every " .. label .. " here is taken, build another" end
             return nil, "build a " .. label
         end
+        if parkedBy and not takeOver(a, m, bench) then
+            return nil, "her " .. label .. " at " .. tileKey(bench.x, bench.y, bench.z) .. " is still held by "
+                .. parkedBy .. " (an old trade of hers); NPC Crew didn't let go of it"
+        end
         if not assignBench(a, ctx, m, st, bench) then return nil, "NPC Crew refused the " .. label end
         ctx.pass.used[bench.gid] = true
         tier, where = bench.tier, label .. " at " .. tileKey(bench.x, bench.y, bench.z)
+        if parkedBy then where = where .. ", taken over from " .. parkedBy .. "'s old " .. (TRADE_WORD[st] or st) .. " trade" end
     end
     local crate = type(b.prodCrate) == "string" and b.prodCrate or nil
     if not crate and isFn(P, "EnsureCrate") then pcall(function() crate = P.EnsureCrate(m.z, b) end) end

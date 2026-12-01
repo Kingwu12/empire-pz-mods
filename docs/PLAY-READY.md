@@ -232,6 +232,15 @@ You asked why survivors sometimes show "away" ("Out of range - waiting where you
 - **What to do:** walk to where she was posted and wait about 10 seconds, or press "Bring here / unstick" on her card in the crew roster.
 - **To find the real cause:** our pack now writes one console line each time a crew member goes away or comes back (`[EmpireCrewAway]`): where her post is, how far you are, whether that spot is loaded, and whether you're in the base. It changes nothing in the game. I'll read these lines after you next play.
 
+## Crew jobs take benches from old trades; crated ammo counts (1 Dec, afternoon)
+
+- "No bench" with benches built: a crew member keeps a claim on the bench of every trade she was once put on. Lucy
+  (a cook) still held the mechanic's bench, so Luca the mechanic got "every mechanic's bench here is taken". Crew jobs
+  now takes a bench over from an old, parked trade when no bench of that kind is free (NPC Crew's own "Take it over?",
+  answered yes). A bench someone is working at right now is never taken.
+- The reloader's "keep N in stock" now counts Guns of Marz crates (4 cartons each, what Pack ammo makes), so a crated
+  stock no longer reads as empty.
+
 ## Horde nights: real zombies walk to your base (1 Dec)
 
 Your call: "we dont want randomly spawning zombies... if i cleared river side then those zombies to form that horde will need to basically start walking ages ago". No zombie is ever spawned.

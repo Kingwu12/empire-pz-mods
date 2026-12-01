@@ -121,11 +121,14 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   she takes off goes back into the box (mutations: favourite check, margin, empty-bag rule, wear-before-remove, used mark).
 - `crewreloader_test.lua` (62_CrewReloader): Guns of Marz reloader lines only for rounds in the game, no duplicates on reload,
   PlanRowsMax / editor snapshot / plan lines see them, MP and no-Marz leave the list alone; standing-order stock counts boxes
-  (x count) and cartons (x12), never double-counted (mutations).
+  (x count), cartons (x12) and Guns of Marz crates (x4 cartons, only when the crate type exists), never double-counted
+  (mutations).
 - `crewjobs_test.lua` (63_CrewAutoJobs): "Give the crew jobs" and the hourly auto pass: the trade bench chain (her own trade
   first: a free bench, its crate, up to 3 plan lines, Auto, no cursor opened), then sorter, farmer, animal keeper, fisher,
   forester and water carrier by skill, one per job before any doubles, shift plans and busy crew skipped with the reason,
-  the hourly pass only for crew relaxing at base, auto off, MP, NPC Crew refusals (mutations).
+  the hourly pass only for crew relaxing at base, auto off, MP, NPC Crew refusals; a bench held only by someone's
+  parked (old) trade is taken over through NPC Crew's ReleaseBench when no bench is free, never a bench in use
+  (mutations).
 - `homebags_test.lua` (64_HomeBags + 13_AutoChores): what you take out of a kept bag goes back after two idle looks (not during
 - `crewrestock_test.lua` (69_CrewRestock + 63_CrewAutoJobs): a trade worker below her stock target gets up to 3 batches of inputs carried from base storage into her crate (never from other crates, compost, stoves, vehicles, bags, the player or favourites; stops when the crate is full or at 40 items); idle workers ("done"/"nomats") go to a base job and come back when there is work; crew the player moved are never pulled back.
   a timed action, not from your hands, belt, worn or favourites), an ejected mag goes to the pouch holding that kind, a kept bag
