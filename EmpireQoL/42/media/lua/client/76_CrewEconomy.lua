@@ -1466,8 +1466,15 @@ function M.workerRows()
             local st = stationOf(b)
             local row = { uid = uid, name = tostring(b.fullname or e.name or uid), away = z == nil, prog = prog,
                           st = st, trade = tradeWord(st) or "no trade", bench = type(b.workstation) == "table" }
+            local J = Jobs()
+            if prog == "NPCGuard" and isFn(J, "isReserve") then
+                local okR, yes = pcall(J.isReserve, uid, prog)
+                row.reserve = okR and yes == true
+            end
             -- job
-            if prog == "NPCWork" then
+            if row.reserve then
+                row.job, row.jobKey = "base reserve", "reserve"
+            elseif prog == "NPCWork" then
                 row.job, row.jobKey = (tradeWord(st) or "trade") .. " at the bench", st
             else
                 row.job = PROG_WORD[prog or ""] or (prog and tostring(prog):gsub("^NPC", ""):lower()) or "?"

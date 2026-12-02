@@ -286,7 +286,7 @@ put(300, 300, 0, obj({cls = "IsoStove"}))
 local lucy = npc("Lucy", {trade = "Cook", site = S, prog = "NPCRelax", ws = {x = 300, y = 300, z = 0}})
 EmpireQoL_CrewAutoJobs(P)
 local why = lastLine("Lucy") or ""
-expect("cook: her stove outside the crew area is named with its tile and the fix", prog(lucy) == "NPCRelax"
+expect("cook: her stove outside the crew area is named with its tile and the fix, then she takes reserve", prog(lucy) == "NPCGuard"
   and why:find("the cooking station at 300,300,0 is outside the crew's base area", 1, true) ~= nil
   and why:find("Base > Add this area to the base", 1, true) ~= nil and why:find("another base", 1, true) == nil)
 
@@ -318,13 +318,13 @@ S = site(100, 100, only({"storage", "bins"}))
 local h1 = npc("Hal", {site = S, skills = {hauling = 3}})
 local h2 = npc("Hob", {site = S, skills = {hauling = 2}})
 EmpireQoL_CrewAutoJobs(P)
-expect("one sorter per base", prog(h1) == "NPCHaul" and prog(h2) == "NPCCompanion"
-  and lastLine("Hob: no job, every job at this base has its crew") ~= nil)
+expect("one sorter per base; the other member takes reserve", prog(h1) == "NPCHaul" and prog(h2) == "NPCGuard"
+  and lastLine("Hob -> base reserve (standing watch; every job at this base has its crew)") ~= nil)
 reset()
 S = site(100, 100, only({"fishZone"}))
 local f1, f2, f3 = npc("Fia", {site = S}), npc("Fin", {site = S}), npc("Flo", {site = S})
 EmpireQoL_CrewAutoJobs(P)
-expect("at most two per job", prog(f1) == "NPCFish" and prog(f2) == "NPCFish" and prog(f3) == "NPCCompanion")
+expect("at most two per job; the third takes reserve", prog(f1) == "NPCFish" and prog(f2) == "NPCFish" and prog(f3) == "NPCGuard")
 
 -- 5. crew already on a job are left alone and count as holders
 reset()
@@ -350,15 +350,18 @@ expect("eating: untouched", prog(eli) == "NPCRoutine" and lastLine("Eli: left al
 expect("in a car / mid hand-over: untouched", prog(car) == "NPCCompanion" and prog(han) == "NPCCompanion" and #calls == 0)
 expect("halo says nobody was free and why", lastHalo().msg == "No free crew: Sia is on a shift plan" and lastHalo().col == "red")
 
--- 7. nothing possible: they keep what they do, the console says what would give them work
+-- 7. nothing possible: they take Base reserve, while the console still says what would give them production work
 reset()
 S = site(100, 100)
 local sam2 = npc("Sam", {trade = "Reloader", site = S})
 local kim = npc("Kim", {site = S})
 EmpireQoL_CrewAutoJobs(P)
-expect("no bench: she keeps following, told to build one", prog(sam2) == "NPCCompanion" and lastLine("Sam: no job, build a reloading bench") ~= nil)
-expect("no base jobs: says what to set up", lastLine("Kim: no job, set a collection crate or draw a farm field") ~= nil)
-expect("halo: the first fix", lastHalo().msg == "No job for Sam: build a reloading bench" and lastHalo().col == "red")
+expect("no bench: reserve, still told to build one", prog(sam2) == "NPCGuard"
+  and lastLine("Sam -> base reserve (standing watch; build a reloading bench)") ~= nil)
+expect("no base jobs: reserve, still says what to set up", prog(kim) == "NPCGuard"
+  and lastLine("Kim -> base reserve (standing watch; set a collection crate or draw a farm field)") ~= nil)
+expect("halo: both are visibly on reserve", lastHalo().msg:find("Sam base reserve", 1, true) ~= nil
+  and lastHalo().msg:find("Kim base reserve", 1, true) ~= nil and lastHalo().col == "green")
 reset()
 S = site(100, 100, only({"fishZone"}))
 put(104, 100, 0, obj({md = {npcWorkstation = "reloading", npcWorkstationTier = 1}}))
@@ -375,7 +378,8 @@ npc("Ada", {trade = "Reloader", site = S, prog = "NPCGuard", ws = {x = 103, y = 
 local sam4 = npc("Sam", {trade = "Reloader", site = S})
 EmpireQoL_CrewAutoJobs(P)
 expect("a bench someone has (any tile of it) is not handed out again", sam4.workstation == nil
-  and lastLine("Sam: no job, every reloading bench here is taken, build another") ~= nil)
+  and prog(sam4) == "NPCGuard"
+  and lastLine("Sam -> base reserve (standing watch; every reloading bench here is taken, build another)") ~= nil)
 
 -- 7b. 1 Dec 2026 (King: "it says no bench found but i literally have all the job stations"): a bench held only by
 --     someone's PARKED trade (Lucy the cook still had the mechanic's bench in tradeSlots) is taken over; a live one never
@@ -412,7 +416,8 @@ local sam7 = npc("Sam", {trade = "Reloader", site = S})
 released = {}
 EmpireQoL_CrewAutoJobs(P)
 expect("a bench someone works now is never taken over, even when also parked", #released == 0 and sam7.workstation == nil
-  and lastLine("Sam: no job, every reloading bench here is taken, build another") ~= nil)
+  and prog(sam7) == "NPCGuard"
+  and lastLine("Sam -> base reserve (standing watch; every reloading bench here is taken, build another)") ~= nil)
 reset()
 S = site(100, 100)
 put(104, 100, 0, obj({md = {npcWorkstation = "reloading", npcWorkstationTier = 2}}))
@@ -422,8 +427,11 @@ local savedRel = Prod.ReleaseBench
 Prod.ReleaseBench = function() return 0 end   -- NPC Crew lets nobody go
 EmpireQoL_CrewAutoJobs(P)
 Prod.ReleaseBench = savedRel
+local refusedLine = lastLine("Sam -> base reserve") or ""
 expect("takeover refused: she gets no bench and the line says who holds it", sam8.workstation == nil
-  and lastLine("Sam: no job, the reloading bench at 104,100,0 is still held by Lucy (an old trade)") ~= nil)
+  and prog(sam8) == "NPCGuard"
+  and refusedLine:find("the reloading bench at 104,100,0 is still held by Lucy", 1, true) ~= nil
+  and refusedLine:find("an old trade", 1, true) ~= nil, refusedLine)
 
 -- 8. hourly: every idle body at a base (relaxing or staying); Follow remains an explicit duty
 reset()
@@ -794,15 +802,39 @@ local function foodScene(days, viaHour)
 end
 local f41 = foodScene(41)
 expect("food for 41 days, a click: nobody relaxing is put on fishing or farming", f41.food == 0, f41.info)
-expect("food for 41 days: the console says why, in one plain line",
-  lastLine("Pia: no job, no job here needs more hands (food lasts 41 days)") ~= nil, f41.info)
+expect("food for 41 days: surplus crew take reserve and the console says why",
+  lastLine("Pia -> base reserve (standing watch; no job here needs more hands (food lasts 41 days))") ~= nil, f41.info)
 local h41 = foodScene(41, true)
 expect("food for 41 days, the hourly pass: nobody relaxing is put on food", h41.food == 0, h41.info)
 local fNil = foodScene(nil)
 expect("food days not known: the first fisher and farmer only, nobody doubles up", fNil.fish == 1 and fNil.food == 2
-  and lastLine("Quin: no job, no job here needs more hands (food days not known yet)") ~= nil, fNil.info)
+  and lastLine("Quin -> base reserve (standing watch; no job here needs more hands (food days not known yet))") ~= nil, fNil.info)
 local f2 = foodScene(2, true)
 expect("food for 2 days: food jobs get extra crew (a second fisher)", f2.fish == 2 and f2.food == 3, f2.info)
+
+-- 17b. Base reserve is real temporary work: it is borrowable when demand opens; a hand-posted guard is not.
+reset()
+local savedFood = FOOD_DAYS
+FOOD_DAYS = 41
+S = site(100, 100, only({"fields", "crops"}))
+local rex = npc("Rex", {site = S, prog = "NPCRelax", skills = {farming = 6}})
+EmpireQoL_CrewAutoJobs(P)
+local tookReserve = prog(rex) == "NPCGuard" and EmpireCrewJobs.isReserve("Rex", "NPCGuard")
+FOOD_DAYS = 2
+EmpireQoL_CrewAutoJobs(P)
+expect("reserve: surplus crew stand watch, then take a real job as soon as demand opens",
+  tookReserve and prog(rex) == "NPCFarm" and not EmpireCrewJobs.isReserve("Rex", "NPCFarm"))
+reset()
+FOOD_DAYS = 41
+S = site(100, 100, only({"fields", "crops"}))
+local max = npc("Max", {site = S, prog = "NPCRelax", skills = {farming = 9}})
+EmpireQoL_CrewAutoJobs(P)
+EmpireCrewJobs.handOrder("Max", "NPCGuard")
+FOOD_DAYS = 2
+EmpireQoL_CrewAutoJobs(P)
+expect("reserve: a guard posted by hand stops being borrowable", prog(max) == "NPCGuard"
+  and not EmpireCrewJobs.isReserve("Max", "NPCGuard"))
+FOOD_DAYS = savedFood
 
 -- 18. (2 Dec 2026) Charles, the forester found far from the base: a forester is given only areas near the base
 --     (85_CrewNearBase's EmpireCrewNear.areaNear). The first near area of each kind, never a far one; a base whose
@@ -872,8 +904,8 @@ local function forestScene(short, viaHour)
 end
 local fp = forestScene(false, true)
 expect("logs plentiful, the hourly pass: one forester, not a second (the best one)", fp.forest == 1 and fp.first, fp.info)
-expect("logs plentiful: the console says why the other stays relaxing",
-  lastLine("Bo: no job, no job here needs more hands (logs are not short)") ~= nil, fp.info)
+expect("logs plentiful: the other takes reserve and the console says why",
+  lastLine("Bo -> base reserve (standing watch; no job here needs more hands (logs are not short))") ~= nil, fp.info)
 local fc = forestScene(false)
 expect("logs plentiful, a click: one forester", fc.forest == 1 and fc.first, fc.info)
 local fu = forestScene(nil, true)

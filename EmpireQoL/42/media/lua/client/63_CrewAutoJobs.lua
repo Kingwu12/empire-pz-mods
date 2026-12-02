@@ -29,6 +29,12 @@
 --   AUTOMATIC MODE (on by default, EmpireCrewJobs.setAuto / isAuto, saved in the save's ModData): every in-game hour,
 --   crew relaxing or staying at a base get the same treatment. Followers are never touched by it. Use Best jobs' pin
 --   when a specific member must stay on their current assignment; "Stay here" is no longer a hidden permanent job lock.
+--   PRODUCTIVE RESERVE (2 Dec 2026): a fit member still without useful production after that pass becomes Base reserve
+--   through NPC Crew's NPCGuard order and stands watch at the base. This is not an invented resource job: hunting and
+--   scrap are one-worker workshop trades, while a city loot run needs an armed crew, a marked area and a loading zone.
+--   Reserve guards re-enter this assignment pool every pass, so a real food, forest, field, animal, water or bench need
+--   takes them immediately. A guard King set by hand is never reserve and is never touched. 81 gives reserve guards the
+--   normal night plan and bed; the fallback therefore means useful security between jobs, not a sleepless permanent lock.
 --   TRADE WORKERS (30 Nov 2026, night; every pass, click and hourly): every crew member at a base on her standing order
 --   (NPCWork, Auto on, lines, an ingredient crate) first gets her crate restocked from base storage (69_CrewRestock).
 --   Then, when she is not mid-batch, delivering, eating or otherwise busy (the guards above) and NPC Crew's own
@@ -204,6 +210,35 @@ end
 local function uidOf(b)
     local u = type(b) == "table" and (b.npcUid or b.id) or nil
     return u ~= nil and tostring(u) or nil
+end
+
+-- Fit crew with no useful production left stand watch until demand opens. The mark distinguishes our temporary reserve
+-- from a guard King deliberately posted: only the former may be borrowed by this pass or Best jobs.
+local function reserveStore()
+    local d = store()
+    if not d then return nil end
+    if type(d.reserve) ~= "table" then d.reserve = {} end
+    return d.reserve
+end
+
+function M.isReserve(uid, prog)
+    if uid == nil then return false end
+    uid = tostring(uid)
+    local r = reserveStore()
+    if not r or type(r[uid]) ~= "table" then return false end
+    if prog ~= nil and prog ~= "NPCGuard" then r[uid] = nil; return false end
+    return true
+end
+
+local function clearReserve(uid)
+    local r = uid ~= nil and reserveStore() or nil
+    if r then r[tostring(uid)] = nil end
+end
+
+-- 82_CrewPresence calls this only for a real hand order. Our reserve order sets its `_ours` guard, so a hand-posted
+-- guard always wins and immediately stops being borrowable.
+function M.handOrder(uid)
+    clearReserve(uid)
 end
 
 -- ---------- NPC Crew ----------
@@ -1697,12 +1732,34 @@ local function jobOpen(a, ctx, job)
 end
 
 local function given(out, m, word, detail)
+    clearReserve(m.uid)
     m.done = true
     out.given[#out.given + 1] = { uid = m.uid, name = m.name, word = word, detail = detail }
     pcall(function()
         local Pm = BanditsNPC.Persistence
         if isFn(Pm, "RecordSoon") then Pm.RecordSoon(m.z, "empirejobs") end
     end)
+end
+
+local function reserveOrder(a, m, why, out)
+    local P = EmpireCrewPresence
+    local old = type(P) == "table" and P._ours or nil
+    if type(P) == "table" then P._ours = true end
+    local ok, err = pcall(a.I.SetOrder, m.z, "NPCGuard")
+    if type(P) == "table" then P._ours = old end
+    if not ok or progOf(m.z) ~= "NPCGuard" then
+        return false, ok and "NPC Crew did not start guard duty" or ("guard order failed: " .. tostring(err))
+    end
+    local r = reserveStore()
+    if r and m.uid then r[tostring(m.uid)] = { sk = m.sk, name = m.name } end
+    m.done, m.reserve = true, true
+    out.given[#out.given + 1] = { uid = m.uid, name = m.name, word = "base reserve",
+        detail = "standing watch; " .. tostring(why or "production is covered") }
+    pcall(function()
+        local Ps = BanditsNPC.Persistence
+        if isFn(Ps, "RecordSoon") then Ps.RecordSoon(m.z, "empirereserve") end
+    end)
+    return true
 end
 
 local function lvOf(a, m, key)
@@ -2125,8 +2182,12 @@ local function runSite(a, ctx, list, out)
         elseif m.bench then
             -- a refusal above already has her line this pass
             if not m.refused then out.stay[#out.stay + 1] = { uid = m.uid, name = m.name, why = m.stayWhy .. "; " .. baseHint(a, ctx) } end
+        elseif m.reserve then
+            -- Already doing the useful fallback. Keep the hourly pass quiet until a real job opens.
         else
-            out.idle[#out.idle + 1] = { uid = m.uid, name = m.name, why = m.tradeWhy or baseHint(a, ctx) }
+            local why = m.tradeWhy or baseHint(a, ctx)
+            local ok, err = reserveOrder(a, m, why, out)
+            if not ok then out.idle[#out.idle + 1] = { uid = m.uid, name = m.name, why = why .. "; " .. tostring(err) } end
         end
     end
 end
@@ -2138,7 +2199,9 @@ local function gather(a, entries, free, out)
         local e = entries[i]
         local b = (e.zombie and not e.away) and liveBrain(e) or nil
         local prog = b and jobName(a, b) or nil
-        if prog and free[prog] then
+        local uid = b and uidOf(b) or nil
+        local reserve = prog and M.isReserve(uid, prog) or false
+        if prog and (free[prog] or reserve) then
             local site, sk = baseOf(a, e.zombie)
             if site then
                 local name = tostring(b.fullname or e.name or "?")
@@ -2148,7 +2211,8 @@ local function gather(a, entries, free, out)
                 else
                     if not sites[sk] then sites[sk] = { site = site, list = {} }; order[#order + 1] = sk end
                     local l = sites[sk].list
-                    l[#l + 1] = { e = e, b = b, z = e.zombie, uid = uidOf(b), name = name, tried = {}, lv = {} }
+                    l[#l + 1] = { e = e, b = b, z = e.zombie, uid = uid, name = name, tried = {}, lv = {},
+                                     reserve = reserve }
                 end
             end
         end
@@ -2518,5 +2582,6 @@ function EmpireQoL_CrewAutoJobs(player) return EmpireCrewJobs.run(player, false)
 function EmpireQoL_CrewAutoJobsToggle(player) return EmpireCrewJobs.toggleAuto(player) end
 
 print("[EmpireQoL] Crew auto jobs loaded: the hourly pass and the Assign button (own trade first, then sorter, farmer,"
-    .. " animal keeper, fisher, forester, water carrier; " .. CFG.MAX_PER_JOB .. " per job), hourly auto for relaxing or staying crew")
+    .. " animal keeper, fisher, forester, water carrier; " .. CFG.MAX_PER_JOB
+    .. " per job), hourly auto for relaxing or staying crew; surplus becomes Base reserve")
 M.OPEN, M.GIVE = OPEN, GIVE

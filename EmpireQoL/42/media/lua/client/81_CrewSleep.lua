@@ -12,7 +12,7 @@
 --     the plan is switched off again (Schedule.SetEnabled(false) restores the job they had, Schedule.lua:242-253) and a
 --     bench worker on a standing order gets Auto back (Production.SetAuto, Production.lua:6718: the sleep block turned
 --     it off, Schedule.lua:557). 63's hourly pass and the planner leave them alone at night (they are asleep).
---     Never touched: a shift plan you set up yourself, guards, followers, anyone you told to stay, crew not yours to
+--     Never touched: a shift plan you set up yourself, hand-posted guards, followers, anyone you told to stay, crew not yours to
 --     command. Turn the plan off for someone in NPC Crew's Orders tab (or give them an order) and they are left as they
 --     are for the rest of that night.
 --   * A BED OF THEIR OWN: every crew member at a base takes a free crew bed there as their own, set the way NPC Crew's
@@ -38,6 +38,8 @@
 -- UNVERIFIED IN THE GAME: that every job program asks Schedule.Apply often enough at night to start the sleep block (NPC
 --   Crew's own programs call it, Programs.lua:1200-9170); that the morning switch-off is clean for every job; that a bed
 --   set this way is used like one set in the Orders tab; that the events keep up while you sleep through the night.
+--   A Base reserve guard created by 63 is temporary work, not King's permanent guard order: it gets a guard/guard/sleep
+--   plan and a bed like every other worker. Hand-posted guards remain on watch all night unless King gives them a plan.
 
 EmpireCrewSleep = EmpireCrewSleep or {}
 local M = EmpireCrewSleep
@@ -60,7 +62,7 @@ M.QKIND = "empire_quarters"
 local JOB_BLOCK = { NPCWork = "craft", NPCBoil = "craft", NPCHaul = "sort", NPCFarm = "fields", NPCLivestock = "animals",
     NPCFish = "fish", NPCForest = "forest", NPCWater = "water", NPCRelax = "relax" }
 local BLOCK_WORD = { craft = "the bench", sort = "sorting", fields = "the fields", animals = "the animals",
-    fish = "fishing", forest = "the trees", water = "water carrying", relax = "relaxing" }
+    fish = "fishing", forest = "the trees", water = "water carrying", relax = "relaxing", guard = "base security" }
 local DEFAULT_SIG = "follow|follow|follow"
 local QUALITY = { goodBed = "good bed", goodBedPillow = "good bed", averageBed = "average bed",
     averageBedPillow = "average bed", badBed = "bad bed", badBedPillow = "bad bed" }
@@ -83,6 +85,13 @@ end
 local function uidOf(b)
     local u = type(b) == "table" and (b.npcUid or b.id) or nil
     return u ~= nil and tostring(u) or nil
+end
+
+local function reserveGuard(b, prog)
+    local J, uid = EmpireCrewJobs, uidOf(b)
+    if not (prog == "NPCGuard" and uid and isFn(J, "isReserve")) then return false end
+    local ok, yes = pcall(J.isReserve, uid, prog)
+    return ok and yes == true
 end
 
 local function nameOf(b) return tostring(type(b) == "table" and (b.fullname or b.name) or "A crew member") end
@@ -266,6 +275,7 @@ local function eligible(a, z, b, rec)
     if kingsPlan(b, rec) then return nil end
     local prog = progOf(a, b)
     local J = prog and JOB_BLOCK[prog] or nil
+    if not J and reserveGuard(b, prog) then J = "guard" end
     if not J then return nil end
     if not homeOf(a, z, b) then return nil end
     return J, prog
@@ -565,12 +575,14 @@ local function origin(a, s)
     return keyOf(x, y, z)
 end
 
--- who sleeps at a base: not a follower (they go where you go), not a guard on watch all night (only on a shift plan)
+-- who sleeps at a base: not a follower (they go where you go), not a hand-posted guard on watch all night
+-- (the automatic Base reserve does get a sleep shift)
 local function wantsBed(a, z, b)
     if not mayCommand(a, z) then return false end
     local p = progOf(a, b)
     if p == "NPCCompanion" then return false end
     if p == "NPCGuard" then
+        if reserveGuard(b, p) then return true end
         local on = false
         pcall(function() on = a.S.IsOn(z) == true end)
         return on

@@ -374,6 +374,8 @@ function M.handOrder(z, prog)
     local uid = b and b.npcUid
     local d = store()
     if uid == nil or not d then return end
+    local J = EmpireCrewJobs
+    if isFn(J, "handOrder") then pcall(J.handOrder, uid, prog) end
     local rec = d.brought[uid]
     if type(rec) == "table" then
         d.brought[uid] = nil

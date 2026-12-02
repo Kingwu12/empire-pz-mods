@@ -1006,6 +1006,29 @@ function SC.kept()
   return ok
 end
 
+-- 10b. 63's Base reserve is not a hand guard: Best jobs shows it as reserve and borrows it when demand opens.
+function SC.reserve()
+  local ok = true
+  reset()
+  local S = site(100, 100, with(FIELDS, FISH))
+  WS.on = false
+  FOOD.daysLeft = 41
+  local rex = npc("Rex", {site = S, prog = "NPCGuard", skills = {farming = 9}})
+  md.EmpireCrewJobs = {reserve = {Rex = {sk = tk(100, 100, 0), name = "Rex"}}}
+  local p = PL.plan(PLAYER)
+  ok = chk("10b stocked base: temporary guard is shown as Base reserve, not a hand guard",
+    row(p, "Rex").state ~= "kept" and row(p, "Rex").nowWord == "Base reserve"
+    and row(p, "Rex").reserve == true, rowsText(p)) and ok
+  FOOD.daysLeft = 2
+  p = PL.plan(PLAYER)
+  ok = chk("10b food short: reserve re-enters the assignment pool", row(p, "Rex").changed == true
+    and (job(p, "Rex") == "farm" or job(p, "Rex") == "fish"), rowsText(p)) and ok
+  PL.apply(PLAYER, p)
+  ok = chk("10b Assign all moves reserve onto production and clears the reserve mark",
+    prog(rex) ~= "NPCGuard" and not J.isReserve("Rex", prog(rex)), prog(rex)) and ok
+  return ok
+end
+
 -- 13. asleep on 81_CrewSleep's night plan (NPC Crew's shift plan, fish / fish / sleep): still the fisher, never "on a shift
 --     plan" (kept) and never "set by hand" (81's dayProg / onPlan, stubbed here as 81 answers them)
 function SC.asleep()
@@ -1411,7 +1434,7 @@ function SC.tool()
 end
 
 -- ===================== run =====================
-for _, k in ipairs({"food", "bottleneck", "fit", "keep", "hand", "double", "plenty", "pending", "todo", "apply", "morning", "away", "kept", "asleep", "ui", "tool"}) do
+for _, k in ipairs({"food", "bottleneck", "fit", "keep", "hand", "double", "plenty", "pending", "todo", "apply", "morning", "away", "kept", "reserve", "asleep", "ui", "tool"}) do
   local okR, err = pcall(SC[k])
   if not okR then expect("scenario " .. k .. " ran", false, err) end
 end

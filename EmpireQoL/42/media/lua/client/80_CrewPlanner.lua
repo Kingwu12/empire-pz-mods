@@ -437,6 +437,13 @@ local function moved63()
     return type(t) == "table" and t or {}
 end
 
+local function reserve63(uid, prog)
+    local J = EmpireCrewJobs
+    if not (prog == "NPCGuard" and isFn(J, "isReserve")) then return false end
+    local ok, yes = pcall(J.isReserve, uid, prog)
+    return ok and yes == true
+end
+
 -- ---------- the crew, as the planner sees them ----------
 -- kept by King (a pin): never moved. Given a job by hand: the morning re-plan leaves them. A member following the
 -- player or relaxing has nothing to keep.
@@ -462,6 +469,7 @@ local function gather(a)
                         raw = {} }
             m.st = stationOf(a, b)
             m.prog = jobName(a, b)
+            m.reserve = reserve63(uid, m.prog)
             local pj = m.prog and PROG_JOB[m.prog] or nil
             local rec = moved[uid]
             if type(rec) == "table" and m.prog == rec.prog and m.st then
@@ -473,7 +481,7 @@ local function gather(a)
                 m.free = true
             elseif pj then
                 m.cur = pj
-            elseif m.prog == nil or FREE_WORD[m.prog] then
+            elseif m.reserve or m.prog == nil or FREE_WORD[m.prog] then
                 m.free = true
             else
                 m.kept = KEPT_WORD[m.prog] or "busy with another order"
@@ -1185,6 +1193,7 @@ local function whoText(list)
 end
 
 local function nowWord(m)
+    if m.reserve then return "Base reserve" end
     if m.kept and m.prog and KEPT_WORD[m.prog] then return KEPT_WORD[m.prog] end
     if m.cur then return ROLE[m.cur] or cap1(m.cur) end
     if m.free then return FREE_WORD[m.prog or ""] or "No job" end
@@ -1199,7 +1208,8 @@ local function rowOf(P, B, m)
     local job = (s and s.key) or m.cur
     local r = { uid = m.uid, name = m.name, sk = B and B.sk, now = m.cur, nowWord = nowWord(m), job = job,
                 jobWord = job and (ROLE[job] or cap1(job)) or nowWord(m), changed = job ~= nil and job ~= m.cur,
-                ready = true, state = "ok", swap = m.swap, tier = s and s.tier or nil, hand = m.hand or nil, why = "" }
+                ready = true, state = "ok", swap = m.swap, tier = s and s.tier or nil, hand = m.hand or nil,
+                reserve = m.reserve == true, why = "" }
     if m.kept then
         r.job, r.jobWord, r.changed, r.state = m.cur, nowWord(m), false, "kept"
         r.keptWord = (m.prog and KEPT_WORD[m.prog]) or m.kept
@@ -1215,8 +1225,10 @@ local function rowOf(P, B, m)
     end
     if not job then
         r.jobWord, r.state = nowWord(m), "free"
-        r.note = B and "nothing ready for them here" or "not at a crew base"
-        if B and P.foodPlenty then r.note = "nothing needs more hands: " .. tostring(P.food.why) end
+        r.note = B and (m.reserve and "standing watch; no useful production needs another worker"
+            or "nothing ready for them here") or "not at a crew base"
+        if B and P.foodPlenty then r.note = (m.reserve and "reserve watch: " or "nothing needs more hands: ")
+            .. tostring(P.food.why) end
         return r
     end
     r.skill = skillText(P, m, job)
@@ -1285,7 +1297,7 @@ end
 -- the preview's top line: crew by area (the planned job), then waiting for King, idle and kept by an order
 local AREA_OF = { water = "Water", forest = "Logs" }
 for _, k in ipairs(FOOD_JOBS) do AREA_OF[k] = "Food" end
-local AREA_ORDER = { "Water", "Food", "Logs", "Benches", "Waiting", "Idle", "Following", "Guard", "Staying", "Shift plan",
+local AREA_ORDER = { "Water", "Food", "Logs", "Benches", "Reserve", "Waiting", "Idle", "Following", "Guard", "Staying", "Shift plan",
     "Not yours", "Other orders" }
 local AREA_KIND = { Food = "area", Water = "area", Logs = "area", Benches = "area", Waiting = "warn", Idle = "warn" }
 local function stripOf(rows)
@@ -1294,7 +1306,7 @@ local function stripOf(rows)
         local k
         if r.state == "kept" then k = KEPT_SHORT[r.keptWord or ""] or "Other orders"
         elseif r.state == "waits" then k = "Waiting"
-        elseif not r.job then k = "Idle"
+        elseif not r.job then k = r.reserve and "Reserve" or "Idle"
         else k = AREA_OF[r.job] or "Benches" end
         c[k] = (c[k] or 0) + 1
     end

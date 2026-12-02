@@ -608,6 +608,30 @@ function SC.window()
   return ok
 end
 
+-- 8. Base reserve guards are temporary workers: unlike a hand-posted guard, they own a bed and sleep at night.
+function SC.reserve()
+  local ok = true
+  fresh()
+  local S = site(100, 100)
+  S.fishZone, S.nczones.fish = nil, {}
+  bed(S, 90, 90, "goodBed")
+  local rex = npc("Rex", {site = S, prog = "NPCGuard"})
+  md.EmpireCrewJobs = {reserve = {["uid-Rex"] = {sk = k3(100, 100, 0), name = "Rex"}}}
+  hourly()
+  ok = chk("8 reserve guard owns a bed like every other worker", bedAt(rex) == "90,90,0") and ok
+  at(22); tenMin()
+  ok = chk("8 reserve guard gets guard, guard, sleep rather than an all-night watch",
+    rex.schedule and rex.schedule.enabled == true and sig(rex) == "guard|guard|sleep"
+    and rec(rex).prog == "NPCGuard", sig(rex) .. " prog=" .. tostring(prog(rex))
+      .. " reserve=" .. tostring(EmpireCrewJobs.isReserve("uid-Rex", "NPCGuard"))
+      .. " rec=" .. tostring(rec(rex) and rec(rex).prog)) and ok
+  tickAll()
+  ok = chk("8 reserve guard sleeps in their bed", prog(rex) == "NPCRoutine" and rex.routineTask.spot.x == 90) and ok
+  at(6); tickAll()
+  ok = chk("8 morning restores reserve watch", prog(rex) == "NPCGuard" and rex.schedule.enabled == false) and ok
+  return ok
+end
+
 -- ---------- run ----------
 fresh()
 expect("loads: the wraps and the Work areas kind, one console line",
@@ -616,7 +640,7 @@ expect("loads: the wraps and the Work areas kind, one console line",
 expect("installs never twice (game start again)", CS.install() == 0 and #J.AREA_KINDS == 9)
 expect("Crew quarters is a kind NPC Crew's tool can name", BanditsNPC.Zones.KindName("empire_quarters") == "Crew quarters"
   and BanditsNPC.Zones.KindName("fish") == "Fishing zone")
-for _, k in ipairs({"night", "bench", "kings", "move", "beds", "changes", "window"}) do
+for _, k in ipairs({"night", "bench", "kings", "move", "beds", "changes", "window", "reserve"}) do
   local okR, err = pcall(SC[k])
   if not okR then expect("scenario " .. k .. " ran", false, err) end
 end
