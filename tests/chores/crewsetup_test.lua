@@ -144,6 +144,7 @@ local function suite(src, expect)
   local yard1 = W.zone(B, "fyard", 470, 500, 474, 509)
   local fish1 = W.zone(B, "fish", 500, 560, 520, 570)
   local field1 = W.zone(B, "farm", 480, 480, 489, 489)
+  local mow1 = W.zone(B, "mow", 530, 500, 549, 519)
   -- a pen is a group of the game's animal zones, led by a zone key; one with no name of its own is named by that key
   B.animals = {{lead = "520_480_0", name = "Goat pen", dist = 31}, {lead = "505_505_0", name = "505_505_0", dist = 4}}
   B.wlists = {w1 = {no = 1, d = {{x = 1}, {x = 2}, {x = 3}}}}
@@ -154,14 +155,16 @@ local function suite(src, expect)
   local v = M.workAreas(P)
   local keys = {}
   for _, k in ipairs(v.kinds or {}) do keys[#keys + 1] = k.key end
-  expect("B the kinds in order: clear, plant, yard, fish, farm, pen, water", table.concat(keys, ",") == "clear,plant,yard,fish,farm,pen,water",
+  expect("B the kinds in order: clear, plant, yard, fish, farm, pen, mow, water",
+    table.concat(keys, ",") == "clear,plant,yard,fish,farm,pen,mow,water",
     table.concat(keys, ","))
   expect("B the base with the crew, named", v.sk == BK and #v.bases == 1 and v.bases[1].name == "Base 1" and v.bases[1].n == 3 and v.why == nil)
-  local kc, kp, ky, kf, kfa, kpen, kw = kindOf(v, "clear"), kindOf(v, "plant"), kindOf(v, "yard"), kindOf(v, "fish"), kindOf(v, "farm"),
-    kindOf(v, "pen"), kindOf(v, "water")
+  local kc, kp, ky, kf, kfa, kpen, kmow, kw = kindOf(v, "clear"), kindOf(v, "plant"), kindOf(v, "yard"), kindOf(v, "fish"),
+    kindOf(v, "farm"), kindOf(v, "pen"), kindOf(v, "mow"), kindOf(v, "water")
   expect("B titles and draw buttons", kc.title == "Clear trees" and kc.draw.label == "Draw trees to clear" and kp.title == "Plant trees"
     and kp.draw.label == "Draw where to plant" and ky.title == "Wood yard" and kf.draw.label == "Draw a fishing spot"
-    and kfa.draw.label == "Draw a farm field" and kpen.draw.label == "Animals tab (NPC Crew)" and kw.draw.label == "Water window (NPC Crew)")
+    and kfa.draw.label == "Draw a farm field" and kpen.draw.label == "Animals tab (NPC Crew)"
+    and kmow.draw.label == "Draw a mow area" and kw.draw.label == "Water window (NPC Crew)")
   expect("B Plant trees says it grows trees and does not clear them", kp.line:find("grows new trees", 1, true) ~= nil
     and kp.line:find("does not cut down", 1, true) ~= nil, kp.line)
   expect("B Wood yard says the logs stay there, nothing fetches them, and where logs go without one",
@@ -184,6 +187,9 @@ local function suite(src, expect)
   expect("B pens: the game's name or Pen n, how far, the keeper; no Delete", kpen.noDelete == true and kpen.areas[1].name == "Goat pen"
     and kpen.areas[1].where == "31 tiles from the base" and has(kpen.areas[1].workers, "Zoe") and kpen.areas[2].name == "Pen 2"
     and kpen.areas[2].where == "At the base")
+  expect("B mow area: one shared renewable-feed area, with size and no worker picker", kmow.shared == true and kmow.areas[1]
+    and kmow.areas[1].id == "mow" and kmow.areas[1].size == "20 x 20 tiles" and #kmow.areas[1].workers == 0
+    and kmow.line:find("Renewable animal feed", 1, true) == 1)
   expect("B water runs: the places to fill; the boil spot button", kw.areas[1] and kw.areas[1].name == "Water list 1"
     and kw.areas[1].size == "3 places to fill" and #kw.areas[1].workers == 0 and kw.extra[1] and kw.extra[1].key == "boil")
   local coords = false
@@ -207,7 +213,7 @@ local function suite(src, expect)
   W.crew = {}
   local v4 = M.workAreas(P)
   expect("B nobody at a base: said, every kind still listed", v4.sk == nil and type(v4.why) == "string"
-    and v4.why:find("No crew base yet", 1, true) == 1 and #v4.kinds == 7)
+    and v4.why:find("No crew base yet", 1, true) == 1 and #v4.kinds == 8)
   W.crew = keepCrew
 
   -- ===== C. areaWorkers: best fit first =====
@@ -256,6 +262,9 @@ local function suite(src, expect)
     and bf.kind == "fish" and type(bf.onDone) == "function")
   draw("farm")
   expect("D farm: the area tool for a field; no crop window", (W.begins[1] or {}).kind == "farm" and #W.opened == 0)
+  draw("mow")
+  expect("D mow: NPC Crew's shared area tool at that base", (W.begins[1] or {}).kind == "mow"
+    and (W.begins[1] or {}).site == B)
   local p1, p2, p3 = draw("pen")
   expect("D pen: NPC Crew's Animals tab, no tool, says the game's tool draws it", p1 == true and p3 == nil and #W.begins == 0
     and W.opened[1] == "beacon " .. BK .. " animals" and tostring(p2):find("animal zone tool", 1, true) ~= nil, p2)
@@ -354,6 +363,13 @@ local function suite(src, expect)
   tick()
   expect("E farm Finish: the window on Farm field with the new field", lastShow().kind == "farm" and lastShow().id == fa.fid and lastShow().pick == true
     and #W.opened == 0)
+  draw("mow")
+  local oldMowParts = #mow1.parts
+  local mz = W.finishZone(550, 500, 559, 509)
+  tick()
+  expect("E mow Finish: an existing shared area extends, with no worker pick", mz == mow1 and #mow1.parts == oldMowParts + 1
+    and lastShow().kind == "mow" and lastShow().id == "mow" and lastShow().pick == false
+    and lastShow().msg == "Mow area drawn. Animal keepers at this base share it.")
   draw("farm")
   W.escape()
   tick()
@@ -447,6 +463,8 @@ local function suite(src, expect)
   expect("G fish: Zones.Remove of that spot", fd == true and W.called("Zones.Remove fish " .. tostring(fish1.fid)))
   local fdd = M.areaDelete(P, BK, "farm", field1.fid)
   expect("G farm: Zones.Remove of that field (SiteRules.FarmZoneById)", fdd == true and W.called("Zones.Remove farm " .. field1.fid))
+  local md = M.areaDelete(P, BK, "mow", "mow")
+  expect("G mow: Zones.Remove of the shared renewable-feed area", md == true and W.called("Zones.Remove mow " .. mow1.fid))
   local wd = M.areaDelete(P, BK, "water", "w1")
   expect("G water: WaterListDelete", wd == true and W.called("WaterListDelete w1"))
   local pd1, pd2 = M.areaDelete(P, BK, "pen", "520_480_0")

@@ -52,9 +52,12 @@
 --          had taken off by hand. A keeper who died, left the crew or stopped keeping animals is replaced by the next;
 --        * every trough with no role gets one (Livestock.SetRule "troughs", the Animals tab's role buttons): a trough
 --          holding water is a water trough, one holding feed a feed trough; empty troughs nearest the zone's water barrel
---          are water first, then at least one feed trough, then they alternate. Never feed on a trough holding water;
+--          are water first, then at least one feed trough, then they alternate. Roles this file owns are balanced even
+--          when every trough was pre-filled with water; contents are never deleted, the selected trough transitions to
+--          feed after its water is used or emptied;
 --        * manure raking is switched on (Livestock.SetRule "manure"), unless you set it for the zone or the base.
---      A trough role or raking switch you set or changed is yours. Slaughter is never touched.
+--      A trough role or raking switch you set or changed is yours. This file does not touch slaughter; the bounded hourly
+--      86_CrewLivestockGovernor owns that separate decision loop and uses NPC Crew's safety gates.
 --   4. One console line per change: "[EmpireCrewHandsOff] beacon x,y,z: ...". EmpireCrewHandsOff.status(player) returns
 --      per base the drop crates (where, set by whom), the manure crate, each animal zone (keepers, raking, trough
 --      roles) and the last items filed and where they went.
@@ -717,6 +720,7 @@ local function troughStep(a, ctx, d, site, sk, g)
     local where = "beacon " .. sk .. " zone " .. zoneName(g) .. ": "
     local have = { w = 0, f = 0 }
     local open = {}
+    local known = {}
     for _, t in ipairs(troughs) do
         local role = nil
         pcall(function() role = Lv.TroughRole(sk, g.lead, t.key) end)
@@ -728,11 +732,11 @@ local function troughStep(a, ctx, d, site, sk, g)
         end
         if role == "w" or role == "f" then
             have[role] = have[role] + 1
+            known[#known + 1] = { t = t, role = role, auto = (ours[t.key] == role) }
         elseif not hand[t.key] then
             open[#open + 1] = t
         end
     end
-    if #open == 0 then return end
     -- the zone's water barrel, when it has one, is the water source the keeper fills from
     local wx, wy = nil, nil
     if isFn(Lv, "Barrel") then
@@ -747,16 +751,16 @@ local function troughStep(a, ctx, d, site, sk, g)
         pcall(function() fill = Lv.TroughFill(t.t) end)
         local content = type(fill) == "table" and fill.content or "?"
         if content == "water" then
-            plan[#plan + 1] = { t = t, role = "w", why = "holds water" }
+            plan[#plan + 1] = { t = t, role = "w", why = "holds water", fill = fill }
         elseif content == "feed" then
-            plan[#plan + 1] = { t = t, role = "f", why = "holds feed" }
+            plan[#plan + 1] = { t = t, role = "f", why = "holds feed", fill = fill }
         elseif content == "empty" then
             local dd = 0
             if wx then
                 local dx, dy = (t.x or 0) - wx, (t.y or 0) - wy
                 dd = math.sqrt(dx * dx + dy * dy)
             end
-            empty[#empty + 1] = { t = t, dist = dd }
+            empty[#empty + 1] = { t = t, dist = dd, fill = fill }
         end   -- "?": unreadable, looked at again next pass
     end
     for _, p in ipairs(plan) do have[p.role] = have[p.role] + 1 end
@@ -771,8 +775,54 @@ local function troughStep(a, ctx, d, site, sk, g)
         elseif have.w <= have.f then role, why = "w", "empty, evens out water and feed"
         else role, why = "f", "empty, evens out water and feed" end
         have[role] = have[role] + 1
-        plan[#plan + 1] = { t = e.t, role = role, why = why }
+        plan[#plan + 1] = { t = e.t, role = role, why = why, fill = e.fill }
     end
+    -- A pen full of pre-filled water troughs used to receive only water roles forever. That leaves an animal keeper with
+    -- nowhere to put feed (the exact six-water-trough failure in King's 2 Dec save). Balance only roles this automation owns:
+    -- hand-set roles remain untouchable. Existing auto roles are eligible too, so an old save repairs itself. Prefer the
+    -- emptiest source trough; changing the role does not delete its contents, it simply reserves that trough for the other
+    -- supply once the current contents are used/emptied. One trough cannot do both, so it is left as its observed role.
+    for _, p in ipairs(plan) do known[#known + 1] = { t = p.t, role = p.role, auto = true, plan = p, fill = p.fill } end
+    if #troughs >= 2 then
+        local function amount(e)
+            local f = e.fill
+            if type(f) ~= "table" then pcall(function() f = Lv.TroughFill(e.t.t) end) end
+            if type(f) ~= "table" then return 1000000000 end
+            if f.content == "empty" then return 0 end
+            if e.role == "w" then
+                if tonumber(f.pct) then return tonumber(f.pct) end
+                if tonumber(f.water) then return tonumber(f.water) end
+            else
+                if tonumber(f.feed) then return tonumber(f.feed) end
+                if tonumber(f.items) then return tonumber(f.items) end
+            end
+            return 1000000000
+        end
+        local function flip(from, to)
+            local cands = {}
+            for _, e in ipairs(known) do if e.auto and e.role == from then cands[#cands + 1] = e end end
+            table.sort(cands, function(p, q)
+                local pa, qa = amount(p), amount(q)
+                if pa ~= qa then return pa < qa end
+                return tostring(p.t.key) < tostring(q.t.key)
+            end)
+            local e = cands[1]
+            if not e then return false end
+            local why = (to == "f") and "balances the pen: it had no room for feed" or
+                "balances the pen: it had no water trough"
+            if e.plan then
+                e.plan.role, e.plan.why = to, why
+            else
+                plan[#plan + 1] = { t = e.t, role = to, why = why, fill = e.fill }
+            end
+            e.role = to
+            have[from], have[to] = have[from] - 1, have[to] + 1
+            return true
+        end
+        while have.w > have.f + 1 do if not flip("w", "f") then break end end
+        while have.f > have.w + 1 do if not flip("f", "w") then break end end
+    end
+    if #plan == 0 then return end
     for _, p in ipairs(plan) do
         local ok, code = false, nil
         local okc, e2 = pcall(function() ok, code = Lv.SetRule(sk, g.lead, "troughs", p.role, p.t.key) end)
@@ -1382,6 +1432,10 @@ function M.status(player)
             end)
             pcall(function() z.raking = a.Lv.Rule(sk, g.lead, "manure") == true end)
             pcall(function() z.slaughter = a.Lv.Rule(sk, g.lead, "kill") == true end)
+            pcall(function()
+                local G = EmpireCrewLivestock
+                if type(G) == "table" and type(G.statusFor) == "function" then z.governor = G.statusFor(sk, g.lead) end
+            end)
             if g.loaded ~= false and isFn(a.Lv, "TroughsOf") then
                 pcall(function()
                     for _, t in ipairs(a.Lv.TroughsOf(g) or {}) do
@@ -1408,6 +1462,10 @@ function M.setAuto(on)
     if on then
         local ok, err = pcall(M.auto)
         if not ok then print(TAG .. "auto failed: " .. tostring(err)) end
+        pcall(function()
+            local G = EmpireCrewLivestock
+            if type(G) == "table" and type(G.auto) == "function" then G.auto(false) end
+        end)
     end
     return on
 end

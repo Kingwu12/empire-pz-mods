@@ -1046,6 +1046,9 @@ SETUP.boxes = { label = "Label storage boxes",
 --   pen      a pen is drawn with the game's own animal zone tool; NPC Crew's Animals tab lists it (Livestock.ZonesOfSite)
 --            and Draw opens that tab. Worker: Interact.RequestLivestock(z, sk, lead, onDone) (:3788, the Animals tab's
 --            Assign). No Delete here: the game's tool deletes a pen.
+--   mow      BanditsNPCZoneCursor.Begin(player, site, "mow", onDone, {}) (the Animals tab's Mow area Draw). There is one
+--            shared area per base: every keeper at the base uses it, so it gets no worker picker. Delete uses Zones.Remove;
+--            NPC Crew's own Animals tab uses Zones.Clear for the same single zone.
 --   water    a water run's places are picked in NPC Crew's water window (Draw opens it). Worker:
 --            Interact.WaterAssign(z, sk, lid), then OrderWater (GIVE.water's door). Delete: Interact.WaterListDelete.
 -- The fish crate (the Fishing tab) and the boil spot (the boil window) are NPC Crew's pickers: a button opens each.
@@ -1071,6 +1074,10 @@ local AREA = {
       draw = "Animals tab (NPC Crew)", noDelete = true,
       drawTip = "Pens are drawn with the game's own animal zone tool. NPC Crew's Animals tab lists them; they show here too.",
       line = "Animals the crew feed, water and milk. A pen is drawn with the game's own animal zone tool." },
+    { key = "mow", title = "Mow area", tool = "zone", zkind = "mow", shared = true, draw = "Draw a mow area",
+      drawnMsg = "Mow area drawn. Animal keepers at this base share it.",
+      line = "Renewable animal feed: keepers cut grass here with a scythe or hand scythe and put grass tufts into base"
+          .. " storage for the feed troughs. Draw it beside the pastures; grass regrows after the area unloads and reloads." },
     { key = "water", title = "Water run", tool = "window", job = "water", prog = "NPCWater", doing = "carries water there",
       draw = "Water window (NPC Crew)",
       drawTip = "NPC Crew's water window: make a list and pick the barrels and troughs to fill. It shows here too.",
@@ -1238,6 +1245,14 @@ local function rawAreas(a, base, K)
             local nm = type(g.name) == "string" and g.name ~= "" and g.name ~= g.lead and g.name or ("Pen " .. i)
             out[#out + 1] = { id = g.lead, name = nm, dist = tonumber(g.dist), zone = g }
         end
+    elseif K.key == "mow" then
+        local SR, zn = B.SiteRules, nil
+        if isFn(SR, "MowZone") then pcall(function() zn = SR.MowZone(site) end) end
+        if not zn and isFn(B.Zones, "OfKind") then
+            local all = B.Zones.OfKind(site, K.zkind) or {}
+            zn = all[1]
+        end
+        if zn then out[#out + 1] = { id = "mow", name = "Mow area", parts = zn.parts, zone = zn } end
     elseif K.key == "water" then
         local WL = B.WaterLists
         if not isFn(WL, "Lists") then return out end
@@ -1418,7 +1433,16 @@ end
 
 local function areaIds(a, base, K)
     local set = {}
-    for _, r in ipairs(rawAreas(a, base, K)) do if r.id then set[tostring(r.id)] = true end end
+    for _, r in ipairs(rawAreas(a, base, K)) do
+        if r.id then
+            local shape = {}
+            for _, p in ipairs(type(r.parts) == "table" and r.parts or {}) do
+                shape[#shape + 1] = table.concat({ tostring(p.x1), tostring(p.y1), tostring(p.x2), tostring(p.y2),
+                    tostring(p.z or (r.zone and r.zone.z) or 0) }, ",")
+            end
+            set[tostring(r.id)] = table.concat(shape, ";")
+        end
+    end
     return set
 end
 
@@ -1453,8 +1477,8 @@ function M.areaDraw(player, sk, kind, prefer)
         C.Begin(player, base.site, K.zkind, function()
             if M._flow == fl then M._flow = nil end
             local a2, id = jobApi(), nil
-            if a2 then for k in pairs(areaIds(a2, base, K)) do if not before[k] then id = k end end end
-            showAreas(player, { sk = sk, kind = K.key, id = id, pick = id ~= nil, prefer = prefer, ok = id ~= nil,
+            if a2 then for k, shape in pairs(areaIds(a2, base, K)) do if before[k] ~= shape then id = k end end end
+            showAreas(player, { sk = sk, kind = K.key, id = id, pick = id ~= nil and not K.shared, prefer = prefer, ok = id ~= nil,
                 msg = id and (K.drawnMsg or (K.title .. " drawn. Pick who works it.")) or "Nothing new was saved. Draw it again." })
         end, {})
         M._flow = fl

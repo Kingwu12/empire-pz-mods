@@ -3,7 +3,8 @@
 --   * a base's areas in site.zones ({ kind, fid, no, parts = { { x1, y1, x2, y2 } } }): fishing spots ("fish"), fields
 --     ("farm") and the three forest kinds ("forest" plant, "fclear" clear, "fyard" yard). ForestZones.ZonesOf / ZoneById /
 --     Rect / Name / Site / UsedBy, Zones.OfKind / Remove, Farm.Fields / FieldName / Rule, SiteRules.FarmZoneById,
---     Fishing.ZoneOf, Storage.FishCrateOf; pens (Livestock.ZonesOfSite -> { lead, name, dist }); water lists
+--     Fishing.ZoneOf, Storage.FishCrateOf; a shared mow area (SiteRules.MowZone); pens
+--     (Livestock.ZonesOfSite -> { lead, name, dist }); water lists
 --     (WaterLists.Lists -> { lid, no, name, d }, WaterLists.Name).
 --   * the Interact doors: CommitForestZone (gives the drawer's empty plant/clear slot the new area and asks "start
 --     now?" with an ISModalDialog, as :7115 does), ForestAssign, RequestOrder (asks first when the member is mid-job or
@@ -182,7 +183,7 @@ BanditsNPC = {
   FarmerEnabled = function() return true end,
   Base = { Zone = function(s) return s.zone end },
   Zones = {
-    KIND = { BASE = "base", FISH = "fish" },
+    KIND = { BASE = "base", FISH = "fish", MOW = "mow" },
     Contains = function(zone, x, y)
       local p = zone.parts[1]
       return x >= p.x1 and x <= p.x2 + 1 and y >= p.y1 and y <= p.y2 + 1
@@ -215,10 +216,13 @@ BanditsNPC = {
     FieldName = function(zn) return "Field " .. tostring(zn.no or "?") end,
     Rule = function(sk, fid, key) local s = W.sites[sk]; return (key == "crop" and s and s.crops and s.crops[fid]) or false end,
   },
-  SiteRules = { FarmZoneById = function(s, fid)
-    for _, zn in ipairs(ofKind(s, "farm")) do if zn.fid == fid then return zn end end
-    return nil
-  end },
+  SiteRules = {
+    FarmZoneById = function(s, fid)
+      for _, zn in ipairs(ofKind(s, "farm")) do if zn.fid == fid then return zn end end
+      return nil
+    end,
+    MowZone = function(s) return ofKind(s, "mow")[1] end,
+  },
   Livestock = { ZonesOfSite = function(s) return s.animals or {} end },
   Fishing = { ZoneOf = function(s) return ofKind(s, "fish")[1] end },
   ForestZones = {
@@ -292,7 +296,12 @@ end
 function W.finishZone(x1, y1, x2, y2)
   local t = W.tool
   if not (t and t.tool == "zone") then return nil end
-  local zn = W.zone(t.site, t.kind, x1, y1, x2, y2)
+  local zn = (t.kind == "mow") and ofKind(t.site, "mow")[1] or nil
+  if zn then
+    zn.parts[#zn.parts + 1] = {x1 = x1, y1 = y1, x2 = x2, y2 = y2}
+  else
+    zn = W.zone(t.site, t.kind, x1, y1, x2, y2)
+  end
   BanditsNPCZoneCursor.Cancel()
   if t.onDone then t.onDone(t.site, t.kind) end
   return zn

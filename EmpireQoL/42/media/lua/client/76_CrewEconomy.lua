@@ -2684,6 +2684,12 @@ local function troughText(z)
     return "troughs: " .. table.concat(parts, ", ")
 end
 
+local function herdText(z)
+    local g = type(z) == "table" and z.governor or nil
+    if type(g) ~= "table" or not str(g.text) then return nil end
+    return "herd: " .. tostring(g.text)
+end
+
 function M.handsOffView(st, player)
     local v = { state = "missing", switch = false, notes = {}, needs = {}, sections = {} }
     if type(st) ~= "table" then
@@ -2758,6 +2764,10 @@ function M.handsOffView(st, player)
                 elseif #(z.keepers or {}) == 0 then
                     v.needs[#v.needs + 1] = { text = where .. pen .. " has no keeper: nobody in this base keeps animals.",
                         fix = M.plannerStep(), tip = "Best jobs makes someone an animal keeper when a pen needs one." }
+                elseif type(z.governor) == "table" and z.governor.state == "blocked"
+                        and tostring(z.governor.text or ""):find("feed trough", 1, true) then
+                    v.needs[#v.needs + 1] = { text = where .. pen .. " needs one feed trough and one water trough for a safe herd.",
+                        tip = "Hands off balances roles it assigned. If every role was set by you, change or empty one trough for feed." }
                 end
             end
         end
@@ -2790,9 +2800,13 @@ function M.handsOffView(st, player)
                 local who = (#ks == 0) and "no keeper" or ((#ks == 1) and (tostring(ks[1]) .. " keeps it")
                     or (table.concat(ks, ", ") .. " keep it"))
                 val = who .. "; raking " .. (z.raking and "on" or "off") .. "; " .. troughText(z)
+                local herd = herdText(z)
+                if herd then val = val .. "; " .. herd end
             end
             lines[#lines + 1] = { label = tostring(z.name or "?"), value = val,
-                tone = (z.shared or #(z.keepers or {}) == 0) and "warn" or "text" }
+                tone = (z.shared or #(z.keepers or {}) == 0 or
+                    (type(z.governor) == "table" and (z.governor.state == "blocked" or z.governor.state == "error")))
+                    and "warn" or "text" }
         end
         if #lines == 0 then lines[1] = { label = "None", value = "no animal pen in reach of this base", tone = "dim" } end
         v.sections[#v.sections + 1] = { title = many and ("Crew base " .. i .. ": pens") or "Pens", lines = lines }

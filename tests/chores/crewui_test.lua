@@ -436,7 +436,8 @@ local function handsStatus(kind)
      produce = {key = "k2", where = "10508,9431,0", by = "you", box = "Wooden Crate at 10508,9431"},
      zones = {
        {lead = 1, name = "Chicken coop", keepers = {"Mia"}, raking = true, loaded = true,
-        troughs = {{key = "t1", role = "w", by = "auto"}, {key = "t2", role = "f", by = "auto"}}},
+        troughs = {{key = "t1", role = "w", by = "auto"}, {key = "t2", role = "f", by = "auto"}},
+        governor = {state = "active", text = "chickens 12/24 + 2 young; keeps 1 breeding male; fertile eggs kept for replacements"}},
        {lead = 2, name = "Cow pasture", shared = true, keepers = {}, troughs = {}, loaded = true}},
      filed = {{name = "Carrots", n = 12, from = "collection crate", to = "Fridge at 10515,9422"},
               {name = "Raw Chicken", n = 2, from = "produce crate", to = "Freezer at 10516,9422"},
@@ -448,7 +449,8 @@ end
 -- from; nocrew no base yet; error 76's wrapper failing (its error text must not reach the screen)
 local AREA_NAMES = {"North ridge pines past the old quarry road", "Clearing 2", "Behind the long red barn and the grain silo",
   "Riverside willows by the broken footbridge", "Clearing 5", "South field edge", "Old orchard by the farmhouse well", "Clearing 8"}
-local AREA_WORD = {plant = "Forest", yard = "Wood yard", fish = "Fishing spot", farm = "Field", pen = "Pen", water = "Water list"}
+local AREA_WORD = {plant = "Forest", yard = "Wood yard", fish = "Fishing spot", farm = "Field", pen = "Pen", mow = "Mow area",
+  water = "Water list"}
 local AREA_SIZE = {"40 x 30 tiles", "312 tiles in 3 parts", "9 x 120 tiles", "12 x 8 tiles"}
 local AREA_WHERE = {"74 tiles north-east of the base", "At the base", "112 tiles south-west of the base", "28 tiles west of the base"}
 local DEMO_AREAS = {
@@ -2173,6 +2175,7 @@ local function sectionK(expect)
     and textsHere(hv, "Wooden Crate at 10508,9431, set by you") ~= nil and textsHere(hv, "none yet", C.warn) ~= nil)
   expect("K pens: keeper, raking and troughs in plain words", textsHere(hv, "Mia keeps it; raking on; troughs: 1 water, 1 feed") ~= nil
     and textsHere(hv, "in reach of two crew bases: yours to set up", C.warn) ~= nil)
+  expect("K pens: the saved hourly herd target, breeder and egg policy", textsHere(hv, "herd: chickens 12/24 + 2 young") ~= nil)
   expect("K filed lately: how many of what, into which box, from which crate", textsHere(hv, "12 Carrots") ~= nil
     and textsHere(hv, "into Fridge at 10515,9422 (from the collection crate)") ~= nil)
   expect("K no coordinates key or item id on screen", not has("10500x9400x0") and not has("Base."))
@@ -2592,13 +2595,35 @@ local function sectionL(expect, src, src2, src3)
     w = cur()
     expect("L Finish: the window on Farm field with the new field picked, still no crop window", w ~= nil and w.areaKind == "farm"
       and #W.opened == 0 and w.areaSel == B.zones[#B.zones].fid, table.concat(W.opened, ","))
-    -- pens, water runs, the fish crate: NPC Crew's own windows
+    -- pens, the shared renewable-feed area, water runs, the fish crate: NPC Crew's own windows/tools
     press(w.areaKinds, "kind", "pen")
     w = cur()
     W.opened = {}
     press(w.areaList, "draw")
     expect("L pens: the button opens NPC Crew's Animals tab for this base; the window stays", W.opened[1] == "beacon " .. BK .. " animals"
       and UI.instance ~= nil, W.opened[1])
+    press(cur().areaKinds, "kind", "mow")
+    w = cur()
+    W.begins = {}
+    press(w.areaList, "draw")
+    expect("L mow area: NPC Crew's zone tool, this base, and the window steps aside", lastBegin().tool == "zone"
+      and lastBegin().kind == "mow" and lastBegin().site == B and UI.instance == nil)
+    W.finishZone(510, 510, 529, 529)
+    tick()
+    w = cur()
+    local mowBy, nMow = areasOf(w, "mow")
+    expect("L mow area: one shared base area appears with no worker picker", w ~= nil and w.areaKind == "mow" and nMow == 1
+      and mowBy.mow ~= nil and w.areaPick == nil and shown(w.areaList, "Animal keepers at this base share it."))
+    W.calls = {}
+    press(w.areaList, "delete", "mow")
+    w = cur()
+    press(w.areaList, "delete", "mow")
+    w = cur()
+    local _, nMowLeft = areasOf(w, "mow")
+    local removedMow = false
+    for _, c in ipairs(W.calls) do if c:find("Zones.Remove mow ", 1, true) == 1 then removedMow = true end end
+    expect("L mow area: the second Delete uses NPC Crew's zone removal and clears it", nMowLeft == 0
+      and removedMow, table.concat(W.calls, ","))
     w = cur()
     press(w.areaKinds, "kind", "water")
     w = cur()

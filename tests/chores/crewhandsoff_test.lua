@@ -863,6 +863,20 @@ expect("two empty troughs, no barrel: at least one water and one feed", ((role(t
 reset()
 S = site(100, 100)
 S.storage.intake = box(99, 99).key; S.storage.dungCrate = box(98, 98).key
+wet = {}
+for i = 1, 6 do wet[i] = trough(120 + i, 120, "water") end
+zoneGroup(SK, "7", {x1 = 120, y1 = 120, x2 = 130, y2 = 130}, {troughs = wet})
+M.auto()
+nw, nf = 0, 0
+for _, t in ipairs(wet) do local r = role(t); if r == "w" then nw = nw + 1 elseif r == "f" then nf = nf + 1 end end
+expect("six pre-filled water troughs are balanced into three water and three feed roles", nw == 3 and nf == 3
+  and said("balances the pen: it had no room for feed") ~= nil)
+balancedWrites = #rulesFor("troughs")
+M.auto()
+expect("the repaired trough balance is stable on later passes", #rulesFor("troughs") == balancedWrites)
+reset()
+S = site(100, 100)
+S.storage.intake = box(99, 99).key; S.storage.dungCrate = box(98, 98).key
 te1 = trough(124, 124, "empty")
 zoneGroup(SK, "7", {x1 = 120, y1 = 120, x2 = 125, y2 = 125}, {troughs = {te1}, loaded = false})
 M.auto()
