@@ -163,6 +163,7 @@ local VRO = { Recipes = {
   { require = { "Base.SeatPart2" }, fixers = { { item = "Base.Glue", uses = 2, skills = { MetalWelding = 5 } } } },
   { require = { "Base.BadSeatPart" }, fixers = { { item = "Base.DuctTape", uses = 2 } } },
 } }
+function VRO.IsUninstallRequirementDisabled() return false end
 package.preload["VRO/Core"] = function() return VRO end
 local menuSelves = {}
 local function carriedUsesMock(ft) local n = 0; walk(playerInv, function(it) if it.ft == ft then n = n + usesOfMock(it) end end); return n end
@@ -182,7 +183,11 @@ ISVehicleMechanics = { doPartContextMenu = function(self, part)
       for _, fx in ipairs(rec.fixers) do
         local skillOk = true
         for sk, lv in pairs(fx.skills or {}) do if P:getPerkLevel(sk) < lv then skillOk = false end end
-        if skillOk and carriedUsesMock(fx.item) >= fx.uses then
+        -- Seat stands in for a VRO repair normally hidden behind the
+        -- "uninstall the covering part first" rule.  Quick Fix must relax that
+        -- rule only while it builds this hidden menu.
+        local blockerOK = part:getId() ~= "Seat" or VRO.IsUninstallRequirementDisabled()
+        if skillOk and blockerOK and carriedUsesMock(fx.item) >= fx.uses then
           sub.options[#sub.options + 1] = { name = fx.item, toolTip = { description = "60%" },
             param1 = part, param2 = rec, param3 = fx,
             onSelect = function()
@@ -215,6 +220,16 @@ local function mkVeh(parts)
   return v
 end
 
+-- Quick Fix deliberately runs one real repair transaction at a time.  Simulate
+-- a landed action, empty the timed queue, and let its watcher advance to the
+-- next part.
+local function land(part, gain)
+  part.cond = math.min(100, part.cond + (gain or 20))
+  part.it.cond = part.cond
+  Q = {}
+  for _ = 1, 30 do fire("OnTick") end
+end
+
 assert(load(SRC, "quickrepair"))()
 local n, fails = 0, 0
 local function expect(name, c) n = n + 1; if c then realprint("PASS " .. name) else fails = fails + 1; realprint("FAIL " .. name) end end
@@ -241,15 +256,20 @@ local fixes = 0
 for _, a in ipairs(Q) do if a.kind == "fix" then fixes = fixes + 1 end end
 expect("uses: a 5-use glue bottle pays a 2-use fix (3 bottles used to read as 3 units, under the reserve of 4)",
   qIndex(function(a) return a.kind == "fix" and a.part == "Door1" end) ~= nil)
-expect("uses: three 2-use door fixes take two 5-use bottles (uses promised to earlier fixes are not counted twice)",
-  qIndex(function(a) return a.kind == "fix" and a.part == "Door3" end) ~= nil and playerInv:countAll("Base.Glue") == 2 and shelfGlue:countAll("Base.Glue") == 1)
-expect("the fetched bottles are held so the sorter leaves them on the player", #held == 2 and held[1].ft == "Base.Glue")
+expect("only one vehicle repair is queued at a time so actions cannot invalidate each other's material bundle",
+  fixes == 1 and qIndex(function(a) return a.kind == "fix" and a.part == "Door2" end) == nil
+  and qIndex(function(a) return a.kind == "fix" and a.part == "Door3" end) == nil)
+expect("the one active repair's fetched bottle is held until that transaction resolves", #held == 1 and held[1].ft == "Base.Glue")
+land(veh.parts[1], 20) -- Door2
+land(veh.parts[2], 20) -- Door3
+land(veh.parts[3], 20) -- Hood
 local tIdx = qIndex(function(a) return a.kind == "transfer" and a.item == "Base.Scotchtape" end)
 local hIdx = qIndex(function(a) return a.kind == "fix" and a.part == "Hood" end)
 expect("a fixer carried in a bag is moved to the main inventory before its fix is queued (vanilla onFix order)",
   tIdx ~= nil and hIdx ~= nil and tIdx < hIdx)
 expect("no transfer is queued for a fixer already in the main inventory",
   qIndex(function(a) return a.kind == "transfer" and a.item == "Base.Glue" end) == nil)
+land(veh.parts[4], 20) -- scans and names Trunk, then starts round two
 local trunk = lineWith("QuickRepair skip Trunk")
 expect("one skip line for the trunk naming 1 skill-gated, 1 below reserve, 1 missing",
   trunk ~= nil and trunk:find("1 skill-gated, 1 below reserve, 1 missing", 1, true) ~= nil)
@@ -258,11 +278,12 @@ expect("no 34 KB skip list in the log", logged("QuickRepair skips:") == 0)
 local longest = 0
 for _, l in ipairs(lines) do if l:find("QuickRepair skip ", 1, true) and #l > longest then longest = #l end end
 expect("skip lines stay short", longest > 0 and longest < 300)
-expect("one summary line for the pass", logged("QuickRepair pass 1: queued=") == 1)
+expect("each serial transaction has one short summary", logged("QuickRepair step 1: queued=1") == 1
+  and logged("QuickRepair step 2: queued=1") == 1)
 expect("a parked part at 99% is left alone", lineWith("Fine") == nil and qIndex(function(a) return a.part == "Fine" end) == nil)
 local function readsOf(c, ft) return (c.calls["count:" .. ft] or 0) + (c.calls["all:" .. ft] or 0) + (c.calls["first:" .. ft] or 0) end
 expect("cached base: glue, which the index holds enough of, is not looked for on other shelves", readsOf(shelfPlanks, "Base.Glue") == 0)
-expect("one stock read per type per pass: glue is counted once for three doors", (shelfGlue.calls["count:Base.Glue"] or 0) <= 1)
+expect("each serial transaction returns surviving base items before the next part", shelfGlue:countAll("Base.Glue") >= 2)
 expect("base set: no 'No base set' halo", haloWith("No base set") == 0)
 expect("items left the base: the base index is invalidated", invalidated >= 1)
 
@@ -291,6 +312,10 @@ expect("no base: halo says what the fallback reaches and how to set a base",
   haloWith("No base set: using the 2 containers within 16 tiles. Numpad 0 > Set the base here") == 1)
 expect("VRO fixer counted in uses: one 4-use roll for a 3-use fixer, and the VRO option is clicked",
   playerInv:countAll("Base.DuctTape") == 1 and qIndex(function(a) return a.kind == "vro" and a.part == "Seat" end) ~= nil)
+expect("Quick Fix temporarily relaxes VRO's uninstall blocker and restores the real sandbox rule afterwards",
+  VRO.IsUninstallRequirementDisabled() == false)
+halos = {}
+land(veh2.parts[1], 20) -- evaluates Seat2/Window and then queues Door
 local seat2 = lineWith("QuickRepair skip Seat2")
 expect("a skill-gated VRO fixer is counted in the part's skip line", seat2 ~= nil and seat2:find("1 skill-gated", 1, true) ~= nil)
 expect("blocked VRO candidates are named without leaking a long option list", seat2 ~= nil and seat2:find("VRO: no option clears skill+reserve", 1, true) ~= nil
@@ -304,11 +329,7 @@ expect("the bottle comes out of the toolbox it sat in (no twin left behind)",
 expect("off-screen menus carry the inhibit flag", #menuSelves > 0 and menuSelves[1].inhibitAutoMechanics_doPartContextMenu == true)
 
 -- 4. the next pass does not repeat the halo -------------------------------------
-halos = {}
-Q = {}
-for _, part in ipairs(veh2.parts) do if part.cond < 96 then part.cond = math.min(100, part.cond + 20) end end
-for _ = 1, 30 do fire("OnTick") end
-expect("pass 2 ran after the queue drained", logged("QuickRepair pass 2: queued=") == 1)
+expect("step 2 ran after the first transaction drained", logged("QuickRepair step 2: queued=") == 1)
 expect("pass 2 does not repeat the no-base halo", haloWith("No base set") == 0)
 
 -- 5. base set, stock inside bags and boxes on shelves (the index lists top-level items only) ----
@@ -327,17 +348,19 @@ lines, halos, Q = {}, {}, {}
 EmpireQoL_QuickRepair(P, veh3)
 expect("base set: glue in a toolbox on another shelf counts when the indexed shelf alone is under need + reserve",
   qIndex(function(a) return a.kind == "fix" and a.part == "DoorA" end) ~= nil)
+land(veh3.parts[1], 20) -- returns glue, then queues FenderA
 expect("base set: putty only inside a bag on a shelf is found and pulled out of that bag",
   qIndex(function(a) return a.kind == "fix" and a.part == "FenderA" end) ~= nil and puttyBag.inv:countAll("Base.Putty") == 0
   and playerInv:countAll("Base.Putty") == 1)
-expect("the indexed shelf is used before the box: one bottle leaves shelfA, the toolbox keeps both",
-  shelfA:countAll("Base.Glue") == 0 and box.inv:countAll("Base.Glue") == 2)
+expect("the indexed shelf is used first and its surviving bottle returns to that exact shelf",
+  shelfA:countAll("Base.Glue") == 1 and box.inv:countAll("Base.Glue") == 2)
 
 -- 6. failed constructors / VRO invocations return materials to the exact shelf ------
 for _, it in ipairs({ table.unpack(playerInv.items) }) do playerInv:Remove(it) end
 local failShelf = cont("failShelf", { item("Base.Glue", { uses = 10 }), item("Base.DuctTape", { uses = 10 }) })
 BASECONTS = { failShelf }
 FIX["Base.BadDoor"] = { fixing({ fixer("Base.Glue", 2) }) }
+FIX["Base.BadSeatPart"] = { fixing({ fixer("Base.Glue", 2) }) }
 FAIL_ACTION_PART = "BadDoor"
 lines, halos, Q = {}, {}, {}
 EmpireQoL_QuickRepair(P, mkVeh({ mkPart("BadDoor", "Base.BadDoor", 40) }))
@@ -350,17 +373,19 @@ lines, halos, Q = {}, {}, {}
 EmpireQoL_QuickRepair(P, mkVeh({ mkPart("BadSeat", "Base.BadSeatPart", 40) }))
 expect("VRO callback that queues nothing: fetched tape is rolled back instead of being stranded on the player",
   #Q == 0 and failShelf:countAll("Base.DuctTape") == 1 and playerInv:countAll("Base.DuctTape") == 0
-  and lineWith("VRO action did not queue for BadSeat") ~= nil)
+  and lineWith("VRO action did not queue for BadSeat") ~= nil
+  and qIndex(function(a) return a.kind == "fix" end) == nil)
 
 lines, halos, Q = {}, {}, {}
 local noLand = mkPart("NoLand", "Base.BadDoor", 40)
 EmpireQoL_QuickRepair(P, mkVeh({ noLand }))
 Q = {} -- the action drained, but the part condition did not move
-for _ = 1, 30 do fire("OnTick") end
+for _ = 1, 120 do fire("OnTick") end
 expect("a queued repair that changes no condition is not retried four times with four more materials",
-  logged("QuickRepair pass 1: queued=1") == 1 and logged("QuickRepair pass 2:") == 0
-  and lineWith("QuickRepair pass 1 outcome: improved=0 unchanged=1") ~= nil
-  and haloWith("stopped before using more materials") == 1)
+  logged("QuickRepair step 1: queued=1") == 1 and logged("QuickRepair step 2: queued=0") == 1
+  and lineWith("QuickRepair step 1 outcome: improved=0 unchanged=1 returned=1") ~= nil
+  and haloWith("unused stock was returned") == 1
+  and failShelf:countAll("Base.Glue") == 1 and playerInv:countAll("Base.Glue") == 0)
 
 realprint(string.format("%d checks, %d failed", n, fails))
 if fails > 0 then os.exit(1) end

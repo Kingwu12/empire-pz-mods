@@ -178,7 +178,15 @@ local function restoreMoves(R, first)
         end)
         if ok and movedBack then
             restored = restored + 1
-            if m.ft and R.s.uses[m.ft] ~= nil then R.s.uses[m.ft] = R.s.uses[m.ft] + m.uses end
+            -- A successful repair may have consumed only some uses from a
+            -- drainable.  Put the surviving item back on its exact shelf and
+            -- credit only the uses that still exist, never the pre-repair
+            -- amount.  The base cache is invalidated as well, but keeping this
+            -- pass-local count honest prevents a later repair in the same
+            -- click from spending imaginary stock.
+            if m.ft and R.s.uses[m.ft] ~= nil then
+                R.s.uses[m.ft] = R.s.uses[m.ft] + usesOf(m.it)
+            end
         else
             print("[EmpireQoL] QuickRepair rollback could not return " .. tostring(m.ft or m.it) .. " to its source container")
         end
@@ -255,6 +263,20 @@ end
 ----------------------------------------------------------------
 local VROCore = nil
 pcall(function() VROCore = require "VRO/Core" end)
+
+local function vroOwnsRepairFlow()
+    if not VROCore then return false end
+    local useVanilla = nil
+    if type(VROCore.UseVanillaFixingRecipes) == "function" then
+        pcall(function() useVanilla = VROCore.UseVanillaFixingRecipes() end)
+    elseif type(VRO_UseVanillaFixingRecipes) == "function" then
+        pcall(function() useVanilla = VRO_UseVanillaFixingRecipes() end)
+    end
+    -- VRO's default and the user's live setting are its own server-backed
+    -- repair actions.  Only an explicit true authorizes the old FixingManager
+    -- path for a recipe VRO matched.
+    return useVanilla ~= true
+end
 
 local function vroExpandRequire(entry, out, seen)
     seen = seen or {}
@@ -473,7 +495,22 @@ local function vroTryPart(R, P)
         addAutoMechanicsButtons = function() end,
         noEnginePart = function() end,
     }
+    -- Quick Fix is the full-service workshop path.  VRO normally greys a
+    -- brake/suspension/door repair until its covering tire/window is manually
+    -- removed.  Requiring that manual dismantling defeats a one-click vehicle
+    -- repair and, worse, made us fall through to VRO's compatibility fixings:
+    -- those consumed materials without changing the installed part while VRO
+    -- was using its own repair system.  Relax only the synchronous menu build;
+    -- no sandbox/save setting is changed and VRO's server still validates the
+    -- real materials and skills.
+    local oldUninstallRule = VROCore and VROCore.IsUninstallRequirementDisabled or nil
+    if type(oldUninstallRule) == "function" then
+        VROCore.IsUninstallRequirementDisabled = function() return true end
+    end
     local menuOK, menuErr = pcall(function() ISVehicleMechanics.doPartContextMenu(fake, part, 0, 0) end)
+    if type(oldUninstallRule) == "function" then
+        VROCore.IsUninstallRequirementDisabled = oldUninstallRule
+    end
     if not menuOK then
         print("[EmpireQoL] QuickRepair VRO menu failed for " .. tostring(P.pid) .. ": " .. tostring(menuErr))
         P.reasons[#P.reasons + 1] = "VRO menu failed (materials returned)"
@@ -724,6 +761,11 @@ local function repairPart(R, P)
     -- welding ones need torch USES, and queueing them produced
     -- "bugged action, cleared queue" wipes.
     if vroTryPart(R, P) then return true end
+    if P.vro and vroOwnsRepairFlow() then
+        R.skipGate = R.skipGate + 1
+        P.reasons[#P.reasons + 1] = "VRO option unavailable -- compatibility fixing not used"
+        return false
+    end
     local fixingList = vehicleFixingList(P.invItem)
     if not (fixingList and not fixingList:isEmpty()) then
         R.skipNoFix = R.skipNoFix + 1
@@ -772,7 +814,15 @@ local function noBaseHalo(R)
     end)
 end
 
-local MAX_PASSES = 4
+-- One repair action at a time.  VRO actions carry concrete item references and
+-- server-side consumption; batching a whole vehicle let the first action use
+-- the shared bundle and left the other 19 actions invalid.  The old watcher
+-- then reported them as queued even though only one condition changed.  A
+-- serial transaction also lets every surviving tool/drainable go back to the
+-- exact base container after each action.
+local MAX_PART_PASSES = 4
+local MAX_ACTIONS = 96
+local SETTLE_CHECKS = 4       -- queue empty for ~2 seconds before declaring no change
 local _watcher = nil
 
 local function queueEmpty(playerObj)
@@ -782,50 +832,85 @@ end
 local function finishSession(session, result)
     if not session or session.done then return end
     session.done = true
-    if session.onDone then pcall(session.onDone, result or {}) end
+    result = result or {}
+    result.improved = result.improved or session.totalImproved or 0
+    result.unchanged = result.unchanged or session.totalUnchanged or 0
+    result.returned = result.returned or session.totalReturned or 0
+    if session.onDone then pcall(session.onDone, result) end
 end
 
-local function quickRepair(playerObj, vehicle, pass, session)
-    pass = pass or 1
-    session = session or { blocked = {} }
+local function quickRepair(playerObj, vehicle, step, session)
+    step = step or 1
+    session = session or { blocked = {}, attempts = {}, cursor = 0, actions = 0,
+                           totalImproved = 0, totalUnchanged = 0, totalReturned = 0 }
     session.blocked = session.blocked or {}
+    session.attempts = session.attempts or {}
+    session.cursor = tonumber(session.cursor) or 0
+    session.actions = tonumber(session.actions) or 0
+    session.totalImproved = tonumber(session.totalImproved) or 0
+    session.totalUnchanged = tonumber(session.totalUnchanged) or 0
+    session.totalReturned = tonumber(session.totalReturned) or 0
     if not playerObj or not vehicle then
-        finishSession(session, { pass = pass, improved = 0, unchanged = 0, invalid = true })
+        finishSession(session, { step = step, invalid = true })
         return
     end
     local R = { playerObj = playerObj, inv = playerObj:getInventory(), vehicle = vehicle,
                 s = newStock(playerObj), fetched = {}, moves = {}, repaired = {}, queued = {}, committed = {},
                 skipReserve = 0, skipNoFix = 0, skipGate = 0, replaceOnly = 0 }
-    if pass == 1 then noBaseHalo(R) end
+    if step == 1 then noBaseHalo(R) end
     local skipNames = {}   -- DEBUG: "PartId (cond%): reason" per skipped part
 
     local partCount = 0
     pcall(function() partCount = vehicle:getPartCount() end)
-    for p = 0, partCount - 1 do
-        local part = nil
-        pcall(function() part = vehicle:getPartByIndex(p) end)
-        local invItem, cond = nil, 100
-        if part then
-            pcall(function() invItem = part:getInventoryItem() end)
-            pcall(function() cond = part:getCondition() or 100 end)
-        end
-        -- NOTE: isRepairMechanic() is NOT consulted -- VRO flips that flag
-        -- lazily only when a part's menu is opened, so it lies for any part
-        -- the player hasn't clicked this session (bus seat bug, 2026-07-03).
-        if part and invItem and cond < COND_THRESHOLD and not session.blocked[part] then
-            local P = { part = part, invItem = invItem, cond = cond, pid = "part", ft = nil, reasons = {},
-                        st = { skill = 0, reserve = 0, missing = 0, noTool = 0 } }
-            pcall(function() P.pid = tostring(part:getId()) end)
-            pcall(function() P.ft = invItem:getFullType() end)
-            if not repairPart(R, P) and #P.reasons > 0 then
-                print(skipLine(P))
-                skipNames[#skipNames + 1] = P.pid .. " (" .. tostring(cond) .. "%): " .. table.concat(P.reasons, "; ")
+    local queuedPart = nil
+    local function scan(fromIndex, toIndex)
+        for p = fromIndex, toIndex do
+            local part = nil
+            pcall(function() part = vehicle:getPartByIndex(p) end)
+            local invItem, cond = nil, 100
+            if part then
+                pcall(function() invItem = part:getInventoryItem() end)
+                pcall(function() cond = part:getCondition() or 100 end)
+            end
+            -- NOTE: isRepairMechanic() is NOT consulted -- VRO flips that flag
+            -- lazily only when a part's menu is opened, so it lies for any part
+            -- the player hasn't clicked this session (bus seat bug, 2026-07-03).
+            if part and invItem and cond < COND_THRESHOLD and not session.blocked[part] then
+                if (session.attempts[part] or 0) >= MAX_PART_PASSES then
+                    session.blocked[part] = true
+                else
+                    local P = { part = part, invItem = invItem, cond = cond, pid = "part", ft = nil, reasons = {},
+                                st = { skill = 0, reserve = 0, missing = 0, noTool = 0 } }
+                    pcall(function() P.pid = tostring(part:getId()) end)
+                    pcall(function() P.ft = invItem:getFullType() end)
+                    if repairPart(R, P) then
+                        queuedPart = part
+                        session.cursor = p + 1
+                        return true
+                    elseif #P.reasons > 0 then
+                        -- Nothing can become more available later in this same
+                        -- click, so do not rebuild its menus every transaction.
+                        session.blocked[part] = true
+                        print(skipLine(P))
+                        skipNames[#skipNames + 1] = P.pid .. " (" .. tostring(cond) .. "%): " .. table.concat(P.reasons, "; ")
+                    end
+                end
             end
         end
+        return false
+    end
+
+    -- Round-robin across the vehicle: every damaged part gets one attempt
+    -- before diminishing repairs spend a second batch on an earlier part.
+    local start = math.max(0, math.min(session.cursor, partCount))
+    if start < partCount then scan(start, partCount - 1) end
+    if not queuedPart and start > 0 then
+        session.cursor = 0
+        scan(0, start - 1)
     end
 
     local repaired, fetched = R.repaired, R.fetched
-    print("[EmpireQoL] QuickRepair pass " .. pass .. ": queued=" .. #repaired
+    print("[EmpireQoL] QuickRepair step " .. step .. ": queued=" .. #repaired
         .. " reserveOrStockSkips=" .. R.skipReserve
         .. " skillGateSkips=" .. R.skipGate
         .. " noFixRecipe=" .. R.skipNoFix
@@ -839,52 +924,84 @@ local function quickRepair(playerObj, vehicle, pass, session)
         pcall(EmpireBaseCache.invalidate)   -- items left the base: the next read re-indexes
     end
     if #repaired > 0 then
-        pcall(function()
-            HaloTextHelper.addTextWithArrow(playerObj, "Quick fix pass " .. pass .. ": " .. #repaired .. " repair(s) queued", "[br/]", true, HaloTextHelper.getColorGreen())
-        end)
+        session.actions = session.actions + 1
+        if step == 1 then
+            pcall(function()
+                HaloTextHelper.addTextWithArrow(playerObj, "Quick fix: repairing one part at a time", "[br/]", true, HaloTextHelper.getColorGreen())
+            end)
+        end
         print("[EmpireQoL] QuickRepair parts: " .. table.concat(repaired, ", "))
-        -- MULTI-PASS, but only for parts whose previous action really raised
-        -- condition. A failed/cancelled action is blocked for this click so we
-        -- never burn four batches of material on the same unchanged part.
         if _watcher then Events.OnTick.Remove(_watcher); _watcher = nil end
-        local ticks = 0
+        local ticks, emptyChecks = 0, 0
         _watcher = function()
             ticks = ticks + 1
             if ticks % 30 ~= 0 then return end  -- check twice a second, not every tick
             if queueEmpty(playerObj) then
-                Events.OnTick.Remove(_watcher); _watcher = nil
-                local improved, unchanged = 0, 0
+                emptyChecks = emptyChecks + 1
+                local improved, unchanged, afterNow = 0, 0, nil
                 for part, before in pairs(R.queued) do
                     local after = before
                     pcall(function() after = part:getCondition() or before end)
+                    afterNow = after
                     if after > before then
                         improved = improved + 1
                     else
                         unchanged = unchanged + 1
-                        session.blocked[part] = true
                     end
                 end
-                print("[EmpireQoL] QuickRepair pass " .. pass .. " outcome: improved=" .. improved .. " unchanged=" .. unchanged)
+                -- VRO mutates on the local server and then syncs the part back.
+                -- The timed queue can empty just before that response arrives.
+                if improved == 0 and emptyChecks < SETTLE_CHECKS then return end
+
+                Events.OnTick.Remove(_watcher); _watcher = nil
+                local returned = restoreMoves(R, 1)
+                session.totalReturned = session.totalReturned + returned
+                if returned > 0 and EmpireBaseCache and EmpireBaseCache.invalidate then
+                    pcall(EmpireBaseCache.invalidate)
+                end
+
+                if improved > 0 then
+                    session.totalImproved = session.totalImproved + improved
+                    session.attempts[queuedPart] = (session.attempts[queuedPart] or 0) + 1
+                    if (afterNow or COND_THRESHOLD) >= COND_THRESHOLD
+                        or session.attempts[queuedPart] >= MAX_PART_PASSES then
+                        session.blocked[queuedPart] = true
+                    end
+                else
+                    session.totalUnchanged = session.totalUnchanged + unchanged
+                    session.blocked[queuedPart] = true
+                end
+                print("[EmpireQoL] QuickRepair step " .. step .. " outcome: improved=" .. improved
+                    .. " unchanged=" .. unchanged .. " returned=" .. returned)
                 if unchanged > 0 then
                     pcall(function()
                         HaloTextHelper.addTextWithArrow(playerObj,
-                            "Quick fix: " .. unchanged .. " repair(s) did not land; stopped before using more materials",
+                            "Quick fix: " .. unchanged .. " repair did not land; its unused stock was returned",
                             "[br/]", false, HaloTextHelper.getColorWhite())
                     end)
                 end
-                if pass < MAX_PASSES and improved > 0 then
-                    quickRepair(playerObj, vehicle, pass + 1, session)
+                if session.actions < MAX_ACTIONS then
+                    quickRepair(playerObj, vehicle, step + 1, session)
                 else
-                    finishSession(session, { pass = pass, improved = improved, unchanged = unchanged })
+                    finishSession(session, { step = step, capped = true })
                 end
+            else
+                emptyChecks = 0
             end
         end
         Events.OnTick.Add(_watcher)
     else
+        local msg
+        if session.actions > 0 then
+            msg = "Quick fix complete: " .. session.totalImproved .. " repair(s) landed"
+                .. (session.totalUnchanged > 0 and (", " .. session.totalUnchanged .. " failed") or "")
+        else
+            msg = "Quick fix: nothing repairable with current stock (see console)"
+        end
         pcall(function()
-            HaloTextHelper.addTextWithArrow(playerObj, "Quick fix: nothing else repairable (see console)", "[br/]", false, HaloTextHelper.getColorWhite())
+            HaloTextHelper.addTextWithArrow(playerObj, msg, "[br/]", session.totalImproved > 0, HaloTextHelper.getColorWhite())
         end)
-        finishSession(session, { pass = pass, improved = 0, unchanged = 0 })
+        finishSession(session, { step = step })
     end
 end
 
