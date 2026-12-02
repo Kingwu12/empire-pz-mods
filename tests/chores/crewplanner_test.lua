@@ -280,10 +280,11 @@ end
 BanditUtils = {GetCharacterID = function(z) return z.brain.npcUid end}
 
 local haulOn = true
+local atBaseCalls, wellbeingCalls = 0, 0
 BanditsNPC = {
   TRANSIENT_PROGRAMS = {NPCRoutine = true, NPCDowned = true},
   MayCommand = function(z) return z.brain.notMine ~= true end,
-  AtBase = function(z) return z.site, (z.site ~= nil and z.atBase) end,
+  AtBase = function(z) atBaseCalls = atBaseCalls + 1; return z.site, (z.site ~= nil and z.atBase) end,
   ResolvedProgram = function(b) return b.program and b.program.name end,
   HoldsPost = function(b) return false, BanditsNPC.ResolvedProgram(b) end,
   Base = {Zone = function(s) return s.zone end},
@@ -347,7 +348,7 @@ EmpireCrewWork = {
   state = function() return {members = WS.members} end,
   CFG = {SKILL_FIT = 3, SKILL_START = 1},
   FIT = {chemistry = {"doctor", "nurse"}, smithing = {"metalworker"}, reloading = {"soldier"}, mechanical = {"mechanic"}},
-  wellbeing = function(b) return 1, "", WS.off[b.npcUid], {}, false end,
+  wellbeing = function(b) wellbeingCalls = wellbeingCalls + 1; return 1, "", WS.off[b.npcUid], {}, false end,
   chainStatus = function() if not WS.pipes then return nil end return WS.chains end,
   wanted = function(_, chains) WS.wantedChains = chains; return WS.wanted end,
   CHAINS = CHAINS, STATION = STATION,
@@ -397,6 +398,7 @@ local function reset()
   FOOD = {}
   haulOn = false
   GAMEH = 24 * 40 + 8
+  atBaseCalls, wellbeingCalls = 0, 0
   NOW = NOW + 100000
   EmpireCrewPlanner.forget()
 end
@@ -1007,6 +1009,34 @@ function SC.kept()
   return ok
 end
 
+-- A no-op hour in a 20-person base must stay a job-only census. Full AtBase/wellbeing reads are reserved for an
+-- actual pending retry or the one morning plan; this is the live path that used to cost 60-185 ms every hour.
+reset()
+local perfSite = site(100, 100, with(FIELDS, FISH, FOREST))
+for i = 1, 20 do npc("Perf" .. i, {site = perfSite, prog = (i % 2 == 0) and "NPCFish" or "NPCForest"}) end
+PL.state().lastMorning = 41
+PL.hourly()
+expect("P hourly no-op with 20 crew skips full base and wellbeing reads", atBaseCalls == 0 and wellbeingCalls == 0,
+  tostring(atBaseCalls) .. "/" .. tostring(wellbeingCalls))
+
+-- An exhausted Clear trees area is gone from NPC Crew's zone list, but its saved haul queue remains real work. A large
+-- queue gets two foresters even with plentiful log stock; this does not create any new felling demand.
+function SC.backlog()
+  reset()
+  local saved = EmpireWoodYard
+  EmpireWoodYard = {pending = function() return {readyAreas = 1, workers = 2, work = 24} end}
+  local S = site(100, 100, {})
+  WS.on = false
+  FOOD = {daysLeft = 30, stock = 300, avg = 10}
+  npc("Ash", {site = S, skills = {strength = 9}})
+  npc("Bo", {site = S, skills = {strength = 8}})
+  local p = PL.plan(PLAYER)
+  local ok = chk("14b finished clearing: a large haul backlog gets two hands without a live forest area",
+    countJob(p, "forest") == 2 and tostring(row(p, "Bo").why):find("felled wood", 1, true) ~= nil, rowsText(p))
+  EmpireWoodYard = saved
+  return ok
+end
+
 -- 10b. 63's Base reserve is not a hand guard: Best jobs shows it as reserve and borrows it when demand opens.
 function SC.reserve()
   local ok = true
@@ -1435,7 +1465,7 @@ function SC.tool()
 end
 
 -- ===================== run =====================
-for _, k in ipairs({"food", "bottleneck", "fit", "keep", "hand", "double", "plenty", "pending", "todo", "apply", "morning", "away", "kept", "reserve", "asleep", "ui", "tool"}) do
+for _, k in ipairs({"food", "bottleneck", "fit", "keep", "hand", "double", "backlog", "plenty", "pending", "todo", "apply", "morning", "away", "kept", "reserve", "asleep", "ui", "tool"}) do
   local okR, err = pcall(SC[k])
   if not okR then expect("scenario " .. k .. " ran", false, err) end
 end
@@ -1495,6 +1525,8 @@ local MUTANTS = {
   {"a second one on a job without a need (King's two foresters)", "double",
     {{"    if foodShort then food() end\n", "    round(SPARE, 99, function() return \"nothing else is ready\" end)\n    if foodShort then food() end\n"}}},
   {"logs running short not seen", "double", {{"    if P.logsShort then round({ \"forest\" }", "    if false then round({ \"forest\" }"}}},
+  {"finished clearing backlog is not given a second collector", "backlog",
+    {{"    if (tonumber(forestBacklog(B.sk).workers) or 0) > 1 then", "    if false then"}}},
   {"a second one's row doesn't say why", "double", {{"            r.why = (ORDINAL[r.nth] or \"another\") .. \" one: \" .. tostring(r.why or \"\")\n", ""}}},
   -- (2 Dec 2026, King: "jobs stay put")
   {"spare crew fill fishing with food plenty (the old last rounds)", "plenty",
@@ -1517,7 +1549,7 @@ local MUTANTS = {
   {"the morning moves everyone", "morning", {{"local res = applyRows(player, { best }, \"morning\")", "local res = applyRows(player, plan.rows, \"morning\")"}}},
   {"the morning moves one given a job by hand", "morning", {{"and r.clear and not r.swap and not r.hand then", "and r.clear and not r.swap then"}}},
   {"away members not marked", "away", {{"elseif m.away or not m.atBase then r.state, r.note = \"away\", \"starts when back\"", "elseif false then"}}},
-  {"pending never retried", "away", {{"    retryPending(player)\n    local d = store()", "    local d = store()"}}},
+  {"pending never retried", "away", {{"    if d and hasAny(d.pending) then retryPending(player) end\n", ""}}},
   {"kept members planned", "kept", {{"if m.kept or m.pinned then return false end", "if m.pinned then return false end"},
     {"    if m.kept then\n        r.job, r.jobWord, r.changed, r.state = m.cur, nowWord(m), false, \"kept\"", "    if false then\n        r.job, r.jobWord, r.changed, r.state = m.cur, nowWord(m), false, \"kept\""}}},
   {"told to stay is protected as an old permanent order", "kept", {{"local FREE_WORD = { NPCRelax = \"Relaxing\", NPCStay = \"Staying put\" }", "local FREE_WORD = { NPCRelax = \"Relaxing\" }"}}},

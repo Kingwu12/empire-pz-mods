@@ -59,7 +59,7 @@ local isPeriodic = {}
 for _, n in ipairs(PERIODIC) do isPeriodic[n] = true end
 
 if EmpireEventTimer ~= nil then return end   -- loaded twice: keep the first wrapping
-local state = { seq = 0, ev = {}, enterAt = nil, armed = false, wrappers = {}, reports = 0, last = {},
+local state = { seq = 0, ev = {}, enterAt = nil, armed = false, wrappers = {}, handlers = {}, reports = 0, last = {},
                 printedAt = {}, held = {} }
 EmpireEventTimer = { cfg = CFG, state = state }
 
@@ -163,6 +163,8 @@ local function wrapEvent(name)
     local origAdd, origRemove = ev.Add, ev.Remove
     if type(origAdd) ~= "function" or type(origRemove) ~= "function" then return false end
     local map = {}   -- original handler -> stack of wrappers
+    local entries = {}
+    state.handlers[name] = entries   -- late compatibility guards may replace a proven hot handler by its source label
     local function after(name_, seq, label, t0, ...)
         record(name_, seq, label, now() - t0)
         return ...
@@ -178,6 +180,7 @@ local function wrapEvent(name)
         local st = map[f]
         if not st then st = {}; map[f] = st end
         st[#st + 1] = wrapper
+        entries[#entries + 1] = { original = f, wrapper = wrapper, label = label, seq = seq, active = true }
         return origAdd(wrapper, ...)
     end
     ev.Remove = function(f, ...)
@@ -186,6 +189,10 @@ local function wrapEvent(name)
             local w = st[#st]
             st[#st] = nil
             if #st == 0 then map[f] = nil end
+            for i = #entries, 1, -1 do
+                local e = entries[i]
+                if e.active and e.wrapper == w then e.active = false; break end
+            end
             return origRemove(w, ...)
         end
         return origRemove(f, ...)

@@ -50,6 +50,10 @@ local function mid() clock = clock + 5 end
 files[slowA] = "/home/z/Zomboid/mods/EmpireQoL/42/media/lua/client/20_Slow.lua"
 Events.OnEnterVehicle.Add(fast); Events.OnEnterVehicle.Add(slowA); Events.OnEnterVehicle.Add(slowB); Events.OnEnterVehicle.Add(mid)
 expect("handlers go through the wrapper (not the original)", handlers.OnEnterVehicle[3] ~= fast and handlers.OnEnterVehicle[4] ~= slowA)
+expect("late performance guards can identify active handlers by source", #T.state.handlers.OnEnterVehicle == 4
+  and T.state.handlers.OnEnterVehicle[2].original == slowA
+  and T.state.handlers.OnEnterVehicle[2].label:find("20_Slow.lua", 1, true) ~= nil
+  and T.state.handlers.OnEnterVehicle[2].active == true)
 
 clock = 1000
 fire("OnEnterVehicle", "player", "veh")
@@ -82,6 +86,7 @@ expect("a quick firing is kept for 03_CarLag too (not only slow ones)", T.state.
 expect("after removing three originals only early + stamp + fast's wrapper remain", #handlers.OnEnterVehicle == 3)
 Events.OnEnterVehicle.Remove(fast)
 expect("removing the last original removes its wrapper", #handlers.OnEnterVehicle == 2)
+expect("the public handler record marks a removed wrapper inactive", T.state.handlers.OnEnterVehicle[1].active == false)
 Events.OnEnterVehicle.Remove(fast)
 expect("removing something not added is passed through harmlessly", #handlers.OnEnterVehicle == 2)
 

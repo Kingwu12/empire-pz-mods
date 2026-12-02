@@ -161,6 +161,45 @@ end
 -- ---- containers to look in ----
 local carriedContainers, baseContainers = AC.carriedContainers, AC.baseContainers
 
+-- The old base path walked every item in every indexed box whenever hunger was due. King's current base is roughly
+-- 28,000 items / 620 boxes, so even narrowing that to the food boxes still made one meal check take 174-385 ms: a
+-- freezer can itself contain thousands of fish and meals. BaseCache already groups the base by full type and keeps one
+-- sample item per type. Classify those TYPES once per index generation, rank their samples when a need is due, and touch
+-- only the winning type's box to obtain the real item. The hot path is now O(food types), not O(all food instances).
+--
+-- A dirty index may not know about food just moved into a previously unrelated box. Do not fall back to a synchronous
+-- whole-base scan: BaseCache is already rebuilding in slices. We simply try again on the next ten-minute beat. Carried
+-- food still works immediately, and severe hunger may still use carried last-resort food.
+local needIndex = { generation = nil, byType = nil, foods = nil, fluids = nil, openers = nil }
+local function indexedBase()
+    local cache = nil
+    pcall(function() cache = EmpireBaseCache and EmpireBaseCache.get and EmpireBaseCache.get() end)
+    if not cache or type(cache.byType) ~= "table" then return nil, false, baseContainers() end
+    if cache.dirty == true or cache.sweeping == true then return nil, true end
+    if needIndex.generation == cache.generation and needIndex.byType == cache.byType and needIndex.foods then
+        return needIndex, false
+    end
+    local foods, fluids, openers = {}, {}, {}
+    for ft, rec in pairs(cache.byType) do
+        -- Indexes made by an older file or a test double have no samples: keep the compatible full-list path. Never
+        -- trust a partly upgraded index, because silently omitting its old records could make food look absent.
+        if type(rec) ~= "table" or rec.sample == nil then return nil, false, baseContainers() end
+        -- noteConsumed deliberately keeps a zero-count record until the next rebuild. Do not let its old sample
+        -- crowd a live food type out of the bounded candidate list below.
+        if tonumber(rec.count or 1) > 0 then
+            local k = kindOf(rec.sample)
+            local e = { ft = ft, rec = rec }
+            if k == "food" then foods[#foods + 1] = e
+            elseif k == "fluid" then fluids[#fluids + 1] = e
+            elseif k == "opener" then openers[#openers + 1] = e end
+        end
+    end
+    needIndex = { generation = cache.generation, byType = cache.byType, foods = foods, fluids = fluids, openers = openers }
+    print(string.format("[EmpireAutoNeeds] base need index: %d food, %d fluid and %d opener types (no whole food-box scan)",
+        #foods, #fluids, #openers))
+    return needIndex, false
+end
+
 -- One pass over a container list: best food, sealed foods, best water, an opener.
 local function survey(conts, player, needLitres)
     local r = { food = nil, foodS = math.huge, poor = nil, poorS = math.huge, sealed = {}, water = nil, waterS = math.huge, opener = nil }
@@ -198,6 +237,108 @@ local function survey(conts, player, needLitres)
     return r
 end
 
+-- Resolve one real base item of an indexed type. Usually rec.sample still sits in one of rec.containers and this is
+-- O(1). If another system moved that sample since the last completed index, inspect only that type's recorded boxes;
+-- never widen back out to every food box. `accept` rechecks dynamic state (rot, frozen, amount...) on the real item.
+local function indexedItem(e, accept)
+    if not (type(e) == "table" and type(e.rec) == "table") then return nil end
+    local rec, sample = e.rec, e.rec.sample
+    if sample and m(sample, "getFullType") == e.ft then
+        local c = m(sample, "getContainer")
+        if c and type(rec.seenC) == "table" and rec.seenC[c] and (not accept or accept(sample)) then return sample, c end
+    end
+    for _, c in ipairs(rec.containers or {}) do
+        local items = nil
+        pcall(function() items = c:getItems() end)
+        local n = items and (m(items, "size") or 0) or 0
+        for i = 0, n - 1 do
+            local it = m(items, "get", i)
+            if it and m(it, "getFullType") == e.ft and (not accept or accept(it)) then return it, c end
+        end
+    end
+    return nil
+end
+
+local function insertByScore(list, e, score, limit)
+    local row = { e = e, score = score }
+    local at = #list + 1
+    for i = 1, #list do if score < list[i].score then at = i; break end end
+    table.insert(list, at, row)
+    if limit and #list > limit then list[#list] = nil end
+end
+
+local function indexedSurvey(player, needLitres)
+    local idx, pending, fallback = indexedBase()
+    if fallback then return survey(fallback, player, needLitres), false end
+    if pending then return nil, true end
+    if not idx then return nil, false end
+
+    local normal, poor, sealed, waters = {}, {}, {}, {}
+    local function ordinary(it)
+        return hungerChange(it) < 0 and edibleBase(player, it) and not isBait(it)
+            and not isSealedFood(it) and not m(m(it, "getScriptItem"), "isCantEat") and not isPoorFood(it)
+    end
+    local function lastResort(it)
+        return hungerChange(it) < 0 and edibleBase(player, it) and not isBait(it)
+            and not isSealedFood(it) and not m(m(it, "getScriptItem"), "isCantEat") and isPoorFood(it)
+    end
+    local function sealedOk(it)
+        return hungerChange(it) < 0 and edibleBase(player, it) and not isBait(it) and isSealedFood(it)
+    end
+    for _, e in ipairs(idx.foods) do
+        local it = e.rec.sample
+        if ordinary(it) then insertByScore(normal, e, spoilScore(it), 8)
+        elseif lastResort(it) then insertByScore(poor, e, spoilScore(it), 8)
+        elseif sealedOk(it) then insertByScore(sealed, e, spoilScore(it), 8) end
+    end
+    for _, e in ipairs(idx.fluids) do
+        local w = waterInfo(e.rec.sample)
+        if w then
+            local s = (w.amount >= needLitres) and w.amount or (1000 + needLitres - w.amount)
+            if w.cap > CFG.BIG_CONTAINER then s = s + 100000 end
+            insertByScore(waters, e, s, 8)
+        end
+    end
+
+    local r = { food = nil, foodS = math.huge, poor = nil, poorS = math.huge, sealed = {}, water = nil,
+        waterS = math.huge, opener = nil }
+    local function first(rows, accept)
+        for _, row in ipairs(rows) do
+            local it, c = indexedItem(row.e, accept)
+            if it then return it, c, row.score end
+        end
+    end
+    r.food, r.foodC, r.foodS = first(normal, ordinary)
+    r.poor, r.poorC, r.poorS = first(poor, lastResort)
+    for _, row in ipairs(sealed) do
+        local it, c = indexedItem(row.e, sealedOk)
+        if it then r.sealed[#r.sealed + 1] = { item = it, cont = c } end
+        if #r.sealed >= 3 then break end
+    end
+    r.water, r.waterC, r.waterS = first(waters, function(it) return waterInfo(it) ~= nil end)
+    for _, e in ipairs(idx.openers) do
+        local it, c = indexedItem(e, function(v) return kindOf(v) == "opener" end)
+        if it then r.opener, r.openerC = it, c; break end
+    end
+
+    -- A third-party transfer can move a cached sample without notifying BaseCache. If every best candidate for the
+    -- requested need has moved, do not widen to thousands of items and do not claim the base is empty. Ask the cache
+    -- for its normal sliced refresh and let the caller retry on the next beat. A partial result is still returned so a
+    -- usable lower-priority item or carried opener can satisfy this attempt immediately.
+    local stale = false
+    if needLitres > 0 then
+        stale = #waters > 0 and r.water == nil
+    else
+        stale = (#normal > 0 and r.food == nil)
+            or (#poor > 0 and r.poor == nil)
+            or (#sealed > 0 and #r.sealed == 0)
+            or (#r.sealed > 0 and #idx.openers > 0 and r.opener == nil)
+    end
+    if stale then pcall(function() if EmpireBaseCache.invalidate then EmpireBaseCache.invalidate() end end) end
+    return r, stale
+end
+EmpireAutoNeeds.indexedSurvey = indexedSurvey
+
 local function nameOf(it) return tostring(m(it, "getDisplayName") or m(it, "getName") or m(it, "getType") or "?") end
 
 -- portion: smallest of 1/4, 1/2, 1 that covers what he needs (vanilla offers the small ones only for big items)
@@ -216,12 +357,14 @@ local function playerNum(player) return tonumber(m(player, "getPlayerNum")) or 0
 local function doEat(player, ctx, hunger)
     local carried = survey(carriedContainers(player), player, 0)
     local base = nil
+    local basePending = false
     local function baseSurvey()
         if base == nil then
             base = false
             if CFG.BASE_STOCK and ctx.inBase then
-                local bc = baseContainers()
-                if bc then base = survey(bc, player, 0) end
+                local result, pending = indexedSurvey(player, 0)
+                basePending = pending == true
+                if result then base = result end
             end
         end
         return base
@@ -271,16 +414,16 @@ local function doEat(player, ctx, hunger)
     end
 
     -- 3) last resort: food that makes him unhappy or bored, or barely feeds him. Only when very hungry.
-    if hunger < CFG.SEVERE_AT then return false end
+    if hunger < CFG.SEVERE_AT then return false, basePending end
     local poor, poorC, poorFrom = carried.poor, carried.poorC, "carried"
     if not poor and b and b.poor then poor, poorC, poorFrom = b.poor, b.poorC, "base" end
-    if not poor then return false end
+    if not poor then return false, basePending end
     if poorFrom == "base" and not fetch(player, poor, poorC) then return false end
     local pct, eatPct = portion(poor, hunger)
     ISInventoryPaneContextMenu.eatItem(poor, pct, playerNum(player))
     EmpireAutoChores.say(player, "Eating " .. nameOf(poor) .. " (nothing better)", true)
     print(string.format("[EmpireAutoNeeds] eat %s (hunger %.2f, %s, %d%%, last resort)", nameOf(poor), hunger, poorFrom, eatPct))
-    return true
+    return true, false
 end
 
 local function doDrink(player, ctx, thirst)
@@ -288,26 +431,24 @@ local function doDrink(player, ctx, thirst)
     local carried = survey(carriedContainers(player), player, litres)
     local pick, pickC, from = carried.water, carried.waterC, "carried"
     if not pick and CFG.BASE_STOCK and ctx.inBase then
-        local bc = baseContainers()
-        if bc then
-            local b = survey(bc, player, litres)
-            if b.water then pick, pickC, from = b.water, b.waterC, "base" end
-        end
+        local b, pending = indexedSurvey(player, litres)
+        if b and b.water then pick, pickC, from = b.water, b.waterC, "base" end
+        if not pick and pending then return false, true end
     end
-    if not pick then return false end
-    if from == "base" and not fetch(player, pick, pickC) then return false end
+    if not pick then return false, false end
+    if from == "base" and not fetch(player, pick, pickC) then return false, false end
     local w = waterInfo(pick)
-    if not w then return false end
+    if not w then return false, false end
     local percent = math.min(1, math.max(0.1, litres / w.amount))
     local recipe = nil
     if m(pick, "isSealed") then
         recipe = openingRecipe(player, pick)
-        if not recipe then return false end   -- sealed and no way to open it right now
+        if not recipe then return false, false end   -- sealed and no way to open it right now
     end
     ISInventoryPaneContextMenu.onDrinkFluid(pick, percent, player, recipe, pick)
     EmpireAutoChores.say(player, "Drinking " .. nameOf(pick), true)
     print(string.format("[EmpireAutoNeeds] drink %s (thirst %.2f, %s, %d%%)", nameOf(pick), thirst, from, math.floor(percent * 100)))
-    return true
+    return true, false
 end
 
 -- A try that did not move the stat strikes; MAX_STRIKES in a row = back off an hour.
@@ -351,20 +492,31 @@ local function run(player, ctx)
 
     local order = {}
     if wantDrink and (not wantEat or thirst >= hunger) then order = { "drink", "eat" } else order = { "eat", "drink" } end
+    local anyPending = false
     for _, kind in ipairs(order) do
         if (kind == "drink" and wantDrink) or (kind == "eat" and wantEat) then
             if noteTry(kind, ctx.beat, kind == "drink" and thirst or hunger) then
-                local did = (kind == "drink") and doDrink(player, ctx, thirst) or doEat(player, ctx, hunger)
+                local did, pending
+                if kind == "drink" then did, pending = doDrink(player, ctx, thirst)
+                else did, pending = doEat(player, ctx, hunger) end
                 if did then state.said[kind] = nil; return true end
-                -- nothing usable: stay quiet for a while, and do not let this block the other need
-                state.nextTry[kind] = ctx.beat + CFG.BACKOFF_BEATS
-                if not state.said[kind] then
-                    state.said[kind] = true
-                    print("[EmpireAutoNeeds] " .. kind .. " needed but nothing suitable carried" .. (ctx.inBase and " or in base stock" or " (not in base)"))
+                if pending then
+                    -- The sliced base rebuild is already running. Do not announce "no food" or impose the one-hour
+                    -- empty-stock backoff; the next normal beat sees the completed index. Still try the other need:
+                    -- carried food must not be blocked merely because the water index is rebuilding (or vice versa).
+                    anyPending = true
+                else
+                    -- nothing usable: stay quiet for a while, and do not let this block the other need
+                    state.nextTry[kind] = ctx.beat + CFG.BACKOFF_BEATS
+                    if not state.said[kind] then
+                        state.said[kind] = true
+                        print("[EmpireAutoNeeds] " .. kind .. " needed but nothing suitable carried" .. (ctx.inBase and " or in base stock" or " (not in base)"))
+                    end
                 end
             end
         end
     end
+    if anyPending then return false end
     return false
 end
 EmpireAutoNeeds.run = run

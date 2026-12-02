@@ -136,7 +136,7 @@ M._ui = PW
 
 -- ---------- words ----------
 local ROLE = { haul = "Sorter", farm = "Farmer", livestock = "Animal keeper", fish = "Fisher", forest = "Forester",
-    water = "Water carrier", cooking = "Cook", hunting = "Hunter", smithing = "Smith", chemistry = "Medic",
+    water = "Water carrier", cooking = "Cook", hunting = "Hunter", smithing = "Smith", chemistry = "Chemist",
     science = "Scientist", reloading = "Reloader", mechanical = "Mechanic", carpentry = "Carpenter",
     electronics = "Electrician", tailoring = "Tailor", farming = "Farmer (bench)" }
 M.ROLE = ROLE
@@ -146,7 +146,7 @@ local SKILL_OF = { haul = "hauling", farm = "farming", livestock = "animalcare",
     water = "fitness" }
 local SKILL_WORD = { hauling = "Hauling", farming = "Farming", animalcare = "Animal care", fishing = "Fishing",
     strength = "Strength", fitness = "Fitness" }
-local TRADE_WORD = { cooking = "Cooking", hunting = "Hunting", smithing = "Smithing", chemistry = "Medicine",
+local TRADE_WORD = { cooking = "Cooking", hunting = "Hunting", smithing = "Smithing", chemistry = "Chemistry",
     science = "Science", reloading = "Reloading", mechanical = "Mechanics", carpentry = "Carpentry",
     electronics = "Electronics", tailoring = "Tailoring", farming = "Farm produce" }
 -- a base job the NPC Crew profession fits (the Farmer works the fields)
@@ -452,7 +452,10 @@ local function handOf(d, uid, m) return d.hand[uid] ~= nil and not m.kept and no
 
 -- m = { uid, name, b, z, away, st (profession), prog, cur (job key or nil), free, kept (why), pinned, hand,
 --       site, sk, atBase, busy, asleep, unwell, fit = {} }
-local function gather(a)
+-- `light` is the hourly ownership census. It only needs each member's current job, so it deliberately skips AtBase,
+-- busy/asleep checks and wellbeing. Those calls are correct for a real plan, but doing all of them for 16-20 people
+-- merely to notice a hand-assigned job was costing 60-185 ms every game hour in King's live base.
+local function gather(a, light)
     local entries = {}
     pcall(function() entries = a.Q.Collect(nil) or {} end)   -- Squad.Collect, BanditsNPCSquad.lua:56
     local d = store() or { pin = {}, hand = {}, ours = {}, seen = {}, where = {}, pending = {} }
@@ -487,7 +490,7 @@ local function gather(a)
                 m.kept = KEPT_WORD[m.prog] or "busy with another order"
             end
             if z and not m.kept then m.kept = keptWhy(a, z) end
-            if z then
+            if z and not light then
                 local site, sk = baseOf(a, z)
                 if site then
                     m.site, m.sk, m.atBase = site, sk, true
@@ -507,6 +510,7 @@ local function gather(a)
         end
     end
     -- away or outside the base area: the base they were last seen at, 75's record, or their job's base
+    if light then return list, bases, order, entries end
     local W75 = nil
     if isFn(W, "state") then pcall(function() W75 = W.state() end) end
     for _, m in ipairs(list) do
@@ -654,7 +658,7 @@ local function fitOf(P, m, key)
     return lv + bonus, lv
 end
 
-local PROF_WORD = { farming = "Farmer", cooking = "Cook", chemistry = "Medic", science = "Scientist",
+local PROF_WORD = { farming = "Farmer", cooking = "Cook", chemistry = "Chemist", science = "Scientist",
     mechanical = "Mechanic", electronics = "Electrician", carpentry = "Builder", tailoring = "Tailor",
     reloading = "Reloader", smithing = "Blacksmith", hunting = "Hunter" }
 
@@ -918,6 +922,13 @@ local function logsShort(chains)
 end
 M.logsShort = logsShort
 
+local function forestBacklog(sk)
+    local W = EmpireWoodYard
+    if not (type(W) == "table" and type(W.pending) == "function") then return { workers = 0 } end
+    local ok, q = pcall(W.pending, sk)
+    return (ok and type(q) == "table") and q or { workers = 0 }
+end
+
 local function ladder(P, B)
     -- water: only with a water list (that is how the base says it needs a carrier)
     baseSlot(P, B, "water", T_WATER, WHY.water, { readyOnly = true })
@@ -927,6 +938,11 @@ local function ladder(P, B)
     -- would only take a worker off the chains. A member already sorting is planned onto a real job.
     -- raw materials
     baseSlot(P, B, "forest", T_RAW, WHY.forest)
+    -- A vanished/exhausted Clear trees zone can still have felled wood waiting. That queue is real work even when the
+    -- stock target says no more logs are needed; a substantial backlog gets one extra hand, never more than two total.
+    if (tonumber(forestBacklog(B.sk).workers) or 0) > 1 then
+        baseSlot(P, B, "forest", T_RAW, "finishes collecting the felled wood", { readyOnly = true })
+    end
     local W = P.W
     if W then
         -- a trade the ammo chain waits on goes first
@@ -1168,7 +1184,7 @@ M.needLine = needLine
 
 local function shortNeed(need)
     need = tostring(need or "")
-    if need:match("^every .+ here is taken$") then return "a free " .. (need:match("^every (.+) here is taken$")) end
+    if need:match("^every .+ here is taken$") then return "build another " .. (need:match("^every (.+) here is taken$")) end
     return (need:gsub("^draw a forest zone$", "draw a forest area"))
 end
 
@@ -1786,10 +1802,12 @@ function M.hourly()
     local a = api()
     if not a then return end
     local player = getPlayer()
-    look((gather(a)))
-    retryPending(player)
     local d = store()
     local day, t = today()
+    -- Detect jobs King gave through NPC Crew's own windows with the cheap census. Full base/readiness/wellbeing work is
+    -- only justified when a pending move must be retried or the once-a-day morning planner actually runs.
+    look((gather(a, true)))
+    if d and hasAny(d.pending) then retryPending(player) end
     if d and day and t and M.morningOn() and d.lastMorning ~= day and t >= CFG.MORNING_HOUR and t < CFG.MORNING_HOUR + 6 then
         d.lastMorning = day
         M.morning(player)
