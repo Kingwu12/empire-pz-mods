@@ -1,25 +1,31 @@
--- Empire QoL :: one-use player death recovery.
+-- Empire QoL :: one-use player death rescue.
 --
--- The external repair step flips localPlayers.isDead back to 0, but the saved player blob can
--- still contain fatal body damage. An armed Zomboid/Lua/EmpireDeathRecovery.txt request lets
--- that same character load once, clears the fatal state immediately, gives 30 seconds of spawn
--- protection, saves the repaired character, and disarms itself. With no armed request this file
--- does no per-frame work.
+-- This is deliberately synchronous. A repaired character must not spend even one gameplay
+-- tick at the death site: recover player-body gear, remove nearby vanilla zombies, teleport
+-- home, heal, save, and consume the external request before control returns to the game.
+-- With no armed Zomboid/Lua/EmpireDeathRecovery.txt request this file does no ongoing work.
 
 EmpireDeathRecovery = EmpireDeathRecovery or {}
 local R = EmpireDeathRecovery
 
 local REQUEST_FILE = "EmpireDeathRecovery.txt"
-local PROTECTION_TICKS = 1800 -- about 30 seconds at 60 fps; paused time does not consume it
-local active = nil
+local DEFAULT_CLEAR_RADIUS = 20
 
 local function trim(s)
     return tostring(s or ""):match("^%s*(.-)%s*$")
 end
 
+local function compactName(s)
+    return string.lower(trim(s)):gsub("%s+", "")
+end
+
 local function readRequest()
     local reader = nil
-    pcall(function() reader = getFileReader(REQUEST_FILE, false) end)
+    local ok, err = pcall(function() reader = getFileReader(REQUEST_FILE, false) end)
+    if not ok then
+        print("[EmpireDeathRecovery] FAILED request read: " .. tostring(err))
+        return nil
+    end
     if not reader then return nil end
     local request = {}
     while true do
@@ -35,12 +41,21 @@ end
 
 local function writeStatus(request, status)
     local writer = nil
-    local ok = pcall(function() writer = getFileWriter(REQUEST_FILE, true, false) end)
-    if not (ok and writer) then return false end
-    writer:write("status=" .. status .. "\n")
-    writer:write("token=" .. tostring(request.token or "") .. "\n")
-    writer:write("player=" .. tostring(request.player or "") .. "\n")
-    writer:close()
+    local ok, err = pcall(function() writer = getFileWriter(REQUEST_FILE, true, false) end)
+    if not (ok and writer) then
+        print("[EmpireDeathRecovery] FAILED marker open: " .. tostring(err))
+        return false
+    end
+    local wrote, writeErr = pcall(function()
+        writer:write("status=" .. status .. "\n")
+        writer:write("token=" .. tostring(request.token or "") .. "\n")
+        writer:write("player=" .. tostring(request.player or "") .. "\n")
+        writer:close()
+    end)
+    if not wrote then
+        print("[EmpireDeathRecovery] FAILED marker write: " .. tostring(writeErr))
+        return false
+    end
     return true
 end
 
@@ -56,14 +71,15 @@ end
 
 local function matches(player, request)
     if not player or not request then return false end
-    return request.player == nil or request.player == "" or playerName(player) == request.player
+    return request.player == nil or request.player == ""
+        or compactName(playerName(player)) == compactName(request.player)
 end
 
 local function heal(player)
-    pcall(function() player:setGodMod(true) end)
-    pcall(function() player:setInvisible(true) end)
-    pcall(function() player:setHealth(1.0) end)
-    pcall(function()
+    local ok, err = pcall(function()
+        player:setGodMod(true)
+        player:setInvisible(true)
+        player:setHealth(1.0)
         local body = player:getBodyDamage()
         body:RestoreToFullHealth()
         body:setOverallBodyHealth(100.0)
@@ -81,46 +97,151 @@ local function heal(player)
             part:setWoundInfectionLevel(0)
         end
     end)
-    pcall(function()
-        local stats = player:getStats()
-        stats:setHunger(0)
-        stats:setThirst(0)
-        stats:setFatigue(0)
-        stats:setEndurance(1)
-    end)
+    if not ok then return false, tostring(err) end
+    return true
 end
 
-local function finish()
-    if not active then return end
-    local player, request = active.player, active.request
-    heal(player)
-    pcall(function()
-        local data = player:getModData()
-        data.empireDeathRecoveryToken = request.token
+local function moveContainer(source, destination)
+    local ok, movedOrErr = pcall(function()
+        local items = source:getItems()
+        local copy = {}
+        for i = 0, items:size() - 1 do copy[#copy + 1] = items:get(i) end
+        local moved = 0
+        for _, item in ipairs(copy) do
+            source:Remove(item)
+            local added, addErr = pcall(function() destination:AddItem(item) end)
+            if not added then
+                pcall(function() source:AddItem(item) end)
+                error("destination rejected " .. tostring(item) .. ": " .. tostring(addErr))
+            end
+            moved = moved + 1
+        end
+        return moved
     end)
-    pcall(function() player:setInvisible(active.wasInvisible) end)
-    pcall(function() player:setGodMod(active.wasGod) end)
-    local saved = pcall(function() player:save() end)
-    local marked = writeStatus(request, "used")
-    Events.OnTick.Remove(R.onTick)
-    active = nil
-    print("[EmpireDeathRecovery] recovery " .. ((saved and marked) and "completed" or "completed with a save/marker warning"))
+    if not ok then return false, 0, tostring(movedOrErr) end
+    return true, movedOrErr, nil
 end
 
-function R.onTick()
-    if not active then Events.OnTick.Remove(R.onTick); return end
-    active.ticks = active.ticks + 1
-    -- Reassert during the vulnerable load window without doing the heavier body-part pass every frame.
-    if active.ticks % 30 == 0 then
-        pcall(function() active.player:setGodMod(true) end)
-        pcall(function() active.player:setInvisible(true) end)
-        pcall(function() active.player:setHealth(1.0) end)
+local function isPlayerCorpse(object)
+    if not object or not instanceof(object, "IsoDeadBody") then return false end
+    local ok, value = pcall(function() return object:isPlayer() end)
+    return ok and value == true
+end
+
+local function isReanimatedPlayer(zombie)
+    if not zombie or not instanceof(zombie, "IsoZombie") then return false end
+    local ok, value = pcall(function() return zombie:isReanimatedPlayer() end)
+    if ok and value == true then return true end
+    ok, value = pcall(function() return zombie:getReanimatedPlayer() end)
+    return ok and value ~= nil
+end
+
+local function salvagePlayerBodies(player, radius)
+    local cell = getCell()
+    local px, py, pz = math.floor(player:getX()), math.floor(player:getY()), math.floor(player:getZ())
+    local destination = player:getInventory()
+    local seen, result = {}, { items = 0, corpses = 0, reanimated = 0, errors = 0 }
+
+    local function salvage(container, kind)
+        if not container or seen[container] then return end
+        seen[container] = true
+        local ok, count, err = moveContainer(container, destination)
+        if not ok then
+            result.errors = result.errors + 1
+            print("[EmpireDeathRecovery] gear salvage warning: " .. tostring(err))
+            return
+        end
+        result.items = result.items + count
+        result[kind] = result[kind] + 1
     end
-    if active.ticks >= PROTECTION_TICKS then finish() end
+
+    for dx = -radius, radius do
+        for dy = -radius, radius do
+            if dx * dx + dy * dy <= radius * radius then
+                local square = cell:getGridSquare(px + dx, py + dy, pz)
+                if square then
+                    local statics = square:getStaticMovingObjects()
+                    if statics then
+                        for i = 0, statics:size() - 1 do
+                            local body = statics:get(i)
+                            if isPlayerCorpse(body) then salvage(body:getContainer(), "corpses") end
+                        end
+                    end
+                    local moving = square:getMovingObjects()
+                    if moving then
+                        for i = 0, moving:size() - 1 do
+                            local zombie = moving:get(i)
+                            if isReanimatedPlayer(zombie) then salvage(zombie:getInventory(), "reanimated") end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    pcall(function() destination:setDrawDirty(true) end)
+    return result
+end
+
+local function isEmpireNpc(zombie)
+    local ok, value = pcall(function() return zombie:getVariableBoolean("Bandit") end)
+    if ok and value == true then return true end
+    if type(BanditZombie) == "table" and type(BanditZombie.CacheLightB) == "table"
+        and type(BanditUtils) == "table" and BanditUtils.GetZombieID then
+        local id = nil
+        pcall(function() id = BanditUtils.GetZombieID(zombie) end)
+        if id ~= nil and BanditZombie.CacheLightB[id] ~= nil then return true end
+    end
+    return false
+end
+
+local function clearVanillaZombies(player, radius)
+    local px, py, pz = player:getX(), player:getY(), math.floor(player:getZ())
+    local list = getCell():getZombieList()
+    local targets = {}
+    for i = 0, list:size() - 1 do
+        local zombie = list:get(i)
+        local ok, close = pcall(function()
+            if not zombie or zombie:isDead() or math.floor(zombie:getZ()) ~= pz then return false end
+            local dx, dy = zombie:getX() - px, zombie:getY() - py
+            return dx * dx + dy * dy <= radius * radius
+        end)
+        if ok and close and not isEmpireNpc(zombie) then targets[#targets + 1] = zombie end
+    end
+    local removed, errors = 0, 0
+    for _, zombie in ipairs(targets) do
+        local ok, err = pcall(function()
+            zombie:removeFromWorld()
+            zombie:removeFromSquare()
+        end)
+        if ok then removed = removed + 1 else
+            errors = errors + 1
+            print("[EmpireDeathRecovery] zombie clear warning: " .. tostring(err))
+        end
+    end
+    return removed, errors
+end
+
+local function homePoint(request)
+    local home = nil
+    if type(EmpireWaypoints) == "table" and type(EmpireWaypoints.home) == "function" then
+        local ok, value = pcall(EmpireWaypoints.home)
+        if ok then home = value end
+    end
+    if home and tonumber(home.x) and tonumber(home.y) then
+        return { x = tonumber(home.x), y = tonumber(home.y), z = tonumber(home.z) or 0 }
+    end
+    local x, y = tonumber(request.homeX), tonumber(request.homeY)
+    if x and y then return { x = x, y = y, z = tonumber(request.homeZ) or 0 } end
+    return nil
+end
+
+local function fail(reason)
+    print("[EmpireDeathRecovery] FAILED; request remains armed: " .. tostring(reason))
+    return false
 end
 
 function R.arm(player)
-    if active or not player then return false end
+    if not player then return false end
     local request = readRequest()
     if not matches(player, request) then return false end
 
@@ -134,18 +255,45 @@ function R.arm(player)
     local wasGod, wasInvisible = false, false
     pcall(function() wasGod = player:isGodMod() end)
     pcall(function() wasInvisible = player:isInvisible() end)
-    active = { player = player, request = request, ticks = 0,
-        wasGod = wasGod == true, wasInvisible = wasInvisible == true }
-    heal(player)
-    Events.OnTick.Add(R.onTick)
-    pcall(function()
-        HaloTextHelper.addText(player, "Death undone. 30 seconds of protection.", HaloTextHelper.getColorGreen())
-    end)
-    print("[EmpireDeathRecovery] armed recovery applied to " .. playerName(player)
-        .. "; 30 seconds of temporary protection started")
-    return true
+
+    local healed, healErr = heal(player)
+    if not healed then return fail("initial heal: " .. tostring(healErr)) end
+
+    local radius = math.max(5, math.min(50, tonumber(request.clearRadius) or DEFAULT_CLEAR_RADIUS))
+    local salvaged = salvagePlayerBodies(player, radius)
+    local removed, clearErrors = clearVanillaZombies(player, radius)
+    local home = homePoint(request)
+    if not home then return fail("no Empire base/home coordinate") end
+
+    local teleported, teleportErr = pcall(function() player:teleportTo(home.x, home.y, home.z) end)
+    if not teleported then return fail("teleport: " .. tostring(teleportErr)) end
+
+    healed, healErr = heal(player)
+    if not healed then return fail("post-teleport heal: " .. tostring(healErr)) end
+    pcall(function() player:getModData().empireDeathRecoveryToken = request.token end)
+    pcall(function() player:setInvisible(wasInvisible == true) end)
+    pcall(function() player:setGodMod(wasGod == true) end)
+
+    local saved, saveErr = pcall(function() player:save() end)
+    if not saved then return fail("player save: " .. tostring(saveErr)) end
+    local marked = writeStatus(request, "used")
+    local status = marked and "COMPLETE" or "SAVED; marker retry needed"
+    print(string.format("[EmpireDeathRecovery] %s player=%s items=%d corpses=%d reanimated=%d zombiesRemoved=%d salvageErrors=%d clearErrors=%d home=%.1f,%.1f,%d",
+        status, playerName(player), salvaged.items, salvaged.corpses, salvaged.reanimated, removed,
+        salvaged.errors, clearErrors, home.x, home.y, home.z))
+    return marked
 end
 
-Events.OnCreatePlayer.Add(function(_, player) pcall(R.arm, player) end)
-Events.OnGameStart.Add(function() pcall(R.arm, getSpecificPlayer(0)) end)
-print("[EmpireQoL] one-use death recovery ready (idle unless EmpireDeathRecovery.txt is armed)")
+local function onCreatePlayer(_, player)
+    local ok, err = pcall(R.arm, player)
+    if not ok then fail("unhandled OnCreatePlayer error: " .. tostring(err)) end
+end
+
+local function onGameStart()
+    local ok, err = pcall(R.arm, getSpecificPlayer(0))
+    if not ok then fail("unhandled OnGameStart error: " .. tostring(err)) end
+end
+
+Events.OnCreatePlayer.Add(onCreatePlayer)
+Events.OnGameStart.Add(onGameStart)
+print("[EmpireQoL] one-use death rescue ready (idle unless EmpireDeathRecovery.txt is armed)")
