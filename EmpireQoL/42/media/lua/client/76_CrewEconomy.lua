@@ -616,14 +616,17 @@ end
 
 -- the calories of the food the crew eat in the Empire base's storage (the same containers and kinds as foodStock, each
 -- piece as it is now: half a pot counts half), or nil when storage isn't read yet. Kept STOCK_MS. From 75_CrewWork's
--- reads of the crew bases when there are any (as of the last read, at most a game hour old); else, the first seconds
--- after loading or without 75, the base index's boxes walked as before.
+-- reads of the crew bases when there are any (as of the last read, at most a game hour old). When 75 is present but its
+-- first sliced read is not in yet, keep the previous answer (or say "not read yet") instead of walking every base box
+-- synchronously: on a large base that fallback was the remaining 500+ ms hourly hitch. Only installations without 75
+-- use the old base-index fallback.
 local KCAL = { at = nil, v = nil }
 function M.foodKcal(fresh)
     local now = nowMs()
     if not fresh and KCAL.at and now >= KCAL.at and now - KCAL.at < CFG.STOCK_MS then return KCAL.v end
     local fromReads = kcalFromReads()
-    if fromReads then KCAL.at, KCAL.v = now, fromReads; return fromReads end
+    if fromReads ~= nil then KCAL.at, KCAL.v = now, fromReads; return fromReads end
+    if type(EmpireCrewWork) == "table" and isFn(EmpireCrewWork, "storeList") then return KCAL.v end
     local C = EmpireBaseCache
     if type(C) ~= "table" then return nil end
     local idx = nil

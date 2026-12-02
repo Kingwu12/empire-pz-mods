@@ -3248,13 +3248,14 @@ local WANT = {
 M.WANT = WANT
 
 -- loot that raises output or feeds a short maker: up to 8, most urgent first
-function M.wanted(player)
+function M.wanted(player, chains)
     local out = {}
     if not M.pipelinesOn() then return out end
     local bc = anyBase()
     local shorts = shortsByGroup()
     local necks, seenStn = {}, {}
-    for _, c in ipairs(M.chainStatus(player) or {}) do if c.bottleneck then necks[c.bottleneck] = true end end
+    chains = type(chains) == "table" and chains or (M.chainStatus(player) or {})
+    for _, c in ipairs(chains) do if c.bottleneck then necks[c.bottleneck] = true end end
     for _, w in ipairs(WANT) do
         if not w.primers or M.primersOn() then
             local u = 0
@@ -3276,7 +3277,7 @@ function M.wanted(player)
         end
     end
     -- a station a chain needs and the base lacks: build it (the bottleneck first)
-    for _, c in ipairs(M.chainStatus(player) or {}) do
+    for _, c in ipairs(chains) do
         for _, st in ipairs(c.stages) do
             local k = st.kind == "station" and st.short and st.short:match("^needs (.+) in the base$")
             local kind = nil
@@ -3922,6 +3923,10 @@ function M.report(player)
     local d = store()
     local today = M.today()
     if not (d and today) then return {} end
+    -- Idempotency belongs at the write door, not only at its hourly callers. Fast-forward can leave several sliced
+    -- hourly passes waiting on the same base read; an old save showed four reports in one frame, the later three empty
+    -- because the first had already cleared m.rep.
+    if d.reported == today then return {} end
     local byBase, order = {}, {}
     for uid, m in pairs(d.members) do
         if type(m) == "table" and (m.seen == today or hasAny(m.rep)) then

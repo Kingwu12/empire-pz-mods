@@ -1009,25 +1009,41 @@ function L.snapshot(t)
     local k = tostring(t)
     if type(d.snap[k]) == "table" then return false end
     local read, src = stockReader()
-    local flow = {}
+    local flow, eaten, todayTypes = {}, {}, {}
     for dk = t - CFG.DAYS, t do
         local r = ed.days[tostring(dk)]
         if type(r) == "table" then
             for _, per in pairs(type(r.got) == "table" and r.got or {}) do
-                if type(per) == "table" then for ft, v in pairs(per) do bump(flow, ft, num(v) or 0) end end
+                if type(per) == "table" then for ft, v in pairs(per) do
+                    bump(flow, ft, num(v) or 0); if dk == t then todayTypes[ft] = true end
+                end end
             end
             for _, per in pairs(type(r.made) == "table" and r.made or {}) do
-                if type(per) == "table" then for ft, v in pairs(per) do bump(flow, ft, num(v) or 0) end end
+                if type(per) == "table" then for ft, v in pairs(per) do
+                    bump(flow, ft, num(v) or 0); if dk == t then todayTypes[ft] = true end
+                end end
             end
-            for ft, v in pairs(type(r.used) == "table" and r.used or {}) do bump(flow, ft, num(v) or 0) end
-            for ft, v in pairs(type(r.ate) == "table" and r.ate or {}) do bump(flow, ft, num(v) or 0) end
+            for ft, v in pairs(type(r.used) == "table" and r.used or {}) do
+                bump(flow, ft, num(v) or 0); if dk == t then todayTypes[ft] = true end
+            end
+            for ft, v in pairs(type(r.ate) == "table" and r.ate or {}) do
+                bump(flow, ft, num(v) or 0)
+                if ft == "?" or (num(v) or 0) > 0 then eaten[ft] = true end
+                if dk == t then todayTypes[ft] = true end
+            end
         end
+    end
+    -- snapshot only needs the food membership of goods already in this small flow set. Building the complete window
+    -- model here repeated all seven days of aggregation and every row/detail calculation on the hourly hook (78 ms in
+    -- the last real session).
+    local isFood = {}
+    for ft in pairs(todayTypes) do
+        isFood[ft] = eaten[ft] == true or (ft ~= "water" and ft ~= "milk" and scriptFood(ft))
     end
     local list = {}
     for ft, v in pairs(flow) do if stockOf(read, ft) then list[#list + 1] = { ft = ft, v = v } end end
     sortBy(list, function(a, b) if a.v ~= b.v then return a.v > b.v end return a.ft < b.ft end)
     local s = { at = worldHours(), src = src, n = {}, b = {} }
-    local m = L.model({ today = t, econ = { food = {} } })
     for i = 1, math.min(#list, CFG.SNAP_GOODS) do
         local ft = list[i].ft
         s.n[ft] = stockOf(read, ft)
@@ -1037,7 +1053,7 @@ function L.snapshot(t)
     if isFn(e, "foodStock") then pcall(function() food = num(e.foodStock(false)) end) end
     if food then
         s.n.food = food
-        s.b.food = dayNet(ed, "food", t, m.isFood)
+        s.b.food = dayNet(ed, "food", t, isFood)
         s.foodSrc = true
     end
     d.snap[k] = s

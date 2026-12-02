@@ -1362,7 +1362,7 @@ local function chainInfo(P, player)
     local ok, ch = pcall(W.chainStatus, player)
     if ok and type(ch) == "table" then P.chains = ch end
     if P.chains and isFn(W, "wanted") then
-        local ok2, w = pcall(W.wanted, player)
+        local ok2, w = pcall(W.wanted, player, P.chains)
         if ok2 and type(w) == "table" then P.wanted = w end
     end
 end

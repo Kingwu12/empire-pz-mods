@@ -349,7 +349,7 @@ EmpireCrewWork = {
   FIT = {chemistry = {"doctor", "nurse"}, smithing = {"metalworker"}, reloading = {"soldier"}, mechanical = {"mechanic"}},
   wellbeing = function(b) return 1, "", WS.off[b.npcUid], {}, false end,
   chainStatus = function() if not WS.pipes then return nil end return WS.chains end,
-  wanted = function() return WS.wanted end,
+  wanted = function(_, chains) WS.wantedChains = chains; return WS.wanted end,
   CHAINS = CHAINS, STATION = STATION,
   WANT = {{label = "Cookware"}, {label = "Brass"}, {label = "Paper"}},
 }
@@ -393,7 +393,7 @@ local function reset()
   crew, squares, sitesByKey, calls, crates, released, assigned = {}, {}, {}, {}, {}, {}, {}
   halos, lines = {}, {}
   md.EmpireCrewPlanner, md.EmpireCrewJobs = nil, nil
-  WS.on, WS.pipes, WS.chains, WS.wanted, WS.members, WS.off = true, false, {}, {}, {}, {}
+  WS.on, WS.pipes, WS.chains, WS.wanted, WS.members, WS.off, WS.wantedChains = true, false, {}, {}, {}, {}, nil
   FOOD = {}
   haulOn = false
   GAMEH = 24 * 40 + 8
@@ -458,6 +458,7 @@ function SC.bottleneck()
   WS.members.Cy = {sk = {chemistry = {lv = 6}}}
   WS.chains = chainsWith({})
   local p = PL.plan(PLAYER)
+  ok = chk("2 planner reuses its chain view when building wanted loot", WS.wantedChains == WS.chains) and ok
   ok = chk("2 no bottleneck: one medic, one smith, one reloader", countJob(p, "chemistry") == 1 and countJob(p, "smithing") == 1
     and countJob(p, "reloading") == 1, rowsText(p)) and ok
   ok = chk("2 the best medic is the one with 75's chemistry level", job(p, "Cy") == "chemistry", rowsText(p)) and ok
