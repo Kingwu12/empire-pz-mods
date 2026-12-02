@@ -12,7 +12,8 @@
 -- 7 days). The base area has a furnace, an Advanced Forge and a charcoal pit (objects with a sprite name) unless a check
 -- clears them.
 -- Run: NODE_PATH=$HOME/node_modules node tests/chores/runner.js EmpireQoL/42/media/lua/client/75_CrewWork.lua \
---          tests/chores/crewpipes_test.lua EmpireQoL/42/media/lua/client/62_CrewReloader.lua
+--          tests/chores/crewpipes_test.lua EmpireQoL/42/media/lua/client/62_CrewReloader.lua \
+--          EmpireQoL/42/media/lua/client/76_CrewEconomy.lua EmpireQoL/42/media/lua/client/84_CrewThirst.lua
 local lines = {}
 local realprint = print
 function print(...) local t = {}; for i = 1, select("#", ...) do t[#t + 1] = tostring((select(i, ...))) end; lines[#lines + 1] = table.concat(t, " ") end
