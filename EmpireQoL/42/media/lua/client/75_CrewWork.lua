@@ -1081,18 +1081,26 @@ local function amPlaces(zone, id, ctype)
         x, y, z = tonumber(x), tonumber(y), tonumber(z)
         if x then
             local inside = false
-            pcall(function() inside = Z.Contains(zone, x + 0.5, y + 0.5, z) == true end)
+            if type(Z) == "table" and type(Z.Contains) == "function" then
+                pcall(function() inside = Z.Contains(zone, x + 0.5, y + 0.5, z) == true end)
+            end
             if inside then
-                local sq, c = nil, nil
-                pcall(function()
-                    sq = getCell():getGridSquare(x, y, z)
+                -- Ammo Maker keeps coordinates in global ModData after their square unloads (and sometimes after
+                -- a workstation is removed). That is normal save state, not an exceptional condition. Calling
+                -- getObjects on the missing square used to throw and be caught here on every crew scan, producing
+                -- a full engine stack trace and a recurring hitch inside the base.
+                local cell = getCell()
+                local sq = cell and cell:getGridSquare(x, y, z) or nil
+                local c = nil
+                if sq then pcall(function()
                     local objs = sq:getObjects()
+                    if not objs then return end
                     for j = 0, objs:size() - 1 do
                         local o = objs:get(j)
                         local oc = o and o:getContainer()
                         if oc and oc:getType() == ctype then c = oc; break end
                     end
-                end)
+                end) end
                 if c then out[#out + 1] = { x = x, y = y, z = z, c = c, sq = sq, key = x .. "," .. y .. "," .. z } end
             end
         end

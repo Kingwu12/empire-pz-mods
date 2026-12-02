@@ -461,6 +461,19 @@ local orphanKey = M.contKey(orphan)
 pcall = realPcall
 expect("A an unloaded container with no parent is skipped without throwing a caught Lua exception", orphanKey == nil and caught == 0,
   "key " .. tostring(orphanKey) .. ", caught " .. caught)
+-- Ammo Maker's saved workstation registry legitimately outlives loaded squares. A missing square must be skipped,
+-- not caught as an exception on every crew scan (the real game prints an expensive stack trace for each throw).
+md.ammoMakerBirdFeeder = {"6099,5299,0"}
+local unloadedStation = npc("Unloaded Station Tester", {st = "smithing", plan = {}})
+caught = 0
+pcall = function(fn, ...)
+  local ok, a, b, c, d = realPcall(fn, ...)
+  if not ok then caught = caught + 1 end
+  return ok, a, b, c, d
+end
+settle(unloadedStation)
+pcall = realPcall
+expect("A an unloaded Ammo Maker station is skipped without a caught exception", caught == 0, "caught " .. caught)
 local cut = byName(PR.smithing, "Cut Small Sheets")
 expect("A load: console line for the pipeline lines", lastLine("Crew pipelines: added") ~= nil and lastLine("Crew pipelines: added"):find("switch: Empire menu", 1, true) ~= nil, lastLine("Crew pipelines"))
 expect("A pipelines ON by default", M.pipelinesOn() == true)
