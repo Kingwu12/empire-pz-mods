@@ -425,7 +425,7 @@ Prod.ReleaseBench = savedRel
 expect("takeover refused: she gets no bench and the line says who holds it", sam8.workstation == nil
   and lastLine("Sam: no job, the reloading bench at 104,100,0 is still held by Lucy (an old trade)") ~= nil)
 
--- 8. hourly: only crew relaxing at a base
+-- 8. hourly: every idle body at a base (relaxing or staying); Follow remains an explicit duty
 reset()
 S = site(100, 100, FULL)
 local fay = npc("Fay", {site = S, prog = "NPCCompanion"})
@@ -435,9 +435,10 @@ local oli = npc("Oli", {site = S, prog = "NPCRelax", atBase = false})
 local fox = npc("Fox", {site = S, prog = "NPCCompanion", atBase = false})
 fireHour()
 expect("hourly: the one relaxing at base gets a job", prog(ray) == "NPCHaul")
-expect("hourly: following, staying and away crew untouched", prog(fay) == "NPCCompanion" and prog(stu) == "NPCStay"
+expect("hourly: staying gets a real job; following and away crew are untouched", prog(fay) == "NPCCompanion" and prog(stu) ~= "NPCStay"
   and prog(oli) == "NPCRelax" and prog(fox) == "NPCCompanion")
-expect("hourly: quiet halo with who got what", lastHalo().msg == "Crew auto jobs: Ray sorting")
+expect("hourly: quiet halo names both idle workers", lastHalo().msg:find("Stu", 1, true) ~= nil
+  and lastHalo().msg:find("Ray", 1, true) ~= nil)
 halos = {}
 fireHour()
 expect("hourly: nothing new, no halo", #halos == 0)

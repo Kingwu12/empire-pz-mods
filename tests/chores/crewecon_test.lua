@@ -144,6 +144,8 @@ function newNPC()
   end
   function B.HoldsPost(b) local name = B.ResolvedProgram(b); return name == "NPCWork", name end
   B.Haul = {FindSite = function() return SITE end}
+  B.Farm = {StatusOf = function(b) return b.baseWait end}
+  B.Livestock = {StatusOf = function(b) return b.baseWait end}
   B.Persistence = {RecordSoon = function(zz, why) recorded[#recorded + 1] = why end}
   -- the eat and drink calls: one item out of a container, then TellServerRemoved (Routine.lua:2353 / :2589)
   local function takeOne(c)
@@ -659,7 +661,7 @@ expect("I a tab click switches and reads fresh data", clickHit(win.tabStrip, "ta
 drawn = {}
 win.prodView:render()
 expect("I Economy with the chains off: says so, then what comes in and what the benches make", drew("Production chains are off")
-  and not drew("Daily work") and drew("Comes in free") and drew("Made at benches"))
+  and not drew("Daily work") and drew("Comes in free") and drew("Made at benches"), table.concat(drawn, " | "))
 clickHit(win.tabStrip, "tab", "stock")
 drawn = {}
 win.stockView:render()
@@ -853,6 +855,13 @@ local function statusCases()
   mia.st = nil
   r = row("Mia"); chk("no trade and no base job: no job", r.kind == "idle" and r.status == "no job (relaxing)", r.status)
   r = row("Hal"); chk("a base job: working, in its word", r.kind == "working" and r.status == "working: sorting", r.status)
+  mia.program, mia.baseWait = {name = "NPCLivestock"}, "unloaded"
+  r = row("Mia"); chk("animal pen unloaded: off-screen work, never a false needs-you warning", r.kind == "working"
+    and r.status == "off-screen progress: animals keep progressing; the keeper catches up when the pen loads", r.status)
+  mia.program = {name = "NPCFarm"}
+  r = row("Mia"); chk("field unloaded: crops progress and the farmer catches up without King", r.kind == "working"
+    and r.status == "off-screen progress: crops keep growing; the farmer catches up when the field loads", r.status)
+  mia.baseWait = nil
   mia.st, mia.workstation, mia.program, mia.jobBack = "reloading", {}, {name = "NPCRoutine"}, {name = "NPCWork"}
   r = row("Mia"); chk("eating or sleeping: resting", r.kind == "resting" and r.status == "resting: eating or sleeping", r.status)
   mia.program, mia.downed = {name = "NPCWork"}, true

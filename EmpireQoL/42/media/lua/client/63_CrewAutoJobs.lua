@@ -27,7 +27,8 @@
 --   Members with nothing possible keep doing what they do; the console says what would give them work ("build a
 --   reloading bench", "draw a fishing zone"). One summary halo per click, one console line per member.
 --   AUTOMATIC MODE (on by default, EmpireCrewJobs.setAuto / isAuto, saved in the save's ModData): every in-game hour,
---   crew relaxing at a base get the same treatment. Followers and crew told to stay are never touched by it.
+--   crew relaxing or staying at a base get the same treatment. Followers are never touched by it. Use Best jobs' pin
+--   when a specific member must stay on their current assignment; "Stay here" is no longer a hidden permanent job lock.
 --   TRADE WORKERS (30 Nov 2026, night; every pass, click and hourly): every crew member at a base on her standing order
 --   (NPCWork, Auto on, lines, an ingredient crate) first gets her crate restocked from base storage (69_CrewRestock).
 --   Then, when she is not mid-batch, delivering, eating or otherwise busy (the guards above) and NPC Crew's own
@@ -89,7 +90,7 @@ local STORE = "EmpireCrewJobs"
 local PROG_JOB = { NPCWork = "trade", NPCBoil = "trade", NPCHaul = "haul", NPCFarm = "farm", NPCLivestock = "livestock",
                    NPCFish = "fish", NPCForest = "forest", NPCWater = "water" }
 local FREE_CLICK = { NPCCompanion = true, NPCRelax = true, NPCStay = true }   -- no job: follow, relax, stay
-local FREE_AUTO  = { NPCRelax = true }                                       -- the hourly pass: relaxing only
+local FREE_AUTO  = { NPCRelax = true, NPCStay = true }                       -- the hourly pass: every idle body at base
 
 local BENCH = { cooking = "cooking station", chemistry = "chemistry bench", mechanical = "mechanic's bench",
     electronics = "electronics bench", science = "science bench", farming = "farming bench",
@@ -2384,7 +2385,7 @@ local function jobDrop()
     jobOff()
 end
 
--- auto = the hourly pass (relaxing crew only, quiet unless someone got a job). Returns the result, or nil. job: the
+-- auto = the hourly pass (idle crew: relaxing or staying, quiet unless someone got a job). Returns the result, or nil. job: the
 -- hourly pass finishing (its report goes out through here, so whatever wraps this function sees every pass's result).
 -- A click or 82's Give a job while the hourly pass is under way: the pass now does the whole of it, that one stops.
 function M.run(player, auto, job)
@@ -2452,7 +2453,7 @@ local function jobRun(job, now)
 end
 
 -- while King sleeps or the game runs fast (75_CrewWork's sleepy: King asleep, or the true speed multiplier above 1,
--- as NPC Crew's FastForward) the pass runs every CFG.SLEEP_EVERY game hours: a relaxing member waits up to that long
+-- as NPC Crew's FastForward) the pass runs every CFG.SLEEP_EVERY game hours: an idle member waits up to that long
 -- for a job, a trade worker's crate gets its next batches then. Nothing is kept from a skipped hour: each pass looks
 -- at the crew as they are.
 local lastRun = nil
@@ -2517,5 +2518,5 @@ function EmpireQoL_CrewAutoJobs(player) return EmpireCrewJobs.run(player, false)
 function EmpireQoL_CrewAutoJobsToggle(player) return EmpireCrewJobs.toggleAuto(player) end
 
 print("[EmpireQoL] Crew auto jobs loaded: the hourly pass and the Assign button (own trade first, then sorter, farmer,"
-    .. " animal keeper, fisher, forester, water carrier; " .. CFG.MAX_PER_JOB .. " per job), hourly auto for relaxing crew")
+    .. " animal keeper, fisher, forester, water carrier; " .. CFG.MAX_PER_JOB .. " per job), hourly auto for relaxing or staying crew")
 M.OPEN, M.GIVE = OPEN, GIVE

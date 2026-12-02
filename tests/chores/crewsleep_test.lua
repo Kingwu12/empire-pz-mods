@@ -613,7 +613,7 @@ fresh()
 expect("loads: the wraps and the Work areas kind, one console line",
   logHas("[EmpireCrewSleep] the crew go to bed at night, each in a bed of their own: Schedule.Apply, Zones.Set, Zones.KindName,"
     .. " Work areas: Crew quarters") ~= nil, lines[1])
-expect("installs never twice (game start again)", CS.install() == 0 and #J.AREA_KINDS == 8)
+expect("installs never twice (game start again)", CS.install() == 0 and #J.AREA_KINDS == 9)
 expect("Crew quarters is a kind NPC Crew's tool can name", BanditsNPC.Zones.KindName("empire_quarters") == "Crew quarters"
   and BanditsNPC.Zones.KindName("fish") == "Fishing zone")
 for _, k in ipairs({"night", "bench", "kings", "move", "beds", "changes", "window"}) do

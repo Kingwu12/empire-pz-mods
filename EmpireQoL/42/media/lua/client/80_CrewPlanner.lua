@@ -172,11 +172,12 @@ local SPARE = { "farm", "fish", "livestock", "hunting", "forest", "mechanical", 
 -- NPC Crew programs
 local PROG_JOB = { NPCWork = "trade", NPCBoil = "trade", NPCHaul = "haul", NPCFarm = "farm", NPCLivestock = "livestock",
     NPCFish = "fish", NPCForest = "forest", NPCWater = "water" }
-local FREE_WORD = { NPCRelax = "Relaxing" }
--- (2 Dec 2026) told to stay is an order like follow and guard: never planned (63's hourly pass leaves them too)
-local KEPT_WORD = { NPCCompanion = "Following you", NPCGuard = "On guard", NPCStay = "Staying put" }
+local FREE_WORD = { NPCRelax = "Relaxing", NPCStay = "Staying put" }
+-- Follow and guard remain explicit duties. Stay is only a safe idle location; Best jobs' pin is the explicit way to
+-- keep a member where the plan has them, so an old Stay order can no longer strand a worker without a job.
+local KEPT_WORD = { NPCCompanion = "Following you", NPCGuard = "On guard" }
 -- the preview's top line: a kept member's order in one word
-local KEPT_SHORT = { ["Following you"] = "Following", ["On guard"] = "Guard", ["Staying put"] = "Staying",
+local KEPT_SHORT = { ["Following you"] = "Following", ["On guard"] = "Guard",
     ["on a shift plan"] = "Shift plan", ["not yours to command"] = "Not yours" }
 
 -- ---------- small helpers ----------

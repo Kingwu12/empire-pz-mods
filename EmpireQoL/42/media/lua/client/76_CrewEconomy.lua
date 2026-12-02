@@ -1034,6 +1034,7 @@ local BASE_WAIT = {
     },
     NPCFarm = {
         idle = { "done", "done for now: nothing to do in the fields yet" },
+        unloaded = { "working", "off-screen progress: crops keep growing; the farmer catches up when the field loads" },
         nozone = { "needs", "needs you: no field at this base" },
         noway = { "needs", "needs you: can't reach a free spot at the field" },
         foreign = { "needs", "needs you: the field is in another player's base" },
@@ -1048,6 +1049,9 @@ local BASE_WAIT = {
     },
     NPCLivestock = {
         idle = { "done", "done for now: nothing to do for the animals" },
+        -- B42 advances the animals themselves while their cell is unloaded. Minting eggs/milk here would duplicate
+        -- engine output; the keeper collects and services the accumulated state as soon as the pen streams back in.
+        unloaded = { "working", "off-screen progress: animals keep progressing; the keeper catches up when the pen loads" },
         nozone = { "needs", "needs you: no animal zone at this base" },
         noanimals = { "needs", "needs you: no animals in their zone yet" },
         cantreach = { "needs", "needs you: can't reach a water trough" },

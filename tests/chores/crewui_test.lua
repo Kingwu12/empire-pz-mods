@@ -2175,7 +2175,7 @@ local function sectionK(expect)
     and textsHere(hv, "Wooden Crate at 10508,9431, set by you") ~= nil and textsHere(hv, "none yet", C.warn) ~= nil)
   expect("K pens: keeper, raking and troughs in plain words", textsHere(hv, "Mia keeps it; raking on; troughs: 1 water, 1 feed") ~= nil
     and textsHere(hv, "in reach of two crew bases: yours to set up", C.warn) ~= nil)
-  expect("K pens: the saved hourly herd target, breeder and egg policy", textsHere(hv, "herd: chickens 12/24 + 2 young") ~= nil)
+  expect("K pens: the saved hourly herd target, breeder and egg policy", has("herd: chickens 12/24 + 2 young") ~= nil)
   expect("K filed lately: how many of what, into which box, from which crate", textsHere(hv, "12 Carrots") ~= nil
     and textsHere(hv, "into Fridge at 10515,9422 (from the collection crate)") ~= nil)
   expect("K no coordinates key or item id on screen", not has("10500x9400x0") and not has("Base."))

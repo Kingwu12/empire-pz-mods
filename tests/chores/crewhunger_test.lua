@@ -112,6 +112,9 @@ local function npc(name, o)
   for k, v in pairs(o or {}) do b[k] = v end
   local z = {brain = b, inv = box()}
   function z.getInventory(self) return self.inv end
+  function z.getX() return 10 end
+  function z.getY() return 11 end
+  function z.getZ() return 0 end
   CREW[#CREW + 1] = {b = b, z = z}
   return b, z
 end
@@ -184,6 +187,26 @@ local function newNPC()
   end}
   local R = {}
   B.Routine = R
+  R.NeedSpots = {{need = "fatigue"}, {need = "hunger"}, {need = "thirst"}}
+  function R.MaybeStart(z)
+    local b = BanditBrain.Get(z)
+    if b.program and b.program.name == "NPCRoutine" then return false end
+    if b.routineTask then return false end
+    for _, e in ipairs(R.NeedSpots) do
+      if (b.needs[e.need] or 0) >= B.Needs.GetCritical() then
+        b.routineTask = {need = e.need, spotKey = (e.need == "hunger") and "food" or e.need,
+          spot = {x = 20, y = 20, z = 0}}
+        b.program = {name = "NPCRoutine", stage = "Prepare"}
+        return true
+      end
+    end
+    return false
+  end
+  ZombiePrograms = {NPCRoutine = {}}
+  function ZombiePrograms.NPCRoutine.Main(z)
+    local b = BanditBrain.Get(z)
+    return b.routineTask and b.routineTask.need or "none"
+  end
   function R.FoodInInventory(z)
     for _, it in ipairs(z.inv.items) do if it.class == "Food" and B.FoodRules.MayEat(it) then return it end end
     return nil
@@ -354,6 +377,36 @@ do
   local ok = pcall(BanditsNPC.Needs.Update, z, 1)
   expect("1 an error inside NPC Crew's Update: passed on, Rate.hunger put back", not ok and BanditsNPC.Needs.Rate.hunger == 1.2)
 end
+
+-- NPC Crew checks fatigue first; Empire changes that only at the starvation guardrail.
+boot()
+local bPr, zPr = npc("Priority", {needs = {hunger = 84, fatigue = 90, thirst = 0}})
+BanditsNPC.Routine.MaybeStart(zPr)
+expect("1 below the guardrail: NPC Crew's ordinary fatigue-first order stays", bPr.routineTask.need == "fatigue")
+boot()
+bPr, zPr = npc("Priority", {needs = {hunger = 85, fatigue = 90, thirst = 0}})
+BanditsNPC.Routine.MaybeStart(zPr)
+expect("1 at the guardrail: hunger is tried before fatigue", bPr.routineTask.need == "hunger"
+  and BanditsNPC.Routine.NeedSpots[1].need == "fatigue")
+boot()
+bPr, zPr = npc("Priority", {needs = {hunger = 95, fatigue = 95, thirst = 0},
+  routineTask = {need = "fatigue", spotKey = "bed"}, program = {name = "NPCRoutine", stage = "Walk"}})
+zPr.inv:AddItem(food("Base.CannedBeans", 560, -0.25))
+local took = BanditsNPC.Routine.MaybeStart(zPr)
+expect("1 already going to bed while starving: carried food replaces the fatigue routine", took == true
+  and bPr.routineTask.need == "hunger" and bPr.routineTask.spotKey == "self" and bPr.program.stage == "Prepare")
+boot()
+bPr, zPr = npc("Priority", {needs = {hunger = 95, fatigue = 95, thirst = 0},
+  routineTask = {need = "fatigue", spotKey = "bed"}, program = {name = "NPCRoutine", stage = "Walk"}})
+took = BanditsNPC.Routine.MaybeStart(zPr)
+expect("1 no food available: the current fatigue routine is not destroyed", took == false and bPr.routineTask.need == "fatigue")
+boot()
+bPr, zPr = npc("Priority", {needs = {hunger = 95, fatigue = 95, thirst = 0},
+  routineTask = {need = "fatigue", spotKey = "bed"}, program = {name = "NPCRoutine", stage = "Walk"}})
+zPr.inv:AddItem(food("Base.CannedBeans", 560, -0.25))
+local ranNeed = ZombiePrograms.NPCRoutine.Main(zPr)
+expect("1 a saved fatigue routine already in progress: routine entry heals it to hunger", ranNeed == "hunger"
+  and bPr.routineTask.need == "hunger")
 
 -- =========================== 2. a meal from the bag ===========================
 boot()
@@ -725,6 +778,21 @@ end
 expect("L the probes pass unmutated", near(riseWith(nil, 2.5), 70))
 expect("L mutation: NeedsRateMult not divided out -> the 2.5 check fails",
   not near(riseWith(mutate("R.hunger = M.HOUR / (M.needsMult() * affinity(b))", "R.hunger = M.HOUR / affinity(b)"), 2.5), 70))
+local function priorityWith(src, saved)
+  boot({src = src})
+  local b, z = npc("Priority", {needs = {hunger = 95, fatigue = 95, thirst = 0}})
+  if saved then
+    b.routineTask, b.program = {need = "fatigue", spotKey = "bed"}, {name = "NPCRoutine", stage = "Walk"}
+    z.inv:AddItem(food("Base.CannedBeans", 560, -0.25))
+    ZombiePrograms.NPCRoutine.Main(z)
+  else BanditsNPC.Routine.MaybeStart(z) end
+  return b.routineTask and b.routineTask.need
+end
+expect("L the starvation-priority probes pass unmutated", priorityWith(nil, false) == "hunger" and priorityWith(nil, true) == "hunger")
+expect("L mutation: the starvation guardrail never opens -> fatigue wins",
+  priorityWith(mutate("STARVE_FIRST = 85", "STARVE_FIRST = 101"), false) == "fatigue")
+expect("L mutation: saved routines are not healed at entry -> fatigue remains",
+  priorityWith(mutate("\"Main\", M.wrapRoutineMain)", "\"Main\", function(orig) return orig end)"), true) == "fatigue")
 local function bagWith(src)
   boot({src = src})
   local b, z = npc("Cal")

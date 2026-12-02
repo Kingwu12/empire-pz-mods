@@ -16,8 +16,8 @@
 -- economy window and NPC Crew's own windows) while a pin keeps them, no second one on a job without a need (King's two
 -- foresters; food short, logs short), the to-do lines (farm field, forest area, furnace, ...), apply through assignOne
 -- (one halo, trade leavers first, the bench handed over), the morning re-plan (one move a day at most, never a pinned
--- or hand-given member), away, unwell and asleep members marked and applied later, following, guard and Stay never
--- moved, the preview laid out without overlaps at several sizes and text sizes (2x font too), no she/her in what a
+-- or hand-given member), away, unwell and asleep members marked and applied later, following and guard never moved,
+-- Stay treated as idle (only a pin locks a placement), the preview laid out without overlaps at several sizes and text sizes (2x font too), no she/her in what a
 -- player reads, and a mutation of each key rule caught. Also (2 Dec 2026) one food-days figure: the real 76 and 78
 -- reloaded at the end, and the Economy tab's header, its Food lasts tile, the Hands off food line and the plan's "Food
 -- lasts N days" all read 76's foodDays from one state.
@@ -983,11 +983,11 @@ function SC.away()
   return ok
 end
 
--- 10. never planned: following the player, on guard, told to stay, on a shift plan
+-- 10. never planned: following the player, on guard and on a shift plan. Stay is idle and gets planned.
 function SC.kept()
   local ok = true
   reset()
-  local S = site(100, 100, with(FIELDS))
+  local S = site(100, 100, with(FIELDS, FISH))
   WS.on = false
   npc("Yan", {site = S, prog = "NPCCompanion", skills = {farming = 9}})
   npc("Zed", {site = S, prog = "NPCFarm", sched = true})
@@ -997,11 +997,11 @@ function SC.kept()
   ok = chk("10 following the player and on a shift plan: shown, never planned", row(p, "Yan").changed == false
     and row(p, "Yan").state == "kept" and row(p, "Yan").nowWord == "Following you" and row(p, "Zed").state == "kept"
     and tostring(row(p, "Zed").note):find("on a shift plan", 1, true) ~= nil, rowsText(p)) and ok
-  ok = chk("10 told to stay and on guard: shown, never planned", row(p, "Sal").state == "kept" and row(p, "Sal").changed == false
-    and row(p, "Sal").keptWord == "Staying put" and row(p, "Gus").state == "kept" and row(p, "Gus").keptWord == "On guard", rowsText(p)) and ok
+  ok = chk("10 told to stay is idle and planned; guard remains an explicit duty", row(p, "Sal").state ~= "kept" and row(p, "Sal").changed == true
+    and row(p, "Sal").nowWord == "Staying put" and row(p, "Gus").state == "kept" and row(p, "Gus").keptWord == "On guard", rowsText(p)) and ok
   assigned = {}
   PL.apply(PLAYER, p)
-  ok = chk("10 Assign all never touches them", #assigned == 0 and prog(sal) == "NPCStay" and prog(gus) == "NPCGuard",
+  ok = chk("10 Assign all gives the staying member work and never touches the guard", #assigned == 1 and prog(sal) ~= "NPCStay" and prog(gus) == "NPCGuard",
     table.concat(assigned, ",")) and ok
   return ok
 end
@@ -1304,8 +1304,8 @@ function SC.ui()
       end
     end
   end
-  ok = chk("U no change: quiet rows (not lit) under 'No change', kept here, staying put and on guard said",
-    drew("No change (") ~= nil and quiet >= 3 and not lit and drew("kept here") ~= nil and drew("Staying put") ~= nil
+  ok = chk("U no change: quiet rows (not lit) under 'No change', kept here and on guard said",
+    drew("No change (") ~= nil and quiet >= 2 and not lit and drew("kept here") ~= nil
     and drew("On guard") ~= nil, quiet .. " quiet rows") and ok
   -- the counts by area on one line when the body font fits them there (one line reads fastest)
   local chipY, chipN = {}, 0
@@ -1490,7 +1490,7 @@ local MUTANTS = {
   {"pending never retried", "away", {{"    retryPending(player)\n    local d = store()", "    local d = store()"}}},
   {"kept members planned", "kept", {{"if m.kept or m.pinned then return false end", "if m.pinned then return false end"},
     {"    if m.kept then\n        r.job, r.jobWord, r.changed, r.state = m.cur, nowWord(m), false, \"kept\"", "    if false then\n        r.job, r.jobWord, r.changed, r.state = m.cur, nowWord(m), false, \"kept\""}}},
-  {"told to stay counts as free", "kept", {{"local FREE_WORD = { NPCRelax = \"Relaxing\" }", "local FREE_WORD = { NPCRelax = \"Relaxing\", NPCStay = \"Staying put\" }"}}},
+  {"told to stay is protected as an old permanent order", "kept", {{"local FREE_WORD = { NPCRelax = \"Relaxing\", NPCStay = \"Staying put\" }", "local FREE_WORD = { NPCRelax = \"Relaxing\" }"}}},
   {"a sleeper moved at once (woken for it)", "asleep", {{"    local why = asleepNow(z, brain)\n    if why then return why end\n", ""}}},
   {"a sleeper's row not marked", "asleep", {{"        elseif m.asleep then r.state, r.note = \"asleep\", \"asleep until 6:00\" end", "        end"}}},
   {"a sleeper on 81's night plan counts as on a shift plan", "asleep",
