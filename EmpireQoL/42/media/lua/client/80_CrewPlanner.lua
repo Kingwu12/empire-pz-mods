@@ -42,8 +42,8 @@
 --   FIT: each slot takes the member who fits it best: NPC Crew's own skill for base jobs (Skills.LevelRO) and
 --   +PROF_BONUS when the profession matches (a Farmer on the fields); for trades 75's trade level (its record, else
 --   SKILL_FIT when the old job fits, else SKILL_START) and +PROF_BONUS for the same profession.
---   NEVER MOVED: anyone following the player, on guard, told to stay (NPC Crew's Stay), on a shift plan or not ours to
---   command, and anyone King keeps (below). Away (not loaded), outside the base area, unwell or asleep crew are planned,
+--   NEVER MOVED: anyone following the player, on guard, on a shift plan or not ours to command, and anyone King keeps
+--   (below). Stay is an idle location and is planned normally. Away (not loaded), outside the base area, unwell or asleep crew are planned,
 --   and applied when back, well or up (81_CrewSleep's night plan: 22:00 to 6:00).
 --   KEEP (a pin): a click on a name in the preview keeps that member where they are (ModData EmpireCrewPlanner.pin[uid]),
 --   until the next click or until they go back to relaxing. Only a pin stops Assign all.
@@ -1228,7 +1228,7 @@ local function rowOf(P, B, m)
         r.need, r.act = s and s.need, s and s.act
         if not r.ready then r.state, r.note = "waits", "waits for you: " .. shortNeed(r.need)
         elseif m.away or not m.atBase then r.state, r.note = "away", "starts when back"
-        elseif m.unwell then r.state, r.note = "unwell", "starts when well"
+        elseif m.unwell then r.state, r.note = "unwell", "starts when well: " .. tostring(m.unwell)
         elseif m.asleep then r.state, r.note = "asleep", "asleep until 6:00" end
         -- a clear gain (the morning re-plan moves only these): an idle member, food short, or SWAP_GAIN levels (and,
         -- set in the plan, leaving a job that has more workers now than it needs)
@@ -1557,7 +1557,7 @@ end
 local function applyRow(a, d, player, r)
     if r.state == "waits" then pend(d, r, "waits for you"); return nil, "waits for you: " .. shortNeed(r.need) end
     if r.state == "away" then pend(d, r, "starts when back"); return nil, "starts when back" end
-    if r.state == "unwell" then pend(d, r, "starts when well"); return nil, "starts when well" end
+    if r.state == "unwell" then pend(d, r, tostring(r.note or "starts when well")); return nil, tostring(r.note or "starts when well") end
     local z, b = findLive(a, r.uid)
     if not b then return false, "not in the crew any more" end
     if not z then pend(d, r, "starts when back"); return nil, "starts when back" end

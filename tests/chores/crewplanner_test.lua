@@ -965,7 +965,7 @@ function SC.away()
   local p = PL.plan(PLAYER)
   ok = chk("9 out of the base area: planned and marked 'starts when back'", job(p, "Wes") == "farm" and row(p, "Wes").state == "away"
     and row(p, "Wes").note == "starts when back", rowsText(p)) and ok
-  ok = chk("9 unwell: planned and marked 'starts when well'", job(p, "Xia") == "forest" and row(p, "Xia").note == "starts when well",
+  ok = chk("9 unwell: planned and says why", job(p, "Xia") == "forest" and row(p, "Xia").note == "starts when well: starving",
     rowsText(p)) and ok
   assigned = {}
   local res = PL.apply(PLAYER, p)
@@ -1315,6 +1315,12 @@ function SC.ui()
   local nY = 0
   for _ in pairs(chipY) do nY = nY + 1 end
   ok = chk("U the counts by area stay on one line when a smaller font fits them", chipN >= 6 and nY == 1, chipN .. " chips on " .. nY .. " lines") and ok
+  local smallerOne = false
+  for w = 200, winB.head.width do
+    local _, chipRows, chipFont = winB.head:chips(w)
+    if chipRows == 1 and chipFont == winB.m.F then smallerOne = true; break end
+  end
+  ok = chk("U the header tries the smaller font before accepting two chip rows", smallerOne) and ok
   winB:close()
   -- text follows the game's size
   local winL = openPreview("Large", 1280, 800, todoScene)
