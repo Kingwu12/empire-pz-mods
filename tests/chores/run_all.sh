@@ -47,6 +47,7 @@ run craftbatch  $Q/44_CraftFromBase.lua tests/chores/craftbatch_test.lua
 run buildpanel  $Q/44_CraftFromBase.lua tests/chores/buildpanel_test.lua $Q/31_BaseCache.lua
 run recovery    EmpireNPC/media/lua/client/13_Recovery.lua tests/chores/recovery_test.lua
 run deathrescue $Q/51_DeathRecovery.lua tests/chores/deathrecovery_test.lua
+run deathgear   $Q/51_DeathRecovery.lua tests/chores/deathgear_test.lua
 run furniture $Q/43_FurnitureClear.lua tests/chores/furniture_test.lua
 run deleteitem $Q/37_DeleteItem.lua tests/chores/deleteitem_test.lua
 run placeheavy $Q/55_PlaceHeavy.lua tests/chores/placeheavy_test.lua

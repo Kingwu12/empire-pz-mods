@@ -1,8 +1,10 @@
 -- Empire QoL :: one-use player death rescue.
 --
--- This is deliberately synchronous. A repaired character must not spend even one gameplay
--- tick at the death site: recover player-body gear, remove nearby vanilla zombies, teleport
--- home, heal, save, and consume the external request before control returns to the game.
+-- The original full rescue is deliberately synchronous. A repaired character must not spend even one gameplay
+-- tick at the death site: recover player-body gear, remove nearby vanilla zombies, teleport home, heal, save, and
+-- consume the external request before control returns to the game. A gear-only retry is asynchronous because the
+-- saved reanimated player is added to the world only after its death chunk streams in; the player stays invisible,
+-- invulnerable and at the saved reanimated coordinate until that happens, then returns home in the same tick.
 -- With no armed Zomboid/Lua/EmpireDeathRecovery.txt request this file does no ongoing work.
 
 EmpireDeathRecovery = EmpireDeathRecovery or {}
@@ -235,7 +237,141 @@ local function homePoint(request)
     return nil
 end
 
-local function fail(reason)
+-- ---------- gear-only retry for a saved reanimated player ----------
+-- A player who quits just after dying is commonly stored in reanimated.bin, not as an IsoDeadBody. The original
+-- rescue searched only 20 tiles around the spawning character before the death chunk had necessarily streamed in.
+-- mode=gear teleports under protection to the coordinate read from reanimated.bin by the external recovery helper,
+-- waits for that exact named reanimated player to materialise, takes its whole inventory, and returns home.
+local fail, gearTick
+local gearWorker = false
+
+local function stopGearWorker()
+    if not gearWorker then return end
+    gearWorker = false
+    pcall(function() Events.OnTick.Remove(gearTick) end)
+end
+
+local function restoreProtection(g)
+    if not g then return end
+    pcall(function() g.player:setInvisible(g.wasInvisible == true) end)
+    pcall(function() g.player:setGodMod(g.wasGod == true) end)
+end
+
+local function findSavedPlayerZombie(g)
+    local zombies = getCell():getZombieList()
+    local wanted = compactName(g.request.player)
+    local nearest, nearestD2 = nil, nil
+    local radius = math.max(20, math.min(500, tonumber(g.request.searchRadius) or 160))
+    for i = 0, zombies:size() - 1 do
+        local zombie = zombies:get(i)
+        if isReanimatedPlayer(zombie) then
+            local name = compactName(playerName(zombie))
+            if wanted ~= "" and name == wanted then return zombie end
+            -- Only use position as a fallback when this build exposes no descriptor name. A named old player
+            -- zombie near Glen's death tile belongs to somebody else and must never be looted by this recovery.
+            if name == "" then
+                local ok, d2 = pcall(function()
+                    local dx, dy = zombie:getX() - g.deathX, zombie:getY() - g.deathY
+                    return dx * dx + dy * dy
+                end)
+                if ok and d2 <= radius * radius and (nearestD2 == nil or d2 < nearestD2) then
+                    nearest, nearestD2 = zombie, d2
+                end
+            end
+        end
+    end
+    return nearest
+end
+
+local function finishGear(g, zombie)
+    local ok, count, moveErr = moveContainer(zombie:getInventory(), g.player:getInventory())
+    if not ok then
+        print("[EmpireDeathRecovery] gear retry warning: " .. tostring(moveErr))
+        return false
+    end
+
+    -- Empty and detach only the recovered player zombie. Clearing the flag first keeps it out of the next
+    -- reanimated-player save even on builds where removeFromWorld alone leaves the Java registry entry behind.
+    pcall(function() zombie:setReanimatedPlayer(false) end)
+    pcall(function() zombie:removeFromWorld() end)
+    pcall(function() zombie:removeFromSquare() end)
+
+    local home = homePoint(g.request)
+    if not home then return false end
+    local moved, moveHomeErr = pcall(function() g.player:teleportTo(home.x, home.y, home.z) end)
+    if not moved then
+        print("[EmpireDeathRecovery] gear retry home warning: " .. tostring(moveHomeErr))
+        return false
+    end
+    local healed, healErr = heal(g.player)
+    if not healed then
+        print("[EmpireDeathRecovery] gear retry heal warning: " .. tostring(healErr))
+        return false
+    end
+    pcall(function() g.player:getInventory():setDrawDirty(true) end)
+    pcall(function() g.player:getModData().empireDeathRecoveryToken = g.request.token end)
+    restoreProtection(g)
+    local saved, saveErr = pcall(function() g.player:save() end)
+    if not saved then
+        print("[EmpireDeathRecovery] gear retry save warning: " .. tostring(saveErr))
+        return false
+    end
+    local marked = writeStatus(g.request, "used")
+    print(string.format("[EmpireDeathRecovery] GEAR COMPLETE player=%s source=%s items=%d zombie=%.1f,%.1f,%.0f home=%.1f,%.1f,%.0f%s",
+        playerName(g.player), playerName(zombie), count, zombie:getX(), zombie:getY(), zombie:getZ(),
+        home.x, home.y, home.z, marked and "" or " marker-retry-needed"))
+    return marked
+end
+
+local function abortGear(g, reason)
+    local home = homePoint(g.request)
+    if home then pcall(function() g.player:teleportTo(home.x, home.y, home.z) end) end
+    heal(g.player)
+    restoreProtection(g)
+    R.pendingGear = nil
+    stopGearWorker()
+    print("[EmpireDeathRecovery] GEAR FAILED; request remains armed: " .. tostring(reason))
+end
+
+gearTick = function()
+    local g = R.pendingGear
+    if not g then stopGearWorker(); return end
+    g.ticks = g.ticks + 1
+    if g.ticks % 60 == 0 then heal(g.player) end
+    local zombie = findSavedPlayerZombie(g)
+    if zombie then
+        R.pendingGear = nil
+        stopGearWorker()
+        if not finishGear(g, zombie) then abortGear(g, "could not finish recovered zombie transfer") end
+        return
+    end
+    if g.ticks >= g.maxTicks then abortGear(g, "named reanimated player did not stream in") end
+end
+
+local function startGearRecovery(player, request)
+    if R.pendingGear then return false end
+    local deathX, deathY = tonumber(request.deathX), tonumber(request.deathY)
+    if not (deathX and deathY) then return fail("gear retry has no reanimated coordinate") end
+
+    local wasGod, wasInvisible = false, false
+    pcall(function() wasGod = player:isGodMod() end)
+    pcall(function() wasInvisible = player:isInvisible() end)
+    local healed, healErr = heal(player)
+    if not healed then return fail("gear retry initial heal: " .. tostring(healErr)) end
+    local deathZ = tonumber(request.deathZ) or 0
+    local moved, moveErr = pcall(function() player:teleportTo(deathX, deathY, deathZ) end)
+    if not moved then restoreProtection({player = player, wasGod = wasGod, wasInvisible = wasInvisible}); return fail("gear retry teleport: " .. tostring(moveErr)) end
+
+    R.pendingGear = { player = player, request = request, deathX = deathX, deathY = deathY, deathZ = deathZ,
+        wasGod = wasGod, wasInvisible = wasInvisible, ticks = 0,
+        maxTicks = math.max(300, math.min(7200, tonumber(request.maxTicks) or 3600)) }
+    if not gearWorker then gearWorker = true; Events.OnTick.Add(gearTick) end
+    print(string.format("[EmpireDeathRecovery] GEAR SEARCH player=%s at %.1f,%.1f,%.0f",
+        playerName(player), deathX, deathY, deathZ))
+    return true
+end
+
+fail = function(reason)
     print("[EmpireDeathRecovery] FAILED; request remains armed: " .. tostring(reason))
     return false
 end
@@ -251,6 +387,8 @@ function R.arm(player)
         writeStatus(request, "used")
         return false
     end
+
+    if request.mode == "gear" then return startGearRecovery(player, request) end
 
     local wasGod, wasInvisible = false, false
     pcall(function() wasGod = player:isGodMod() end)
