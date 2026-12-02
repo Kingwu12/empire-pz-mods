@@ -449,6 +449,18 @@ local PTS = 10 * 0.66 * 1.15   -- skill 1, wellbeing 1.15 (fed, rested, own bed,
 -- =========================== A. load, the lines, the switch ===========================
 boot()
 local PR = Prod.Recipes
+local orphan = cont("crate", 6090, 5230)
+orphan.parent = nil
+local realPcall, caught = pcall, 0
+pcall = function(fn, ...)
+  local ok, a, b, c, d = realPcall(fn, ...)
+  if not ok then caught = caught + 1 end
+  return ok, a, b, c, d
+end
+local orphanKey = M.contKey(orphan)
+pcall = realPcall
+expect("A an unloaded container with no parent is skipped without throwing a caught Lua exception", orphanKey == nil and caught == 0,
+  "key " .. tostring(orphanKey) .. ", caught " .. caught)
 local cut = byName(PR.smithing, "Cut Small Sheets")
 expect("A load: console line for the pipeline lines", lastLine("Crew pipelines: added") ~= nil and lastLine("Crew pipelines: added"):find("switch: Empire menu", 1, true) ~= nil, lastLine("Crew pipelines"))
 expect("A pipelines ON by default", M.pipelinesOn() == true)

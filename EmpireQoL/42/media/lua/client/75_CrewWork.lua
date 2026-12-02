@@ -1037,21 +1037,30 @@ local function player0() local p = nil; pcall(function() p = getSpecificPlayer(0
 -- the key container marks are saved under (NPC Crew's crate address when it has one, else the square and type), and
 -- where the container stands (x, y, z; nil when neither is known)
 local function contAt(c)
+    if not c then return nil, nil, nil, nil end
     local k, x, y, z = nil, nil, nil, nil
-    pcall(function()
-        local St = BanditsNPC.Storage
-        local ad = St.AddressOf(c)
-        if type(ad) == "table" and ad.x ~= nil then
-            k = St.BinKey(ad.x, ad.y, ad.z or 0, ad.idx or 1)
-            x, y, z = tonumber(ad.x), tonumber(ad.y), tonumber(ad.z) or 0
-        end
-    end)
+    local St = type(BanditsNPC) == "table" and BanditsNPC.Storage or nil
+    if type(St) == "table" and type(St.AddressOf) == "function" and type(St.BinKey) == "function" then
+        pcall(function()
+            local ad = St.AddressOf(c)
+            if type(ad) == "table" and ad.x ~= nil then
+                k = St.BinKey(ad.x, ad.y, ad.z or 0, ad.idx or 1)
+                x, y, z = tonumber(ad.x), tonumber(ad.y), tonumber(ad.z) or 0
+            end
+        end)
+    end
     if k then return k, x, y, z end
-    pcall(function()
-        local sq = c:getParent():getSquare()
-        x, y, z = sq:getX(), sq:getY(), sq:getZ()
-        k = x .. ":" .. y .. ":" .. z .. ":" .. tostring(c:getType())
-    end)
+
+    -- Containers can outlive their world object for a moment while the game unloads or removes it. Calling
+    -- c:getParent():getSquare() in one expression used to throw inside pcall for every such orphan. Kahlua still writes
+    -- caught exceptions (and their full stack) to console.txt, so a busy base could repeat the same expensive error many
+    -- times per frame. A missing parent/square is ordinary transient state: skip it without throwing.
+    local parent = c:getParent()
+    if not parent then return nil, nil, nil, nil end
+    local sq = parent:getSquare()
+    if not sq then return nil, nil, nil, nil end
+    x, y, z = sq:getX(), sq:getY(), sq:getZ()
+    k = x .. ":" .. y .. ":" .. z .. ":" .. tostring(c:getType())
     return k, x, y, z
 end
 local function contKey(c) return (contAt(c)) end
