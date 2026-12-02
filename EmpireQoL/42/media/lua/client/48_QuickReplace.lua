@@ -1,5 +1,5 @@
 -- EmpireQoL :: 48_QuickReplace.lua -- one-click part replacement from base spares
--- Right-click vehicle -> "Empire: Quick replace from base spares".
+-- Replacement stage plus the one player-facing "Quick fix vehicle" action.
 -- Vanilla only lets you REPAIR parts that have fixing recipes; destroyed (0%)
 -- and recipe-less parts are replace-only. This sweeps every part and, when a
 -- better spare exists in base storage, swaps it in via the vanilla flows
@@ -246,9 +246,23 @@ end
 -- action queue drains hand off to QuickRepair's multi-pass to top up
 -- everything patchable. Red parts that stay red afterwards mean "no spare in
 -- base" -- QuickReplace names each one in its skip line.
+local activeFix = {}
 local function fixVehicle(playerObj, vehicle)
-    print("[EmpireQoL] FixVehicle: stage 1 = replace from spares, stage 2 = repair passes")
-    quickReplace(playerObj, vehicle)
+    if not playerObj or not vehicle then return end
+    if activeFix[playerObj] then
+        pcall(function()
+            HaloTextHelper.addTextWithArrow(playerObj, "Quick fix vehicle is already running", "[br/]", false, HaloTextHelper.getColorWhite())
+        end)
+        return
+    end
+    activeFix[playerObj] = vehicle
+    print("[EmpireQoL] QuickFixVehicle: stage 1 = replace from spares, stage 2 = repair passes")
+    local replaceOK, replaceErr = pcall(quickReplace, playerObj, vehicle)
+    if not replaceOK then
+        activeFix[playerObj] = nil
+        print("[EmpireQoL] QuickFixVehicle replace stage failed: " .. tostring(replaceErr))
+        return
+    end
     local ticks = 0
     local watcher
     watcher = function()
@@ -261,9 +275,22 @@ local function fixVehicle(playerObj, vehicle)
         end)
         if empty then
             Events.OnTick.Remove(watcher)
-            print("[EmpireQoL] FixVehicle: replace queue drained -> repair passes")
+            print("[EmpireQoL] QuickFixVehicle: replace queue drained -> repair passes")
             if EmpireQoL_QuickRepair then
-                pcall(EmpireQoL_QuickRepair, playerObj, vehicle)
+                local repairOK, repairErr = pcall(EmpireQoL_QuickRepair, playerObj, vehicle, 1, {
+                    blocked = {},
+                    onDone = function()
+                        activeFix[playerObj] = nil
+                        print("[EmpireQoL] QuickFixVehicle: complete")
+                    end,
+                })
+                if not repairOK then
+                    activeFix[playerObj] = nil
+                    print("[EmpireQoL] QuickFixVehicle repair stage failed: " .. tostring(repairErr))
+                end
+            else
+                activeFix[playerObj] = nil
+                print("[EmpireQoL] QuickFixVehicle repair stage unavailable")
             end
         end
     end
@@ -287,9 +314,8 @@ Events.OnFillWorldObjectContextMenu.Add(function(playerNum, context, worldobject
         local reader = EmpireQoL_BaseContainersCached or EmpireQoL_BaseContainers
         pcall(function() src = reader(player) end)
         if not src or #src == 0 then return end
-        context:addOption("Empire: FIX vehicle (replace + repair)", player, fixVehicle, veh)
-        context:addOption("Empire: Quick replace from base spares", player, quickReplace, veh)
+        context:addOption("Empire: Quick fix vehicle", player, fixVehicle, veh)
     end)
 end)
 
-print("[EmpireQoL] QuickReplace loaded: right-click vehicle -> swap wrecked/missing parts for the best spares in base")
+print("[EmpireQoL] QuickFixVehicle loaded: one action replaces wrecked/missing parts, then repairs the rest from base")

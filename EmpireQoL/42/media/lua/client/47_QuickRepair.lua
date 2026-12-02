@@ -1,5 +1,8 @@
 -- EmpireQoL :: 47_QuickRepair.lua -- one-click vehicle repair from base stock
--- Right-click a vehicle at base -> "Empire: Quick repair from base".
+-- Internal repair stage for 48_QuickReplace's single player-facing
+-- "Quick fix vehicle" action.  Repair and replacement are deliberately not
+-- exposed as separate menu choices: the player asked to fix a vehicle, not to
+-- choose between two implementation taxonomies.
 -- For every damaged repairable part: score every valid fixer by PREDICTED
 -- CONDITION GAIN (FixingManager.getCondRepaired -- the exact number the vanilla
 -- tooltip shows as "Potential repair"), so Fix-a-Flat beats duct tape on a tire
@@ -135,26 +138,75 @@ local function moveItem(got, c, playerInv)
     local from = got:getContainer() or c   -- the bag or shelf it really sits in
     from:Remove(got)
     playerInv:addItem(got)
+    return from
 end
 
 -- move one base item onto the player; returns the uses it brought
-local function takeItem(s, got, c, playerInv, ft, fetched)
-    if not pcall(moveItem, got, c, playerInv) then return 0 end
-    if EmpireAutoChores and EmpireAutoChores.hold then pcall(EmpireAutoChores.hold, got) end   -- taken from base: the auto sort leaves it on you
+local function takeItem(s, got, c, playerInv, ft, fetched, moves)
+    local ok, from = pcall(moveItem, got, c, playerInv)
+    if not ok then return 0 end
     local u = usesOf(got)
     if ft and s.uses[ft] then s.uses[ft] = s.uses[ft] - u end
     s.moved = true
     local nm = ft or "item"
     pcall(function() nm = got:getDisplayName() end)
     fetched[#fetched + 1] = nm
+    if moves then
+        moves[#moves + 1] = { it = got, from = from, ft = ft, uses = u, fetchedIndex = #fetched }
+    end
     return u
+end
+
+-- A fetch is not a commitment. If the action constructor, the VRO menu, or
+-- the final queue call refuses the repair, put every item moved for that
+-- attempt back on its exact shelf/bag. This is the important invariant:
+-- storage only changes after a real repair action exists in the queue.
+local function restoreMoves(R, first)
+    local restored = 0
+    for i = #R.moves, first, -1 do
+        local m = R.moves[i]
+        local movedBack = false
+        local ok = pcall(function()
+            local current = m.it:getContainer()
+            if current == m.from then
+                movedBack = true
+            elseif current == R.inv then
+                R.inv:Remove(m.it)
+                m.from:addItem(m.it)
+                movedBack = true
+            end
+        end)
+        if ok and movedBack then
+            restored = restored + 1
+            if m.ft and R.s.uses[m.ft] ~= nil then R.s.uses[m.ft] = R.s.uses[m.ft] + m.uses end
+        else
+            print("[EmpireQoL] QuickRepair rollback could not return " .. tostring(m.ft or m.it) .. " to its source container")
+        end
+        if m.fetchedIndex then table.remove(R.fetched, m.fetchedIndex) end
+        table.remove(R.moves, i)
+    end
+    return restored
+end
+
+local function holdMoves(R, first)
+    if not (EmpireAutoChores and EmpireAutoChores.hold) then return end
+    for i = first, #R.moves do pcall(EmpireAutoChores.hold, R.moves[i].it) end
+end
+
+local function queueSize(playerObj)
+    local n = 0
+    pcall(function()
+        local q = ISTimedActionQueue.getTimedActionQueue(playerObj)
+        if q and q.queue then n = #q.queue end
+    end)
+    return n
 end
 
 -- pull from base until the player carries `need` uses of ft (items with uses left only). The items
 -- are picked first and moved only when together they cover the need (nothing half-moved). The
 -- reserve is checked by the callers in uses CONSUMED: what is left in a taken bottle rides back to
 -- base with the next sort, so one 10-use bottle may pay a 2-use fix.
-local function pullUses(s, playerInv, ft, need, fetched)
+local function pullUses(s, playerInv, ft, need, fetched, moves)
     local have = carriedUses(playerInv, ft)
     if have >= need then return true end
     local picks, chosen = {}, {}
@@ -176,13 +228,13 @@ local function pullUses(s, playerInv, ft, need, fetched)
     if have < need and widen(s, ft) then pick() end
     if have < need then return false end
     for _, p in ipairs(picks) do
-        if takeItem(s, p.it, p.c, playerInv, ft, fetched) <= 0 then return false end
+        if takeItem(s, p.it, p.c, playerInv, ft, fetched, moves) <= 0 then return false end
     end
     return true
 end
 
 -- one tool or global item: a single carried item with `need` uses is enough, else fetch one
-local function pullOneWith(s, playerInv, ft, need, fetched)
+local function pullOneWith(s, playerInv, ft, need, fetched, moves)
     local pred = atLeastUses(need or 1)
     local carried = nil
     pcall(function() carried = playerInv:getFirstTypeEvalRecurse(ft, pred) end)
@@ -191,7 +243,7 @@ local function pullOneWith(s, playerInv, ft, need, fetched)
         for _, c in ipairs(stockConts(s, ft)) do
             local got = nil
             pcall(function() got = c:getFirstTypeEvalRecurse(ft, pred) end)
-            if got then return takeItem(s, got, c, playerInv, ft, fetched) > 0 end
+            if got then return takeItem(s, got, c, playerInv, ft, fetched, moves) > 0 end
         end
         if not widen(s, ft) then break end   -- cached base: then look in every container
     end
@@ -265,7 +317,7 @@ end
 local function firstTagIn(c, tg, pred) return c:getFirstTagEvalRecurse(tg, pred) end
 
 -- one item carrying the tag (with `need` uses when it is a drainable): carried, else from base
-local function vroPullByTag(s, playerInv, tagName, fetched, need)
+local function vroPullByTag(s, playerInv, tagName, fetched, moves, need)
     local tg = vroTagObj(tagName)
     if not tg then return false end
     local pred = need and need > 1 and atLeastUses(need) or usableTool
@@ -274,25 +326,25 @@ local function vroPullByTag(s, playerInv, tagName, fetched, need)
     if carried then return true end
     for _, c in ipairs(s.all) do
         local ok, got = pcall(firstTagIn, c, tg, pred)
-        if ok and got then return takeItem(s, got, c, playerInv, nil, fetched) > 0 end
+        if ok and got then return takeItem(s, got, c, playerInv, nil, fetched, moves) > 0 end
     end
     return false
 end
 
-local function vroPullSpec(s, playerInv, spec, fetched)
+local function vroPullSpec(s, playerInv, spec, fetched, moves)
     -- spec shapes: "Base.X" | { item=..., uses=n } | { tag=... } | { tags={...} }
     if type(spec) == "string" then
-        return pullOneWith(s, playerInv, spec, 1, fetched)
+        return pullOneWith(s, playerInv, spec, 1, fetched, moves)
     end
     if type(spec) ~= "table" then return false end
     local need = tonumber(spec.uses) or 1
     if spec.item then
-        return pullOneWith(s, playerInv, spec.item, need, fetched)
+        return pullOneWith(s, playerInv, spec.item, need, fetched, moves)
     elseif spec.tag then
-        return vroPullByTag(s, playerInv, spec.tag, fetched, need)
+        return vroPullByTag(s, playerInv, spec.tag, fetched, moves, need)
     elseif type(spec.tags) == "table" then
         for _, tg in ipairs(spec.tags) do
-            if vroPullByTag(s, playerInv, tg, fetched, need) then return true end
+            if vroPullByTag(s, playerInv, tg, fetched, moves, need) then return true end
         end
     end
     return false
@@ -312,59 +364,67 @@ local function skillsMet(playerObj, skills)
 end
 
 -- the fixer's own uses, reserve-aware: counts st.reserve / st.missing when it cannot be paid
-local function vroFixerItem(s, playerInv, fx, fetched, st)
+local function vroFixerItem(s, playerInv, fx, fetched, moves, st)
     local need = tonumber(fx.uses) or 1
     local carried = carriedUses(playerInv, fx.item)
     if carried >= need then return end
     local stock = baseUses(s, fx.item, need - carried + RESERVE)
     if carried + stock < need then st.missing = st.missing + 1; return end
     if stock - (need - carried) < RESERVE then st.reserve = st.reserve + 1; return end
-    if not pullUses(s, playerInv, fx.item, need, fetched) then st.missing = st.missing + 1 end
+    if not pullUses(s, playerInv, fx.item, need, fetched, moves) then st.missing = st.missing + 1 end
 end
 
-local function vroPrefetch(s, playerObj, playerInv, recipes, fetched, st)
-    for _, rec in ipairs(recipes) do
-        local gl = {}
-        if rec.globalItem then gl[#gl + 1] = rec.globalItem end
-        if type(rec.globalItems) == "table" then
-            for _, g in ipairs(rec.globalItems) do gl[#gl + 1] = g end
-        end
-        for _, g in ipairs(gl) do vroPullSpec(s, playerInv, g, fetched) end
-        if type(rec.equip) == "table" then
-            for _, k in ipairs({ "primary", "secondary", "wear" }) do
-                if rec.equip[k] then vroPullSpec(s, playerInv, rec.equip[k], fetched) end
-            end
-            if rec.equip.primaryTag then vroPullByTag(s, playerInv, rec.equip.primaryTag, fetched) end
-            if rec.equip.secondaryTag then vroPullByTag(s, playerInv, rec.equip.secondaryTag, fetched) end
-            if rec.equip.wearTag then vroPullByTag(s, playerInv, rec.equip.wearTag, fetched) end
-        end
-        if type(rec.fixers) == "table" then
-            for _, fx in ipairs(rec.fixers) do
-                if not skillsMet(playerObj, fx.skills) then
-                    st.skill = st.skill + 1
-                else
-                    if fx.item then
-                        vroFixerItem(s, playerInv, fx, fetched, st)
-                    elseif fx.tag or fx.tags then
-                        if not vroPullSpec(s, playerInv, { tag = fx.tag, tags = fx.tags, uses = fx.uses }, fetched) then
-                            st.missing = st.missing + 1
-                        end
-                    end
-                    if fx.globalItem then vroPullSpec(s, playerInv, fx.globalItem, fetched) end
-                    if type(fx.equip) == "table" then
-                        for _, k in ipairs({ "primary", "secondary", "wear" }) do
-                            if fx.equip[k] then vroPullSpec(s, playerInv, fx.equip[k], fetched) end
-                        end
-                    end
-                end
-            end
+local function vroPullEquip(s, playerInv, eq, fetched, moves)
+    if type(eq) ~= "table" then return true end
+    local ok = true
+    for _, k in ipairs({ "primary", "secondary", "wear" }) do
+        if eq[k] and not vroPullSpec(s, playerInv, eq[k], fetched, moves) then ok = false end
+    end
+    for _, k in ipairs({ "primaryTag", "secondaryTag", "wearTag" }) do
+        if eq[k] and not vroPullByTag(s, playerInv, eq[k], fetched, moves) then ok = false end
+    end
+    return ok
+end
+
+-- VRO's recipe order is strongest repair first. Fetch one viable fixer only,
+-- instead of every material/tool for every matching recipe. The old broad
+-- prefetch was why unrelated glue, tape and tools disappeared into the player
+-- inventory even when a different option (or no option) was selected.
+local function vroPrefetchCandidate(R, rec, fx, st)
+    if not skillsMet(R.playerObj, fx.skills) then st.skill = st.skill + 1; return false end
+    local missing0 = st.missing
+
+    if fx.item then
+        vroFixerItem(R.s, R.inv, fx, R.fetched, R.moves, st)
+    elseif fx.tag or fx.tags then
+        if not vroPullSpec(R.s, R.inv, { tag = fx.tag, tags = fx.tags, uses = fx.uses }, R.fetched, R.moves) then
+            st.missing = st.missing + 1
         end
     end
+
+    -- Fixer globals override recipe globals, exactly as VRO._normalizeGlobals.
+    local globals = fx.globalItems or rec.globalItems
+    if globals and type(globals) == "table" then
+        if not globals[1] and (globals.item or globals.tag or globals.tags) then globals = { globals } end
+        for _, g in ipairs(globals) do
+            if not vroPullSpec(R.s, R.inv, g, R.fetched, R.moves) then st.missing = st.missing + 1 end
+        end
+    else
+        local g = fx.globalItem or rec.globalItem
+        if g and not vroPullSpec(R.s, R.inv, g, R.fetched, R.moves) then st.missing = st.missing + 1 end
+    end
+
+    local equip = {}
+    for _, k in ipairs({ "primary", "secondary", "wear", "primaryTag", "secondaryTag", "wearTag" }) do
+        equip[k] = (fx.equip and fx.equip[k]) or (rec.equip and rec.equip[k])
+    end
+    if not vroPullEquip(R.s, R.inv, equip, R.fetched, R.moves) then st.missing = st.missing + 1 end
+    return st.missing == missing0
 end
 
--- Build the part's REAL context menu off-screen and click the best enabled
--- repair option programmatically. Reuses VRO's (and vanilla's) entire option
--- pipeline -- availability, item bundles, equip chain, timed action.
+-- Build the part's REAL context menu off-screen and click the exact VRO option
+-- for the one candidate whose materials were fetched. Reuses VRO's entire
+-- option pipeline -- availability, item bundles, equip chain, timed action.
 -- R = this pass (player, stock, fetched, repaired), P = this part (pid, cond, reasons, fixer tallies).
 local function vroTryPart(R, P)
     if not VROCore then return false end
@@ -372,7 +432,23 @@ local function vroTryPart(R, P)
     local matched = vroMatchedRecipes(P.ft, P.pid)
     if #matched == 0 then return false end
     P.vro = true
-    vroPrefetch(R.s, playerObj, R.inv, matched, R.fetched, P.st)
+
+    local rec, fx, moveMark = nil, nil, nil
+    for _, candidate in ipairs(matched) do
+        for _, fixer in ipairs(candidate.fixers or {}) do
+            local mark = #R.moves + 1
+            if vroPrefetchCandidate(R, candidate, fixer, P.st) then
+                rec, fx, moveMark = candidate, fixer, mark
+                break
+            end
+            restoreMoves(R, mark)
+        end
+        if rec then break end
+    end
+    if not rec then
+        P.reasons[#P.reasons + 1] = "VRO: no option clears skill+reserve"
+        return false
+    end
 
     local playerNum = 0
     pcall(function() playerNum = playerObj:getPlayerNum() end)
@@ -397,51 +473,56 @@ local function vroTryPart(R, P)
         addAutoMechanicsButtons = function() end,
         noEnginePart = function() end,
     }
-    pcall(function() ISVehicleMechanics.doPartContextMenu(fake, part, 0, 0) end)
+    local menuOK, menuErr = pcall(function() ISVehicleMechanics.doPartContextMenu(fake, part, 0, 0) end)
+    if not menuOK then
+        print("[EmpireQoL] QuickRepair VRO menu failed for " .. tostring(P.pid) .. ": " .. tostring(menuErr))
+        P.reasons[#P.reasons + 1] = "VRO menu failed (materials returned)"
+        restoreMoves(R, moveMark)
+        pcall(function() ctx:hideAndChildren() end)
+        pcall(function() ctx:setVisible(false) end)
+        return false
+    end
 
     local queuedHere = false
-    pcall(function()
+    local invokeErr = nil
+    local searchOK, searchErr = pcall(function()
         local repairTxt = getText("ContextMenu_Repair")
-        local parentOpt = nil
         for i = 1, #ctx.options do
             local o = ctx.options[i]
-            if o and o.name == repairTxt and o.subOption then parentOpt = o; break end
-        end
-        if not parentOpt then return end
-        local sub = ctx:getSubMenu(parentOpt.subOption)
-        if not (sub and sub.options) then return end
-        local bestOpt, bestScore = nil, -1
-        local blocked = {}
-        for i = 1, #sub.options do
-            local o = sub.options[i]
-            if o and o.notAvailable then
-                blocked[#blocked + 1] = tostring(o.name)
-            elseif o and o.onSelect then
-                -- rank by tooltip percentages (success chance + potential repair)
-                local score = 0
-                pcall(function()
-                    local d = (o.toolTip and o.toolTip.description) or ""
-                    for num in string.gmatch(d, "(%d+)%%") do
-                        score = score + (tonumber(num) or 0)
+            if o and o.name == repairTxt and o.subOption then
+                local sub = ctx:getSubMenu(o.subOption)
+                for j = 1, #((sub and sub.options) or {}) do
+                    local opt = sub.options[j]
+                    if opt and not opt.notAvailable and opt.onSelect and opt.param2 == rec and opt.param3 == fx then
+                        local before = queueSize(playerObj)
+                        local ok, err = pcall(opt.onSelect, opt.target, opt.param1, opt.param2, opt.param3,
+                            opt.param4, opt.param5, opt.param6, opt.param7, opt.param8, opt.param9, opt.param10)
+                        if not ok then invokeErr = err; return end
+                        if queueSize(playerObj) > before then
+                            R.repaired[#R.repaired + 1] = tostring(P.pid or "part") .. " (" .. cond .. "% VRO: " .. tostring(opt.name) .. ")"
+                            R.queued[part] = cond
+                            queuedHere = true
+                        end
+                        return
                     end
-                end)
-                if score > bestScore then bestScore, bestOpt = score, o end
+                end
             end
-        end
-        if bestOpt then
-            bestOpt.onSelect(bestOpt.target, bestOpt.param1, bestOpt.param2, bestOpt.param3,
-                bestOpt.param4, bestOpt.param5, bestOpt.param6, bestOpt.param7,
-                bestOpt.param8, bestOpt.param9, bestOpt.param10)
-            R.repaired[#R.repaired + 1] = tostring(P.pid or "part") .. " (" .. cond .. "% VRO: " .. tostring(bestOpt.name) .. ")"
-            queuedHere = true
-        elseif #blocked > 0 then
-            -- blocked parts are named; vanilla still gets a shot
-            P.reasons[#P.reasons + 1] = "VRO: " .. #blocked .. " option(s) blocked"
-                .. (DEBUG and (" (" .. table.concat(blocked, " / ") .. ")") or "")
         end
     end)
     pcall(function() ctx:hideAndChildren() end)
     pcall(function() ctx:setVisible(false) end)
+    if not searchOK then invokeErr = searchErr end
+    if not queuedHere then
+        if invokeErr then
+            print("[EmpireQoL] QuickRepair VRO action failed for " .. tostring(P.pid) .. ": " .. tostring(invokeErr))
+        else
+            print("[EmpireQoL] QuickRepair VRO action did not queue for " .. tostring(P.pid))
+        end
+        P.reasons[#P.reasons + 1] = "VRO action did not queue (materials returned)"
+        restoreMoves(R, moveMark)
+    else
+        holdMoves(R, moveMark)
+    end
     return queuedHere
 end
 
@@ -463,7 +544,22 @@ local function fixerSkillsOk(playerObj, fixer)
     return ok
 end
 
--- Score every vanilla fixer of every fixing by predicted gain; tally the ones that cannot be used.
+-- CleanUI replaces ISFixVehiclePartAction and reconstructs the valid-fixing
+-- list itself. Select from that same list when present; handing its constructor
+-- an index from FixingManager's differently-filtered list can return nil after
+-- materials have already been fetched.
+local function vehicleFixingList(invItem)
+    local list = nil
+    if CleanUI_FixingHelper and CleanUI_FixingHelper.getSafeFixes then
+        pcall(function() list = CleanUI_FixingHelper.getSafeFixes(invItem) end)
+    end
+    if not list then pcall(function() list = FixingManager.getFixes(invItem) end) end
+    return list
+end
+
+-- Score every vanilla fixer by expected condition gain (potential gain times
+-- success chance), then raw gain and stock. This avoids choosing a spectacular
+-- but near-certain failure that merely burns the material.
 local function pickVanillaFix(R, P, fixingList)
     local playerObj, inv, s, invItem = R.playerObj, R.inv, R.s, P.invItem
     local st = P.st
@@ -522,10 +618,15 @@ local function pickVanillaFix(R, P, fixingList)
                         local gain, failCh = 5, nil
                         pcall(function() gain = FixingManager.getCondRepaired(invItem, playerObj, fixing, fixer) or 5 end)
                         pcall(function() failCh = FixingManager.getChanceOfFail(invItem, playerObj, fixing, fixer) end)
-                        if (not best) or gain > best.gain
-                            or (gain == best.gain and stock > best.stock) then
+                        local fail = tonumber(failCh) or 0
+                        if fail < 0 then fail = 0 elseif fail > 100 then fail = 100 end
+                        local expected = gain * (100 - fail) / 100
+                        if (not best) or expected > best.expected
+                            or (expected == best.expected and gain > best.gain)
+                            or (expected == best.expected and gain == best.gain and stock > best.stock) then
                             best = { fixingNum = i, fixerNum = j, ft = ft, need = need, stock = stock,
-                                     toolFt = toolFt, toolNeed = toolNeed, gain = gain, failCh = failCh }
+                                     toolFt = toolFt, toolNeed = toolNeed, gain = gain, failCh = failCh,
+                                     expected = expected }
                         end
                     end
                 end
@@ -539,11 +640,32 @@ end
 local function queueVanillaFix(R, P, fixingList, best)
     local playerObj, inv, part = R.playerObj, R.inv, P.part
     local committed = R.committed
-    local ok = pullUses(R.s, inv, best.ft, best.need + (committed[best.ft] or 0), R.fetched)
+    local fixing, fixer = fixingList:get(best.fixingNum), nil
+    pcall(function() fixer = fixing:getFixers():get(best.fixerNum) end)
+
+    -- Prove the current override can construct the exact action before a
+    -- single item leaves storage. CleanUI returns nil when its safe-list index
+    -- does not resolve.
+    local action, actionErr = nil, nil
+    local actionOK, err = pcall(function()
+        action = ISFixVehiclePartAction:new(playerObj, part, best.fixingNum, best.fixerNum)
+    end)
+    if not actionOK then actionErr = err end
+    if not action or (action.fixing and action.fixing ~= fixing) or (action.fixer and action.fixer ~= fixer) then
+        R.skipGate = R.skipGate + 1
+        P.reasons[#P.reasons + 1] = "repair action unavailable"
+        print("[EmpireQoL] QuickRepair action unavailable for " .. tostring(P.pid)
+            .. (actionErr and (": " .. tostring(actionErr)) or ""))
+        return false
+    end
+
+    local moveMark = #R.moves + 1
+    local ok = pullUses(R.s, inv, best.ft, best.need + (committed[best.ft] or 0), R.fetched, R.moves)
     if ok and best.toolFt then
-        ok = pullUses(R.s, inv, best.toolFt, best.toolNeed + (committed[best.toolFt] or 0), R.fetched)
+        ok = pullUses(R.s, inv, best.toolFt, best.toolNeed + (committed[best.toolFt] or 0), R.fetched, R.moves)
     end
     if not ok then
+        restoreMoves(R, moveMark)
         R.skipReserve = R.skipReserve + 1
         P.reasons[#P.reasons + 1] = "not enough stock above reserve"
         return false
@@ -551,17 +673,16 @@ local function queueVanillaFix(R, P, fixingList, best)
     -- mirror vanilla onFix's own gate before queueing
     local items = nil
     pcall(function()
-        local fixing = fixingList:get(best.fixingNum)
-        local fixer = fixing:getFixers():get(best.fixerNum)
         items = fixing:getRequiredItems(playerObj, fixer, P.invItem)
     end)
     if items == nil then
+        restoreMoves(R, moveMark)
         R.skipGate = R.skipGate + 1  -- skill or requirement gate said no
         P.reasons[#P.reasons + 1] = "skill/requirements"
         return false
     end
     local queued = false
-    pcall(function()
+    local queueOK, queueErr = pcall(function()
         -- vanilla onFix moves the fixers out of bags first: ISFixVehiclePartAction:isValid
         -- only looks in the main inventory, and a failed start wipes the whole queue
         ISInventoryPaneContextMenu.transferIfNeeded(playerObj, items)
@@ -569,13 +690,21 @@ local function queueVanillaFix(R, P, fixingList, best)
         if area then
             ISTimedActionQueue.add(ISPathFindAction:pathToVehicleArea(playerObj, R.vehicle, area))
         end
-        ISTimedActionQueue.add(ISFixVehiclePartAction:new(playerObj, part, best.fixingNum, best.fixerNum))
+        ISTimedActionQueue.add(action)
         queued = true
         committed[best.ft] = (committed[best.ft] or 0) + best.need
         if best.toolFt then committed[best.toolFt] = (committed[best.toolFt] or 0) + best.toolNeed end
         local failTxt = best.failCh and (" fail " .. math.ceil(best.failCh) .. "%") or ""
         R.repaired[#R.repaired + 1] = P.pid .. " (" .. P.cond .. "% +" .. math.floor(best.gain) .. "% via " .. best.ft .. failTxt .. ")"
+        R.queued[part] = P.cond
     end)
+    if not (queueOK and queued) then
+        restoreMoves(R, moveMark)
+        P.reasons[#P.reasons + 1] = "repair action did not queue (materials returned)"
+        print("[EmpireQoL] QuickRepair queue failed for " .. tostring(P.pid) .. ": " .. tostring(queueErr))
+        return false
+    end
+    holdMoves(R, moveMark)
     return queued
 end
 
@@ -586,8 +715,8 @@ local function repairPart(R, P)
         -- first; only if VRO has nothing is this truly a replace job
         if vroTryPart(R, P) then return true end
         R.replaceOnly = R.replaceOnly + 1
-        P.reasons[#P.reasons + 1] = P.vro and "destroyed, VRO cannot fix it -- use Quick replace"
-            or "destroyed, no VRO recipe -- use Quick replace"
+        P.reasons[#P.reasons + 1] = P.vro and "destroyed, VRO cannot fix it -- needs a base spare"
+            or "destroyed, no VRO recipe -- needs a base spare"
         return false
     end
     -- VRO FIRST: its lua recipes supersede (and deliberately hide)
@@ -595,8 +724,7 @@ local function repairPart(R, P)
     -- welding ones need torch USES, and queueing them produced
     -- "bugged action, cleared queue" wipes.
     if vroTryPart(R, P) then return true end
-    local fixingList = nil
-    pcall(function() fixingList = FixingManager.getFixes(P.invItem) end)
+    local fixingList = vehicleFixingList(P.invItem)
     if not (fixingList and not fixingList:isEmpty()) then
         R.skipNoFix = R.skipNoFix + 1
         P.reasons[#P.reasons + 1] = "no vanilla or VRO repair recipe -- replace-only"
@@ -607,7 +735,7 @@ local function repairPart(R, P)
         -- even the BEST fixer barely moves the needle: repairing is
         -- a waste of materials, replacing is the real answer.
         R.replaceOnly = R.replaceOnly + 1
-        P.reasons[#P.reasons + 1] = "best fixer only +" .. math.floor(best.gain) .. "% -- use Quick replace"
+        P.reasons[#P.reasons + 1] = "best fixer only +" .. math.floor(best.gain) .. "% -- needs a base spare"
         return false
     elseif not best then
         R.skipReserve = R.skipReserve + 1  -- nothing plentiful enough / reserve rule
@@ -648,19 +776,25 @@ local MAX_PASSES = 4
 local _watcher = nil
 
 local function queueEmpty(playerObj)
-    local empty = true
-    pcall(function()
-        local q = ISTimedActionQueue.getTimedActionQueue(playerObj)
-        empty = (not q) or (not q.queue) or (#q.queue == 0)
-    end)
-    return empty
+    return queueSize(playerObj) == 0
 end
 
-local function quickRepair(playerObj, vehicle, pass)
+local function finishSession(session, result)
+    if not session or session.done then return end
+    session.done = true
+    if session.onDone then pcall(session.onDone, result or {}) end
+end
+
+local function quickRepair(playerObj, vehicle, pass, session)
     pass = pass or 1
-    if not playerObj or not vehicle then return end
+    session = session or { blocked = {} }
+    session.blocked = session.blocked or {}
+    if not playerObj or not vehicle then
+        finishSession(session, { pass = pass, improved = 0, unchanged = 0, invalid = true })
+        return
+    end
     local R = { playerObj = playerObj, inv = playerObj:getInventory(), vehicle = vehicle,
-                s = newStock(playerObj), fetched = {}, repaired = {}, committed = {},
+                s = newStock(playerObj), fetched = {}, moves = {}, repaired = {}, queued = {}, committed = {},
                 skipReserve = 0, skipNoFix = 0, skipGate = 0, replaceOnly = 0 }
     if pass == 1 then noBaseHalo(R) end
     local skipNames = {}   -- DEBUG: "PartId (cond%): reason" per skipped part
@@ -678,7 +812,7 @@ local function quickRepair(playerObj, vehicle, pass)
         -- NOTE: isRepairMechanic() is NOT consulted -- VRO flips that flag
         -- lazily only when a part's menu is opened, so it lies for any part
         -- the player hasn't clicked this session (bus seat bug, 2026-07-03).
-        if part and invItem and cond < COND_THRESHOLD then
+        if part and invItem and cond < COND_THRESHOLD and not session.blocked[part] then
             local P = { part = part, invItem = invItem, cond = cond, pid = "part", ft = nil, reasons = {},
                         st = { skill = 0, reserve = 0, missing = 0, noTool = 0 } }
             pcall(function() P.pid = tostring(part:getId()) end)
@@ -706,62 +840,56 @@ local function quickRepair(playerObj, vehicle, pass)
     end
     if #repaired > 0 then
         pcall(function()
-            HaloTextHelper.addTextWithArrow(playerObj, "Quick repair pass " .. pass .. ": " .. #repaired .. " part(s) queued", "[br/]", true, HaloTextHelper.getColorGreen())
+            HaloTextHelper.addTextWithArrow(playerObj, "Quick fix pass " .. pass .. ": " .. #repaired .. " repair(s) queued", "[br/]", true, HaloTextHelper.getColorGreen())
         end)
         print("[EmpireQoL] QuickRepair parts: " .. table.concat(repaired, ", "))
-        -- MULTI-PASS: repairs heal partial condition per fix. When the action
-        -- queue drains, run the next pass automatically until a pass queues 0.
-        if pass < MAX_PASSES then
-            if _watcher then Events.OnTick.Remove(_watcher); _watcher = nil end
-            local ticks = 0
-            _watcher = function()
-                ticks = ticks + 1
-                if ticks % 30 ~= 0 then return end  -- check twice a second, not every tick
-                if queueEmpty(playerObj) then
-                    Events.OnTick.Remove(_watcher); _watcher = nil
-                    quickRepair(playerObj, vehicle, pass + 1)
+        -- MULTI-PASS, but only for parts whose previous action really raised
+        -- condition. A failed/cancelled action is blocked for this click so we
+        -- never burn four batches of material on the same unchanged part.
+        if _watcher then Events.OnTick.Remove(_watcher); _watcher = nil end
+        local ticks = 0
+        _watcher = function()
+            ticks = ticks + 1
+            if ticks % 30 ~= 0 then return end  -- check twice a second, not every tick
+            if queueEmpty(playerObj) then
+                Events.OnTick.Remove(_watcher); _watcher = nil
+                local improved, unchanged = 0, 0
+                for part, before in pairs(R.queued) do
+                    local after = before
+                    pcall(function() after = part:getCondition() or before end)
+                    if after > before then
+                        improved = improved + 1
+                    else
+                        unchanged = unchanged + 1
+                        session.blocked[part] = true
+                    end
+                end
+                print("[EmpireQoL] QuickRepair pass " .. pass .. " outcome: improved=" .. improved .. " unchanged=" .. unchanged)
+                if unchanged > 0 then
+                    pcall(function()
+                        HaloTextHelper.addTextWithArrow(playerObj,
+                            "Quick fix: " .. unchanged .. " repair(s) did not land; stopped before using more materials",
+                            "[br/]", false, HaloTextHelper.getColorWhite())
+                    end)
+                end
+                if pass < MAX_PASSES and improved > 0 then
+                    quickRepair(playerObj, vehicle, pass + 1, session)
+                else
+                    finishSession(session, { pass = pass, improved = improved, unchanged = unchanged })
                 end
             end
-            Events.OnTick.Add(_watcher)
         end
+        Events.OnTick.Add(_watcher)
     else
         pcall(function()
-            HaloTextHelper.addTextWithArrow(playerObj, "Quick repair: nothing repairable (see console)", "[br/]", false, HaloTextHelper.getColorWhite())
+            HaloTextHelper.addTextWithArrow(playerObj, "Quick fix: nothing else repairable (see console)", "[br/]", false, HaloTextHelper.getColorWhite())
         end)
+        finishSession(session, { pass = pass, improved = 0, unchanged = 0 })
     end
 end
 
-Events.OnFillWorldObjectContextMenu.Add(function(playerNum, context, worldobjects, test)
-    if test then return end
-    pcall(function()
-        local player = getSpecificPlayer(playerNum)
-        if not (player and ISVehicleMenu and ISVehicleMenu.getVehicleToInteractWith) then return end
-        local veh = nil
-        pcall(function() veh = ISVehicleMenu.getVehicleToInteractWith(player) end)
-        if not veh then return end
-        -- only offer where base storage is actually reachable (cheap read: no base re-sweep per right-click)
-        local src = nil
-        local reader = EmpireQoL_BaseContainersCached or EmpireQoL_BaseContainers
-        pcall(function() src = reader(player) end)
-        if not src or #src == 0 then return end
-        context:addOption("Empire: Quick repair from base", player, function(p, v)
-            -- run OUTSIDE ISContextMenu.onMouseUp: vroTryPart reuses the
-            -- context-menu singleton, and mutating it mid-click crashed
-            local fired = false
-            local once
-            once = function()
-                if fired then return end
-                fired = true
-                Events.OnTick.Remove(once)
-                quickRepair(p, v)
-            end
-            Events.OnTick.Add(once)
-        end, veh)
-    end)
-end)
-
 -- exported for the combined FIX flow in 48_QuickReplace (replace, then repair);
--- the FIX watcher already calls this from OnTick, outside any menu handler
+-- intentionally not registered as its own menu option.
 EmpireQoL_QuickRepair = quickRepair
 
-print("[EmpireQoL] QuickRepair loaded: vanilla + VRO repair from base stock (best gain wins, min gain " .. MIN_GAIN .. "%, reserve " .. RESERVE .. ", VRO " .. (VROCore and "detected" or "absent") .. ")")
+print("[EmpireQoL] QuickRepair loaded: vanilla + VRO repair from base stock (best expected gain wins, min gain " .. MIN_GAIN .. "%, reserve " .. RESERVE .. ", VRO " .. (VROCore and "detected" or "absent") .. ")")

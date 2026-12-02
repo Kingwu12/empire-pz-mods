@@ -118,12 +118,21 @@ FixingManager = {
   getCondRepaired = function(_, _, _, f) return f.gain end,
   getChanceOfFail = function() return 10 end,
 }
+CleanUI_FixingHelper = { getSafeFixes = function(it) return list(FIX[it.ft] or {}) end }
 
 -- the action queue -----------------------------------------------------------
 local Q = {}
 ISTimedActionQueue = { add = function(a) Q[#Q + 1] = a end, getTimedActionQueue = function() return { queue = Q } end }
 ISPathFindAction = { pathToVehicleArea = function(_, _, _, area) return { kind = "path", area = area } end }
-ISFixVehiclePartAction = { new = function(_, _, part, fnum, xnum) return { kind = "fix", part = part:getId(), fixing = fnum, fixer = xnum } end }
+local FAIL_ACTION_PART = nil
+ISFixVehiclePartAction = { new = function(_, _, part, fnum, xnum)
+  if part:getId() == FAIL_ACTION_PART then return nil end
+  local fixes = CleanUI_FixingHelper.getSafeFixes(part:getInventoryItem())
+  local fixing = fixes:get(fnum)
+  local fixerObj = fixing and fixing:getFixers():get(xnum) or nil
+  if not (fixing and fixerObj) then return nil end
+  return { kind = "fix", part = part:getId(), fixingNum = fnum, fixerNum = xnum, fixing = fixing, fixer = fixerObj }
+end }
 ISInventoryPaneContextMenu = { transferIfNeeded = function(_, items)
   for i = 0, items:size() - 1 do
     local it = items:get(i)
@@ -152,6 +161,7 @@ function EmpireQoL_BaseContainersCached() cachedCalls = cachedCalls + 1; if BASE
 local VRO = { Recipes = {
   { require = { "Base.SeatPart" }, fixers = { { item = "Base.DuctTape", uses = 3 } } },
   { require = { "Base.SeatPart2" }, fixers = { { item = "Base.Glue", uses = 2, skills = { MetalWelding = 5 } } } },
+  { require = { "Base.BadSeatPart" }, fixers = { { item = "Base.DuctTape", uses = 2 } } },
 } }
 package.preload["VRO/Core"] = function() return VRO end
 local menuSelves = {}
@@ -174,7 +184,10 @@ ISVehicleMechanics = { doPartContextMenu = function(self, part)
         for sk, lv in pairs(fx.skills or {}) do if P:getPerkLevel(sk) < lv then skillOk = false end end
         if skillOk and carriedUsesMock(fx.item) >= fx.uses then
           sub.options[#sub.options + 1] = { name = fx.item, toolTip = { description = "60%" },
-            onSelect = function() Q[#Q + 1] = { kind = "vro", item = fx.item, part = part:getId() } end }
+            param1 = part, param2 = rec, param3 = fx,
+            onSelect = function()
+              if part:getId() ~= "BadSeat" then Q[#Q + 1] = { kind = "vro", item = fx.item, part = part:getId() } end
+            end }
         else
           sub.options[#sub.options + 1] = { name = fx.item, notAvailable = true }
         end
@@ -253,14 +266,14 @@ expect("one stock read per type per pass: glue is counted once for three doors",
 expect("base set: no 'No base set' halo", haloWith("No base set") == 0)
 expect("items left the base: the base index is invalidated", invalidated >= 1)
 
--- 2. the right-click offer reads the cheap source ---------------------------------
+-- 2. repair/replace internals are not separate player-facing menu choices ----------
 ISVehicleMenu = { getVehicleToInteractWith = function() return veh end }
 local ctxm = { opts = {} }
 function ctxm:addOption(label, target, fn, arg) self.opts[#self.opts + 1] = { label = label, target = target, fn = fn, arg = arg } end
 local bc0, cc0 = bcCalls, cachedCalls
 fire("OnFillWorldObjectContextMenu", 0, ctxm, {}, false)
-expect("vehicle near base: Quick repair offered", #ctxm.opts == 1 and ctxm.opts[1].label == "Empire: Quick repair from base")
-expect("the offer check uses the cached reader, not a base re-sweep", bcCalls == bc0 and cachedCalls == cc0 + 1)
+expect("Quick repair is internal: it does not register a second vehicle menu option", #ctxm.opts == 0)
+expect("the removed standalone option does not scan base storage on right-click", bcCalls == bc0 and cachedCalls == cc0)
 
 -- 3. no base set: proximity fallback, VRO fixers in uses --------------------------
 BASE = nil
@@ -280,10 +293,10 @@ expect("VRO fixer counted in uses: one 4-use roll for a 3-use fixer, and the VRO
   playerInv:countAll("Base.DuctTape") == 1 and qIndex(function(a) return a.kind == "vro" and a.part == "Seat" end) ~= nil)
 local seat2 = lineWith("QuickRepair skip Seat2")
 expect("a skill-gated VRO fixer is counted in the part's skip line", seat2 ~= nil and seat2:find("1 skill-gated", 1, true) ~= nil)
-expect("blocked VRO options are a count, not a name list", seat2 ~= nil and seat2:find("VRO: 1 option(s) blocked", 1, true) ~= nil
+expect("blocked VRO candidates are named without leaking a long option list", seat2 ~= nil and seat2:find("VRO: no option clears skill+reserve", 1, true) ~= nil
   and seat2:find("Base.Glue", 1, true) == nil)
 local win = lineWith("QuickRepair skip Window")
-expect("a destroyed part with no VRO recipe gets its own line pointing at Quick replace", win ~= nil and win:find("use Quick replace", 1, true) ~= nil)
+expect("a destroyed part with no VRO recipe gets its own line pointing at base spares", win ~= nil and win:find("needs a base spare", 1, true) ~= nil)
 expect("proximity: a fixer in a toolbox on a shelf pays a vanilla fix (10 uses, 2 needed, 8 left)",
   qIndex(function(a) return a.kind == "fix" and a.part == "Door" end) ~= nil)
 expect("the bottle comes out of the toolbox it sat in (no twin left behind)",
@@ -293,6 +306,7 @@ expect("off-screen menus carry the inhibit flag", #menuSelves > 0 and menuSelves
 -- 4. the next pass does not repeat the halo -------------------------------------
 halos = {}
 Q = {}
+for _, part in ipairs(veh2.parts) do if part.cond < 96 then part.cond = math.min(100, part.cond + 20) end end
 for _ = 1, 30 do fire("OnTick") end
 expect("pass 2 ran after the queue drained", logged("QuickRepair pass 2: queued=") == 1)
 expect("pass 2 does not repeat the no-base halo", haloWith("No base set") == 0)
@@ -318,6 +332,35 @@ expect("base set: putty only inside a bag on a shelf is found and pulled out of 
   and playerInv:countAll("Base.Putty") == 1)
 expect("the indexed shelf is used before the box: one bottle leaves shelfA, the toolbox keeps both",
   shelfA:countAll("Base.Glue") == 0 and box.inv:countAll("Base.Glue") == 2)
+
+-- 6. failed constructors / VRO invocations return materials to the exact shelf ------
+for _, it in ipairs({ table.unpack(playerInv.items) }) do playerInv:Remove(it) end
+local failShelf = cont("failShelf", { item("Base.Glue", { uses = 10 }), item("Base.DuctTape", { uses = 10 }) })
+BASECONTS = { failShelf }
+FIX["Base.BadDoor"] = { fixing({ fixer("Base.Glue", 2) }) }
+FAIL_ACTION_PART = "BadDoor"
+lines, halos, Q = {}, {}, {}
+EmpireQoL_QuickRepair(P, mkVeh({ mkPart("BadDoor", "Base.BadDoor", 40) }))
+expect("CleanUI constructor refusal: no action is queued and glue never leaves its shelf",
+  #Q == 0 and failShelf:countAll("Base.Glue") == 1 and playerInv:countAll("Base.Glue") == 0
+  and lineWith("QuickRepair action unavailable for BadDoor") ~= nil)
+
+FAIL_ACTION_PART = nil
+lines, halos, Q = {}, {}, {}
+EmpireQoL_QuickRepair(P, mkVeh({ mkPart("BadSeat", "Base.BadSeatPart", 40) }))
+expect("VRO callback that queues nothing: fetched tape is rolled back instead of being stranded on the player",
+  #Q == 0 and failShelf:countAll("Base.DuctTape") == 1 and playerInv:countAll("Base.DuctTape") == 0
+  and lineWith("VRO action did not queue for BadSeat") ~= nil)
+
+lines, halos, Q = {}, {}, {}
+local noLand = mkPart("NoLand", "Base.BadDoor", 40)
+EmpireQoL_QuickRepair(P, mkVeh({ noLand }))
+Q = {} -- the action drained, but the part condition did not move
+for _ = 1, 30 do fire("OnTick") end
+expect("a queued repair that changes no condition is not retried four times with four more materials",
+  logged("QuickRepair pass 1: queued=1") == 1 and logged("QuickRepair pass 2:") == 0
+  and lineWith("QuickRepair pass 1 outcome: improved=0 unchanged=1") ~= nil
+  and haloWith("stopped before using more materials") == 1)
 
 realprint(string.format("%d checks, %d failed", n, fails))
 if fails > 0 then os.exit(1) end

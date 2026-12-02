@@ -155,18 +155,16 @@ assert(load(SRC, "quickreplace"))()
 local n, fails = 0, 0
 local function expect(name, c) n = n + 1; if c then realprint("PASS " .. name) else fails = fails + 1; realprint("FAIL " .. name) end end
 
--- the right-click entries, and the cheap source behind them
+-- the one right-click entry, and the cheap source behind it
 ISVehicleMenu = { getVehicleToInteractWith = function() return veh end }
 local ctx = { opts = {} }
 function ctx:addOption(label, target, fn, arg) self.opts[#self.opts + 1] = { label = label, target = target, fn = fn, arg = arg } end
 fire("OnFillWorldObjectContextMenu", 0, ctx, {}, false)
-expect("two entries offered near base storage", #ctx.opts == 2)
+expect("one Quick fix vehicle entry offered near base storage", #ctx.opts == 1 and ctx.opts[1].label == "Empire: Quick fix vehicle")
 expect("the offer check uses the cached reader, not a base re-sweep", bcCalls == 0 and cachedCalls == 1)
-local quick = nil
-for _, o in ipairs(ctx.opts) do if o.label == "Empire: Quick replace from base spares" then quick = o end end
 
 lines = {}
-quick.fn(quick.target, quick.arg)
+EmpireQoL_QuickReplace(P, veh)
 local u, i = qIndex("uninstall", "EngineDoor"), qIndex("install", "EngineDoor")
 expect("wrecked filled slot: uninstall queued, then install of the spare (canInstallPart alone always said no)",
   u ~= nil and i ~= nil and u < i and Q[i].item == spareDoor)
@@ -192,6 +190,18 @@ expect("tools fetched for a swap the install test then refuses go back on the sh
   and lineWith("Bumper (10%): skill/recipe/tool gate (install)") ~= nil)
 expect("one summary line with the queued and skipped counts", lineWith("QuickReplace: queued=3 skipped=5") ~= nil)
 expect("spares left the base: the base index is invalidated", invalidated == 1)
+
+-- the visible combined action hands off to repair only after replacements drain
+local repairCalls = 0
+EmpireQoL_QuickRepair = function(_, v, pass, session)
+  repairCalls = repairCalls + 1
+  if session and session.onDone then session.onDone({}) end
+end
+Q = {}
+ctx.opts[1].fn(ctx.opts[1].target, ctx.opts[1].arg)
+for _ = 1, 30 do fire("OnTick") end
+expect("Quick fix vehicle runs the repair stage after the replacement queue drains", repairCalls == 1
+  and lineWith("QuickFixVehicle: complete") ~= nil)
 
 realprint(string.format("%d checks, %d failed", n, fails))
 if fails > 0 then os.exit(1) end

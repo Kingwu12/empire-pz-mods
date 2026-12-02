@@ -110,8 +110,8 @@ Legend: ACTIVE = loads on B42.22 (plain .lua in a `42/` folder). OFF = `.off`/`.
 | 44_CraftFromBase | Quartermaster: shims on Neat Building/Crafting, fetch tools and materials from base into player before build/craft click; exports `EmpireQoL_BaseContainers`, `EmpireQoL_FetchForRecipe` (ten iterations of history) | ACTIVE |
 | 45_MechanicFromBase | Same for the mechanics window and tsarslib/ATA tuning (`ISVehicleTuning2` shims) | ACTIVE |
 | 46_M998PartCompat | Converter for KI5 M998 double-load item vintages | ACTIVE; "delete when KI5 cleans root". Unneeded on the recommended pack (PLAYTHROUGH says avoid Papa_Chad M998, use KI5's) |
-| 47_QuickRepair | Right-click vehicle -> repair every damaged part from base stock, multi-pass, VRO integration | ACTIVE; needs a real vehicle test on 42.22 |
-| 48_QuickReplace | Right-click vehicle -> swap wrecked/missing parts for best spares; "FIX vehicle" chains 48 then 47 | ACTIVE |
+| 47_QuickRepair | Internal repair stage: repair every damaged part from base stock, multi-pass, VRO integration | ACTIVE; needs a real vehicle test on 42.22 |
+| 48_QuickReplace | One visible **Quick fix vehicle** action: swap wrecked/missing parts for best spares, then chain into 47 to repair the rest | ACTIVE |
 | 49_AutoTest | OnGameStart and Numpad9 self-test; its T1b list is the vanilla symbol reading list | ACTIVE |
 
 OFF in EmpireQoL (what it did, why off, revive?):

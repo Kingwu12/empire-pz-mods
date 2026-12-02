@@ -16,7 +16,7 @@
 --               Add this area, Horde night tonight
 --     Crew      Best jobs, Gear up, Label boxes, Crew area = Empire base, Crew economy; You: Find an item,
 --               Loot corpses, Top off mags
---     Vehicle   Unload, Haul the building, Move the load, FIX, Quick repair, Quick replace, Unstick, Place trailer,
+--     Vehicle   Unload, Haul the building, Move the load, Quick fix vehicle, Unstick, Place trailer,
 --               Check, Delete
 --     Travel    Travel window, Save a waypoint, Home / Back; Cheats: Item list, Spawn vehicle, Spawn furniture,
 --               Clear this room
@@ -294,12 +294,8 @@ local COLUMNS = {
               if a and b then EmpireQoL_MoveVehicleLoad(p, a, b)
               else HaloTextHelper.addTextWithArrow(p, "Park two vehicles next to you first", "[br/]", false, HaloTextHelper.getColorRed()) end
           end },
-        { label = "FIX it from base", tip = "Replaces broken parts from base spares, then repairs the rest.",
+        { label = "Quick fix vehicle", tip = "Uses base spares for broken parts, then repairs everything else from base materials.",
           ok = function() return has("EmpireQoL_FixVehicle") end, run = onVeh("EmpireQoL_FixVehicle") },
-        { label = "Quick repair from base", tip = "Repairs parts with materials from base storage.",
-          ok = function() return has("EmpireQoL_QuickRepair") end, run = onVeh("EmpireQoL_QuickRepair") },
-        { label = "Quick replace from spares", tip = "Swaps broken parts for spares kept in base storage.",
-          ok = function() return has("EmpireQoL_QuickReplace") end, run = onVeh("EmpireQoL_QuickReplace") },
         { label = "Unstick it", tip = "Lifts the vehicle and sets it upright.",
           ok = function() return has("EmpireQoL_Unstick") end, run = function(p) EmpireQoL_Unstick(p) end },
         { label = "Place trailer", tip = function()
@@ -549,7 +545,7 @@ end)
 -- act on what you clicked stay: a box's storage tags, production, furniture pieces, a sink, a safe, the zone
 -- tools on a clicked tile, NPCs, and the map's travel-here.
 M.MOVED = { "Empire: Cheats", "Empire: Travel", "Empire: Check vehicle", "Empire: Unstick vehicle",
-    "Empire: Quick repair from base", "Empire: FIX vehicle", "Empire: Quick replace from base spares",
+    "Empire: Quick fix vehicle", "Empire: Quick repair from base", "Empire: FIX vehicle", "Empire: Quick replace from base spares",
     "Empire: Transfer loot to base" }
 function M.pruneContext(context)
     local drop = {}
