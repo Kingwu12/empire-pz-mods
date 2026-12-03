@@ -105,6 +105,183 @@ function P.patchAhuBreaks()
     return n > 0
 end
 
+-- B42's farming system keeps dead plants in gos_farming.bin until their square is loaded and the visible object is
+-- removed. Off-screen/crew farming therefore left 3,361 dead records in King's save. Vanilla walks the whole registry
+-- every ten game minutes (several times on the hourly branch), which produced a measured 1,711 ms single-frame stall.
+-- Remove only terminal plant states, from the end of the registry, in tiny real-time slices. Live crops and furrows are
+-- untouched. Loaded dead plants go through the normal removePlant path; unloaded tombstones are removed directly from
+-- the persistent GlobalObjectSystem because there is no IsoObject whose removal event could do it for us.
+local FARM_STALE = { destroyed = true, dead = true, rotten = true, harvested = true, destroy = true }
+local FARM_SLICE_OBJECTS = 48
+local FARM_SLICE_MS = 4
+
+local function nowMs()
+    if type(getTimestampMs) == "function" then
+        local ok, value = pcall(getTimestampMs)
+        if ok and tonumber(value) then return tonumber(value) end
+    end
+    return 0
+end
+
+local function farmSystem()
+    return type(SFarmingSystem) == "table" and SFarmingSystem.instance or nil
+end
+
+local function farmEvent(on)
+    local ev = type(Events) == "table" and Events.OnTick or nil
+    if type(ev) ~= "table" then return false end
+    local fn = on and ev.Add or ev.Remove
+    if type(fn) ~= "function" then return false end
+    fn(P.farmSweepTick)
+    return true
+end
+
+local function farmCoordinates(obj)
+    local x, y, z = tonumber(obj and obj.x), tonumber(obj and obj.y), tonumber(obj and obj.z)
+    local go = obj and obj.globalObject or nil
+    if (x == nil or y == nil or z == nil) and go then
+        pcall(function()
+            x, y, z = tonumber(go:getX()), tonumber(go:getY()), tonumber(go:getZ())
+        end)
+    end
+    return x, y, z
+end
+
+local function stillRegistered(sys, obj, x, y, z)
+    if type(sys.getLuaObjectAt) ~= "function" then return true end
+    -- Removing a GlobalObject clears the shared mod-data table, including x/y/z. Always use the coordinates captured
+    -- before removePlant/removeLuaObject; passing those now-cleared fields to Java caused two large stack traces for
+    -- every tombstone even though pcall caught the exception.
+    if x == nil or y == nil or z == nil then return true end
+    local ok, current = pcall(sys.getLuaObjectAt, sys, x, y, z)
+    return (not ok) or current == obj
+end
+
+local function removeFarmTombstone(sys, obj)
+    local x, y, z = farmCoordinates(obj)
+    local loaded = false
+    if type(obj.getSquare) == "function" then
+        local ok, square = pcall(obj.getSquare, obj)
+        loaded = ok and square ~= nil
+    end
+    if loaded and type(sys.removePlant) == "function" then
+        pcall(sys.removePlant, sys, obj)
+    end
+    if stillRegistered(sys, obj, x, y, z) and type(sys.removeLuaObject) == "function" then
+        local ok = pcall(sys.removeLuaObject, sys, obj)
+        return ok and not stillRegistered(sys, obj, x, y, z)
+    end
+    return not stillRegistered(sys, obj, x, y, z)
+end
+
+function P.patchFarmingRegistry()
+    if P.farmingRegistryPatched then return false end
+    if type(isClient) == "function" and isClient() then return false end
+    if type(SFarmingSystem) ~= "table" or type(SFarmingSystem.EveryTenMinutes) ~= "function" then return false end
+    local original = SFarmingSystem.EveryTenMinutes
+    P._farmOriginalEveryTenMinutes = original
+    SFarmingSystem.EveryTenMinutes = function(self, ...)
+        local sweep = P.farmSweep
+        if type(sweep) == "table" and sweep.active then
+            sweep.pendingUpdate = true
+            return nil
+        end
+        return original(self, ...)
+    end
+    P.farmingRegistryPatched = true
+    return true
+end
+
+function P.armFarmSweep(reason)
+    if type(isClient) == "function" and isClient() then return false end
+    local sys = farmSystem()
+    if not sys or type(sys.getLuaObjectCount) ~= "function" or type(sys.getLuaObjectByIndex) ~= "function" then
+        return false
+    end
+    if type(P.farmSweep) == "table" and P.farmSweep.active then return false end
+    local count = tonumber(sys:getLuaObjectCount()) or 0
+    if count <= 0 then return false end
+    P.patchFarmingRegistry()
+    P.farmSweep = {
+        active = true, phase = "scan", reason = reason or "maintenance", system = sys,
+        initial = count, index = count, checked = 0, removed = 0, failed = 0,
+        startedAt = nowMs(), worstSliceMs = 0, pendingUpdate = false,
+    }
+    if not farmEvent(true) then
+        P.farmSweep.active = false
+        return false
+    end
+    return true
+end
+
+local function finishFarmSweep(sweep)
+    sweep.active = false
+    sweep.finishedAt = nowMs()
+    P.farmLastSweep = sweep
+    if sweep.removed > 0 or sweep.failed > 0 then
+        print(string.format("[EmpirePerformance] Farm registry cleaned in slices: %d -> %d records; removed %d dead/rotten/destroyed, kept %d live; %d ms total, worst slice %d ms%s",
+            sweep.initial, tonumber(sweep.system:getLuaObjectCount()) or 0, sweep.removed,
+            math.max(0, sweep.initial - sweep.removed), math.max(0, sweep.finishedAt - sweep.startedAt),
+            sweep.worstSliceMs, sweep.failed > 0 and ("; " .. sweep.failed .. " removals failed") or ""))
+    end
+    if sweep.pendingUpdate and type(P._farmOriginalEveryTenMinutes) == "function" then
+        sweep.active = true
+        sweep.phase = "catchup"
+        return
+    end
+    farmEvent(false)
+end
+
+function P.farmSweepTick()
+    local sweep = P.farmSweep
+    if type(sweep) ~= "table" or not sweep.active then
+        farmEvent(false)
+        return
+    end
+    if sweep.phase == "catchup" then
+        sweep.active = false
+        farmEvent(false)
+        local sys = farmSystem()
+        if sys and type(P._farmOriginalEveryTenMinutes) == "function" then
+            P._farmOriginalEveryTenMinutes(sys)
+        end
+        return
+    end
+    if sweep.system ~= farmSystem() then
+        sweep.active = false
+        farmEvent(false)
+        return
+    end
+
+    local tickStart = nowMs()
+    local worked = 0
+    while sweep.index > 0 and worked < FARM_SLICE_OBJECTS do
+        local count = tonumber(sweep.system:getLuaObjectCount()) or 0
+        if sweep.index > count then sweep.index = count end
+        if sweep.index <= 0 then break end
+        local obj = sweep.system:getLuaObjectByIndex(sweep.index)
+        sweep.index = sweep.index - 1
+        sweep.checked = sweep.checked + 1
+        worked = worked + 1
+        if obj and FARM_STALE[tostring(obj.state)] then
+            if removeFarmTombstone(sweep.system, obj) then
+                sweep.removed = sweep.removed + 1
+            else
+                sweep.failed = sweep.failed + 1
+            end
+        end
+        if nowMs() - tickStart >= FARM_SLICE_MS then break end
+    end
+    local elapsed = math.max(0, nowMs() - tickStart)
+    if elapsed > sweep.worstSliceMs then sweep.worstSliceMs = elapsed end
+    if sweep.index <= 0 then finishFarmSweep(sweep) end
+end
+
+function P.maintainFarmRegistry()
+    P.patchFarmingRegistry()
+    return P.armFarmSweep("hourly")
+end
+
 local lateArmed = false
 local function lateInstall()
     lateArmed = false
@@ -113,11 +290,15 @@ local function lateInstall()
     end
     P.patchBanditSpawner()
     P.patchAhuBreaks()
+    P.patchFarmingRegistry()
+    P.armFarmSweep("load")
 end
 
 local function onGameStart()
     local applied = P.apply()
     P.patchAhuBreaks()
+    P.patchFarmingRegistry()
+    P.armFarmSweep("load")
     -- Bandits registers its scheduler from a later OnGameStart handler. Run once on the following frame, then remove
     -- ourselves; there is no permanent per-frame guard.
     if not lateArmed and type(Events) == "table" and type(Events.OnTick) == "table"
@@ -132,4 +313,7 @@ P.apply()
 P.patchAhuBreaks()
 if type(Events) == "table" and type(Events.OnGameStart) == "table" and type(Events.OnGameStart.Add) == "function" then
     Events.OnGameStart.Add(onGameStart)
+end
+if type(Events) == "table" and type(Events.EveryHours) == "table" and type(Events.EveryHours.Add) == "function" then
+    Events.EveryHours.Add(P.maintainFarmRegistry)
 end
