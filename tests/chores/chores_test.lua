@@ -201,6 +201,15 @@ P.md.EmpireAutoChoresOff = true; S.on = true; fire("OnGameStart"); expect("saved
 -- 11 the chore registry (14_..17_ ride on it)
 S.on = true; for k in pairs(S.off) do S.off[k] = false end; for k in pairs(S.fails) do S.fails[k] = 0 end
 expect("auto sort asks for the carried-only fast path", calls.lastOpts and calls.lastOpts.carriedOnly == true)
+do
+  local savedCache = EmpireBaseCache
+  EmpireBaseCache = {peek=function() return {totalItems=28168} end}
+  base = {name="Main"}; S.away = true; S.lastSortBeat = -99; S.vacuumedSince = 1; P.nInv = P.nInv + 20; reset()
+  fire("EveryTenMinutes")
+  expect("a giant base skips automatic arrival sort and consumes the retry trigger", calls.sort == 0
+    and S.away == false and S.vacuumedSince == 0)
+  EmpireBaseCache = savedCache
+end
 local ran = {}
 EmpireAutoChores.register("t_first", 5, function(p, ctx) ran[#ran+1] = "first"; return false end)
 EmpireAutoChores.register("t_heavy", 6, function(p, ctx) ran[#ran+1] = "heavy"; return true end)

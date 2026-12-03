@@ -43,8 +43,12 @@
 
 local CFG = {
     LOOT_ENABLED    = true,   -- auto corpse vacuum
-    SORT_ENABLED    = true,   -- auto smart sort at base
+    SORT_ENABLED    = true,   -- auto smart sort at a small/medium base
     SORT_CARRIED_ONLY = true, -- auto sorts file only what you carry (fast); the Numpad 3 key still does the whole base
+    -- Emergency stability gate (3 Dec 2026): King's 28k-item base made one arrival sort block the main thread for
+    -- 4.39 seconds immediately before Java exhausted its heap while saving. Large bases stay manual until the sorter
+    -- becomes incremental; this leaves automatic sorting intact for normal bases.
+    SORT_MAX_BASE_ITEMS = 12000,
     SORT_MIN_NEW    = 5,      -- carried item count must grow by this many since the last sort
     SORT_COOLDOWN   = 3,      -- beats (10 game-min each) between auto sorts
     LOOT_COOLDOWN   = 1,      -- beats between auto-loot attempts that found nothing
@@ -358,6 +362,30 @@ local function doSort(player)
     state.carriedAtSort = carriedCount(player, true)
 end
 
+local largeSortReported = false
+local function automaticSortAllowed()
+    local cache = EmpireBaseCache
+    if type(cache) ~= "table" then return true end -- sorter can still work without the optional shared cache
+    local snap = nil
+    if type(cache.peek) == "function" then pcall(function() snap = cache.peek() end) end
+    if not snap then
+        -- First arrival: start the sliced index and wait for a later beat. Never discover a huge base by synchronously
+        -- walking it inside the arrival sort itself.
+        if type(cache.warm) == "function" then pcall(cache.warm) end
+        return false, "indexing"
+    end
+    local n = tonumber(snap.totalItems) or 0
+    if n > CFG.SORT_MAX_BASE_ITEMS then
+        if not largeSortReported then
+            largeSortReported = true
+            print(string.format("[EmpireAutoChores] automatic arrival sort skipped: base has %d items (safe limit %d); manual Smart Sort remains available",
+                n, CFG.SORT_MAX_BASE_ITEMS))
+        end
+        return false, "large"
+    end
+    return true
+end
+
 local function vehicleDocked(veh)
     local docked = false
     pcall(function() docked = EmpireBases and EmpireBases.vehicleNearBase and EmpireBases.vehicleNearBase(veh, CFG.DOCK_RADIUS) end)
@@ -408,6 +436,16 @@ EmpireAutoChores.register("sort", 30, function(player, ctx)
     local now = carriedCount(player, true)
     local grew = now - (state.carriedAtSort or now)
     if state.vacuumedSince > 0 or grew >= CFG.SORT_MIN_NEW then
+        local allowed, why = automaticSortAllowed()
+        if not allowed then
+            if why == "large" then
+                -- Consume only the automatic trigger so it does not retry every ten game-minutes. The loot remains on
+                -- the player for the explicit manual Smart Sort, which has a visible, intentional hitch.
+                state.lastSortBeat, state.vacuumedSince, state.packFull = state.beat, 0, false
+                state.away, state.carriedAtSort = false, now
+            end
+            return false
+        end
         doSort(player)
         say(player, "Auto-sorted your loot into base storage", true)
         return true
