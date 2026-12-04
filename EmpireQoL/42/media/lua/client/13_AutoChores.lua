@@ -363,11 +363,16 @@ local function doSort(player)
 end
 
 local largeSortReported = false
-local function automaticSortAllowed()
+local function automaticSortAllowed(player)
     local cache = EmpireBaseCache
     if type(cache) ~= "table" then return true end -- sorter can still work without the optional shared cache
     local snap = nil
     if type(cache.peek) == "function" then pcall(function() snap = cache.peek() end) end
+    -- peek() is the last index built, whichever base it was for (3 Dec 2026): a giant base's count must not stop the
+    -- sort at a small base, and a small base's count must not let a giant one through. Another base's index waits too.
+    local here = nil
+    pcall(function() here = EmpireBases.activeBase(player) end)
+    if snap and snap.base ~= nil and type(here) == "table" and here.name ~= nil and snap.base ~= here.name then snap = nil end
     if not snap then
         -- First arrival: start the sliced index and wait for a later beat. Never discover a huge base by synchronously
         -- walking it inside the arrival sort itself.
@@ -436,7 +441,7 @@ EmpireAutoChores.register("sort", 30, function(player, ctx)
     local now = carriedCount(player, true)
     local grew = now - (state.carriedAtSort or now)
     if state.vacuumedSince > 0 or grew >= CFG.SORT_MIN_NEW then
-        local allowed, why = automaticSortAllowed()
+        local allowed, why = automaticSortAllowed(player)
         if not allowed then
             if why == "large" then
                 -- Consume only the automatic trigger so it does not retry every ten game-minutes. The loot remains on

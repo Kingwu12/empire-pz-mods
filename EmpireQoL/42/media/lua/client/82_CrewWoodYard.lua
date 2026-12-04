@@ -52,6 +52,9 @@
 --   to the collection crate), one console line, no full note, no card. The Work areas tab's Wood yard line always says
 --   "Wood yard: 12 of 40 spots used." and what blocks the rest; the Needs you card comes only from a fresh look.
 -- FAR AWAY (2 Dec 2026, 85_CrewNearBase): a finished clearing that lies too far from the base is forgotten (its logs stay).
+-- BEST JOBS (3 Dec 2026, 80_CrewPlanner): M.pending(sk) says how much felled wood waits in the base's finished clearings
+--   (the count at the finish, then each forester pass's look; no tile read of its own); CFG.TWO_HANDS logs or more are
+--   worth a second forester even with no live forest area. No wood yard, or a full one: nothing is ready to carry.
 -- CONSOLE: lines start with "[EmpireWoodYard]": an area remembered, a spell started or ended, what was stacked and what is
 -- left (at most every 30 game minutes per area), an area done or given up, rope short, the yard full or out of sight.
 -- SINGLE PLAYER ONLY (like the other crew features): in multiplayer every wrap passes straight through.
@@ -74,6 +77,7 @@ local CFG = {
     SCAN_MS = 10000,      -- real ms an area scan is reused (and at most SCAN_GAME_MIN game minutes, for fast-forward)
     SCAN_GAME_MIN = 2,
     PATCH_MAX = 16,       -- finished areas remembered per base
+    TWO_HANDS = 24,       -- logs waiting in a base's finished areas (a bundle counts 4) worth a second forester (M.pending)
     LINE_MIN = 30,        -- progress lines at most every 30 game minutes per area
     IDLE_N = 6,           -- NPC Crew's own idle count for "nothing to do" (ForestJob.lua:3880, about 3 s)
 }
@@ -714,6 +718,7 @@ local function finishWrap(orig)
                         .. " cleared areas wait at this base); its logs stay where they lie.")
                     table.remove(md.patches, oldest)
                 end
+                rec.logs, rec.bundles = s.logs, s.bundles   -- what lay there at the finish (M.pending until a forester looks)
                 md.patches[#md.patches + 1] = rec
                 print(TAG .. tostring(rec.name) .. " is clear: " .. plural(s.logs, "log") .. " to carry to the wood yard"
                     .. ((#yards == 0) and " once one is drawn (no wood yard yet)" or "")
@@ -907,6 +912,30 @@ function M.kindNote(sk, key)
     end
     if #out == 0 then return nil end
     return table.concat(out, " ")
+end
+
+-- 80_CrewPlanner (Best jobs, 3 Dec 2026): the felled wood still waiting in this base's finished clearings, which is
+-- forester work even with no live forest area left. { readyAreas, work, workers }: readyAreas = finished areas near the
+-- base the foresters can carry from now (a wood yard is drawn and no fresh look found it full); work = logs left in them
+-- (a bundle counts its 4), from the last look a forester's pass made, else what lay there when the area finished (an
+-- area from before that is counted as 0); workers = foresters that work is worth: 2 from CFG.TWO_HANDS logs, else 1,
+-- 0 with nothing ready. Reads only what is remembered: no tile is looked at here.
+function M.pending(sk)
+    local out = { readyAreas = 0, work = 0, workers = 0 }
+    if mp() or type(sk) ~= "string" then return out end
+    local list = patchesOf(sk)
+    if #list == 0 or S.full[sk] ~= nil or yardCount(sk) == 0 then return out end
+    for _, p in ipairs(list) do
+        if patchNear(p, sk) then
+            local A = S.areas["p|" .. sk .. "|" .. tostring(p.fid)]
+            local logs = tonumber(A and A.logs or p.logs) or 0
+            local bundles = tonumber(A and A.bundles or p.bundles) or 0
+            out.readyAreas = out.readyAreas + 1
+            out.work = out.work + logs + bundles * CFG.LOGS
+        end
+    end
+    if out.readyAreas > 0 then out.workers = (out.work >= CFG.TWO_HANDS) and 2 or 1 end
+    return out
 end
 
 -- the Hands off tab's "Needs you" cards (76): no rope anywhere (or Crew auto jobs off while logs wait for rope), a full

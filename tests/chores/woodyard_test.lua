@@ -458,6 +458,8 @@ function SC.full()
     .. " logs wait where they were cut. Draw a bigger yard or another one."
     and #M.kingNeeds() == 1 and M.kingNeeds()[1].text == "The wood yard is full (2 of 2 spots used): draw a bigger wood yard or"
     .. " another one.", M.kindNote(SK, "yard")) and ok
+  ok = chk("full: Best jobs is told nothing is ready to carry (no second hand for a full yard)", M.pending(SK).readyAreas == 0
+    and M.pending(SK).workers == 0) and ok
   local Y2 = zone("fyard", "Y2", "Wood yard 2", 95, 90, 96, 90)
   tick(80, function() return patchesLeft() == 0 end)
   ok = chk("a second yard: the other 2 bundles go there, the area done, the card gone", countIn(Y2, "Base.LogStacks4") == 2
@@ -750,6 +752,7 @@ function SC.farpatch()
   local z, b = npc("Hal", {ropes = 0})
   local ok = true
   ok = chk("far patch: rope asked only for the near area's 8 logs", M.ropeWant(z, b) == 4, M.ropeWant(z, b)) and ok
+  ok = chk("far patch: Best jobs counts only the near area", M.pending(SK).readyAreas == 1, M.pending(SK).readyAreas) and ok
   bagPut(z, "Base.Rope", 4)
   tick(80, function() return patchesLeft() == 0 end)
   ok = chk("far patch: forgotten with one line", linesWith("[EmpireWoodYard] Clearing 1 lies 180 tiles past the base, too far"
@@ -759,8 +762,40 @@ function SC.farpatch()
   return ok
 end
 
+-- 17. (3 Dec 2026) 80's Best jobs asks how much felled wood waits in the base's finished clearings (M.pending), so a big
+--     queue after a clearing finishes gets a second forester. It reads what is remembered (the count at the finish, then
+--     each forester pass's look), never a tile of its own. No wood yard: nothing ready. 24 logs or more: two hands; under
+--     that one; none once the area is done.
+function SC.pending()
+  reset()
+  local ok = true
+  local TWO = M.CFG.TWO_HANDS
+  zone("fclear", "C1", "Clearing 1", 120, 100, 129, 101)
+  for i = 0, 14 do trees[k2(120 + (i % 10), 100 + math.floor(i / 10))] = {} end     -- 15 trees, 30 logs
+  ncStore.ropes = 20
+  npc("Hal", {c = "C1", ropes = 16})
+  tick(400, function() return patchesLeft() == 1 end)
+  local q = M.pending(SK)
+  ok = chk("pending: no wood yard, the finished area is remembered but nothing is ready to carry", patchesLeft() == 1
+    and q.readyAreas == 0 and q.workers == 0, q.readyAreas .. "/" .. q.workers) and ok
+  zone("fyard", "Y1", "Wood yard 1", 90, 90, 94, 94)
+  sqCalls = 0
+  q = M.pending(SK)
+  ok = chk("pending: yard drawn, the 30 logs counted at the finish are two hands' work, no tile read", q.readyAreas == 1
+    and q.work == 30 and q.workers == 2 and sqCalls == 0, q.readyAreas .. "/" .. q.work .. "/" .. q.workers .. " reads " .. sqCalls) and ok
+  tick(400, function() return M.pending(SK).work < TWO end)
+  q = M.pending(SK)
+  ok = chk("pending: carried down under " .. TWO .. " logs (the passes' own looks), one hand", q.readyAreas == 1 and q.work > 0
+    and q.work < TWO and q.workers == 1, q.readyAreas .. "/" .. q.work .. "/" .. q.workers) and ok
+  tick(400, function() return patchesLeft() == 0 end)
+  q = M.pending(SK)
+  ok = chk("pending: every log in the yard, nothing left", patchesLeft() == 0 and q.readyAreas == 0 and q.work == 0
+    and q.workers == 0) and ok
+  return ok
+end
+
 local ORDER = {"lake", "noyard", "norope", "full", "two", "unloaded", "reload", "deleted", "planter", "noaxe", "spellrope", "mp",
-  "cost", "sight", "census", "farpatch"}
+  "cost", "sight", "census", "farpatch", "pending"}
 for _, k in ipairs(ORDER) do
   local okS, e = pcall(SC[k])
   if not okS then expect("scenario " .. k .. " runs", false, e) end
@@ -805,6 +840,14 @@ local MUTANTS = {
   {"room words: no tile and covered said as full", "census", {{"    if c and (c.spots or 0) == 0 then\n", "    if false then\n"}}},
   {"a far finished area carried", "farpatch", {{"        if not near then\n", "        if false then\n"}}},
   {"rope asked for a far area", "farpatch", {{"if patchNear(p, fo.s) then logs", "if true then logs"}}},
+  -- M.pending (3 Dec 2026, 80's second forester for a finished clearing's queue)
+  {"a far finished area counted for Best jobs", "farpatch",
+    {{"        if patchNear(p, sk) then\n            local A = S.areas", "        if true then\n            local A = S.areas"}}},
+  {"a queue with no wood yard read as ready", "pending", {{"S.full[sk] ~= nil or yardCount(sk) == 0", "S.full[sk] ~= nil"}}},
+  {"a full yard read as ready", "full", {{"S.full[sk] ~= nil or yardCount(sk) == 0", "yardCount(sk) == 0"}}},
+  {"the count at the finish not kept", "pending", {{"rec.logs, rec.bundles = s.logs, s.bundles", "local _ = s"}}},
+  {"the passes' looks not used", "pending", {{"tonumber(A and A.logs or p.logs)", "tonumber(p.logs)"}}},
+  {"one hand for any queue", "pending", {{"(out.work >= CFG.TWO_HANDS) and 2 or 1", "1"}}},
 }
 for _, mu in ipairs(MUTANTS) do
   local src, applied = SRC, true

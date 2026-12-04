@@ -1021,18 +1021,60 @@ expect("P hourly no-op with 20 crew skips full base and wellbeing reads", atBase
 
 -- An exhausted Clear trees area is gone from NPC Crew's zone list, but its saved haul queue remains real work. A large
 -- queue gets two foresters even with plentiful log stock; this does not create any new felling demand.
+-- (3 Dec 2026) The queue is 82_CrewWoodYard.pending(sk) (remembered counts, no tile read). The second hand is not gated
+-- on a live forest area: with none it waits on the forest's one to-do line (63 hands a forester's job out only through
+-- an area), a forester of the base already on it keeps it, and with an area both are ready and Assign all gives both.
 function SC.backlog()
-  reset()
+  local ok = true
   local saved = EmpireWoodYard
-  EmpireWoodYard = {pending = function() return {readyAreas = 1, workers = 2, work = 24} end}
-  local S = site(100, 100, {})
-  WS.on = false
-  FOOD = {daysLeft = 30, stock = 300, avg = 10}
+  local Q = {readyAreas = 1, workers = 2, work = 24}
+  EmpireWoodYard = {pending = function() return Q end}
+  local function base(o)
+    reset()
+    local S = site(100, 100, o or {})
+    WS.on = false
+    FOOD = {daysLeft = 30, stock = 300, avg = 10}
+    return S
+  end
+  local S = base()
   npc("Ash", {site = S, skills = {strength = 9}})
   npc("Bo", {site = S, skills = {strength = 8}})
   local p = PL.plan(PLAYER)
-  local ok = chk("14b finished clearing: a large haul backlog gets two hands without a live forest area",
-    countJob(p, "forest") == 2 and tostring(row(p, "Bo").why):find("felled wood", 1, true) ~= nil, rowsText(p))
+  ok = chk("14b finished clearing: a large haul backlog gets two hands without a live forest area",
+    countJob(p, "forest") == 2 and tostring(row(p, "Bo").why):find("felled wood", 1, true) ~= nil, rowsText(p)) and ok
+  local t, n = todo(p, "Mark trees to clear"), 0
+  for _, x in ipairs(p.todo) do if x.text:find("Mark trees to clear", 1, true) then n = n + 1 end end
+  ok = chk("14b no live area: both wait on the one forest to-do line, no second felling line", n == 1 and t ~= nil
+    and t.text:find("Ash", 1, true) ~= nil and t.text:find("Bo", 1, true) ~= nil, todos(p)) and ok
+  -- the forester who cleared it is still on the job: kept, and the second hand is planned beside her
+  S = base()
+  npc("Ash", {site = S, prog = "NPCForest", skills = {strength = 9}})
+  npc("Bo", {site = S, skills = {strength = 8}})
+  p = PL.plan(PLAYER)
+  ok = chk("14b the forester who cleared it keeps the job, the second hand is planned beside", job(p, "Ash") == "forest"
+    and row(p, "Ash").changed == false and job(p, "Bo") == "forest", rowsText(p)) and ok
+  -- a small queue (82 says one hand) or nothing ready to carry (no wood yard): one forester, as without a backlog
+  for _, q in ipairs({{readyAreas = 1, workers = 1, work = 8, what = "a small queue"},
+                      {readyAreas = 0, workers = 2, work = 40, what = "nothing ready to carry (no wood yard)"}}) do
+    Q = q
+    S = base()
+    npc("Ash", {site = S, skills = {strength = 9}})
+    npc("Bo", {site = S, skills = {strength = 8}})
+    p = PL.plan(PLAYER)
+    ok = chk("14b " .. q.what .. ": one forester only", countJob(p, "forest") == 1, rowsText(p)) and ok
+  end
+  -- a live forest area, logs not short: the second hand is ready and Assign all makes both foresters
+  Q = {readyAreas = 1, workers = 2, work = 40}
+  S = base(with(FOREST))
+  local ash = npc("Ash", {site = S, skills = {strength = 9}})
+  local bo = npc("Bo", {site = S, skills = {strength = 8}})
+  p = PL.plan(PLAYER)
+  ok = chk("14b with a live forest area both hands are ready", countJob(p, "forest") == 2 and row(p, "Ash").state == "ok"
+    and row(p, "Bo").state == "ok", rowsText(p)) and ok
+  assigned = {}
+  PL.apply(PLAYER, p)
+  ok = chk("14b Assign all makes both foresters", #assigned == 2 and prog(ash) == "NPCForest" and prog(bo) == "NPCForest",
+    table.concat(assigned, ",")) and ok
   EmpireWoodYard = saved
   return ok
 end
@@ -1526,7 +1568,14 @@ local MUTANTS = {
     {{"    if foodShort then food() end\n", "    round(SPARE, 99, function() return \"nothing else is ready\" end)\n    if foodShort then food() end\n"}}},
   {"logs running short not seen", "double", {{"    if P.logsShort then round({ \"forest\" }", "    if false then round({ \"forest\" }"}}},
   {"finished clearing backlog is not given a second collector", "backlog",
-    {{"    if (tonumber(forestBacklog(B.sk).workers) or 0) > 1 then", "    if false then"}}},
+    {{"    if (tonumber(q.readyAreas) or 0) > 0 and (tonumber(q.workers) or 0) > 1 then", "    if false then"}}},
+  -- (3 Dec 2026) the 6bf4cea form: the second hand only with a live forest area, so a finished clearing never got one
+  {"the backlog's second hand waits for a live forest area", "backlog",
+    {{"        baseSlot(P, B, \"forest\", T_RAW, WHY.backlog)", "        baseSlot(P, B, \"forest\", T_RAW, WHY.backlog, { readyOnly = true })"}}},
+  {"a second hand for a small queue", "backlog",
+    {{"    if (tonumber(q.readyAreas) or 0) > 0 and (tonumber(q.workers) or 0) > 1 then", "    if (tonumber(q.readyAreas) or 0) > 0 then"}}},
+  {"a second hand with nothing ready to carry", "backlog",
+    {{"    if (tonumber(q.readyAreas) or 0) > 0 and (tonumber(q.workers) or 0) > 1 then", "    if (tonumber(q.workers) or 0) > 1 then"}}},
   {"a second one's row doesn't say why", "double", {{"            r.why = (ORDINAL[r.nth] or \"another\") .. \" one: \" .. tostring(r.why or \"\")\n", ""}}},
   -- (2 Dec 2026, King: "jobs stay put")
   {"spare crew fill fishing with food plenty (the old last rounds)", "plenty",

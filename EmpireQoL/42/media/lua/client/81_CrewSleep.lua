@@ -55,6 +55,7 @@ local CFG = {
     MORNING = 6,
     LAST_START = 5,     -- no night plan starts from this hour on: an hour's sleep is not worth the change
     NEEDS_MS = 15000,   -- the Beds line looks at the beds again at most this often (real time)
+    SIDE_MS = 2000,     -- resolveBed's look for another crew member set on the same side, reused this long (real time)
 }
 M.CFG = CFG
 M.QKIND = "empire_quarters"
@@ -912,14 +913,24 @@ function M.resolveBed(brain, bandit, filter, dry, noShare, skip)
     if skip then pcall(function() if skip(s) then ok = false end end) end
     if not ok or not slotFree(s, bandit) then return nil, false end
     -- Catch a same-side hand assignment made after the last hourly census. The other side maps to a different slot key.
-    local a = api()
-    if a then
-        for _, e in ipairs(collect(a)) do
-            local other = liveBrain(e)
-            local ouid, os = other and uidOf(other) or nil, other and handBed(other) or nil
-            if ouid and ouid ~= uid and os and slotKey(os) == k then return nil, false end
+    -- NPC Crew may ask on every pass of a sleeper's routine, so the crew walk is reused for CFG.SIDE_MS (real time).
+    local memo, t = M._sideSeen and M._sideSeen[uid .. "|" .. k] or nil, nowMs()
+    local clash = nil
+    if memo and t >= memo.at and t - memo.at < CFG.SIDE_MS then clash = memo.clash end
+    if clash == nil then
+        clash = false
+        local a = api()
+        if a then
+            for _, e in ipairs(collect(a)) do
+                local other = liveBrain(e)
+                local ouid, os = other and uidOf(other) or nil, other and handBed(other) or nil
+                if ouid and ouid ~= uid and os and slotKey(os) == k then clash = true; break end
+            end
         end
+        M._sideSeen = M._sideSeen or {}
+        M._sideSeen[uid .. "|" .. k] = { at = t, clash = clash }
     end
+    if clash then return nil, false end
     return s, true
 end
 

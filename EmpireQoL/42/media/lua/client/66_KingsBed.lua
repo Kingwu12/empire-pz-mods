@@ -16,6 +16,8 @@
 --   * Base.Resolve(brain, "bed", ...): the one door every bed choice goes through (routine, schedule, guardian, programs).
 --     It takes the hand-set bed first, then the scanned ones, and already has a skip filter: your beds are added to the
 --     skip, and a hand-set spot on your bed is cleared through NPC Crew's own Interact.ClearSpot (one console line).
+--     A side of a real double bed that 81_CrewSleep gave a crew member is answered by 81 first (EmpireCrewSleep.resolveBed,
+--     3 Dec 2026): NPC Crew holds the whole bed for whoever lies in it, which kept the second sleeper out.
 --   Both wraps run the original unchanged for anything else, and fall back to it if this part fails. Installed at load and
 --   again at game start (the crew mod may load after this file), never twice.
 -- The sleep itself is not wrapped (NPC Crew replaces the vanilla sleep gate and re-asserts it at game start): a check once
@@ -191,6 +193,14 @@ local function wrapResolve(orig)
             end
         end)
         if not ok then skip2 = skip end
+        -- 81_CrewSleep (3 Dec 2026): NPC Crew holds a whole bed for whoever lies in it, so the second side of a real double
+        -- bed was refused while the first side was taken. For a side 81 gave this member (its own tile free, not yours,
+        -- the caller's filter and skip passed) 81 answers; anything else goes to NPC Crew as before.
+        local CS = EmpireCrewSleep
+        if type(CS) == "table" and type(CS.resolveBed) == "function" then
+            local okS, s, mine = pcall(CS.resolveBed, brain, bandit, filter, dry, noShare, skip2)
+            if okS and mine == true and s then return s end
+        end
         return orig(brain, key, bandit, filter, dry, noShare, skip2, ...)
     end
 end
