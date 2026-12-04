@@ -2831,6 +2831,35 @@ function M.handsOff(player, econ)
     if type(v) == "table" and type(v.needs) == "table" and isFn(EmpireCrewSleep, "needs") then   -- 81: the Beds line
         pcall(function() for _, n in ipairs(EmpireCrewSleep.needs()) do v.needs[#v.needs + 1] = n end end)
     end
+    -- 86_CrewSlaughter: what only King can fix for slaughter (a knife, a butcher hook), and one line with the rules,
+    -- read from NPC Crew's own state, at the end of the (first) pens section
+    local CS = EmpireCrewSlaughter
+    if type(v) == "table" and type(v.needs) == "table" and isFn(CS, "needs") then
+        local ok, list = pcall(CS.needs, player)
+        if ok and type(list) == "table" then
+            for _, n in ipairs(list) do
+                if type(n) == "table" and type(n.text) == "string" then v.needs[#v.needs + 1] = n end
+            end
+        end
+    end
+    if type(v) == "table" and type(v.sections) == "table" and isFn(CS, "line") then
+        local ok, l = pcall(CS.line, player)
+        if ok and type(l) == "table" and type(l.value) == "string" then
+            local pens = nil
+            for _, sec in ipairs(v.sections) do
+                local t = type(sec) == "table" and type(sec.title) == "string" and sec.title or ""
+                if t == "Pens" or t:sub(-6) == ": pens" then
+                    local ls = type(sec.lines) == "table" and sec.lines or {}
+                    local none = #ls == 1 and ls[1].label == "None"
+                    if not pens or (pens.none and not none) then pens = { sec = sec, none = none } end
+                end
+            end
+            if pens then
+                pens.sec.lines = type(pens.sec.lines) == "table" and pens.sec.lines or {}
+                pens.sec.lines[#pens.sec.lines + 1] = l
+            end
+        end
+    end
     -- 84_CrewHunger: how long the food lasts, first (a card below FOOD_CARD_DAYS, else a line)
     if type(v) == "table" and type(v.needs) == "table" then
         local ok, c = pcall(M.foodCard, player)

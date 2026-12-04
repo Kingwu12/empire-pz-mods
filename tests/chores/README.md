@@ -190,6 +190,17 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   (water, feed, barrel-nearest, at least one of each, never feed on water, King's changes kept, unloaded zones skipped),
   manure raking (on when unset, King's zone or base value kept, switched off by King stays off, slaughter never
   written, keeper feature off); the timer, MP guard, status shape, toggle, no NPC Crew, and neutral console words.
+- `crewslaughter_test.lua` (86_CrewSlaughter, with 76_CrewEconomy; 2 Dec 2026): NPC Crew's slaughter switched on once a
+  pen through its own setter (Lv.SetRule) in its window's order (killMax 10 for chickens, pigs and turkeys, killAge 0,
+  then kill true), one console line a base, ModData of what was applied, nothing written on later passes; King's choice
+  in NPC Crew's window kept for good (switched off, a count changed, rules set before this file, his own on, and none
+  switched back on after the pen changes shape); a pen that changes shape (NPC Crew's "groupchanged" and its sweep)
+  gets the switch again, a new pen is switched on; never a pen two bases reach, multiplayer, Hands off off, slaughter
+  locked, animal keeping off, no NPC Crew; a switch refused half way finished next pass. A stand-in of NPC Crew's
+  slaughter plan shows the protections hold with these rules (the last pair, chicks, calves, lambs and piglets, pregnant
+  and nursing mothers, named animals, every milking cow and ewe, the breeding male; no big animal without a hook). The
+  Hands off to-dos (no knife; no butcher hook, gone or unusable while a pig, cow or sheep is due; none for a far hook or
+  nothing due) and the "Slaughter" line, also through 76's Hands off tab. 16 mutations, each caught.
 - `crewfastfwd_test.lua` (68_CrewFastForward): NPC Crew's fast-forward danger box becomes the game's own (7 tiles, same
   floor) whether NPC Crew loads before or after us (at once, or at game start), NPC Crew's other settings untouched, a
   smaller box kept, one console line, and no error without NPC Crew. Not checked: NPC Crew's real scan with the new box.

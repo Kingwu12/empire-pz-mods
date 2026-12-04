@@ -54,7 +54,8 @@
 --          holding water is a water trough, one holding feed a feed trough; empty troughs nearest the zone's water barrel
 --          are water first, then at least one feed trough, then they alternate. Never feed on a trough holding water;
 --        * manure raking is switched on (Livestock.SetRule "manure"), unless you set it for the zone or the base.
---      A trough role or raking switch you set or changed is yours. Slaughter is never touched.
+--      A trough role or raking switch you set or changed is yours. Slaughter is left to 86 Crew slaughter (switched
+--      on once a pen, with a farmer's rules).
 --   4. One console line per change: "[EmpireCrewHandsOff] beacon x,y,z: ...". EmpireCrewHandsOff.status(player) returns
 --      per base the drop crates (where, set by whom), the manure crate, each animal zone (keepers, raking, trough
 --      roles) and the last items filed and where they went.

@@ -83,6 +83,9 @@ PICKS = {
     "hands_800x600_Large_demo_waterline": "w2-hands-off-water-line-800x600-large.png",
     "hands_1280x800_Medium_demo_taps": "w3-hands-off-taps-1280x800-medium.png",
     "production_1280x800_Medium_demo_water": "w4-economy-water-litres-1280x800-medium.png",
+    # slaughter (86_CrewSlaughter, 2 Dec 2026): the knife and butcher hook to-dos, the Slaughter line at the end of the pens
+    "hands_1280x800_Medium_demo_slaughter": "s1-hands-off-slaughter-1280x800-medium.png",
+    "hands_800x600_Large_demo_slaughter": "s2-hands-off-slaughter-800x600-large.png",
     # the Work areas tab (1 Dec 2026): no base, a base, long names, every kind, the worker pick, Delete asking, answers
     "areas_1280x800_Medium_nocrew": "41-areas-no-base.png",
     "areas_1280x800_Medium_demo": "42-areas-1280x800-medium.png",

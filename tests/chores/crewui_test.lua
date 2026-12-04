@@ -1410,6 +1410,50 @@ do
   EmpireCrewHunger = keepH
   E._forgetFoodDays()
 end
+-- slaughter (86_CrewSlaughter, 2 Dec 2026), the previews s1-s2: the demo base with a pig pen, slaughter on in the two
+-- pens of its own, a spare boar and no butcher hook, no knife within reach. 86's words, as crewslaughter_test.lua pins
+-- them: two to-dos (the hook one with the Animals tab button) and the "Slaughter" line at the end of the pens.
+do
+  local keepS, keepH = EmpireCrewSlaughter, EmpireCrewHandsOff
+  local LINE = "On in 2 of 3 pens: keeps 1 male of each kind and every cow and ewe, culls chickens, turkeys and pigs above"
+    .. " 10 grown a pen, never the young or pregnant. \"Cow pasture\" off: two crew bases reach it, so it's yours."
+  local HOOK = "No butcher hook, so the spare pigs wait: put one up near the pens and assign it in the Animals tab."
+  local KNIFE = "No knife for slaughter: put a kitchen knife, hunting knife or meat cleaver in the collection crate."
+  local WIN
+  local function slaughterState(win)
+    WIN = win
+    local st = handsStatus("demo")
+    local zs = st.bases[1].zones
+    zs[#zs + 1] = {lead = 3, name = "Pig pen", keepers = {"Mia"}, raking = true, loaded = true,
+      troughs = {{key = "t3", role = "w", by = "auto"}, {key = "t4", role = "f", by = "auto"}}}
+    EmpireCrewHandsOff = {status = function() return st end}
+    EmpireCrewSlaughter = {
+      needs = function(pl)
+        local fix = EmpireCrewJobs.baseStep(pl, nil, "animals")
+        return {{text = KNIFE, tip = "The animal keepers slaughter and butcher only with a knife they can reach: in their"
+          .. " bag, a crew bin or the collection crate (Hands off keeps knives there)."},
+          {text = HOOK, fix = fix, tip = "Pigs, cows and sheep are slaughtered only on a butcher hook (it needs a Large"
+          .. " Hook, which the crew forge makes). Assign it with \"Assign butcher hook\" in NPC Crew's Animals tab."}}
+      end,
+      line = function() return {label = "Slaughter", value = LINE, tone = "text"} end}
+    win:refresh(true)
+  end
+  for _, sz in ipairs({{"Medium", 1280, 800}, {"Large", 800, 600}}) do
+    local name, p = runScene(sz[1], sz[2], sz[3], "demo", "hands", "slaughter", nil, slaughterState)
+    local v = WIN and WIN.data and WIN.data.hands
+    local pens = nil
+    for _, sec in ipairs((v and v.sections) or {}) do if sec.title == "Pens" then pens = sec end end
+    local last = pens and pens.lines[#pens.lines]
+    expect("B " .. name .. ": Hands off with slaughter on: the hook to-do with its Animals tab button, the knife to-do and"
+      .. " the Slaughter line last in the pens, clean", #p == 0 and has("No butcher hook") ~= nil and has("No knife for") ~= nil
+      and has("Open the Animals tab") ~= nil and last ~= nil and last.label == "Slaughter" and last.value == LINE,
+      table.concat(p, " | ") .. " / hook " .. tostring(has("No butcher hook") ~= nil) .. " knife "
+      .. tostring(has("No knife for") ~= nil) .. " button " .. tostring(has("Open the Animals tab") ~= nil) .. " last "
+      .. tostring(last and last.label))
+    WIN = nil
+  end
+  EmpireCrewSlaughter, EmpireCrewHandsOff = keepS, keepH
+end
 -- realistic hunger (84_CrewHunger): 76's food by calories, 1.4 days of food in storage (76's foodDays)
 do
   local keepH = EmpireCrewHunger

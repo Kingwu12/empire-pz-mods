@@ -1443,6 +1443,95 @@ crewsetup_test F (Who works it, the Work areas word).
 reaches far out is skipped whole: redraw it nearer); Bring here of a far member with no body landing next to King with
 the job kept; NPC Crew's forester standing still on "far" and then relaxing at the base; that 76's row shows the words.
 
+## Crew slaughter (86_CrewSlaughter, 2 Dec 2026)
+
+King, 2 Dec 2026: "turn slaughter on.. appropriate tho..", while planning an animal pen for long-term food, and "i want
+to be as hands off as possible".
+
+**Why, from the code (NPC Crew 3.14.93.1).**
+- *Where the rules live:* one record a pen in NPC Crew's livestock store, `store.sites[<site key>].zones[<lead key>]`
+  (Lv.ZoneRec, shared/BanditsNPCLivestock.lua:1078; groupRecord :1543). A pen made of several zones keeps its rules under
+  its lead zone (Lv.LeaderKey :1477: the smallest key with a record, else the smallest key). The slaughter fields and
+  their defaults: Lv.RULE_DEFAULTS :1190 (kill false, killAge 99 = percent of a life, killDay 2, carcass and bones on),
+  Lv.RULE_FIELDS :1212-1213, and the counts kept per kind, Lv.KILL_COUNT_DEFAULT :1254 (killMax 0 = no herd cap,
+  killMales 1, killKeep 1).
+- *The master switch:* the pen's `kill` field. Switching it on needs NPC Crew's slaughter to be live (Lv.KillLive,
+  shared/BanditsNPCLivestockSlaughter.lua:1591; Lv.KILL_LIVE is true at :116) and stores the pen's shape with it
+  (killSig, applyRuleOp, shared/BanditsNPCLivestock.lua:3453, written near :3652-3685). When the pen's zones change,
+  NPC Crew's sweep clears kill and killSig (shared/BanditsNPCLivestockHerd.lua:870). The pause in NPC Crew's settings is
+  Lv.KillPaused (:1598).
+- *The setter:* Lv.SetRule(site, zone, field, value, key) (client/BanditsNPCLivestockNet.lua:328) -> Lv.SendRule :299
+  (keeper on, value checked by Lv.CheckValue, shared/BanditsNPCLivestock.lua:1382) -> Lv.ApplyRule :3801 in single
+  player. The Slaughter window writes through the same call, one call a number
+  (client/ISUI/BanditsNPCLivestockSlaughterWindow.lua:466, in its flush order :1482); its Off writes kill false.
+- *Who is slaughtered* (Lv.SlaughterPlan, shared/BanditsNPCLivestockSlaughter.lua:718): never an untended or wild
+  animal, a baby or young one, a pregnant female, a mother whose young still need her, a named animal; a pig, cow or
+  sheep only with a usable butcher hook. It keeps breeding stock (killKeep females and the youngest fertile male; the
+  last female when none is kept), then applies three rules: males above killMales (oldest first), age (life at or above
+  killAge %), and stock (grown animals above killMax: males first, then the oldest).
+
+**The rules picked, and why (a farmer's: keep the breeding herd, eat the surplus).**
+- *Herd cap of 10 grown chickens, turkeys and pigs a pen* (killMax 10 for those three kinds only). They breed fast and
+  a pen fills without a cap; 10 grown is a healthy breeding group, and the stock rule takes the spare males first, then
+  the oldest.
+- *No herd cap for cows and sheep* (killMax left at 0). The stock rule would take milking cows and ewes once the males
+  are gone. Without a cap only spare bulls and rams go, so every cow and ewe stays to breed and give milk.
+- *The age rule off* (killAge 0). NPC Crew's 99 % would take an old cow or ewe that is still milking.
+- *NPC Crew's own defaults kept:* 1 male of each kind (killMales 1), 1 kept for breeding (killKeep 1), at most 2
+  animals a pen a day (killDay 2), carcasses and bones taken care of. With its protections above, the last pair, the
+  young, the pregnant, mothers with young and named animals are never taken.
+- In plain words, as the tab says it: "keeps 1 male of each kind and every cow and ewe, culls chickens, turkeys and pigs
+  above 10 grown a pen, never the young or pregnant".
+
+**What (single player only, through NPC Crew's setter only; 86_CrewSlaughter.lua).**
+1. **Once a pen.** Shortly after load (800 ticks, after 79's 700) and then every 10 game minutes, every pen of a crew
+   base (Lv.ZonesOfSite) that has no slaughter rules yet gets them through Lv.SetRule, in the window's order: killMax
+   per kind, killAge 0, kill true last (`M.entries`, :103; `penPass`, :318). ModData `EmpireCrewSlaughter.ours` notes
+   the pen before the first write. A pen drawn later is switched on within 10 minutes. One console line a base.
+2. **King's word stands.** A pen with slaughter rules before 86 got to it, one switched off in the Slaughter window
+   (kill false), or one whose numbers were changed (another count, killDay, killMales, killKeep, another kind) is
+   marked King's (`EmpireCrewSlaughter.hand`) and never written again (`standing`, :254).
+3. **A pen that changes shape.** NPC Crew's sweep clears the switch. When 86's numbers are still there untouched, it
+   switches the pen on again with the same rules (one line). When the lead zone moved, the rules start on the new lead
+   unless that zone holds rules of King's.
+4. **Never:** a pen two crew bases reach (it is King's, as in 79), multiplayer, while Hands off is off (79's switch),
+   while NPC Crew can't slaughter (Lv.KillLive false) or its animal keeping is off. A write NPC Crew refuses is said
+   once and tried again in 10 minutes.
+
+**The Hands off tab (76).** One "Slaughter" line at the end of the pens, read from NPC Crew's own state each time
+(Lv.KillRules): "On in 2 of 3 pens: <the rules>. "Cow pasture" off: two crew bases reach it, so it's yours." It says
+"but paused in NPC Crew's settings" when Lv.KillPaused is true, "off, as you set it" for a pen King switched off, and
+"Off" with the reason when nothing is on. To-dos only for what the keepers can't do without King:
+- *No knife* where a pen has slaughter on and Lv.ToolNeeds(site, pen, "knife") says "missing"
+  (shared/BanditsNPCLivestockField.lua:533): "No knife for slaughter: put a kitchen knife, hunting knife or meat
+  cleaver in the collection crate."
+- *No butcher hook* only while a pig, cow or sheep is due under the rules (NPC Crew's Lv.SlaughterPreview counts) and
+  the hook is unset, gone or unusable (Lv.KillRules hook, read when Lv.HookLive): "No butcher hook, so the spare pigs
+  wait: put one up near the pens and assign it in the Animals tab.", with the Open the Animals tab button. A hook whose
+  square is not loaded right now is not a to-do. The hook needs a Large Hook (the crew forge's "Forge Large Hook").
+- No crate to-do: the meat goes to the egg crate, else the collection crate (Lv.EggCrate,
+  shared/BanditsNPCLivestockEggs.lua:548).
+
+**Common sense first.** The line says "on" only where NPC Crew's record really has kill true for the pen's current
+shape, and the to-dos come from NPC Crew's own reads of the knife and the hook, so the tab says what the keepers will
+do: chickens over 10 go, the pig waits for a hook, and a cow is never taken for being old.
+
+**Console.** `[EmpireCrewSlaughter] beacon <key>: slaughter switched on in "Chicken coop" and "Pig pen": keeps 1 male of
+each kind and every cow and ewe, culls chickens, turkeys and pigs above 10 grown a pen, never the young or pregnant`;
+`"Pig pen" changed shape, so slaughter is switched on again with the same rules`; `slaughter switched off by hand in
+"Goats": it stays off`; `"Sheep" has slaughter rules set by hand: left as they are`.
+
+Tests: crewslaughter_test (7 scenarios, 58 checks, 16 mutations, against a stand-in of NPC Crew's store, setter, plan
+and sweep), crewui_test B (the tab with both to-dos and the line at 1280x800 Medium and 800x600 Large).
+
+**Not checked in the game yet (slaughter).** Lv.SetRule in a real save (ApplyRule answering in the same call, the record
+landing under the lead zone); Lv.KillLive and Lv.HookLive true at runtime (Lv.ButcherLive); the Slaughter window
+showing these numbers and its Off writing kill false (read in its source, not seen); the sweep clearing kill on a pen
+change and 86 switching it on again within 10 minutes; Lv.ToolNeeds "missing" against a knife in the collection crate
+or a keeper's bag; the hook states (unset, gone, not loaded) and the forge's Large Hook being accepted by "Assign
+butcher hook"; Lv.SlaughterPreview counts matching what the keepers take; chickens over 10 being slaughtered and the
+meat landing in the crate.
+
 ## Stuck, downed and tool-less crew (76 statusOf, 83_CrewHelpUp, 80 to-dos; 1 Dec 2026)
 
 King: "i want to be as hands off as possible". Three gaps closed:
