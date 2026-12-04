@@ -14,7 +14,7 @@
 -- `if vp[partRandom]`, so an empty table switches the car branch off for every NPC. Bullets pass cars, the car takes
 -- no damage, nothing is deleted. Shots, ammo, sounds and hits on zombies are untouched. NPC Crew's wrapper keeps
 -- working: it saves the (now empty) table, swaps in its own empty one and puts ours back.
--- Parts already gone are gone: Empire: Quick replace from base spares (48) fills empty slots from base stock.
+-- Parts already gone are gone: Empire: Quick fix vehicle (48) fills empty slots from base stock before repairing.
 -- After a Bandits update: check that BanditUtils.lua still has `local vp = BanditUtils.VehicleParts`.
 
 local function apply()

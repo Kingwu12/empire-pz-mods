@@ -47,6 +47,10 @@
 --      hungry). NPC Crew never sends a bench worker to eat mid-batch (Routine.MidJob), and between batches it starts the
 --      next one at once, so a meal had one tick to start in. Production.PickNext is wrapped: a member past the eat point
 --      with food they may eat gets no new batch until they have eaten. A batch is never cut. See section 5 below.
+--   6. STARVATION PRIORITY. NPC Crew normally considers fatigue before hunger. At hunger 85, hunger is tried first; an
+--      existing non-food routine is replaced only when food is actually carried or Base.Resolve finds a food spot. The
+--      current routine is left alone when no food exists, and a worker mid-batch keeps NPC Crew's MidJob protection.
+--      Both MaybeStart and the saved NPCRoutine entry are covered, so an old fatigue task heals after an update too.
 --   Single player only (as 76): in multiplayer the server eats (Storage.CrateUse) and nothing here is installed.
 -- The numbers are in this file only: 76 (the books, the Hands off food card), 80 (Best jobs) and 81 (days away) read
 -- them from here. Console, once a session: "[EmpireCrewHunger] realistic: 2 meals a day (2200 kcal), 5.83 a game hour,
@@ -75,6 +79,7 @@ M.CFG = {
     HOLD_PICKS = 3,     -- 5.: a bench worker past the eat point gets "workeat" from PickNext this many times at most
                         -- (NPC Crew asks every 12 s, Production.SCAN_MS): about half a minute free for NPC Crew to send them
     COOL_H = 1,         -- a hold that brought no meal (the food is out of reach): not again for that member for a game hour
+    STARVE_FIRST = 85,  -- at this point hunger goes before fatigue/boredom/hygiene and may replace their routine
 }
 local CFG = M.CFG
 
@@ -374,6 +379,74 @@ function M.wrapUpdate(orig)
         if not ok then error(r1, 0) end
         pcall(M.hungryLine, b)
         return r1, r2
+    end
+end
+
+-- NPC Crew considers fatigue before hunger. That is sensible at ordinary levels, but a member already walking to a bed
+-- can sit in that routine while hunger reaches 100. At STARVE_FIRST, hunger gets the first attempt. A current non-food
+-- routine is replaced only when food is actually available (in the bag, or through NPC Crew's own Force/Resolve door);
+-- otherwise the current routine is left intact. A worker mid-batch still keeps NPC Crew's own MidJob protection.
+local function startHungerNow(zombie, b, R)
+    local rt = type(b.routineTask) == "table" and b.routineTask or nil
+    if not (rt and rt.need ~= "hunger") or rt.sleeping then return false end
+    local item = nil
+    if isFn(R, "FoodInInventory") then pcall(function() item = R.FoodInInventory(zombie) end) end
+    if item then
+        local x, y, z = 0, 0, 0
+        pcall(function() x, y, z = math.floor(zombie:getX()), math.floor(zombie:getY()), math.floor(zombie:getZ()) end)
+        b.routineTask = { need = "hunger", spotKey = "self", spot = { x = x, y = y, z = z } }
+        b.routinePhase = nil
+        b.program = { name = "NPCRoutine", stage = "Prepare" }
+        if type(BanditBrain) == "table" and isFn(BanditBrain, "Update") then pcall(BanditBrain.Update, zombie, b) end
+        return true
+    end
+    if isFn(R, "Force") then
+        local ok, yes = pcall(R.Force, zombie, "hunger", "food")
+        if ok and yes == true then return true end
+    end
+    return false
+end
+
+-- A routine already saved as fatigue/hygiene never calls MaybeStart again: NPCRoutine.Main consumes the saved task
+-- directly. Check that one entry too so an old starvation state heals after this update. Main only runs when its task
+-- queue is empty; after a successful switch the task is hunger, so this can resolve/sync at most once per episode.
+function M.wrapRoutineMain(orig)
+    return function(zombie, ...)
+        local b = brainOf(zombie)
+        local R = (NPC() or {}).Routine
+        if mine(b) and type(R) == "table" and hungerOf(b) >= CFG.STARVE_FIRST and startHungerNow(zombie, b, R) then
+            M.say(b, "priority", "meal first: " .. who(b) .. " reached hunger " .. math.floor(hungerOf(b) + 0.5)
+                .. "; food takes priority over the other need routine")
+        end
+        return orig(zombie, ...)
+    end
+end
+
+function M.wrapMaybeStart(orig)
+    return function(zombie, ...)
+        local b = brainOf(zombie)
+        local R = (NPC() or {}).Routine
+        if not (mine(b) and type(R) == "table" and hungerOf(b) >= CFG.STARVE_FIRST) then return orig(zombie, ...) end
+        if startHungerNow(zombie, b, R) then
+            M.say(b, "priority", "meal first: " .. who(b) .. " reached hunger " .. math.floor(hungerOf(b) + 0.5)
+                .. "; food takes priority over the other need routine")
+            return true
+        end
+        local list = type(R.NeedSpots) == "table" and R.NeedSpots or nil
+        local hi = nil
+        if list then
+            for i = 1, #list do if type(list[i]) == "table" and list[i].need == "hunger" then hi = i; break end end
+        end
+        if not (hi and hi > 1) then return orig(zombie, ...) end
+        local saved = {}
+        for i = 1, #list do saved[i] = list[i] end
+        local hunger = table.remove(list, hi)
+        table.insert(list, 1, hunger)
+        local ok, r1, r2, r3 = pcall(orig, zombie, ...)
+        for i = #list, 1, -1 do list[i] = nil end
+        for i = 1, #saved do list[i] = saved[i] end
+        if not ok then error(r1, 0) end
+        return r1, r2, r3
     end
 end
 
@@ -818,6 +891,9 @@ function M.installHooks()
     end
     wrap(B.Needs, "Needs", "Update", M.wrapUpdate)
     wrap(B.Needs, "Needs", "Reduce", M.wrapReduce)
+    wrap(B.Routine, "Routine", "MaybeStart", M.wrapMaybeStart)
+    wrap(type(ZombiePrograms) == "table" and ZombiePrograms.NPCRoutine or nil,
+        "ZombiePrograms.NPCRoutine", "Main", M.wrapRoutineMain)
     wrap(B.Routine, "Routine", "EatFromInventory", M.wrapEatBag)
     wrap(B.Routine, "Routine", "EatFromContainer", M.wrapEatCrate)
     wrap(B.Routine, "Routine", "IsDeadFood", M.wrapDeadFood)

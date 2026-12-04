@@ -62,7 +62,14 @@ local function suite(src, expect)
     function s.canReachTo(_, o)
       local ox, oy, oz = o:getX(), o:getY(), o:getZ()
       if oz ~= z or math.abs(ox - x) + math.abs(oy - y) ~= 1 then return false end
+      if kind ~= true then return false end       -- real furniture (notably a bed) is not a valid path origin
       return not (walls[x .. "," .. y .. "|" .. ox .. "," .. oy .. "," .. z] or walls[ox .. "," .. oy .. "|" .. x .. "," .. y .. "," .. z])
+    end
+    function s.isBlockedTo(_, o)
+      local ox, oy, oz = o:getX(), o:getY(), o:getZ()
+      if oz ~= z or math.abs(ox - x) + math.abs(oy - y) ~= 1 then return true end
+      return (walls[x .. "," .. y .. "|" .. ox .. "," .. oy .. "," .. z]
+        or walls[ox .. "," .. oy .. "|" .. x .. "," .. y .. "," .. z]) and true or false
     end
     return s
   end
@@ -633,7 +640,7 @@ local function suite(src, expect)
   expect("Q all three back, none on another", at("u-GabrielJackson") == "6082,5260,1" and at("u-WyattPeterson") == "6120,5255,0"
     and at("u-AnnTwin") == "6119,5255,0")
 
-  -- ===== R. no free floor anywhere near: says why, one try a minute, the card's Bring here =====
+  -- ===== R. no free floor anywhere near: automatically rebuilt next to King; cooldown keeps the manual card =====
   fresh()
   M = EmpireCrewPresence
   squares["6125,5265,1"] = "bed"                -- a bed on a landing with no floor around it
@@ -643,27 +650,37 @@ local function suite(src, expect)
   expect("R refused: why in plain words and NPC Crew's answer", lastLine():find("Ivy Isolated: not rebuilt at their post 6125,5265,1 (", 1, true) ~= nil
     and lastLine():find(": no free floor by their post (NPC Crew's answer: no, with no reason; try 1)", 1, true) ~= nil, lastLine())
   pass(4)
-  expect("R after five tries: one line, and the card knows", said("Ivy Isolated: not back after 5 tries (no free floor by their post)") == 1
-    and type(M.stuck[uIv]) == "table")
+  expect("R after five tries: NPC Crew's Bring-here door runs automatically and keeps the job",
+    world[uIv] ~= nil and M.stuck[uIv] == nil and count("Unstuck " .. uIv) == 1
+    and said("Ivy Isolated: no usable floor by their saved post after 5 tries; rebuilt next to you automatically, job kept") == 1)
   row = { uid = uIv, away = true, status = "out of range" }
   EmpireCrewEconomy.awayRow(row, uIv, nil, nil, 10, 6088.5, 5227.5)
-  expect("R the card: not back, why, what to do, and Bring here (works out of range)", row.where == "Not back: no free floor by their post"
-    and row.status == "not back: no free floor by their post. Clear a spot by their post, or press Bring here."
-    and row.missing == true and type(row.fix) == "table" and row.fix.label == "Bring here" and row.fix.anyRange == true, tostring(row.status))
+  expect("R once automatically back, the card has no Bring here", row.fix == nil)
   local rowN = { uid = "u-Nobody", away = true }
   EmpireCrewEconomy.awayRow(rowN, "u-Nobody")
   expect("R a member who is only out of range: 76's card as it was", rowN.where == "Out of range, 40 tiles east of you" and rowN.fix == nil)
+  -- If NPC Crew's own Bring-here door is cooling down, nothing is forced: the reason and manual retry stay visible.
+  fresh()
+  M = EmpireCrewPresence
+  squares["6125,5265,1"] = "bed"
+  uIv = member("Ivy Isolated", { post = { x = 6125, y = 5265, z = 1 } })
+  cool[uIv] = true
+  pass(16)
+  row = { uid = uIv, away = true, status = "out of range" }
+  EmpireCrewEconomy.awayRow(row, uIv, nil, nil, 10, 6088.5, 5227.5)
+  expect("R cooldown: the card explains the bad post and keeps Bring here", row.where == "Not back: no free floor by their post"
+    and row.status == "not back: no free floor by their post. Clear a spot by their post, or press Bring here."
+    and row.missing == true and type(row.fix) == "table" and row.fix.label == "Bring here" and row.fix.anyRange == true, tostring(row.status))
   local helpUp = { key = "helpup", label = "Help up" }
   local rowH = { uid = uIv, away = true, fix = helpUp }
   EmpireCrewEconomy.awayRow(rowH, uIv)
   expect("R a card with its own button (Help up) keeps it", rowH.fix == helpUp)
-  cool[uIv] = true
   local okBh, msgBh = row.fix.run()
   expect("R Bring here just used: says to wait", okBh == false and msgBh == "Bring here was just used on Ivy Isolated: try again in a minute", tostring(msgBh))
   cool[uIv] = nil
   okBh, msgBh = row.fix.run()
   expect("R Bring here: NPC Crew's own, they are back next to you", okBh == true and msgBh == "Ivy Isolated is back, next to you"
-    and count("Unstuck " .. uIv) == 2 and world[uIv] ~= nil and M.stuck[uIv] == nil, tostring(msgBh))
+    and count("Unstuck " .. uIv) == 3 and world[uIv] ~= nil and M.stuck[uIv] == nil, tostring(msgBh))
   row = { uid = uIv, away = true }
   EmpireCrewEconomy.awayRow(row, uIv)
   expect("R once back, the card has no Bring here", row.fix == nil)
@@ -672,8 +689,10 @@ local function suite(src, expect)
   M = EmpireCrewPresence
   squares["6125,5265,1"] = "bed"
   uIv = member("Ivy Isolated", { post = { x = 6125, y = 5265, z = 1 } })
+  cool[uIv] = true
   pass(16)
   squares["6125,5264,1"] = true
+  cool[uIv] = nil
   pass(1)
   expect("R a spot cleared: the post moves there", postOf(uIv) == "6125,5264,1" and count("BeginRestore") == 5)
   pass(11)
@@ -790,7 +809,7 @@ local MUTANTS = {
     "local rect = activeBase(player)\n    if rect and not warm then fixPosts(a, mine, live) end" },
   { "a shared post stays shared", "if not taken[k] and free(a, c.sq) then", "if free(a, c.sq) then" },
   { "two moved members get one tile", "taken[keyOf(nx, ny, nz)] = c.uid", "" },
-  { "the free tile goes through walls", "if n then pcall(function() reach = sq:canReachTo(n) == true end) end", "if n then reach = true end" },
+  { "the first tile out of furniture goes through walls", "reach = asked and not blocked", "reach = true" },
   { "a tile someone stands on counts as free", "if not taken[k] and empty(n) then return n end", "if not taken[k] then return n end" },
   { "the card has no Bring here", "pcall(M.awayStuck, row, uid)", "" },
   { "a sleeper brought goes back to their day job", "if sleepTime(a, b) then return { prog = \"sleep\", name = nameOf(b, uid) } end   -- asleep (or due): back to bed", "" },

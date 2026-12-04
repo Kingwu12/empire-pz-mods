@@ -1,4 +1,4 @@
--- Empire QoL - Crew sleep and beds: the crew go to bed at night, each in a bed of their own (1 Dec 2026)
+-- Empire QoL - Crew sleep and beds: the crew go to bed at night, one crew member per sleeping side (1 Dec 2026)
 -- King (1 Dec 2026): "also NPCs arent going to bed and sleeping at night... coudl we have each NPC literally claims a bed
 --   and bed influences their happiness? so we need to build beds? and have rooms quaters?"
 -- King (30 Nov 2026): "i dont want crew sleeping in my specific bed at night ... ill make some quaters type place"
@@ -12,12 +12,14 @@
 --     the plan is switched off again (Schedule.SetEnabled(false) restores the job they had, Schedule.lua:242-253) and a
 --     bench worker on a standing order gets Auto back (Production.SetAuto, Production.lua:6718: the sleep block turned
 --     it off, Schedule.lua:557). 63's hourly pass and the planner leave them alone at night (they are asleep).
---     Never touched: a shift plan you set up yourself, guards, followers, anyone you told to stay, crew not yours to
+--     Never touched: a shift plan you set up yourself, hand-posted guards, followers, anyone you told to stay, crew not yours to
 --     command. Turn the plan off for someone in NPC Crew's Orders tab (or give them an order) and they are left as they
 --     are for the rest of that night.
---   * A BED OF THEIR OWN: every crew member at a base takes a free crew bed there as their own, set the way NPC Crew's
+--   * A BED OF THEIR OWN: every crew member at a base takes a free sleeping side there as their own, set the way NPC Crew's
 --     Orders tab sets one by hand (brain.spots.bed, Interact.lua:6178-6182). Beds in crew quarters first, then any free
---     crew bed in the base; never your beds (66_KingsBed), never two in one bed, never a bed you gave someone by hand.
+--     crew bed in the base; never your beds (66_KingsBed), never two on one side, never a side you gave someone by hand.
+--     A normal single bed has one side. A real 2x2 double bed has two parallel sides. Each side uses its own head tile and
+--     Project Zomboid's SeatingManager facing, so two crew can share it without lying across the mattress.
 --     Checked every hour, at game start, when the crew window opens and when quarters change: a bed picked up, moved or
 --     taken by you is given up and another found (Interact.ClearSpot, Interact.lua:6859).
 --   * CREW QUARTERS: drawn in the Crew economy window's Work areas tab ("Crew quarters", NPC Crew's own drag tool).
@@ -38,6 +40,8 @@
 -- UNVERIFIED IN THE GAME: that every job program asks Schedule.Apply often enough at night to start the sleep block (NPC
 --   Crew's own programs call it, Programs.lua:1200-9170); that the morning switch-off is clean for every job; that a bed
 --   set this way is used like one set in the Orders tab; that the events keep up while you sleep through the night.
+--   A Base reserve guard created by 63 is temporary work, not King's permanent guard order: it gets a guard/guard/sleep
+--   plan and a bed like every other worker. Hand-posted guards remain on watch all night unless King gives them a plan.
 
 EmpireCrewSleep = EmpireCrewSleep or {}
 local M = EmpireCrewSleep
@@ -60,7 +64,7 @@ M.QKIND = "empire_quarters"
 local JOB_BLOCK = { NPCWork = "craft", NPCBoil = "craft", NPCHaul = "sort", NPCFarm = "fields", NPCLivestock = "animals",
     NPCFish = "fish", NPCForest = "forest", NPCWater = "water", NPCRelax = "relax" }
 local BLOCK_WORD = { craft = "the bench", sort = "sorting", fields = "the fields", animals = "the animals",
-    fish = "fishing", forest = "the trees", water = "water carrying", relax = "relaxing" }
+    fish = "fishing", forest = "the trees", water = "water carrying", relax = "relaxing", guard = "base security" }
 local DEFAULT_SIG = "follow|follow|follow"
 local QUALITY = { goodBed = "good bed", goodBedPillow = "good bed", averageBed = "average bed",
     averageBedPillow = "average bed", badBed = "bad bed", badBedPillow = "bad bed" }
@@ -83,6 +87,13 @@ end
 local function uidOf(b)
     local u = type(b) == "table" and (b.npcUid or b.id) or nil
     return u ~= nil and tostring(u) or nil
+end
+
+local function reserveGuard(b, prog)
+    local J, uid = EmpireCrewJobs, uidOf(b)
+    if not (prog == "NPCGuard" and uid and isFn(J, "isReserve")) then return false end
+    local ok, yes = pcall(J.isReserve, uid, prog)
+    return ok and yes == true
 end
 
 local function nameOf(b) return tostring(type(b) == "table" and (b.fullname or b.name) or "A crew member") end
@@ -144,6 +155,141 @@ local function bedObject(sq)
         end
     end)
     return found
+end
+
+-- ---------- physical bed -> sleeping sides ----------
+-- NPC Crew deliberately files one origin for every furniture group. That is right for a single bed, but it also collapses a
+-- 2x2 double bed to one place. Project Zomboid itself exposes every sprite-grid object and the furniture facing; use those
+-- once in the hourly bed pass to turn a double into two parallel head-tile slots. No tick scan is added.
+local function objectXYZ(o)
+    local x, y, z = nil, nil, nil
+    pcall(function() x, y, z = o:getX(), o:getY(), o:getZ() end)
+    if not (tonumber(x) and tonumber(y)) then
+        pcall(function()
+            local sq = o:getSquare()
+            if sq then x, y, z = sq:getX(), sq:getY(), sq:getZ() end
+        end)
+    end
+    if not (tonumber(x) and tonumber(y)) then return nil end
+    return floor(x), floor(y), floor(tonumber(z) or 0)
+end
+
+local function bedTiles(o)
+    local out, seen = {}, {}
+    local function add(v)
+        local x, y, z = objectXYZ(v)
+        if not x then return end
+        local k = keyOf(x, y, z)
+        if not seen[k] then seen[k] = true; out[#out + 1] = { o = v, x = x, y = y, z = z, key = k } end
+    end
+    pcall(function()
+        local a = ArrayList.new()
+        local got = o:getSpriteGridObjectsIncludingSelf(a) or a
+        for i = 0, got:size() - 1 do add(got:get(i)) end
+    end)
+    if #out == 0 then add(o) end
+    return out
+end
+
+local function propOf(o, key)
+    local v = nil
+    pcall(function()
+        local p = o:getProperties()
+        if p and p.get then v = p:get(key) end
+    end)
+    return v
+end
+
+local function bedFacing(o, minX, minY, maxX, maxY)
+    local dir = nil
+    pcall(function()
+        local sm = SeatingManager.getInstance()
+        dir = sm and sm:getFacingDirection(o) or nil
+    end)
+    if dir ~= "N" and dir ~= "S" and dir ~= "E" and dir ~= "W" then dir = tostring(propOf(o, "Facing") or "") end
+    if dir ~= "N" and dir ~= "S" and dir ~= "E" and dir ~= "W" then
+        -- A linear bed's long axis is unambiguous. A 2x2 mod bed without Facing safely defaults to S.
+        dir = ((maxX - minX) > (maxY - minY)) and "E" or "S"
+    end
+    return dir
+end
+
+local function bedLayout(s)
+    if not spotOk(s) then return nil end
+    local sk = keyOf(s.x, s.y, s.z)
+    if type(M._layoutByTile) == "table" and M._layoutByTile[sk] then return M._layoutByTile[sk] end
+    local sq = squareAt(s.x, s.y, s.z)
+    local o = sq and bedObject(sq) or nil
+    if not o then return nil end
+    local tiles = bedTiles(o)
+    if #tiles == 0 then return nil end
+    local minX, minY, maxX, maxY = tiles[1].x, tiles[1].y, tiles[1].x, tiles[1].y
+    for i = 2, #tiles do
+        local t = tiles[i]
+        minX, minY, maxX, maxY = math.min(minX, t.x), math.min(minY, t.y), math.max(maxX, t.x), math.max(maxY, t.y)
+    end
+    local dir = bedFacing(o, minX, minY, maxX, maxY)
+    local custom = string.lower(tostring(propOf(o, "CustomName") or ""))
+    local double = #tiles == 4 and maxX - minX == 1 and maxY - minY == 1
+        and custom ~= "tent" and custom ~= "shelter"
+    local head = (dir == "N" and maxY) or (dir == "S" and minY) or (dir == "W" and maxX) or minX
+    local candidates = {}
+    for _, t in ipairs(tiles) do
+        if ((dir == "N" or dir == "S") and t.y == head) or ((dir == "E" or dir == "W") and t.x == head) then
+            candidates[#candidates + 1] = t
+        end
+    end
+    table.sort(candidates, function(a, b) return (a.x == b.x) and a.y < b.y or a.x < b.x end)
+    if #candidates == 0 then candidates[1] = tiles[1] end
+    local slots, limit = {}, double and 2 or 1
+    for i = 1, math.min(limit, #candidates) do
+        local t = candidates[i]
+        slots[#slots + 1] = { x = t.x, y = t.y, z = t.z, key = t.key, dir = dir }
+    end
+    local root = keyOf(minX, minY, tiles[1].z)
+    local layout = { root = root, dir = dir, shared = #slots == 2, slots = slots, tiles = tiles }
+    for _, sl in ipairs(slots) do sl.root, sl.shared = root, layout.shared end
+    M._layoutByTile = M._layoutByTile or {}
+    for _, t in ipairs(tiles) do
+        M._layoutByTile[t.key] = layout
+        -- A foot tile maps to the parallel side with the same width coordinate.
+        local lane = slots[1]
+        for _, sl in ipairs(slots) do
+            if ((dir == "N" or dir == "S") and sl.x == t.x) or ((dir == "E" or dir == "W") and sl.y == t.y) then
+                lane = sl; break
+            end
+        end
+        t.slot = lane
+    end
+    return layout
+end
+
+local function slotKey(s)
+    local layout = bedLayout(s)
+    if layout then
+        local k = keyOf(s.x, s.y, s.z)
+        for _, t in ipairs(layout.tiles) do if t.key == k and t.slot then return t.slot.key end end
+    end
+    return keyOf(s.x, s.y, s.z)
+end
+
+local function slotFree(s, bandit)
+    local sq = squareAt(s.x, s.y, s.z)
+    if not sq then return true end   -- unloaded is not evidence that the saved side is occupied
+    local free = true
+    pcall(function()
+        local movers = sq:getMovingObjects()
+        if not movers then return end
+        for i = 0, movers:size() - 1 do
+            local o = movers:get(i)
+            if o and o ~= bandit and instanceof(o, "IsoGameCharacter") and not instanceof(o, "IsoAnimal") then
+                local dead = false
+                pcall(function() dead = o:isDead() end)
+                if not dead then free = false; return end
+            end
+        end
+    end)
+    return free
 end
 
 -- ---------- NPC Crew ----------
@@ -266,6 +412,7 @@ local function eligible(a, z, b, rec)
     if kingsPlan(b, rec) then return nil end
     local prog = progOf(a, b)
     local J = prog and JOB_BLOCK[prog] or nil
+    if not J and reserveGuard(b, prog) then J = "guard" end
     if not J then return nil end
     if not homeOf(a, z, b) then return nil end
     return J, prog
@@ -438,12 +585,21 @@ local function quartersAt(d, sk, x, y, z)
     return nil
 end
 
--- a scanned base's crew beds, never yours: { x, y, z, key, q }, quarters first, then in a fixed order
-local function bedsOf(a, d, site, sk)
+-- A scanned base's sleeping sides, never yours: a single bed contributes one; a 2x2 double contributes two.
+local function bedsOf(a, d, site, sk, forceScan)
+    M._slotMeta = M._slotMeta or {}
     local spots = nil
-    if isFn(a.Base, "Spots") then pcall(function() spots = a.Base.Spots(site) end) end   -- Base.lua:1253
+    -- NPC Crew exposes a read-only cache specifically for hot paths. Base.Spots is normally cached too, but when its
+    -- answer was forgotten it performs the first entire-base scan synchronously; the live 16-person base caught one
+    -- such hourly bed census at 396 ms. Hourly/UI status reads therefore never create a scan. NPC Crew's own routines
+    -- refresh the cache in slices; explicit quarters edits may pay for a first answer because King just requested it.
+    if isFn(a.Base, "SpotsCached") then pcall(function() spots = a.Base.SpotsCached(site) end) end
+    if type(spots) ~= "table" and forceScan and isFn(a.Base, "Spots") then
+        pcall(function() spots = a.Base.Spots(site) end)
+    end
+    if type(spots) ~= "table" then return nil end
     local K = EmpireKingsBed
-    local list = {}
+    local list, seen = {}, {}
     for _, s in ipairs((type(spots) == "table" and type(spots.bed) == "table") and spots.bed or {}) do
         if spotOk(s) then
             local kings = false
@@ -451,7 +607,33 @@ local function bedsOf(a, d, site, sk)
             local x, y, z = floor(s.x), floor(s.y), floor(tonumber(s.z) or 0)
             local sq = squareAt(x, y, z)
             if not kings and not (sq and not bedObject(sq)) then   -- a scan can be a minute old: a bed picked up since is left out
-                list[#list + 1] = { x = x, y = y, z = z, key = keyOf(x, y, z), q = quartersAt(d, sk, x, y, z) ~= nil }
+                local layout = bedLayout({ x = x, y = y, z = z })
+                if layout and not seen[layout.root] then
+                    seen[layout.root] = true
+                    for _, sl in ipairs(layout.slots) do
+                        local bd = { x = sl.x, y = sl.y, z = sl.z, key = sl.key, root = sl.root, dir = sl.dir,
+                            shared = sl.shared, q = quartersAt(d, sk, sl.x, sl.y, sl.z) ~= nil }
+                        list[#list + 1] = bd
+                        M._slotMeta[bd.key] = bd
+                    end
+                elseif not layout then
+                    -- First pass while this room is unloaded: retain known sides, otherwise keep NPC Crew's one safe slot.
+                    local root, reused = keyOf(x, y, z), false
+                    for k, old in pairs(M._oldSlotMeta or {}) do
+                        if old.root == root and not seen[root] then
+                            local bd = { x = old.x, y = old.y, z = old.z, key = k, root = root, dir = old.dir,
+                                shared = old.shared, q = quartersAt(d, sk, old.x, old.y, old.z) ~= nil }
+                            list[#list + 1] = bd; M._slotMeta[k] = bd; reused = true
+                        end
+                    end
+                    if reused then seen[root] = true
+                    elseif not seen[root] then
+                        seen[root] = true
+                        local bd = { x = x, y = y, z = z, key = root, root = root, shared = false,
+                            q = quartersAt(d, sk, x, y, z) ~= nil }
+                        list[#list + 1] = bd; M._slotMeta[bd.key] = bd
+                    end
+                end
             end
         end
     end
@@ -520,7 +702,7 @@ local function giveBed(a, z, b, bed)
     local live = b
     if z then pcall(function() live = BanditBrain.Get(z) or b end) end
     if type(live.spots) ~= "table" then live.spots = {} end
-    live.spots.bed = { x = bed.x, y = bed.y, z = bed.z }
+    live.spots.bed = { x = bed.x, y = bed.y, z = bed.z, dir = bed.dir }
     syncSpots(z, live)
     return true
 end
@@ -554,23 +736,14 @@ local function badBed(a, s, site)
     return nil
 end
 
-local function origin(a, s)
-    local x, y, z = floor(s.x), floor(s.y), floor(tonumber(s.z) or 0)
-    if a.Base and isFn(a.Base, "BedOrigin") then
-        pcall(function()
-            local ox, oy = a.Base.BedOrigin(x, y, z)
-            if tonumber(ox) and tonumber(oy) then x, y = floor(ox), floor(oy) end
-        end)
-    end
-    return keyOf(x, y, z)
-end
-
--- who sleeps at a base: not a follower (they go where you go), not a guard on watch all night (only on a shift plan)
+-- who sleeps at a base: not a follower (they go where you go), not a hand-posted guard on watch all night
+-- (the automatic Base reserve does get a sleep shift)
 local function wantsBed(a, z, b)
     if not mayCommand(a, z) then return false end
     local p = progOf(a, b)
     if p == "NPCCompanion" then return false end
     if p == "NPCGuard" then
+        if reserveGuard(b, p) then return true end
         local on = false
         pcall(function() on = a.S.IsOn(z) == true end)
         return on
@@ -595,8 +768,23 @@ local function firstFree(beds, taken, inUse, onlyQ)
 end
 
 -- one base: a bed for each member there who has none; ours on a gone or taken bed given up first
-local function baseBeds(a, d, base, taken, inUse, day)
-    local beds = bedsOf(a, d, base.site, base.sk)
+local function baseBeds(a, d, base, taken, inUse, day, forceScan)
+    local beds = bedsOf(a, d, base.site, base.sk, forceScan)
+    if beds == nil then
+        -- No cached NPC Crew scan yet: preserve every assignment and the last honest capacity instead of forcing the
+        -- synchronous scan or treating all beds as gone. A later normal pass reconciles once NPC Crew has an answer.
+        for k, v in pairs(M._oldSlotMeta or {}) do if M._slotMeta[k] == nil then M._slotMeta[k] = v end end
+        local have = 0
+        for _, m in ipairs(base.members) do if handBed(m.b) then have = have + 1 end end
+        local known = have
+        local last = M._last
+        for _, r in ipairs(type(last) == "table" and type(last.bases) == "table" and last.bases or {}) do
+            if r.sk == base.sk then known = tonumber(r.beds) or known; break end
+        end
+        return { sk = base.sk, site = base.site, n = #base.members, have = have, beds = known, pending = true }
+    end
+    local byKey = {}
+    for _, bd in ipairs(beds) do byKey[bd.key] = bd end
     sortByName(base.members)
     local have = 0
     for _, m in ipairs(base.members) do
@@ -604,13 +792,17 @@ local function baseBeds(a, d, base, taken, inUse, day)
         local mine = s and d.b[m.uid] == keyOf(s.x, s.y, s.z)
         if s and mine then
             local why = badBed(a, s, base.site)
+            if not why and not byKey[d.b[m.uid]] then why = "that sleeping side is gone" end
+            if not why and taken[d.b[m.uid]] and taken[d.b[m.uid]] ~= m.uid then
+                why = "that sleeping side belongs to someone else"
+            end
             local better = nil
             if not why and day and type(m.b.routineTask) ~= "table"
                     and not quartersAt(d, base.sk, floor(s.x), floor(s.y), floor(tonumber(s.z) or 0)) then
                 better = firstFree(beds, taken, inUse, true)   -- by day, a bed in crew quarters comes free: they move in
             end
             if why or better then
-                local k0 = origin(a, s)
+                local k0 = d.b[m.uid] or slotKey(s)
                 if taken[k0] == m.uid then taken[k0] = nil end
                 dropBed(a, m.z, m.b)
                 d.b[m.uid] = nil
@@ -643,10 +835,12 @@ function M.bedPass(why)
     if not (a and a.Base) then return nil end
     local d = store()
     if not d then return nil end
+    M._oldSlotMeta, M._slotMeta, M._layoutByTile = M._slotMeta or {}, {}, {}
     local entries = collect(a)
     if #entries == 0 then M._last = { at = nowMs(), why = why, bases = {} }; return M._last end
     local h = clock()
     local day = type(h) == "number" and not isNight(h)
+    local forceScan = why == "crew quarters drawn" or why == "crew quarters deleted"
     local taken, inUse, alive, bases, order = {}, {}, {}, {}, {}
     for i = 1, #entries do
         local e = entries[i]
@@ -655,10 +849,14 @@ function M.bedPass(why)
         if uid then
             alive[uid] = true
             local s = handBed(b)
-            if s then taken[origin(a, s)] = uid end
+            if s then
+                local k = d.b[uid] or slotKey(s)
+                -- A hand-given place wins over one Empire assigned earlier; Empire-owned duplicates keep the first claimant.
+                if not d.b[uid] or not taken[k] then taken[k] = uid end
+            end
             local rt = b.routineTask
             if e.zombie and type(rt) == "table" and rt.spotKey == "bed" and spotOk(rt.spot) then
-                inUse[origin(a, rt.spot)] = uid   -- lying in it now
+                inUse[d.b[uid] or slotKey(rt.spot)] = uid   -- lying on this side now
             end
             local z = (e.zombie and not e.away) and e.zombie or nil
             if z and wantsBed(a, z, b) then
@@ -682,7 +880,7 @@ function M.bedPass(why)
     end
     local sum = { at = nowMs(), why = why, bases = {} }
     for i, sk in ipairs(order) do
-        local ok, r = pcall(baseBeds, a, d, bases[sk], taken, inUse, day)
+        local ok, r = pcall(baseBeds, a, d, bases[sk], taken, inUse, day, forceScan)
         if ok and r then
             local s = bases[sk].site
             r.name = (type(s.name) == "string" and s.name ~= "") and s.name or ("Base " .. i)
@@ -692,7 +890,37 @@ function M.bedPass(why)
         end
     end
     M._last = sum
+    M._oldSlotMeta = nil
     return sum
+end
+
+-- Called from 66_KingsBed's one Base.Resolve wrapper. NPC Crew treats the whole furniture group as exclusive; only for an
+-- Empire-owned side of a real double bed, let its second side resolve independently. Its exact tile still has to be free.
+function M.resolveBed(brain, bandit, filter, dry, noShare, skip)
+    local d, uid = store(), uidOf(brain)
+    local s = handBed(brain)
+    if not (d and uid and s) then return nil, false end
+    local k = keyOf(s.x, s.y, s.z)
+    local meta = M._slotMeta and M._slotMeta[k] or nil
+    if d.b[uid] ~= k or not (meta and meta.shared) then return nil, false end
+    local K, kings = EmpireKingsBed, false
+    if isFn(K, "spotIsKings") then pcall(function() kings = K.spotIsKings(s) == true end) end
+    if kings then return nil, false end
+    local ok = true
+    if filter then pcall(function() ok = filter(s) == true end) end
+    if not ok then return nil, false end
+    if skip then pcall(function() if skip(s) then ok = false end end) end
+    if not ok or not slotFree(s, bandit) then return nil, false end
+    -- Catch a same-side hand assignment made after the last hourly census. The other side maps to a different slot key.
+    local a = api()
+    if a then
+        for _, e in ipairs(collect(a)) do
+            local other = liveBrain(e)
+            local ouid, os = other and uidOf(other) or nil, other and handBed(other) or nil
+            if ouid and ouid ~= uid and os and slotKey(os) == k then return nil, false end
+        end
+    end
+    return s, true
 end
 
 -- ---------- what the crew window shows ----------
@@ -709,11 +937,12 @@ function M.needs()
         if short > 0 then
             local sk = r.sk
             out[#out + 1] = {
-                text = (many and (r.name .. ": ") or "") .. "Beds: " .. r.have .. " of " .. r.n .. " crew have a bed. Build or bring "
-                    .. short .. " more " .. ((short == 1) and "bed." or "beds."),
-                tip = "Each crew member takes a free crew bed in the base as their own: beds in Crew quarters first, never your"
-                    .. " bed. Crew with no bed of their own take any free bed at night, or sleep on the floor. Crew out of"
-                    .. " range are counted once they are back.",
+                text = (many and (r.name .. ": ") or "") .. "Beds: " .. r.have .. " of " .. r.n
+                    .. " crew have a sleeping place. Add " .. short .. " more sleeping " .. ((short == 1) and "place" or "places")
+                    .. " (a double bed counts as 2).",
+                tip = "Each crew member takes one free side: a single bed has 1 sleeping place and a double bed has 2. Crew"
+                    .. " quarters are preferred and your bed is never used. Crew with no place use another free bed at night or"
+                    .. " sleep on the floor. Crew out of range are counted once they are back.",
                 fix = { label = "Crew quarters", tip = "Opens Work areas on Crew quarters: draw the rooms the crew sleep in.",
                     run = function(player)
                         local J = EmpireCrewJobs
@@ -746,6 +975,8 @@ function M.cardLine(b, z)
         pcall(function() bt = o:getProperties():get("BedType") end)   -- the game's own bed quality (vanilla getBedQuality)
         kind = QUALITY[bt or "averageBed"] or "average bed"
     end
+    local meta = M._slotMeta and M._slotMeta[keyOf(x, y, zz)] or nil
+    if meta and meta.shared then kind = "one side of a double bed" end
     local where = quartersAt(d, nil, x, y, zz) and "crew quarters" or "in the base"
     local mine = d and d.b[uidOf(b) or ""] == keyOf(x, y, zz)
     local text = kind .. ", " .. where .. (mine and "" or " (given by hand)")
@@ -765,9 +996,9 @@ M.AREA = {
     draw = "Draw crew quarters",
     drawTip = "NPC Crew's own drag tool: drag out the rooms the crew sleep in, then press Finish. This window steps aside"
         .. " while you draw.",
-    line = "Where the crew sleep. Each crew member takes a crew bed of their own: beds in crew quarters first, then any free"
-        .. " bed in the base, never yours.",
-    drawnMsg = "Crew quarters drawn. Beds in it are given out first.",
+    line = "Where the crew sleep. Each crew member takes one sleeping place: single beds count as 1, double beds as 2. Crew"
+        .. " quarters come first, then any free bed in the base, never yours.",
+    drawnMsg = "Crew quarters drawn. Sleeping places in it are given out first.",
     nobody = "Nobody sleeps here yet", whoPre = "Sleeps here: ",
     list = function(a, base)
         local out = {}
@@ -776,8 +1007,8 @@ M.AREA = {
         for i, q in ipairs(quartersList(base.sk)) do
             local n = 0
             for _, bd in ipairs(beds) do if inQuarters(q, bd.x, bd.y, bd.z) then n = n + 1 end end
-            out[#out + 1] = { id = q.id, name = "Crew quarters " .. i .. ": " .. ((n == 0) and "no beds yet"
-                or (n == 1) and "1 bed" or (n .. " beds")), parts = q.parts, zone = q }
+            out[#out + 1] = { id = q.id, name = "Crew quarters " .. i .. ": " .. ((n == 0) and "no sleeping places yet"
+                or (n == 1) and "1 sleeping place" or (n .. " sleeping places")), parts = q.parts, zone = q }
         end
         return out
     end,
@@ -808,7 +1039,7 @@ function M.install()
     local B = BanditsNPC
     if type(B) ~= "table" then return 0 end
     local did = {}
-    local S, Z = B.Schedule, B.Zones
+    local S, Z, Base = B.Schedule, B.Zones, B.Base
     if isFn(S, "Apply") and S.Apply ~= M._apply then
         M._apply = wrapApply(S.Apply); S.Apply = M._apply; did[#did + 1] = "Schedule.Apply"
     end
@@ -818,9 +1049,25 @@ function M.install()
     if isFn(Z, "KindName") and Z.KindName ~= M._kindName then
         M._kindName = wrapKindName(Z.KindName); Z.KindName = M._kindName; did[#did + 1] = "Zones.KindName"
     end
+    if isFn(Base, "SeatFree") and Base.SeatFree ~= M._seatFree then
+        local orig = Base.SeatFree
+        M._seatFree = function(spot, bandit, key, ...)
+            local free = orig(spot, bandit, key, ...)
+            if free or key ~= "bed" or not spotOk(spot) then return free end
+            local b = nil
+            if bandit then pcall(function() b = BanditBrain.Get(bandit) end) end
+            local d, uid = store(), uidOf(b)
+            local k = keyOf(spot.x, spot.y, spot.z)
+            local meta = M._slotMeta and M._slotMeta[k] or nil
+            if d and uid and d.b[uid] == k and meta and meta.shared and slotFree(spot, bandit) then return true end
+            return free
+        end
+        Base.SeatFree = M._seatFree; did[#did + 1] = "Base.SeatFree"
+    end
     local J = EmpireCrewJobs
     if isFn(J, "addAreaKind") and J.addAreaKind(M.AREA) then did[#did + 1] = "Work areas: Crew quarters" end
-    if #did > 0 then print(TAG .. "the crew go to bed at night, each in a bed of their own: " .. table.concat(did, ", ")) end
+    if #did > 0 then print(TAG .. "the crew go to bed at night; double beds have two correctly faced sides: "
+        .. table.concat(did, ", ")) end
     return #did
 end
 

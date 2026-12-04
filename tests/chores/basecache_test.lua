@@ -308,13 +308,19 @@ expect("noteConsumed from a box the index never counted: ignored", C.count("Base
 local types = {["Base.Plank"] = true}
 local h = C.containersHolding(types)
 expect("containersHolding: the boxes holding a type, and every box the index knows", h and h.count == 40 and h.holding[c1] and h.known[c1])
+expect("each indexed type keeps one sample item for typed readers", C.get().byType["Base.Plank"].sample:getFullType() == "Base.Plank")
+expect("cache view exposes generation and clean/sweeping state", type(C.get().generation) == "number" and C.get().dirty == false and C.get().sweeping == false)
 expect("containersHolding is worked out once per index", C.containersHolding(types) == h)
 C.invalidate()
 expect("containersHolding says nothing while the index is stale", C.containersHolding(types) == nil)
+local staleHolding = C.containersHolding(types, true)
+expect("display-only narrowing can reuse the last complete box map while a rebuild is pending",
+  staleHolding and staleHolding.holding[c1] and staleHolding.stale == true)
 NOW = NOW + 3000
 local r12 = C._rebuilds
 C.warm()
 expect("warm(): starts a background rebuild, never one in one go", C.sweeping() ~= nil and C._rebuilds == r12)
+expect("cache view tells readers to wait while the sliced rebuild is pending", C.get().dirty == true and C.get().sweeping == true)
 C.noteConsumed("Base.Plank", 1, crates[40].conts[1])
 settle()
 expect("a take from a box the rebuild has not read yet: it reads the box as it is", C._rebuilds == r12 + 1)

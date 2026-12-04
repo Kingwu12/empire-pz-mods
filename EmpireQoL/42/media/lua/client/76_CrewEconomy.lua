@@ -616,14 +616,17 @@ end
 
 -- the calories of the food the crew eat in the Empire base's storage (the same containers and kinds as foodStock, each
 -- piece as it is now: half a pot counts half), or nil when storage isn't read yet. Kept STOCK_MS. From 75_CrewWork's
--- reads of the crew bases when there are any (as of the last read, at most a game hour old); else, the first seconds
--- after loading or without 75, the base index's boxes walked as before.
+-- reads of the crew bases when there are any (as of the last read, at most a game hour old). When 75 is present but its
+-- first sliced read is not in yet, keep the previous answer (or say "not read yet") instead of walking every base box
+-- synchronously: on a large base that fallback was the remaining 500+ ms hourly hitch. Only installations without 75
+-- use the old base-index fallback.
 local KCAL = { at = nil, v = nil }
 function M.foodKcal(fresh)
     local now = nowMs()
     if not fresh and KCAL.at and now >= KCAL.at and now - KCAL.at < CFG.STOCK_MS then return KCAL.v end
     local fromReads = kcalFromReads()
-    if fromReads then KCAL.at, KCAL.v = now, fromReads; return fromReads end
+    if fromReads ~= nil then KCAL.at, KCAL.v = now, fromReads; return fromReads end
+    if type(EmpireCrewWork) == "table" and isFn(EmpireCrewWork, "storeList") then return KCAL.v end
     local C = EmpireBaseCache
     if type(C) ~= "table" then return nil end
     local idx = nil
@@ -1036,6 +1039,7 @@ local BASE_WAIT = {
     },
     NPCFarm = {
         idle = { "done", "done for now: nothing to do in the fields yet" },
+        unloaded = { "working", "off-screen progress: crops keep growing; the farmer catches up when the field loads" },
         nozone = { "needs", "needs you: no field at this base" },
         noway = { "needs", "needs you: can't reach a free spot at the field" },
         foreign = { "needs", "needs you: the field is in another player's base" },
@@ -1050,6 +1054,9 @@ local BASE_WAIT = {
     },
     NPCLivestock = {
         idle = { "done", "done for now: nothing to do for the animals" },
+        -- B42 advances the animals themselves while their cell is unloaded. Minting eggs/milk here would duplicate
+        -- engine output; the keeper collects and services the accumulated state as soon as the pen streams back in.
+        unloaded = { "working", "off-screen progress: animals keep progressing; the keeper catches up when the pen loads" },
         nozone = { "needs", "needs you: no animal zone at this base" },
         noanimals = { "needs", "needs you: no animals in their zone yet" },
         cantreach = { "needs", "needs you: can't reach a water trough" },
@@ -1464,8 +1471,15 @@ function M.workerRows()
             local st = stationOf(b)
             local row = { uid = uid, name = tostring(b.fullname or e.name or uid), away = z == nil, prog = prog,
                           st = st, trade = tradeWord(st) or "no trade", bench = type(b.workstation) == "table" }
+            local J = Jobs()
+            if prog == "NPCGuard" and isFn(J, "isReserve") then
+                local okR, yes = pcall(J.isReserve, uid, prog)
+                row.reserve = okR and yes == true
+            end
             -- job
-            if prog == "NPCWork" then
+            if row.reserve then
+                row.job, row.jobKey = "base reserve", "reserve"
+            elseif prog == "NPCWork" then
                 row.job, row.jobKey = (tradeWord(st) or "trade") .. " at the bench", st
             else
                 row.job = PROG_WORD[prog or ""] or (prog and tostring(prog):gsub("^NPC", ""):lower()) or "?"
@@ -2686,6 +2700,12 @@ local function troughText(z)
     return "troughs: " .. table.concat(parts, ", ")
 end
 
+local function herdText(z)
+    local g = type(z) == "table" and z.governor or nil
+    if type(g) ~= "table" or not str(g.text) then return nil end
+    return "herd: " .. tostring(g.text)
+end
+
 function M.handsOffView(st, player)
     local v = { state = "missing", switch = false, notes = {}, needs = {}, sections = {} }
     if type(st) ~= "table" then
@@ -2760,6 +2780,10 @@ function M.handsOffView(st, player)
                 elseif #(z.keepers or {}) == 0 then
                     v.needs[#v.needs + 1] = { text = where .. pen .. " has no keeper: nobody in this base keeps animals.",
                         fix = M.plannerStep(), tip = "Best jobs makes someone an animal keeper when a pen needs one." }
+                elseif type(z.governor) == "table" and z.governor.state == "blocked"
+                        and tostring(z.governor.text or ""):find("feed trough", 1, true) then
+                    v.needs[#v.needs + 1] = { text = where .. pen .. " needs one feed trough and one water trough for a safe herd.",
+                        tip = "Hands off balances roles it assigned. If every role was set by you, change or empty one trough for feed." }
                 end
             end
         end
@@ -2792,9 +2816,13 @@ function M.handsOffView(st, player)
                 local who = (#ks == 0) and "no keeper" or ((#ks == 1) and (tostring(ks[1]) .. " keeps it")
                     or (table.concat(ks, ", ") .. " keep it"))
                 val = who .. "; raking " .. (z.raking and "on" or "off") .. "; " .. troughText(z)
+                local herd = herdText(z)
+                if herd then val = val .. "; " .. herd end
             end
             lines[#lines + 1] = { label = tostring(z.name or "?"), value = val,
-                tone = (z.shared or #(z.keepers or {}) == 0) and "warn" or "text" }
+                tone = (z.shared or #(z.keepers or {}) == 0 or
+                    (type(z.governor) == "table" and (z.governor.state == "blocked" or z.governor.state == "error")))
+                    and "warn" or "text" }
         end
         if #lines == 0 then lines[1] = { label = "None", value = "no animal pen in reach of this base", tone = "dim" } end
         v.sections[#v.sections + 1] = { title = many and ("Crew base " .. i .. ": pens") or "Pens", lines = lines }

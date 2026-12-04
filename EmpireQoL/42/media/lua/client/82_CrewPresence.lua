@@ -27,13 +27,13 @@
 --    there is nothing to put back.
 -- 3. FOLLOWERS ON PURPOSE stay followers. Any order through Interact.SetOrder (the roster card's Follow :1300, the crew
 --    wheel's Follow and Stay here, the fishing window's Follow) clears our note for that member: our own mark.
--- 4. NEW RECRUITS. NPC Crew starts every recruit following (Interact.lua:1128) and 63's hourly pass only takes relaxing
---    crew (63_CrewAutoJobs.lua:84 FREE_AUTO), so a recruit never got a job. A member recruited after this file first ran
+-- 4. NEW RECRUITS. NPC Crew starts every recruit following (Interact.lua:1128), so a recruit cannot enter the hourly
+--    job pass until that follow order is released. A member recruited after this file first ran
 --    (brain.tcRecruitHour, written only by Interact.Recruit :1124) who is still following and has stood in a crew base
 --    for half an in-game hour is sent to relax there (Interact.SendHome with say = false, the door of "Relax at base",
 --    OrderRelax :6124); 63's hourly pass then gives them a job. Once anyone gives them an order they are never touched.
--- 5. THE WINDOW ROW. M.row (one hook line in 76 workerRows) says "following you, so no job" or "staying put, so no job"
---    with a "Give a job" button (relax at the base, then 63's relaxing-crew pass), and "back to <job> once at the base"
+-- 5. THE WINDOW ROW. M.row (one hook line in 76 workerRows) says "following you, so no job" with a "Give a job" button
+--    (relax at the base, then 63's idle-crew pass), and "back to <job> once at the base"
 --    with a "Back to work" button for a member Bring here turned into a follower.
 --
 -- Console: one "[EmpireCrewPresence]" line per post moved, per rebuild try (after 5 tries only when the reason changes),
@@ -50,8 +50,9 @@
 --    sweep fails the same way within 25 tiles and gives up after 30 tries (:9680, :9742).
 --    Now, on every pass (inside a base or not), a missing member whose post square is loaded but is not safe, or holds
 --    someone, or is the post of another missing member, gets a new post: the nearest free floor within 4 tiles, found by
---    stepping only between tiles you can walk between (canReachTo: no wall, no closed door, same level) over safe floor,
---    and never a tile another missing member already holds. The post stays moved (it is only where NPC Crew rebuilds
+--    stepping out of bad furniture with isBlockedTo, then only between floor tiles canReachTo says are connected (no
+--    wall, no closed door, same level), and never a tile another missing member already holds. The post stays moved
+--    (it is only where NPC Crew rebuilds
 --    them; P.Record writes it again from the body once they are back), so NPC Crew's own sweep and Bring here use it too.
 --    One console line per move. Downed, riding, followers, pending: untouched (NPC Crew and 83 handle those).
 -- 7. NOT BACK AFTER 5 TRIES. Each refusal line now says why in plain words: BeginRestore's own reason ("warmup",
@@ -61,7 +62,10 @@
 --    reason changes. The crew window's card for them says "Not back: <why>" with a "Bring here" button (NPC Crew's
 --    P.Unstuck: builds them next to King, job kept), through a wrapper on 76's awayRow (76 calls M.awayRow through its
 --    table). A member within 25 tiles (NPC Crew's sweep builds after 8 s) or taken at save (its sweep builds them at any
---    distance) gets our try too once they have been missing 90 s: the sweep may have spent its 30 tries on a bad post.
+--    table). For the common "no safe floor by the post" case, the fifth refusal automatically uses the same Unstuck
+--    rebuild next to King and keeps the job; the button remains for cooldowns or refusal reasons that must not be
+--    overridden. A member within 25 tiles (NPC Crew's sweep builds after 8 s) or taken at save (its sweep builds them at
+--    any distance) gets our try too once they have been missing 90 s: the sweep may have spent its 30 tries on a bad post.
 -- 8. BRING HERE ON A SLEEPER. NPC Crew's Bring here wakes them (program follow, routineTask off) and its shift plan does
 --    not send them to bed again in the same night block (Schedule.Apply, :2262-2275). A member brought while their shift
 --    plan's block is Sleep (81's night plan or one King made) is noted "bed": once they stand in a crew base for 20 s and
@@ -370,6 +374,8 @@ function M.handOrder(z, prog)
     local uid = b and b.npcUid
     local d = store()
     if uid == nil or not d then return end
+    local J = EmpireCrewJobs
+    if isFn(J, "handOrder") then pcall(J.handOrder, uid, prog) end
     local rec = d.brought[uid]
     if type(rec) == "table" then
         d.brought[uid] = nil
@@ -472,11 +478,14 @@ end
 
 local function free(a, sq) return safe(a, sq) and empty(sq) end
 
--- the nearest free floor to a post: steps only between tiles you can walk between (canReachTo: no wall or closed door
--- between, same level), over safe floor, within RADIUS tiles; never a tile in taken. Nil when there is none.
+-- the nearest free floor to a post. A furniture tile cannot be used as a pathfinding origin in the real game (a bed's
+-- canReachTo is false even for the clear floor beside it), so the first step out of an unsafe post accepts an adjacent
+-- safe square. From that first floor tile onward it follows canReachTo and never crosses a wall or closed door.
+-- The search stays on the same level, inside RADIUS, and never returns a tile in taken. Nil when there is none.
 local function freeTile(a, x, y, z, taken)
     local start = squareAt(x, y, z)
     if not start then return nil end
+    local unsafeStart = not safe(a, start)
     local R = CFG.RADIUS
     local queue, head, seen = { start }, 1, { [keyOf(x, y, z)] = true }
     while head <= #queue do
@@ -489,7 +498,13 @@ local function freeTile(a, x, y, z, taken)
             if not seen[k] and math.abs(nx - x) <= R and math.abs(ny - y) <= R then
                 local n = squareAt(nx, ny, z)
                 local reach = false
-                if n then pcall(function() reach = sq:canReachTo(n) == true end) end
+                if n then
+                    if unsafeStart and sq == start then
+                        local blocked, asked = false, false
+                        pcall(function() blocked, asked = sq:isBlockedTo(n) == true, true end)
+                        reach = asked and not blocked
+                    else pcall(function() reach = sq:canReachTo(n) == true end) end
+                end
                 if reach and safe(a, n) then
                     seen[k] = true
                     if not taken[k] and empty(n) then return n end
@@ -615,12 +630,29 @@ local function rebuild(a, player, rect, mine, live)
                     end
                     m.lastWhy = plain
                     if m.tries >= CFG.TRIES then
-                        M.stuck[uid] = { why = plain, what = WHAT[key] or "Press Bring here.", tries = m.tries }
-                        if not m.saidStuck then
-                            m.saidStuck = true
-                            say(name .. ": not back after " .. m.tries .. " tries (" .. plain .. "). Trying again every "
-                                .. floor(CFG.SLOW_MS / 1000) .. " s while you are in the base; Bring here on their card in"
-                                .. " the crew window builds them next to you")
+                        -- A bad saved post is an internal recovery problem, not a chore for King. If no nearby floor
+                        -- exists after the quick retries, use NPC Crew's own Bring-here rebuild automatically. It keeps
+                        -- the saved job when there is no body (the same door as the card button). Other refusal reasons
+                        -- such as a neutral duplicate still stay visible and are never overridden.
+                        local brought = false
+                        if key == "notile" and not m.autoBring and isFn(a.P, "Unstuck") then
+                            m.autoBring = true
+                            local okU, rU = pcall(a.P.Unstuck, uid)
+                            brought = okU and rU == true
+                            if brought then
+                                M.stuck[uid], M.miss[uid] = nil, nil
+                                say(name .. ": no usable floor by their saved post after " .. m.tries
+                                    .. " tries; rebuilt next to you automatically, job kept")
+                            end
+                        end
+                        if not brought then
+                            M.stuck[uid] = { why = plain, what = WHAT[key] or "Press Bring here.", tries = m.tries }
+                            if not m.saidStuck then
+                                m.saidStuck = true
+                                say(name .. ": not back after " .. m.tries .. " tries (" .. plain .. "). Trying again every "
+                                    .. floor(CFG.SLOW_MS / 1000) .. " s while you are in the base; Bring here on their card in"
+                                    .. " the crew window builds them next to you")
+                            end
                         end
                     end
                 end

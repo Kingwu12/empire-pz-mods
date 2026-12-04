@@ -36,7 +36,13 @@ local md = {}
 ModData = {getOrCreate = function(k) md[k] = md[k] or {}; return md[k] end}
 HaloTextHelper = {addTextWithArrow = function() end, getColorGreen = function() return "green" end, getColorRed = function() return "red" end}
 IsoFlagType = {bed = "bed"}
-ArrayList = {new = function() return {} end}
+ArrayList = {new = function() local l = {items = {}}
+  function l:add(o) self.items[#self.items + 1] = o end
+  function l:size() return #self.items end
+  function l:get(i) return self.items[i + 1] end
+  return l
+end}
+SeatingManager = {getInstance = function() return {getFacingDirection = function(_, o) return o.facing end} end}
 function instanceof() return false end
 function getPlayerHotbar() return {attachedItems = {}} end
 function getScriptManager() return {FindItem = function() return nil end} end
@@ -66,7 +72,13 @@ local function k3(x, y, z) return x .. "," .. y .. "," .. (z or 0) end
 local function square(x, y)
   local k = k3(x, y, 0)
   local s = squares[k]
-  if not s then s = {objs = {}}; function s:getObjects() return list(self.objs) end; squares[k] = s end
+  if not s then
+    s = {objs = {}, movers = {}}
+    function s:getObjects() return list(self.objs) end
+    function s:getMovingObjects() return list(self.movers) end
+    function s:getX() return x end function s:getY() return y end function s:getZ() return 0 end
+    squares[k] = s
+  end
   return s
 end
 function getCell() return {getGridSquare = function(_, x, y, z) local k = k3(x, y, z); if unloaded[k] then return nil end return squares[k] end} end
@@ -79,18 +91,53 @@ local function site(x, y, o)
   sites[#sites + 1] = s
   return s
 end
-local function bed(S, x, y, bt)
-  local o = {bt = bt, md = {}}
+local function bedObject(S, x, y, bt, grid, facing)
+  local o = {bt = bt, md = {}, grid = grid, facing = facing, parts = nil}
   function o:getSprite() return {} end
   function o:getProperties() local me = self
-    return {has = function(_, f) return f == "bed" end, get = function(_, k) if k == "BedType" then return me.bt end return nil end} end
+    return {has = function(_, f) return f == "bed" end, get = function(_, k)
+      if k == "BedType" then return me.bt elseif k == "SpriteGridPos" then return me.grid elseif k == "Facing" then return me.facing end
+      return nil
+    end} end
   function o:hasModData() return true end
   function o:getModData() return self.md end
   function o:transmitModData() end
   function o:getX() return x end function o:getY() return y end function o:getZ() return 0 end
+  function o:getSquare() return square(x, y) end
+  function o:getSpriteGridObjectsIncludingSelf(a) for _, p in ipairs(self.parts or {self}) do a:add(p) end return a end
   table.insert(square(x, y).objs, o)
+  return o
+end
+local function bed(S, x, y, bt)
+  local o = bedObject(S, x, y, bt)
   S.beds[#S.beds + 1] = {x = x, y = y, z = 0}        -- NPC Crew's scan (Base.Spots): it stays as it was until a rescan
   return o
+end
+local function doubleBed(S, x, y, facing, bt)
+  local parts = {
+    bedObject(S, x, y, bt, "0,0", facing), bedObject(S, x + 1, y, bt, "1,0", facing),
+    bedObject(S, x, y + 1, bt, "0,1", facing), bedObject(S, x + 1, y + 1, bt, "1,1", facing),
+  }
+  for _, o in ipairs(parts) do o.parts = parts end
+  S.beds[#S.beds + 1] = {x = x, y = y, z = 0}        -- NPC Crew still files only the furniture origin
+  return parts
+end
+local crew
+local function physicalRoot(s)
+  local sq = s and square(s.x, s.y) or nil
+  local o = sq and sq.objs[1] or nil
+  if not o then return s and k3(s.x, s.y, s.z) or "none" end
+  local minX, minY = o:getX(), o:getY()
+  for _, p in ipairs(o.parts or {o}) do minX, minY = math.min(minX, p:getX()), math.min(minY, p:getY()) end
+  return k3(minX, minY, s.z)
+end
+local function otherInPhysicalBed(brain, spot)
+  local root = physicalRoot(spot)
+  for _, e in ipairs(crew) do
+    local b, rt = e.brain, e.brain.routineTask
+    if b ~= brain and rt and rt.spotKey == "bed" and rt.spot and physicalRoot(rt.spot) == root then return true end
+  end
+  return false
 end
 local function pickUp(x, y)
   local s = square(x, y)
@@ -99,7 +146,7 @@ end
 local function bedAt(b) local s = b.spots and b.spots.bed; return s and k3(s.x, s.y, s.z) or "none" end
 
 -- ---- crew ----
-local crew = {}
+crew = {}
 local function npc(name, o)
   o = o or {}
   local b = {fullname = name, npcUid = "uid-" .. name, id = "id-" .. name, master = "King", program = {name = o.prog or "NPCFish"},
@@ -122,6 +169,7 @@ end
 
 -- ---- NPC Crew stand-in ----
 local calls, applied, shown, cursor = {}, {}, nil, nil
+local SPOT_CALLS, CACHE_MISS = 0, false
 local function call(z, what) calls[#calls + 1] = z.brain.fullname .. ":" .. what end
 local function called(what) for _, c in ipairs(calls) do if c == what then return true end end return false end
 local function countCalls(what) local c = 0; for _, v in ipairs(calls) do if v:find(what, 1, true) then c = c + 1 end end return c end
@@ -184,7 +232,7 @@ local function makeNC()
     applied[#applied + 1] = b.fullname .. ":" .. t
     if t ~= "craft" then b.prodAuto = false end                     -- clearJobState (Schedule.lua:557)
     if t == "sleep" then
-      local spot = b.spots and b.spots.bed
+      local spot = B.Base.Resolve(b, "bed", z)
       if spot then
         b.prevProgram = {name = "NPCStay"}
         b.program = {name = "NPCRoutine"}
@@ -207,7 +255,16 @@ local function makeNC()
     return out
   end}
   B.BeaconRegistry = {KeyFor = function(x, y, z) return k3(x, y, z) end, Sites = function() return sites end}
-  B.Base = {Zone = function(s) return s.zone end, Spots = function(s) return {bed = s.beds} end,
+  B.Base = {Zone = function(s) return s.zone end, Spots = function(s) SPOT_CALLS = SPOT_CALLS + 1; return {bed = s.beds} end,
+    SpotsCached = function(s) if CACHE_MISS then return nil, 0 end return {bed = s.beds}, 0 end,
+    Resolve = function(brain, key, bandit)
+      local s = brain.spots and brain.spots[key]
+      if key == "bed" and s and otherInPhysicalBed(brain, s) then return nil end
+      return s
+    end,
+    SeatFree = function(spot, bandit, key)
+      return key ~= "bed" or not otherInPhysicalBed(bandit and bandit.brain, spot)
+    end,
     BedOrigin = function(x, y, z) if x == 98 and y == 95 then return 97, 95 end return x, y end}   -- 97,95 is a two-tile bed
   B.Zones = {
     Contains = function(zone, x, y, z)
@@ -291,6 +348,7 @@ local function fresh()
   for k in pairs(md) do md[k] = nil end
   crew, squares, unloaded, sites, lines, said, calls, applied, shown, cursor = {}, {}, {}, {}, {}, {}, {}, {}, nil, nil
   HOUR, DAY = 12, 10
+  SPOT_CALLS, CACHE_MISS = 0, false
   NOW = NOW + 100000
   makeNC()
   assert(load(CUR63, "63_CrewAutoJobs"))()
@@ -303,6 +361,22 @@ local function rec(b) return ((md.EmpireCrewSleep or {}).m or {})["uid-" .. b.fu
 local function needsText() NOW = NOW + 20000; local t = {}; for _, nd in ipairs(CS.needs()) do t[#t + 1] = nd.text end return table.concat(t, " / ") end
 
 local SC = {}
+
+function SC.cache()
+  local ok = true
+  fresh()
+  local S = site(100, 100)
+  bed(S, 90, 90, "goodBed")
+  local fen = npc("Fen", {site = S})
+  hourly()
+  ok = chk("P cached bed pass assigns normally", bedAt(fen) == "90,90,0") and ok
+  CACHE_MISS, SPOT_CALLS = true, 0
+  hourly()
+  ok = chk("P hourly bed pass never starts an uncached whole-base scan and preserves the bed",
+    SPOT_CALLS == 0 and bedAt(fen) == "90,90,0", tostring(SPOT_CALLS) .. "/" .. bedAt(fen)) and ok
+  CACHE_MISS = false
+  return ok
+end
 
 -- 1. the fisher: plan on at 22:00, NPC Crew takes them to their bed, up at 6:00 and back to fishing
 function SC.night()
@@ -478,7 +552,7 @@ function SC.beds()
   ok = chk("5 four crew, three crew beds: three take one each", got == 3 and not dup, got) and ok
   ok = chk("5 King's bed is never given", not kings) and ok
   ok = chk("5 one console line per bed taken", logCount("takes the bed at") == 3) and ok
-  ok = chk("5 the Beds line", needsText() == "Beds: 3 of 4 crew have a bed. Build or bring 1 more bed.", needsText()) and ok
+  ok = chk("5 the Beds line", needsText() == "Beds: 3 of 4 crew have a sleeping place. Add 1 more sleeping place (a double bed counts as 2).", needsText()) and ok
   local nd = CS.needs()[1]
   ok = chk("5 its button opens Work areas on Crew quarters", nd.fix.label == "Crew quarters" and (function()
     local o1, m1, h1 = nd.fix.run(PL)
@@ -504,14 +578,14 @@ function SC.beds()
   ok = chk("5 the quarters are kept by us, not in NPC Crew's zones", q ~= nil and q.id == "q1" and q.parts[1].x1 == 93
     and S.nczones.empire_quarters == nil) and ok
   ok = chk("5 the tool says 'Crew quarters set.' and the window opens on it", said[#said] == "Crew quarters set." and shown.id == "q1"
-    and shown.msg == "Crew quarters drawn. Beds in it are given out first.", tostring(shown and shown.msg)) and ok
+    and shown.msg == "Crew quarters drawn. Sleeping places in it are given out first.", tostring(shown and shown.msg)) and ok
   ok = chk("5 the fourth bed (in the quarters) goes to the one without", got == 3 and needsText() == "" and logCount("(crew quarters)") == 1,
     needsText()) and ok
   local view = J.workAreas(PL, sk)
   local qk = nil
   for _, k in ipairs(view.kinds or {}) do if k.key == "quarters" then qk = k end end
   ok = chk("5 Work areas lists the quarters with its beds and who sleeps there", qk ~= nil and qk.shared == true
-    and qk.areas[1].name == "Crew quarters 1: 2 beds" and #qk.areas[1].workers == 2 and qk.nobody == "Nobody sleeps here yet"
+    and qk.areas[1].name == "Crew quarters 1: 2 sleeping places" and #qk.areas[1].workers == 2 and qk.nobody == "Nobody sleeps here yet"
     and qk.whoPre == "Sleeps here: ", qk and qk.areas[1] and (qk.areas[1].name .. " " .. table.concat(qk.areas[1].workers, ","))) and ok
   -- by day, a bed coming free in the quarters: someone sleeping elsewhere in the base moves in
   bed(S, 94, 96, "badBed")
@@ -527,6 +601,31 @@ function SC.beds()
   -- delete the quarters in Work areas
   local o2, m2 = J.areaDelete(PL, sk, "quarters", "q1")
   ok = chk("5 delete the quarters", o2 == true and #(md.EmpireCrewSleep.q[sk]) == 0, tostring(m2)) and ok
+  return ok
+end
+
+-- 5b. a physical 2x2 double bed is two parallel sleeping sides, faced along the mattress (not across it)
+function SC.double()
+  local ok = true
+  fresh()
+  local S = site(100, 100)
+  doubleBed(S, 90, 90, "N", "goodBed")
+  local ada = npc("Ada", {site = S})
+  local bo, boZ = npc("Bo", {site = S})
+  local cy = npc("Cy", {site = S})
+  hourly()
+  ok = chk("5b one double bed gives two different sides, not four beds", bedAt(ada) == "90,91,0"
+    and bedAt(bo) == "91,91,0" and bedAt(cy) == "none", bedAt(ada) .. " / " .. bedAt(bo) .. " / " .. bedAt(cy)) and ok
+  ok = chk("5b both sides use Project Zomboid's head-to-foot facing", ada.spots.bed.dir == "N" and bo.spots.bed.dir == "N") and ok
+  ok = chk("5b shortage counts sleeping places and explains doubles",
+    needsText() == "Beds: 2 of 3 crew have a sleeping place. Add 1 more sleeping place (a double bed counts as 2).", needsText()) and ok
+  at(22); tenMin(); tickAll()
+  ok = chk("5b NPC Crew's whole-bed exclusivity is narrowed to the two owned sides", prog(ada) == "NPCRoutine"
+    and prog(bo) == "NPCRoutine" and ada.routineTask.spot.x ~= bo.routineTask.spot.x, prog(ada) .. "/" .. prog(bo)) and ok
+  ok = chk("5b arrival on the second side stays valid while the first side is occupied",
+    BanditsNPC.Base.SeatFree(bo.spots.bed, boZ, "bed") == true) and ok
+  ok = chk("5b the card says this is one side of a double bed", CS.cardLine(ada) == "one side of a double bed, in the base",
+    tostring(CS.cardLine(ada))) and ok
   return ok
 end
 
@@ -550,19 +649,19 @@ function SC.changes()
   hourly()
   ok = chk("6 King sleeps in a crew bed: that member gives it up", bedAt(bo) == "none"
     and logHas("Bo gave up their bed at 96,95,0: it is your bed now") ~= nil) and ok
-  ok = chk("6 the Beds line counts it", needsText() == "Beds: 1 of 2 crew have a bed. Build or bring 1 more bed.", needsText()) and ok
+  ok = chk("6 the Beds line counts it", needsText() == "Beds: 1 of 2 crew have a sleeping place. Add 1 more sleeping place (a double bed counts as 2).", needsText()) and ok
   drop(ada)                                                                 -- Ada dies
   hourly()
   ok = chk("6 a member dies: their bed is free for the next", bedAt(bo) == "97,95,0" and md.EmpireCrewSleep.b["uid-Ada"] == nil) and ok
   local cy = npc("Cy", {site = S})
   hourly()
   ok = chk("6 a member joins: no free bed, the line says so", bedAt(cy) == "none"
-    and needsText() == "Beds: 1 of 2 crew have a bed. Build or bring 1 more bed.", needsText()) and ok
+    and needsText() == "Beds: 1 of 2 crew have a sleeping place. Add 1 more sleeping place (a double bed counts as 2).", needsText()) and ok
   local di = npc("Di", {site = S, away = true, bed = {x = 99, y = 95, z = 0}})
   bed(S, 99, 95)
   hourly()
   ok = chk("6 a member out of range keeps their bed and is not counted", bedAt(cy) == "none" and bedAt(di) == "99,95,0"
-    and needsText() == "Beds: 1 of 2 crew have a bed. Build or bring 1 more bed.", needsText()) and ok
+    and needsText() == "Beds: 1 of 2 crew have a sleeping place. Add 1 more sleeping place (a double bed counts as 2).", needsText()) and ok
   local rt = npc("Rae", {site = S})
   rt.routineTask = {spotKey = "bed", spot = {x = 98, y = 95, z = 0}}       -- lying in the second tile of a two-tile bed
   bed(S, 101, 95)
@@ -588,7 +687,7 @@ function SC.changes()
   hourly()
   local t = needsText()
   ok = chk("6 two bases, one short of beds: its line names it (most crew first, as Work areas does)",
-    t == "Base 1: Beds: 1 of 3 crew have a bed. Build or bring 2 more beds.", t) and ok
+    t == "Base 1: Beds: 1 of 3 crew have a sleeping place. Add 2 more sleeping places (a double bed counts as 2).", t) and ok
   return ok
 end
 
@@ -602,26 +701,50 @@ function SC.window()
   local fen, fenZ = npc("Fen", {site = S})
   hourly()
   ok = chk("7 no beds at all: the line, followers and guards on watch not counted",
-    needsText() == "Beds: 0 of 1 crew have a bed. Build or bring 1 more bed.", needsText()) and ok
+    needsText() == "Beds: 0 of 1 crew have a sleeping place. Add 1 more sleeping place (a double bed counts as 2).", needsText()) and ok
   ok = chk("7 no card line for a follower or a guard on watch, and none for someone away with no bed",
     CS.cardLine(kim, kimZ) == nil and CS.cardLine(hal, halZ) == nil and CS.cardLine(fen, nil) == nil) and ok
+  return ok
+end
+
+-- 8. Base reserve guards are temporary workers: unlike a hand-posted guard, they own a bed and sleep at night.
+function SC.reserve()
+  local ok = true
+  fresh()
+  local S = site(100, 100)
+  S.fishZone, S.nczones.fish = nil, {}
+  bed(S, 90, 90, "goodBed")
+  local rex = npc("Rex", {site = S, prog = "NPCGuard"})
+  md.EmpireCrewJobs = {reserve = {["uid-Rex"] = {sk = k3(100, 100, 0), name = "Rex"}}}
+  hourly()
+  ok = chk("8 reserve guard owns a bed like every other worker", bedAt(rex) == "90,90,0") and ok
+  at(22); tenMin()
+  ok = chk("8 reserve guard gets guard, guard, sleep rather than an all-night watch",
+    rex.schedule and rex.schedule.enabled == true and sig(rex) == "guard|guard|sleep"
+    and rec(rex).prog == "NPCGuard", sig(rex) .. " prog=" .. tostring(prog(rex))
+      .. " reserve=" .. tostring(EmpireCrewJobs.isReserve("uid-Rex", "NPCGuard"))
+      .. " rec=" .. tostring(rec(rex) and rec(rex).prog)) and ok
+  tickAll()
+  ok = chk("8 reserve guard sleeps in their bed", prog(rex) == "NPCRoutine" and rex.routineTask.spot.x == 90) and ok
+  at(6); tickAll()
+  ok = chk("8 morning restores reserve watch", prog(rex) == "NPCGuard" and rex.schedule.enabled == false) and ok
   return ok
 end
 
 -- ---------- run ----------
 fresh()
 expect("loads: the wraps and the Work areas kind, one console line",
-  logHas("[EmpireCrewSleep] the crew go to bed at night, each in a bed of their own: Schedule.Apply, Zones.Set, Zones.KindName,"
-    .. " Work areas: Crew quarters") ~= nil, lines[1])
-expect("installs never twice (game start again)", CS.install() == 0 and #J.AREA_KINDS == 8)
+  logHas("[EmpireCrewSleep] the crew go to bed at night; double beds have two correctly faced sides: Schedule.Apply, Zones.Set, Zones.KindName,"
+    .. " Base.SeatFree, Work areas: Crew quarters") ~= nil, lines[1])
+expect("installs never twice (game start again)", CS.install() == 0 and #J.AREA_KINDS == 9)
 expect("Crew quarters is a kind NPC Crew's tool can name", BanditsNPC.Zones.KindName("empire_quarters") == "Crew quarters"
   and BanditsNPC.Zones.KindName("fish") == "Fishing zone")
-for _, k in ipairs({"night", "bench", "kings", "move", "beds", "changes", "window"}) do
+for _, k in ipairs({"cache", "night", "bench", "kings", "move", "beds", "double", "changes", "window", "reserve"}) do
   local okR, err = pcall(SC[k])
   if not okR then expect("scenario " .. k .. " ran", false, err) end
 end
 local allLines = {}
-for _, k in ipairs({"night", "bench", "kings", "move", "beds", "changes"}) do
+for _, k in ipairs({"night", "bench", "kings", "move", "beds", "double", "changes"}) do
   pcall(SC[k])
   for _, l in ipairs(lines) do allLines[#allLines + 1] = l end
 end

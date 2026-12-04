@@ -2,7 +2,8 @@
 -- are the crew's alone and get filed into the Empire store by the base sorter's rules (what a crew job needs stays),
 -- crew bases get a collection crate and a manure crate, animal zones get keepers, trough roles and manure raking, a
 -- choice made by hand always wins, and NPC Crew's hauler and the sorter never move an item back and forth.
--- NPC Crew is a stand-in with the signatures of the installed mod (3.14.93.1): Storage.SetIntake / SetDungCrate(site, key)
+-- NPC Crew is a stand-in with the signatures of the installed mod (3.14.93.1): Storage.SetIntake / SetFishCrate /
+-- SetDungCrate(site, key)
 -- -> true | false, why / BinKey "x:y:z:idx" / ParseKey / AddressOf / ResolveBin -> c, "ok" | nil, "gone" | nil, "nosquare"
 -- / FreeWeight / YieldCrateReach(site, x, y, range) / ClaimedBins / ParkedSupply / ImplicitSupplyKey; Livestock.ZonesOfSite
 -- -> groups { lead, keys, zones, name, loaded } / KeepersOf / HasAssignment / TroughsOf -> { t, key, x, y, z } / TroughFill
@@ -131,7 +132,7 @@ local function site(x, y) local s = {x = x, y = y, z = 0, storage = {manual = {}
 
 -- ---- NPC Crew stand-in ----
 local keeperOn = true
-local intakeCalls, dungCalls, refuseIntake, refuseDung, claims, parked = {}, {}, {}, {}, {}, {}
+local intakeCalls, fishCalls, dungCalls, refuseIntake, refuseFish, refuseDung, claims, parked = {}, {}, {}, {}, {}, {}, {}, {}
 local St = {
   BinKey = function(x, y, z, i) return bk(x, y, z, i) end,
   ParseKey = function(key) local x, y, z, i = tostring(key):match("^(%-?%d+):(%-?%d+):(%-?%d+):(%d+)$"); if not x then return nil end
@@ -149,6 +150,12 @@ local St = {
     if refuseIntake[key] then return false, refuseIntake[key] end
     if boxes[key] and boxes[key].ctype:find("trough") then return false, "trough" end
     s.storage.manual[key] = nil; s.storage.intake = key; return true end,
+  SetFishCrate = function(s, key) fishCalls[#fishCalls + 1] = key
+    if refuseFish[key] then return false, refuseFish[key] end
+    local why = claims[key]
+    if why and why ~= "bin" then return false, why end
+    if s.storage.intake == key then return false, "intake" end
+    s.storage.manual[key] = nil; s.storage.fishCrate = key; return true end,
   SetDungCrate = function(s, key) dungCalls[#dungCalls + 1] = key
     if not keeperOn then return false, "off" end
     if refuseDung[key] then return false, refuseDung[key] end
@@ -235,6 +242,7 @@ local Prod = {
 }
 BanditsNPC = {
   Storage = St, Livestock = Lv, Farm = Fm, Production = Prod,
+  SiteRules = {FishZone = function(s) if s and s.fishZone then return {kind = "fish"} end return nil end},
   Water = {IsCarrier = function(it) return it.ft == "Base.WaterBottle" or it.ft == "Base.Bucket" end},
   KeeperEnabled = function() return keeperOn end,
   Interact = {AssignLivestock = function(z, sk, zk, all)
@@ -256,7 +264,7 @@ local SK = "100,100,0"
 
 local function reset()
   sitesByKey, boxes, rowsOrder, notLoaded = {}, {}, {}, {}
-  intakeCalls, dungCalls, refuseIntake, refuseDung, claims, parked = {}, {}, {}, {}, {}, {}
+  intakeCalls, fishCalls, dungCalls, refuseIntake, refuseFish, refuseDung, claims, parked = {}, {}, {}, {}, {}, {}, {}, {}
   groupsBy, lvRules, ruleCalls, assignCalls, crew, refuseRule = {}, {}, {}, {}, {}, nil
   farmFields, farmRules = {}, {}
   runs, lines, halos, listCalls, md, mp, keeperOn, inBase, busyP = {}, {}, {}, 0, {}, false, true, true, false
@@ -329,6 +337,62 @@ local kBolt = item("Base.Wool"); put(kPrimary, kBolt)
 M.auto()
 expect("79 never files from them: the milk stays cold in King's fridge, the rest stays for Sort all", where(kMilk) == kFridge
   and where(kRope) == kTagged and where(kBolt) == kPrimary and #runs == 0)
+
+-- 1d. FISH COLD CHAIN: no warm staging box. An unassigned fisher drops directly into an Empire freezer, while a fish
+-- crate King chose himself remains his choice. Dedicated claims are never stolen; a generic crew-bin label may become
+-- the fish target through NPC Crew's official newest-choice-wins setter.
+reset()
+S = site(100, 100)
+intake = box(102, 100); S.storage.intake = intake.key
+fishFreezer = box(106, 100, {kind = "freezer", title = "Freezer"})
+M.auto()
+expect("a base with no fishing zone or assigned fisher does not reserve a freezer", S.storage.fishCrate == nil and #fishCalls == 0)
+
+reset()
+S = site(100, 100)
+S.fishZone = true
+intake = box(102, 100); S.storage.intake = intake.key
+fishFreezer = box(106, 100, {kind = "freezer", title = "Fish freezer"})
+C.crewClaimsChanged()
+M.auto()
+st = M.status(P); b1 = st.bases[1]
+expect("no fish crate: the nearest Empire freezer becomes the fisher's direct cold drop",
+  S.storage.fishCrate == fishFreezer.key and fishCalls[1] == fishFreezer.key and data().fish[SK] == fishFreezer.key)
+expect("the auto fish freezer remains normal Empire storage and status says auto",
+  C.crewRoleOf(fishFreezer) == nil and C.isExcludedContainer(fishFreezer) == false and b1 and b1.fish
+  and b1.fish.key == fishFreezer.key and b1.fish.by == "auto")
+M.auto()
+expect("a healthy fish freezer is stable: it is not reassigned every pass", #fishCalls == 1)
+
+reset()
+S = site(100, 100)
+S.fishZone = true
+intake = box(102, 100); S.storage.intake = intake.key
+fishFreezer = box(106, 100, {kind = "freezer", title = "King's freezer"}); S.storage.fishCrate = fishFreezer.key
+C.crewClaimsChanged()
+M.auto()
+st = M.status(P); b1 = st.bases[1]
+expect("a fish crate set by hand is preserved and remembered as King's choice",
+  #fishCalls == 0 and data().fishHand[SK] == true and b1 and b1.fish and b1.fish.by == "you")
+
+reset()
+S = site(100, 100)
+S.fishZone = true
+intake = box(102, 100); S.storage.intake = intake.key
+claimedFreezer = box(104, 100, {kind = "freezer", title = "Ingredient freezer"})
+binFreezer = box(108, 100, {kind = "freezer", title = "Food freezer"})
+claims[claimedFreezer.key] = "supply"
+claims[binFreezer.key] = "bin"; S.storage.manual[binFreezer.key] = "food"
+C.crewClaimsChanged()
+M.auto()
+expect("fish auto never steals a dedicated job crate; a generic crew-bin freezer can become the cold drop",
+  S.storage.fishCrate == binFreezer.key and fishCalls[1] == binFreezer.key and S.storage.manual[binFreezer.key] == nil)
+
+spareFreezer = box(110, 100, {kind = "freezer", title = "Spare freezer"})
+binFreezer.used = binFreezer.cap - 1
+M.auto()
+expect("an auto fish freezer that is full moves to the next freezer with room",
+  S.storage.fishCrate == spareFreezer.key and fishCalls[#fishCalls] == spareFreezer.key)
 
 -- 1b. the hauler and the sorter never move one item back and forth (many rounds of both, every item's path checked)
 reset()
@@ -860,6 +924,20 @@ te1 = trough(124, 124, "empty"); te2 = trough(120, 120, "empty")
 zoneGroup(SK, "7", {x1 = 120, y1 = 120, x2 = 125, y2 = 125}, {troughs = {te1, te2}})
 M.auto()
 expect("two empty troughs, no barrel: at least one water and one feed", ((role(te1) == "w" and role(te2) == "f") or (role(te1) == "f" and role(te2) == "w")))
+reset()
+S = site(100, 100)
+S.storage.intake = box(99, 99).key; S.storage.dungCrate = box(98, 98).key
+wet = {}
+for i = 1, 6 do wet[i] = trough(120 + i, 120, "water") end
+zoneGroup(SK, "7", {x1 = 120, y1 = 120, x2 = 130, y2 = 130}, {troughs = wet})
+M.auto()
+nw, nf = 0, 0
+for _, t in ipairs(wet) do local r = role(t); if r == "w" then nw = nw + 1 elseif r == "f" then nf = nf + 1 end end
+expect("six pre-filled water troughs are balanced into three water and three feed roles", nw == 3 and nf == 3
+  and said("balances the pen: it had no room for feed") ~= nil)
+balancedWrites = #rulesFor("troughs")
+M.auto()
+expect("the repaired trough balance is stable on later passes", #rulesFor("troughs") == balancedWrites)
 reset()
 S = site(100, 100)
 S.storage.intake = box(99, 99).key; S.storage.dungCrate = box(98, 98).key

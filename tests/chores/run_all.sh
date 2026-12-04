@@ -26,6 +26,7 @@ run production $Q/13_AutoChores.lua tests/chores/production_test.lua $Q/16_AutoP
                EmpireProduction/42/media/lua/shared/EmpireProd_Core.lua $S/EmpireSortAll_Config.lua
 run restock    $Q/13_AutoChores.lua tests/chores/restock_test.lua $Q/17_PreTripRestock.lua
 run basecache  $Q/31_BaseCache.lua tests/chores/basecache_test.lua
+run perfguard  $Q/02_PerformanceGuard.lua tests/chores/performanceguard_test.lua
 run sorter     $S/EmpireSortAll_Client.lua tests/chores/sorter_test.lua $S/EmpireSortAll_Config.lua ${ORIG_SORTER:-}
 run storagemenu $S/EmpireSortAll_Client.lua tests/chores/storagemenu_test.lua
 run overview $S/EmpireSortAll_Client.lua tests/chores/overview_test.lua $S/EmpireSortAll_Overview.lua $S/EmpireSortAll_Config.lua
@@ -45,6 +46,8 @@ run mechcraft   $Q/44_CraftFromBase.lua tests/chores/mechanics_craft_test.lua $Q
 run craftbatch  $Q/44_CraftFromBase.lua tests/chores/craftbatch_test.lua
 run buildpanel  $Q/44_CraftFromBase.lua tests/chores/buildpanel_test.lua $Q/31_BaseCache.lua
 run recovery    EmpireNPC/media/lua/client/13_Recovery.lua tests/chores/recovery_test.lua
+run deathrescue $Q/51_DeathRecovery.lua tests/chores/deathrecovery_test.lua
+run deathgear   $Q/51_DeathRecovery.lua tests/chores/deathgear_test.lua
 run furniture $Q/43_FurnitureClear.lua tests/chores/furniture_test.lua
 run deleteitem $Q/37_DeleteItem.lua tests/chores/deleteitem_test.lua
 run placeheavy $Q/55_PlaceHeavy.lua tests/chores/placeheavy_test.lua
@@ -70,6 +73,7 @@ run crewrestock $Q/69_CrewRestock.lua tests/chores/crewrestock_test.lua $Q/63_Cr
 run crewtools  $Q/69_CrewRestock.lua tests/chores/crewtools_test.lua $Q/63_CrewAutoJobs.lua
 run woodyard   $Q/82_CrewWoodYard.lua tests/chores/woodyard_test.lua $Q/76_CrewEconomy.lua
 run crewnear   $Q/85_CrewNearBase.lua tests/chores/crewnear_test.lua
+run crewlivestock $Q/86_CrewLivestockGovernor.lua tests/chores/crewlivestock_test.lua
 run crewwork   $Q/75_CrewWork.lua tests/chores/crewwork_test.lua $Q/62_CrewReloader.lua
 run crewpipes  $Q/75_CrewWork.lua tests/chores/crewpipes_test.lua $Q/62_CrewReloader.lua $Q/76_CrewEconomy.lua \
     $Q/84_CrewThirst.lua

@@ -12,7 +12,8 @@
 -- 7 days). The base area has a furnace, an Advanced Forge and a charcoal pit (objects with a sprite name) unless a check
 -- clears them.
 -- Run: NODE_PATH=$HOME/node_modules node tests/chores/runner.js EmpireQoL/42/media/lua/client/75_CrewWork.lua \
---          tests/chores/crewpipes_test.lua EmpireQoL/42/media/lua/client/62_CrewReloader.lua
+--          tests/chores/crewpipes_test.lua EmpireQoL/42/media/lua/client/62_CrewReloader.lua \
+--          EmpireQoL/42/media/lua/client/76_CrewEconomy.lua EmpireQoL/42/media/lua/client/84_CrewThirst.lua
 local lines = {}
 local realprint = print
 function print(...) local t = {}; for i = 1, select("#", ...) do t[#t + 1] = tostring((select(i, ...))) end; lines[#lines + 1] = table.concat(t, " ") end
@@ -449,6 +450,31 @@ local PTS = 10 * 0.66 * 1.15   -- skill 1, wellbeing 1.15 (fed, rested, own bed,
 -- =========================== A. load, the lines, the switch ===========================
 boot()
 local PR = Prod.Recipes
+local orphan = cont("crate", 6090, 5230)
+orphan.parent = nil
+local realPcall, caught = pcall, 0
+pcall = function(fn, ...)
+  local ok, a, b, c, d = realPcall(fn, ...)
+  if not ok then caught = caught + 1 end
+  return ok, a, b, c, d
+end
+local orphanKey = M.contKey(orphan)
+pcall = realPcall
+expect("A an unloaded container with no parent is skipped without throwing a caught Lua exception", orphanKey == nil and caught == 0,
+  "key " .. tostring(orphanKey) .. ", caught " .. caught)
+-- Ammo Maker's saved workstation registry legitimately outlives loaded squares. A missing square must be skipped,
+-- not caught as an exception on every crew scan (the real game prints an expensive stack trace for each throw).
+md.ammoMakerBirdFeeder = {"6099,5299,0"}
+local unloadedStation = npc("Unloaded Station Tester", {st = "smithing", plan = {}})
+caught = 0
+pcall = function(fn, ...)
+  local ok, a, b, c, d = realPcall(fn, ...)
+  if not ok then caught = caught + 1 end
+  return ok, a, b, c, d
+end
+settle(unloadedStation)
+pcall = realPcall
+expect("A an unloaded Ammo Maker station is skipped without a caught exception", caught == 0, "caught " .. caught)
 local cut = byName(PR.smithing, "Cut Small Sheets")
 expect("A load: console line for the pipeline lines", lastLine("Crew pipelines: added") ~= nil and lastLine("Crew pipelines: added"):find("switch: Empire menu", 1, true) ~= nil, lastLine("Crew pipelines"))
 expect("A pipelines ON by default", M.pipelinesOn() == true)
@@ -507,6 +533,13 @@ expect("A toggle: ON again, green halo, pipeline rate back", M.pipelinesOn() and
   and halos[#halos].col == "green" and M.REG.reloading["5.56x45mm (Marz)"].pipe == true and M.REG.chemistry["Scavenge Gunpowder"].rate == 2)
 expect("A the contract functions are there", type(M.pipelinesOn) == "function" and type(M.chainStatus) == "function"
   and type(M.lineInputs) == "function" and type(M.wanted) == "function" and type(M.recentFinds) == "function")
+do
+  local realChain, calls = M.chainStatus, 0
+  M.chainStatus = function(...) calls = calls + 1; return realChain(...) end
+  M.wanted(nil)
+  M.chainStatus = realChain
+  expect("A wanted computes the chain view once, not twice", calls == 1, calls)
+end
 
 -- without Ammo Maker: its lines are left out, everything else runs as before
 boot(nil, {noAM = true})
@@ -1927,6 +1960,13 @@ local function scFood(src, src76)
   if not r.loaded then return r end
   local E = EmpireCrewEconomy
   local savedIdx = EmpireBaseCache
+  local walked = 0
+  local fallback = {
+    getFirstTypeRecurse = function() return item("Base.CannedBeans", {cls = {Food = true}, cat = "Food"}) end,
+    getItems = function() walked = walked + 1; return jlist({}) end,
+  }
+  EmpireBaseCache = {peek = function() return {byType = { ["Base.CannedBeans"] = {containers = {fallback}} }} end}
+  r.waitNoWalk = E.foodKcal(true) == nil and walked == 0
   EmpireBaseCache = nil   -- the base index's walk can't answer: only 75's read can
   local food = {cls = {Food = true}, cat = "Food"}
   local function piece(c, ft, kcal, k, rotten)
@@ -2000,6 +2040,7 @@ return {oneRead = scOneRead, slices = scSlices, mid = scMid, same = scSame, lost
 end)()
 local fdr = R.food()
 expect("R food: 76 loads beside 75 (4th argument)", fdr.loaded)
+expect("R food: before the first sliced crew-base read, 76 waits instead of walking every box synchronously", fdr.waitNoWalk)
 expect("R food: the read sums each food type's calories by 76's rule, every piece (600 cans past 500 references), the rotten stew left out",
   fdr.read, fdr.info)
 expect("R food: 76's foodKcal adds up the reads' calories, no box walked (no base index at all)", fdr.sum, fdr.info)
@@ -2169,7 +2210,8 @@ expect("L mutation: the read sums no calories -> the food read check fails",
 expect("L mutation: calories only for the items with a reference -> the 600-can check fails",
   not R.food(mutate("            if kcalOf then\n", "            if kcalOf and #e.refs < PC.REFS_EACH then\n")).read)
 expect("L mutation: 76's foodKcal walks the base index again (not the reads) -> the foodKcal check fails",
-  not R.food(nil, mutate("    if fromReads then KCAL.at, KCAL.v = now, fromReads; return fromReads end\n", "", SRC3)).sum)
+  not R.food(nil, mutate('    if fromReads ~= nil then KCAL.at, KCAL.v = now, fromReads; return fromReads end\n'
+    .. '    if type(EmpireCrewWork) == "table" and isFn(EmpireCrewWork, "storeList") then return KCAL.v end\n', "", SRC3)).sum)
 expect("L mutation: no work cap -> the frozen-clock check fails", (function()
   local r = R.slices(mutate("    if r.work >= PC.SLICE_WORK then\n        r.out = true\n    elseif", "    if false then\n        r.out = true\n    elseif"), 0)
   return not (r.ticks >= 8 and r.most <= 200) end)())

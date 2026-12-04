@@ -1054,21 +1054,30 @@ local function player0() local p = nil; pcall(function() p = getSpecificPlayer(0
 -- the key container marks are saved under (NPC Crew's crate address when it has one, else the square and type), and
 -- where the container stands (x, y, z; nil when neither is known)
 local function contAt(c)
+    if not c then return nil, nil, nil, nil end
     local k, x, y, z = nil, nil, nil, nil
-    pcall(function()
-        local St = BanditsNPC.Storage
-        local ad = St.AddressOf(c)
-        if type(ad) == "table" and ad.x ~= nil then
-            k = St.BinKey(ad.x, ad.y, ad.z or 0, ad.idx or 1)
-            x, y, z = tonumber(ad.x), tonumber(ad.y), tonumber(ad.z) or 0
-        end
-    end)
+    local St = type(BanditsNPC) == "table" and BanditsNPC.Storage or nil
+    if type(St) == "table" and type(St.AddressOf) == "function" and type(St.BinKey) == "function" then
+        pcall(function()
+            local ad = St.AddressOf(c)
+            if type(ad) == "table" and ad.x ~= nil then
+                k = St.BinKey(ad.x, ad.y, ad.z or 0, ad.idx or 1)
+                x, y, z = tonumber(ad.x), tonumber(ad.y), tonumber(ad.z) or 0
+            end
+        end)
+    end
     if k then return k, x, y, z end
-    pcall(function()
-        local sq = c:getParent():getSquare()
-        x, y, z = sq:getX(), sq:getY(), sq:getZ()
-        k = x .. ":" .. y .. ":" .. z .. ":" .. tostring(c:getType())
-    end)
+
+    -- Containers can outlive their world object for a moment while the game unloads or removes it. Calling
+    -- c:getParent():getSquare() in one expression used to throw inside pcall for every such orphan. Kahlua still writes
+    -- caught exceptions (and their full stack) to console.txt, so a busy base could repeat the same expensive error many
+    -- times per frame. A missing parent/square is ordinary transient state: skip it without throwing.
+    local parent = c:getParent()
+    if not parent then return nil, nil, nil, nil end
+    local sq = parent:getSquare()
+    if not sq then return nil, nil, nil, nil end
+    x, y, z = sq:getX(), sq:getY(), sq:getZ()
+    k = x .. ":" .. y .. ":" .. z .. ":" .. tostring(c:getType())
     return k, x, y, z
 end
 local function contKey(c) return (contAt(c)) end
@@ -1089,18 +1098,26 @@ local function amPlaces(zone, id, ctype)
         x, y, z = tonumber(x), tonumber(y), tonumber(z)
         if x then
             local inside = false
-            pcall(function() inside = Z.Contains(zone, x + 0.5, y + 0.5, z) == true end)
+            if type(Z) == "table" and type(Z.Contains) == "function" then
+                pcall(function() inside = Z.Contains(zone, x + 0.5, y + 0.5, z) == true end)
+            end
             if inside then
-                local sq, c = nil, nil
-                pcall(function()
-                    sq = getCell():getGridSquare(x, y, z)
+                -- Ammo Maker keeps coordinates in global ModData after their square unloads (and sometimes after
+                -- a workstation is removed). That is normal save state, not an exceptional condition. Calling
+                -- getObjects on the missing square used to throw and be caught here on every crew scan, producing
+                -- a full engine stack trace and a recurring hitch inside the base.
+                local cell = getCell()
+                local sq = cell and cell:getGridSquare(x, y, z) or nil
+                local c = nil
+                if sq then pcall(function()
                     local objs = sq:getObjects()
+                    if not objs then return end
                     for j = 0, objs:size() - 1 do
                         local o = objs:get(j)
                         local oc = o and o:getContainer()
                         if oc and oc:getType() == ctype then c = oc; break end
                     end
-                end)
+                end) end
                 if c then out[#out + 1] = { x = x, y = y, z = z, c = c, sq = sq, key = x .. "," .. y .. "," .. z } end
             end
         end
@@ -3248,13 +3265,14 @@ local WANT = {
 M.WANT = WANT
 
 -- loot that raises output or feeds a short maker: up to 8, most urgent first
-function M.wanted(player)
+function M.wanted(player, chains)
     local out = {}
     if not M.pipelinesOn() then return out end
     local bc = anyBase()
     local shorts = shortsByGroup()
     local necks, seenStn = {}, {}
-    for _, c in ipairs(M.chainStatus(player) or {}) do if c.bottleneck then necks[c.bottleneck] = true end end
+    chains = type(chains) == "table" and chains or (M.chainStatus(player) or {})
+    for _, c in ipairs(chains) do if c.bottleneck then necks[c.bottleneck] = true end end
     for _, w in ipairs(WANT) do
         if not w.primers or M.primersOn() then
             local u = 0
@@ -3276,7 +3294,7 @@ function M.wanted(player)
         end
     end
     -- a station a chain needs and the base lacks: build it (the bottleneck first)
-    for _, c in ipairs(M.chainStatus(player) or {}) do
+    for _, c in ipairs(chains) do
         for _, st in ipairs(c.stages) do
             local k = st.kind == "station" and st.short and st.short:match("^needs (.+) in the base$")
             local kind = nil
@@ -3922,6 +3940,10 @@ function M.report(player)
     local d = store()
     local today = M.today()
     if not (d and today) then return {} end
+    -- Idempotency belongs at the write door, not only at its hourly callers. Fast-forward can leave several sliced
+    -- hourly passes waiting on the same base read; an old save showed four reports in one frame, the later three empty
+    -- because the first had already cleared m.rep.
+    if d.reported == today then return {} end
     local byBase, order = {}, {}
     for uid, m in pairs(d.members) do
         if type(m) == "table" and (m.seen == today or hasAny(m.rep)) then

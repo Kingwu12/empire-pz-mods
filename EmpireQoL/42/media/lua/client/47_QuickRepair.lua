@@ -1,532 +1,427 @@
--- EmpireQoL :: 47_QuickRepair.lua -- one-click vehicle repair from base stock
--- Right-click a vehicle at base -> "Empire: Quick repair from base".
--- For every damaged repairable part: score every valid fixer by PREDICTED
--- CONDITION GAIN (FixingManager.getCondRepaired -- the exact number the vanilla
--- tooltip shows as "Potential repair"), so Fix-a-Flat beats duct tape on a tire
--- automatically. Ties break toward the most plentiful base stock, but only
--- if using it leaves at least RESERVE units on the shelves -- a quick repair
--- must never drain the last of anything. Fetch exactly what the chosen fix
--- needs (fixers + the fixing's global tool), then queue the vanilla fix action
--- with a path-to-part in front. One fix per part per run; run it again for
--- another pass. Skips are reported with reasons.
+-- EmpireQoL :: 47_QuickRepair.lua
 --
--- v3: Vehicle Repair Overhaul integration. VRO runs a PARALLEL repair system
--- (VRO.Recipes + VRO.DoFixAction) that never touches FixingManager, and it
--- flips isRepairMechanic lazily only when a part's menu is opened -- so most
--- VRO-fixable parts were invisible here. Now: parts vanilla can't fix are
--- matched against VRO recipes, materials are pre-fetched from base, and the
--- part's REAL context menu is built off-screen so the best enabled repair
--- option can be invoked programmatically -- the exact code path of a manual
--- click, zero reimplementation drift.
+-- One-click Empire workshop repair. This is deliberately NOT a wrapper around
+-- the vanilla/VRO timed actions: those require concrete items in the player's
+-- inventory and are designed for one manual repair at a time. Batching them
+-- made the first action consume a shared bundle and invalidated the rest.
+--
+-- The workshop path indexes the base once, considers exact compatible spares
+-- plus every VRO/vanilla repair option, globally allocates scarce stock, then
+-- commits the whole plan directly from source boxes. Nothing enters the player
+-- inventory, no timed action is queued, and no OnTick watcher is installed.
 
--- 29 Nov 2026: counts are USES, not items. A fixing asks for uses (vanilla counts them with
--- fixing:countUses: a drainable gives its uses, anything else gives 1), and so does VRO. Counting
--- items made a half-full glue bottle look like "1 of 2" and blocked fixes the base could pay for.
--- Base storage is read once per pass (EmpireBaseCache.containersFor when a base is set, else the
--- proximity list), fixers are moved into the main inventory before the fix is queued (the fix
--- action only checks the main inventory), and each skipped part logs one short line saying how many
--- fixers were skill-gated, below reserve or missing.
+local TARGET_CONDITION = 100
+local MAX_PLAN_STEPS = 192
+local DEBUG = false
 
-local DEBUG = false        -- true: the full per-pass skip list and VRO blocked-option names
-local RESERVE = 4          -- never let base stock of a material drop below this many uses
-local COND_THRESHOLD = 96  -- only bother with parts below this condition
-local MIN_GAIN = 3         -- skip fixes predicted to restore less than this %
+local VRO = nil
+pcall(function() VRO = require "VRO/Core" end)
+
+local function call(obj, name, default, ...)
+    if not obj or type(obj[name]) ~= "function" then return default end
+    local ok, value = pcall(obj[name], obj, ...)
+    if ok then return value end
+    return default
+end
 
 local function qualify(ft, moduleName)
     if not ft or ft == "" then return nil end
-    if ft:find("%.", 1, false) then return ft end
+    ft = tostring(ft)
+    if ft:find(".", 1, true) then return ft end
     return (moduleName or "Base") .. "." .. ft
 end
 
--- uses one item gives: a drainable's remaining uses, any other item 1 (vanilla countUses rule)
+local function itemType(it)
+    return call(it, "getFullType", nil)
+end
+
+local function isDrainable(it)
+    local ok, value = pcall(instanceof, it, "DrainableComboItem")
+    return ok and value == true
+end
+
 local function usesOf(it)
-    if instanceof(it, "DrainableComboItem") then
-        local u = it:getCurrentUses()
-        if u and u > 0 then return u end
-        return 0
+    if isDrainable(it) then
+        local n = tonumber(call(it, "getCurrentUses", 0)) or 0
+        return math.max(0, n)
     end
     return 1
 end
-local function hasUses(it) return usesOf(it) > 0 end
-local function usableTool(it) return usesOf(it) > 0 and not it:isBroken() end
-local function atLeastUses(need)
-    return function(it) return usesOf(it) >= need and not it:isBroken() end
+
+local function usable(it)
+    return it and usesOf(it) > 0 and call(it, "isBroken", false) ~= true
 end
 
-local function sumUses(list)
-    local n = 0
-    if list then
-        for i = 0, list:size() - 1 do n = n + usesOf(list:get(i)) end
-    end
-    return n
+local function listSize(list)
+    return list and tonumber(call(list, "size", 0)) or 0
 end
 
-local function carriedUses(inv, ft)
-    if not ft then return 0 end
-    return sumUses(inv:getAllTypeRecurse(ft))
+local function listGet(list, i)
+    return call(list, "get", nil, i)
 end
 
--- One read of base storage per pass. Cached base: first only the containers the index says hold the
--- type. The index lists top-level items only, so when those come up short the type is widened to
--- every base container, searched recursively (glue in a toolbox on a shelf). No base set: the
--- proximity list (EmpireQoL_BaseContainers), searched recursively as before.
-local function newStock(playerObj)
-    local s = { uses = {}, wide = {}, cached = false, all = nil }
-    local c = nil
+local function baseContainers(playerObj)
+    local cache = nil
     if EmpireBaseCache and EmpireBaseCache.get then
-        local ok, got = pcall(EmpireBaseCache.get)
-        if ok then c = got end
+        local ok, value = pcall(EmpireBaseCache.get)
+        if ok then cache = value end
     end
-    if c and c.containers and #c.containers > 0 and EmpireBaseCache.containersFor then
-        s.cached = true
-        s.all = c.containers
-    else
-        local src = nil
-        if EmpireQoL_BaseContainers then src = EmpireQoL_BaseContainers(playerObj) end
-        s.all = src or {}
+    if cache and cache.containers and #cache.containers > 0 then
+        return cache.containers, "base " .. tostring(cache.name or "storage")
     end
-    return s
-end
-
-local function stockConts(s, ft)
-    if s.cached and not s.wide[ft] then return EmpireBaseCache.containersFor(ft) or {} end
-    return s.all
-end
-
--- cached base only: search every base container for ft from now on (true when it was not yet)
-local function widen(s, ft)
-    if not s.cached or s.wide[ft] then return false end
-    s.wide[ft] = true
-    s.uses[ft] = nil
-    return true
-end
-
-local function containerUses(c, ft)
-    if c:getCountTypeRecurse(ft) <= 0 then return 0 end
-    return sumUses(c:getAllTypeRecurse(ft))
-end
-
-local function usesIn(conts, ft)
-    local n = 0
-    for _, c in ipairs(conts) do
-        local ok, u = pcall(containerUses, c, ft)
-        if ok and u then n = n + u end
+    local containers = nil
+    if EmpireQoL_BaseContainers then
+        local ok, value = pcall(EmpireQoL_BaseContainers, playerObj)
+        if ok then containers = value end
     end
-    return n
+    return containers or {}, "nearby storage"
 end
 
--- base uses of ft; `want` = the uses the caller needs to see (need + reserve). When the indexed
--- containers hold fewer, every base container is counted instead (bags and boxes on shelves).
-local function baseUses(s, ft, want)
-    if not ft then return 0 end
-    local n = s.uses[ft]
-    if n == nil then
-        n = usesIn(stockConts(s, ft), ft)
-        s.uses[ft] = n
-    end
-    if want and n < want and widen(s, ft) then
-        n = usesIn(stockConts(s, ft), ft)
-        s.uses[ft] = n
-    end
-    return n
+local function newStock(playerObj)
+    local containers, source = baseContainers(playerObj)
+    return {
+        containers = containers,
+        source = source,
+        entries = {},
+        total = {},
+        remaining = {},
+        loaded = {},
+        tagTypes = {},
+    }
 end
 
-local function moveItem(got, c, playerInv)
-    local from = got:getContainer() or c   -- the bag or shelf it really sits in
-    from:Remove(got)
-    playerInv:addItem(got)
-end
-
--- move one base item onto the player; returns the uses it brought
-local function takeItem(s, got, c, playerInv, ft, fetched)
-    if not pcall(moveItem, got, c, playerInv) then return 0 end
-    if EmpireAutoChores and EmpireAutoChores.hold then pcall(EmpireAutoChores.hold, got) end   -- taken from base: the auto sort leaves it on you
-    local u = usesOf(got)
-    if ft and s.uses[ft] then s.uses[ft] = s.uses[ft] - u end
-    s.moved = true
-    local nm = ft or "item"
-    pcall(function() nm = got:getDisplayName() end)
-    fetched[#fetched + 1] = nm
-    return u
-end
-
--- pull from base until the player carries `need` uses of ft (items with uses left only). The items
--- are picked first and moved only when together they cover the need (nothing half-moved). The
--- reserve is checked by the callers in uses CONSUMED: what is left in a taken bottle rides back to
--- base with the next sort, so one 10-use bottle may pay a 2-use fix.
-local function pullUses(s, playerInv, ft, need, fetched)
-    local have = carriedUses(playerInv, ft)
-    if have >= need then return true end
-    local picks, chosen = {}, {}
-    local function free(it) return hasUses(it) and not chosen[it] end
-    local function pick()
-        for _, c in ipairs(stockConts(s, ft)) do
-            while have < need do
-                local got = nil
-                pcall(function() got = c:getFirstTypeEvalRecurse(ft, free) end)
-                if not got then break end
-                chosen[got] = true
-                picks[#picks + 1] = { it = got, c = c }
-                have = have + usesOf(got)
+-- Lazy per-type index. Recipes name a bounded set of item types, so this avoids
+-- recursively materialising every unrelated item in a large base.
+local function loadType(stock, ft)
+    if not ft then return {} end
+    if stock.loaded[ft] then return stock.entries[ft] or {} end
+    stock.loaded[ft] = true
+    local entries, seen, total = {}, {}, 0
+    for _, root in ipairs(stock.containers) do
+        local list = nil
+        pcall(function() list = root:getAllTypeRecurse(ft) end)
+        if list then
+            for i = 0, listSize(list) - 1 do
+                local it = listGet(list, i)
+                if it and not seen[it] and usesOf(it) > 0 then
+                    seen[it] = true
+                    local from = call(it, "getContainer", nil) or root
+                    local n = usesOf(it)
+                    entries[#entries + 1] = { item = it, from = from, uses = n }
+                    total = total + n
+                end
             end
-            if have >= need then return end
         end
     end
-    pick()
-    if have < need and widen(s, ft) then pick() end
-    if have < need then return false end
-    for _, p in ipairs(picks) do
-        if takeItem(s, p.it, p.c, playerInv, ft, fetched) <= 0 then return false end
-    end
-    return true
+    stock.entries[ft], stock.total[ft], stock.remaining[ft] = entries, total, total
+    return entries
 end
 
--- one tool or global item: a single carried item with `need` uses is enough, else fetch one
-local function pullOneWith(s, playerInv, ft, need, fetched)
-    local pred = atLeastUses(need or 1)
-    local carried = nil
-    pcall(function() carried = playerInv:getFirstTypeEvalRecurse(ft, pred) end)
-    if carried then return true end
-    for _ = 1, 2 do
-        for _, c in ipairs(stockConts(s, ft)) do
-            local got = nil
-            pcall(function() got = c:getFirstTypeEvalRecurse(ft, pred) end)
-            if got then return takeItem(s, got, c, playerInv, ft, fetched) > 0 end
-        end
-        if not widen(s, ft) then break end   -- cached base: then look in every container
+local function available(stock, ft)
+    loadType(stock, ft)
+    return stock.remaining[ft] or 0
+end
+
+local function toolAvailable(stock, ft, need)
+    need = tonumber(need) or 1
+    for _, entry in ipairs(loadType(stock, ft)) do
+        if usable(entry.item) and entry.uses >= need then return true end
     end
     return false
 end
 
-----------------------------------------------------------------
--- VRO integration helpers
-----------------------------------------------------------------
-local VROCore = nil
-pcall(function() VROCore = require "VRO/Core" end)
+local function tagObject(name)
+    local tag = nil
+    pcall(function()
+        local key = tostring(name)
+        if not key:find(":", 1, true) then key = "base:" .. key end
+        tag = ItemTag.get(ResourceLocation.of(key))
+    end)
+    return tag
+end
+
+local function scriptFullType(scriptItem)
+    local ft = call(scriptItem, "getFullName", nil)
+    if ft then return ft end
+    local moduleName = call(scriptItem, "getModuleName", nil)
+    local name = call(scriptItem, "getName", nil)
+    if moduleName and name then return tostring(moduleName) .. "." .. tostring(name) end
+    return nil
+end
+
+local function typesForTag(stock, tagName)
+    local key = tostring(tagName or "")
+    if stock.tagTypes[key] then return stock.tagTypes[key] end
+    local out, seen = {}, {}
+    local tag = tagObject(tagName)
+    local scripts = nil
+    pcall(function()
+        local sm = ScriptManager and ScriptManager.instance
+        if sm and sm.getItemsTag then scripts = sm:getItemsTag(tag)
+        elseif sm and sm.getAllItemsWithTag then scripts = sm:getAllItemsWithTag(tag) end
+    end)
+    if scripts then
+        for i = 0, listSize(scripts) - 1 do
+            local ft = scriptFullType(listGet(scripts, i))
+            if ft and not seen[ft] then seen[ft] = true; out[#out + 1] = ft end
+        end
+    end
+    -- Test doubles and older builds may not expose ScriptManager tag lookup.
+    if #out == 0 and tag then
+        for _, root in ipairs(stock.containers) do
+            local got = nil
+            pcall(function() got = root:getFirstTagEvalRecurse(tag, usable) end)
+            local ft = got and itemType(got) or nil
+            if ft and not seen[ft] then seen[ft] = true; out[#out + 1] = ft end
+        end
+    end
+    stock.tagTypes[key] = out
+    return out
+end
+
+local function specTags(spec)
+    if type(spec) ~= "table" then return nil end
+    if type(spec.tags) == "table" then return spec.tags end
+    if spec.tag then return { spec.tag } end
+    return nil
+end
+
+-- Consumable tags choose the concrete type with the largest stock-to-cost
+-- ratio. That is how abundant scrap wins over a rare sheet when it is the more
+-- sensible whole-base allocation.
+local function resolveSpec(stock, spec, reserved, consume)
+    if type(spec) == "string" then spec = { item = spec } end
+    if type(spec) ~= "table" then return nil end
+    local need = math.max(1, tonumber(spec.uses) or 1)
+    if spec.item then
+        local ft = tostring(spec.item)
+        local free = available(stock, ft) - (reserved[ft] or 0)
+        if consume then
+            if free >= need then return ft, need end
+        elseif toolAvailable(stock, ft, need) then
+            return ft, need
+        end
+        return nil
+    end
+    local best, bestRatio = nil, -1
+    for _, tag in ipairs(specTags(spec) or {}) do
+        for _, ft in ipairs(typesForTag(stock, tag)) do
+            local free = available(stock, ft) - (reserved[ft] or 0)
+            if consume then
+                local ratio = free / need
+                if free >= need and ratio > bestRatio then best, bestRatio = ft, ratio end
+            elseif toolAvailable(stock, ft, need) then
+                local ratio = available(stock, ft) / need
+                if ratio > bestRatio then best, bestRatio = ft, ratio end
+            end
+        end
+    end
+    return best, need
+end
+
+local function addCost(costs, ft, uses)
+    costs[ft] = (costs[ft] or 0) + (tonumber(uses) or 0)
+end
+
+local function normalizeGlobals(fixer, recipe)
+    local list = (fixer and fixer.globalItems) or (recipe and recipe.globalItems)
+    if type(list) == "table" then return list[1] and list or { list } end
+    local one = (fixer and fixer.globalItem) or (recipe and recipe.globalItem)
+    return one and { one } or {}
+end
+
+local function mergedEquip(fixer, recipe)
+    local out = {}
+    local a, b = fixer and fixer.equip or nil, recipe and recipe.equip or nil
+    for _, key in ipairs({ "primary", "secondary", "wear", "primaryTag", "secondaryTag", "wearTag" }) do
+        out[key] = (a and a[key]) or (b and b[key])
+    end
+    return out
+end
 
 local function vroExpandRequire(entry, out, seen)
     seen = seen or {}
-    local t = type(entry)
-    if t == "string" then
+    if type(entry) == "string" then
         if entry:sub(1, 1) == "@" then
-            local key = entry:sub(2)
-            if key ~= "" and not seen[key] and VROCore and type(VROCore.PartLists) == "table" then
-                seen[key] = true
-                local lst = VROCore.PartLists[key]
-                if type(lst) == "table" then
-                    for i = 1, #lst do out[lst[i]] = true end
-                end
+            local name = entry:sub(2)
+            if name ~= "" and not seen[name] and VRO and type(VRO.PartLists) == "table" then
+                seen[name] = true
+                for _, value in ipairs(VRO.PartLists[name] or {}) do out[value] = true end
             end
         else
             out[entry] = true
         end
-    elseif t == "table" then
-        local key = entry.list or entry.requireList
-        if type(key) == "string" then
-            vroExpandRequire("@" .. key, out, seen)
-        else
-            for i = 1, #entry do vroExpandRequire(entry[i], out, seen) end
-        end
+    elseif type(entry) == "table" then
+        local listName = entry.list or entry.requireList
+        if listName then vroExpandRequire("@" .. tostring(listName), out, seen)
+        else for i = 1, #entry do vroExpandRequire(entry[i], out, seen) end end
     end
 end
 
-local function vroMatchedRecipes(ft, pid)
-    local matched = {}
-    if not (VROCore and type(VROCore.Recipes) == "table") then return matched end
-    for _, rec in ipairs(VROCore.Recipes) do
+local function vroRecipesFor(ft, pid)
+    local matches = {}
+    if not (VRO and type(VRO.Recipes) == "table") then return matches end
+    for _, recipe in ipairs(VRO.Recipes) do
         local set = {}
-        pcall(function()
-            if rec.require ~= nil then vroExpandRequire(rec.require, set) end
-            if rec.requireLists ~= nil then
-                if type(rec.requireLists) == "string" then
-                    vroExpandRequire("@" .. rec.requireLists, set)
-                elseif type(rec.requireLists) == "table" then
-                    for i = 1, #rec.requireLists do vroExpandRequire("@" .. tostring(rec.requireLists[i]), set) end
+        vroExpandRequire(recipe.require, set)
+        if type(recipe.requireLists) == "string" then
+            vroExpandRequire("@" .. recipe.requireLists, set)
+        elseif type(recipe.requireLists) == "table" then
+            for _, name in ipairs(recipe.requireLists) do vroExpandRequire("@" .. tostring(name), set) end
+        end
+        if (ft and set[ft]) or (pid and set[pid]) then matches[#matches + 1] = recipe end
+    end
+    return matches
+end
+
+local function vehicleFixings(item)
+    local list = nil
+    if CleanUI_FixingHelper and CleanUI_FixingHelper.getSafeFixes then
+        pcall(function() list = CleanUI_FixingHelper.getSafeFixes(item) end)
+    end
+    if not list and FixingManager and FixingManager.getFixes then
+        pcall(function() list = FixingManager.getFixes(item) end)
+    end
+    return list
+end
+
+-- Templates describe requirements without reserving a concrete tag alternative.
+local function templatesFor(partState, playerObj)
+    local item, pid, ft = partState.item, partState.pid, partState.ft
+    if not item then return {} end
+    local out = {}
+    local matched = vroRecipesFor(ft, pid)
+    for _, recipe in ipairs(matched) do
+        for index, fixer in ipairs(recipe.fixers or {}) do
+            if fixer and fixer.item then
+                local costs = { { item = fixer.item, uses = fixer.uses or 1 } }
+                local tools = {}
+                for _, global in ipairs(normalizeGlobals(fixer, recipe)) do
+                    if global.consume == false then tools[#tools + 1] = global
+                    else costs[#costs + 1] = global end
                 end
-            end
-        end)
-        if (ft and set[ft]) or (pid and set[pid]) then matched[#matched + 1] = rec end
-    end
-    return matched
-end
-
-local function vroTagObj(tagName)
-    local t = nil
-    if tagName then
-        pcall(function()
-            local sName = tostring(tagName)
-            if not sName:find(":", 1, true) then sName = "base:" .. sName end
-            t = ItemTag.get(ResourceLocation.of(sName))
-        end)
-    end
-    return t
-end
-
-local function firstTagIn(c, tg, pred) return c:getFirstTagEvalRecurse(tg, pred) end
-
--- one item carrying the tag (with `need` uses when it is a drainable): carried, else from base
-local function vroPullByTag(s, playerInv, tagName, fetched, need)
-    local tg = vroTagObj(tagName)
-    if not tg then return false end
-    local pred = need and need > 1 and atLeastUses(need) or usableTool
-    local carried = nil
-    pcall(function() carried = playerInv:getFirstTagEvalRecurse(tg, pred) end)
-    if carried then return true end
-    for _, c in ipairs(s.all) do
-        local ok, got = pcall(firstTagIn, c, tg, pred)
-        if ok and got then return takeItem(s, got, c, playerInv, nil, fetched) > 0 end
-    end
-    return false
-end
-
-local function vroPullSpec(s, playerInv, spec, fetched)
-    -- spec shapes: "Base.X" | { item=..., uses=n } | { tag=... } | { tags={...} }
-    if type(spec) == "string" then
-        return pullOneWith(s, playerInv, spec, 1, fetched)
-    end
-    if type(spec) ~= "table" then return false end
-    local need = tonumber(spec.uses) or 1
-    if spec.item then
-        return pullOneWith(s, playerInv, spec.item, need, fetched)
-    elseif spec.tag then
-        return vroPullByTag(s, playerInv, spec.tag, fetched, need)
-    elseif type(spec.tags) == "table" then
-        for _, tg in ipairs(spec.tags) do
-            if vroPullByTag(s, playerInv, tg, fetched, need) then return true end
-        end
-    end
-    return false
-end
-
-local function skillsMet(playerObj, skills)
-    if type(skills) ~= "table" then return true end
-    for perkName, lvl in pairs(skills) do
-        local have = 0
-        pcall(function()
-            local perk = Perks.FromString(perkName)
-            if perk then have = playerObj:getPerkLevel(perk) end
-        end)
-        if have < lvl then return false end
-    end
-    return true
-end
-
--- the fixer's own uses, reserve-aware: counts st.reserve / st.missing when it cannot be paid
-local function vroFixerItem(s, playerInv, fx, fetched, st)
-    local need = tonumber(fx.uses) or 1
-    local carried = carriedUses(playerInv, fx.item)
-    if carried >= need then return end
-    local stock = baseUses(s, fx.item, need - carried + RESERVE)
-    if carried + stock < need then st.missing = st.missing + 1; return end
-    if stock - (need - carried) < RESERVE then st.reserve = st.reserve + 1; return end
-    if not pullUses(s, playerInv, fx.item, need, fetched) then st.missing = st.missing + 1 end
-end
-
-local function vroPrefetch(s, playerObj, playerInv, recipes, fetched, st)
-    for _, rec in ipairs(recipes) do
-        local gl = {}
-        if rec.globalItem then gl[#gl + 1] = rec.globalItem end
-        if type(rec.globalItems) == "table" then
-            for _, g in ipairs(rec.globalItems) do gl[#gl + 1] = g end
-        end
-        for _, g in ipairs(gl) do vroPullSpec(s, playerInv, g, fetched) end
-        if type(rec.equip) == "table" then
-            for _, k in ipairs({ "primary", "secondary", "wear" }) do
-                if rec.equip[k] then vroPullSpec(s, playerInv, rec.equip[k], fetched) end
-            end
-            if rec.equip.primaryTag then vroPullByTag(s, playerInv, rec.equip.primaryTag, fetched) end
-            if rec.equip.secondaryTag then vroPullByTag(s, playerInv, rec.equip.secondaryTag, fetched) end
-            if rec.equip.wearTag then vroPullByTag(s, playerInv, rec.equip.wearTag, fetched) end
-        end
-        if type(rec.fixers) == "table" then
-            for _, fx in ipairs(rec.fixers) do
-                if not skillsMet(playerObj, fx.skills) then
-                    st.skill = st.skill + 1
-                else
-                    if fx.item then
-                        vroFixerItem(s, playerInv, fx, fetched, st)
-                    elseif fx.tag or fx.tags then
-                        if not vroPullSpec(s, playerInv, { tag = fx.tag, tags = fx.tags, uses = fx.uses }, fetched) then
-                            st.missing = st.missing + 1
-                        end
-                    end
-                    if fx.globalItem then vroPullSpec(s, playerInv, fx.globalItem, fetched) end
-                    if type(fx.equip) == "table" then
-                        for _, k in ipairs({ "primary", "secondary", "wear" }) do
-                            if fx.equip[k] then vroPullSpec(s, playerInv, fx.equip[k], fetched) end
-                        end
-                    end
+                local equip = mergedEquip(fixer, recipe)
+                for _, key in ipairs({ "primary", "secondary", "wear" }) do
+                    if equip[key] then tools[#tools + 1] = equip[key] end
                 end
+                for _, key in ipairs({ "primaryTag", "secondaryTag", "wearTag" }) do
+                    if equip[key] then tools[#tools + 1] = { tag = equip[key] } end
+                end
+                local base = index == 1 and 50 or (index == 2 and 20 or 10)
+                out[#out + 1] = {
+                    kind = "VRO",
+                    label = tostring(recipe.name or "VRO repair") .. " via " .. tostring(fixer.item),
+                    costSpecs = costs,
+                    toolSpecs = tools,
+                    percent = math.max(1, base * (tonumber(recipe.conditionModifier) or 1)),
+                }
             end
         end
     end
-end
 
--- Build the part's REAL context menu off-screen and click the best enabled
--- repair option programmatically. Reuses VRO's (and vanilla's) entire option
--- pipeline -- availability, item bundles, equip chain, timed action.
--- R = this pass (player, stock, fetched, repaired), P = this part (pid, cond, reasons, fixer tallies).
-local function vroTryPart(R, P)
-    if not VROCore then return false end
-    local playerObj, vehicle, part, cond = R.playerObj, R.vehicle, P.part, P.cond
-    local matched = vroMatchedRecipes(P.ft, P.pid)
-    if #matched == 0 then return false end
-    P.vro = true
-    vroPrefetch(R.s, playerObj, R.inv, matched, R.fetched, P.st)
+    -- VRO is authoritative for a part it matches. Never fall through to its
+    -- compatibility FixingManager recipes; that was a false-success path.
+    if #matched > 0 then return out end
 
-    local playerNum = 0
-    pcall(function() playerNum = playerObj:getPlayerNum() end)
-    local ctx = nil
-    pcall(function() ctx = ISContextMenu.get(playerNum, 0, 0) end)
-    if not ctx then return false end
-    local fake = {
-        playerNum = playerNum,
-        chr = playerObj,
-        character = playerObj,
-        vehicle = vehicle,
-        context = ctx,
-        getAbsoluteX = function() return 0 end,
-        getAbsoluteY = function() return 0 end,
-        doMenuTooltip = function() end,
-        -- AutoMechanics and WarThunderVehicleLibrary both wrap
-        -- doPartContextMenu, both crash on this stand-in self, and both honor
-        -- this inhibit flag (Panzer copied AutoMechanics' code). No-op methods
-        -- kept as a second line of defense. 45_MechanicFromBase and
-        -- 46_M998PartCompat skip their fetch, autopsy and sweep on it too.
-        inhibitAutoMechanics_doPartContextMenu = true,
-        addAutoMechanicsButtons = function() end,
-        noEnginePart = function() end,
-    }
-    pcall(function() ISVehicleMechanics.doPartContextMenu(fake, part, 0, 0) end)
-
-    local queuedHere = false
-    pcall(function()
-        local repairTxt = getText("ContextMenu_Repair")
-        local parentOpt = nil
-        for i = 1, #ctx.options do
-            local o = ctx.options[i]
-            if o and o.name == repairTxt and o.subOption then parentOpt = o; break end
-        end
-        if not parentOpt then return end
-        local sub = ctx:getSubMenu(parentOpt.subOption)
-        if not (sub and sub.options) then return end
-        local bestOpt, bestScore = nil, -1
-        local blocked = {}
-        for i = 1, #sub.options do
-            local o = sub.options[i]
-            if o and o.notAvailable then
-                blocked[#blocked + 1] = tostring(o.name)
-            elseif o and o.onSelect then
-                -- rank by tooltip percentages (success chance + potential repair)
-                local score = 0
-                pcall(function()
-                    local d = (o.toolTip and o.toolTip.description) or ""
-                    for num in string.gmatch(d, "(%d+)%%") do
-                        score = score + (tonumber(num) or 0)
-                    end
-                end)
-                if score > bestScore then bestScore, bestOpt = score, o end
-            end
-        end
-        if bestOpt then
-            bestOpt.onSelect(bestOpt.target, bestOpt.param1, bestOpt.param2, bestOpt.param3,
-                bestOpt.param4, bestOpt.param5, bestOpt.param6, bestOpt.param7,
-                bestOpt.param8, bestOpt.param9, bestOpt.param10)
-            R.repaired[#R.repaired + 1] = tostring(P.pid or "part") .. " (" .. cond .. "% VRO: " .. tostring(bestOpt.name) .. ")"
-            queuedHere = true
-        elseif #blocked > 0 then
-            -- blocked parts are named; vanilla still gets a shot
-            P.reasons[#P.reasons + 1] = "VRO: " .. #blocked .. " option(s) blocked"
-                .. (DEBUG and (" (" .. table.concat(blocked, " / ") .. ")") or "")
-        end
-    end)
-    pcall(function() ctx:hideAndChildren() end)
-    pcall(function() ctx:setVisible(false) end)
-    return queuedHere
-end
-
-local function fixerSkillsOk(playerObj, fixer)
-    local ok = true
-    pcall(function()
-        local sk = fixer:getFixerSkills()
-        if sk then
-            for s = 0, sk:size() - 1 do
-                local req = sk:get(s)
-                local perk = Perks.FromString(req:getSkillName())
-                if perk and playerObj:getPerkLevel(perk) < req:getSkillLevel() then
-                    ok = false
-                    break
-                end
-            end
-        end
-    end)
-    return ok
-end
-
--- Score every vanilla fixer of every fixing by predicted gain; tally the ones that cannot be used.
-local function pickVanillaFix(R, P, fixingList)
-    local playerObj, inv, s, invItem = R.playerObj, R.inv, R.s, P.invItem
-    local st = P.st
-    local best = nil  -- {fixingNum, fixerNum, ft, need, stock, toolFt, toolNeed, gain, failCh}
-    for i = 0, fixingList:size() - 1 do
-        local fixing = fixingList:get(i)
+    local fixes = vehicleFixings(item)
+    for i = 0, listSize(fixes) - 1 do
+        local fixing = listGet(fixes, i)
         local moduleName = nil
         pcall(function() moduleName = fixing:getModule():getName() end)
-        local toolFt, toolNeed = nil, 1
-        pcall(function()
-            local gi = fixing:getGlobalItem()
-            if gi then
-                toolFt = qualify(gi:getFixerName(), moduleName)
-                toolNeed = gi:getNumberOfUse() or 1
-            end
-        end)
-        if toolNeed < 1 then toolNeed = 1 end
-        -- a fixing whose global tool (with enough uses) exists neither on us nor in base is dead
-        local toolOk = true
-        if toolFt then
-            local free = carriedUses(inv, toolFt) - (R.committed[toolFt] or 0)
-            toolOk = (free + baseUses(s, toolFt, toolNeed - free)) >= toolNeed
+        local global = call(fixing, "getGlobalItem", nil)
+        local globalSpec = nil
+        if global then
+            globalSpec = {
+                item = qualify(call(global, "getFixerName", nil), moduleName),
+                uses = call(global, "getNumberOfUse", 1),
+            }
         end
-        local fixers = nil
-        pcall(function() fixers = fixing:getFixers() end)
-        if fixers and not toolOk then
-            st.noTool = st.noTool + 1
-            st.missing = st.missing + fixers:size()
-        elseif fixers then
-            for j = 0, fixers:size() - 1 do
-                local fixer = fixers:get(j)
-                local ft, need = nil, 1
-                pcall(function() ft = qualify(fixer:getFixerName(), moduleName) end)
-                pcall(function() need = fixer:getNumberOfUse() or 1 end)
-                -- skill gate FIRST: never fetch for a fix the
-                -- character cannot perform (vanilla tooltip API)
-                if ft and not fixerSkillsOk(playerObj, fixer) then
-                    st.skill = st.skill + 1
-                elseif ft then
-                    -- uses already promised to fixes queued earlier in this pass are not free
-                    local carried = carriedUses(inv, ft) - (R.committed[ft] or 0)
-                    if carried < 0 then carried = 0 end
-                    -- reserve rule counts the USES that must LEAVE the base (none when
-                    -- the player already carries enough: the shelves do not change)
-                    local fromBase = need - carried
-                    if fromBase < 0 then fromBase = 0 end
-                    local stock = baseUses(s, ft, fromBase > 0 and (fromBase + RESERVE) or nil)
-                    if (carried + stock) < need then
-                        st.missing = st.missing + 1
-                    elseif fromBase > 0 and (stock - fromBase) < RESERVE then
-                        st.reserve = st.reserve + 1
-                    else
-                        -- predicted % restored: same java call the vanilla
-                        -- fix tooltip uses ("Potential repair"). Accounts
-                        -- for fixer strength, skill and times-repaired.
-                        local gain, failCh = 5, nil
-                        pcall(function() gain = FixingManager.getCondRepaired(invItem, playerObj, fixing, fixer) or 5 end)
-                        pcall(function() failCh = FixingManager.getChanceOfFail(invItem, playerObj, fixing, fixer) end)
-                        if (not best) or gain > best.gain
-                            or (gain == best.gain and stock > best.stock) then
-                            best = { fixingNum = i, fixerNum = j, ft = ft, need = need, stock = stock,
-                                     toolFt = toolFt, toolNeed = toolNeed, gain = gain, failCh = failCh }
-                        end
+        local fixers = call(fixing, "getFixers", nil)
+        for j = 0, listSize(fixers) - 1 do
+            local fixer = listGet(fixers, j)
+            local fixerFt = qualify(call(fixer, "getFixerName", nil), moduleName)
+            if fixerFt then
+                local gain = 10
+                pcall(function() gain = tonumber(FixingManager.getCondRepaired(item, playerObj, fixing, fixer)) or 10 end)
+                local costs = { { item = fixerFt, uses = call(fixer, "getNumberOfUse", 1) } }
+                if globalSpec and globalSpec.item then costs[#costs + 1] = globalSpec end
+                out[#out + 1] = {
+                    kind = "vanilla",
+                    label = "vanilla repair via " .. fixerFt,
+                    costSpecs = costs,
+                    toolSpecs = {},
+                    points = math.max(1, math.floor(gain)),
+                }
+            end
+        end
+    end
+    return out
+end
+
+local function materialize(stock, template)
+    local costs = {}
+    for _, spec in ipairs(template.costSpecs or {}) do
+        local ft, need = resolveSpec(stock, spec, costs, true)
+        if not ft then return nil end
+        addCost(costs, ft, need)
+        if costs[ft] > available(stock, ft) then return nil end
+    end
+    for _, spec in ipairs(template.toolSpecs or {}) do
+        if not resolveSpec(stock, spec, {}, false) then return nil end
+    end
+    return costs
+end
+
+local function partPriority(pid)
+    local id = tostring(pid or ""):lower()
+    if id:find("engine", 1, true) then return 12 end
+    if id:find("brake", 1, true) or id:find("tire", 1, true) or id:find("wheel", 1, true) then return 10 end
+    if id:find("gastank", 1, true) or id:find("gas_tank", 1, true) then return 9 end
+    if id:find("suspension", 1, true) then return 8 end
+    if id:find("battery", 1, true) then return 7 end
+    if id:find("muffler", 1, true) then return 5 end
+    if id:find("windshield", 1, true) or id:find("window", 1, true) or id:find("door", 1, true) then return 3 end
+    return 2
+end
+
+local function gainFor(template, condition)
+    local missing = TARGET_CONDITION - condition
+    if missing <= 0 then return 0 end
+    if template.points then return math.min(missing, template.points) end
+    local gain = math.floor(missing * ((template.percent or 10) / 100) + 0.5)
+    return math.min(missing, math.max(1, gain))
+end
+
+local function scarcity(stock, costs)
+    local value = 0
+    for ft, need in pairs(costs) do value = value + need / math.max(1, available(stock, ft)) end
+    return value
+end
+
+local function compatibleTypes(part)
+    local out = {}
+    local types = call(part, "getItemType", nil)
+    for i = 0, listSize(types) - 1 do out[#out + 1] = tostring(listGet(types, i)) end
+    return out
+end
+
+local function bestSpare(stock, partState, reservedItems)
+    if partState.replacement then return nil end
+    local best = nil
+    for _, ft in ipairs(compatibleTypes(partState.part)) do
+        local count = 0
+        for _, entry in ipairs(loadType(stock, ft)) do
+            if not reservedItems[entry.item] then count = count + 1 end
+        end
+        for _, entry in ipairs(loadType(stock, ft)) do
+            if not reservedItems[entry.item] then
+                local cond = tonumber(call(entry.item, "getCondition", 0)) or 0
+                local gain = cond - partState.condition
+                if gain > 0 then
+                    local score = gain / (0.25 + (1 / math.max(1, count)))
+                    if not best or score > best.rawScore then
+                        best = { item = entry.item, from = entry.from, ft = ft, condition = cond,
+                                 gain = gain, rawScore = score, available = count }
                     end
                 end
             end
@@ -535,233 +430,336 @@ local function pickVanillaFix(R, P, fixingList)
     return best
 end
 
--- Fetch what the chosen fix needs, move it into the main inventory, queue the vanilla fix.
-local function queueVanillaFix(R, P, fixingList, best)
-    local playerObj, inv, part = R.playerObj, R.inv, P.part
-    local committed = R.committed
-    local ok = pullUses(R.s, inv, best.ft, best.need + (committed[best.ft] or 0), R.fetched)
-    if ok and best.toolFt then
-        ok = pullUses(R.s, inv, best.toolFt, best.toolNeed + (committed[best.toolFt] or 0), R.fetched)
-    end
-    if not ok then
-        R.skipReserve = R.skipReserve + 1
-        P.reasons[#P.reasons + 1] = "not enough stock above reserve"
-        return false
-    end
-    -- mirror vanilla onFix's own gate before queueing
-    local items = nil
-    pcall(function()
-        local fixing = fixingList:get(best.fixingNum)
-        local fixer = fixing:getFixers():get(best.fixerNum)
-        items = fixing:getRequiredItems(playerObj, fixer, P.invItem)
-    end)
-    if items == nil then
-        R.skipGate = R.skipGate + 1  -- skill or requirement gate said no
-        P.reasons[#P.reasons + 1] = "skill/requirements"
-        return false
-    end
-    local queued = false
-    pcall(function()
-        -- vanilla onFix moves the fixers out of bags first: ISFixVehiclePartAction:isValid
-        -- only looks in the main inventory, and a failed start wipes the whole queue
-        ISInventoryPaneContextMenu.transferIfNeeded(playerObj, items)
-        local area = part:getArea()
-        if area then
-            ISTimedActionQueue.add(ISPathFindAction:pathToVehicleArea(playerObj, R.vehicle, area))
-        end
-        ISTimedActionQueue.add(ISFixVehiclePartAction:new(playerObj, part, best.fixingNum, best.fixerNum))
-        queued = true
-        committed[best.ft] = (committed[best.ft] or 0) + best.need
-        if best.toolFt then committed[best.toolFt] = (committed[best.toolFt] or 0) + best.toolNeed end
-        local failTxt = best.failCh and (" fail " .. math.ceil(best.failCh) .. "%") or ""
-        R.repaired[#R.repaired + 1] = P.pid .. " (" .. P.cond .. "% +" .. math.floor(best.gain) .. "% via " .. best.ft .. failTxt .. ")"
-    end)
-    return queued
-end
-
--- One damaged part: VRO first, then vanilla. Returns true when a fix was queued.
-local function repairPart(R, P)
-    if P.cond <= 0 then
-        -- vanilla cannot fix 0% parts, but VRO recipes often can: try VRO
-        -- first; only if VRO has nothing is this truly a replace job
-        if vroTryPart(R, P) then return true end
-        R.replaceOnly = R.replaceOnly + 1
-        P.reasons[#P.reasons + 1] = P.vro and "destroyed, VRO cannot fix it -- use Quick replace"
-            or "destroyed, no VRO recipe -- use Quick replace"
-        return false
-    end
-    -- VRO FIRST: its lua recipes supersede (and deliberately hide)
-    -- several script fixings that FixingManager still returns -- the
-    -- welding ones need torch USES, and queueing them produced
-    -- "bugged action, cleared queue" wipes.
-    if vroTryPart(R, P) then return true end
-    local fixingList = nil
-    pcall(function() fixingList = FixingManager.getFixes(P.invItem) end)
-    if not (fixingList and not fixingList:isEmpty()) then
-        R.skipNoFix = R.skipNoFix + 1
-        P.reasons[#P.reasons + 1] = "no vanilla or VRO repair recipe -- replace-only"
-        return false
-    end
-    local best = pickVanillaFix(R, P, fixingList)
-    if best and best.gain < MIN_GAIN then
-        -- even the BEST fixer barely moves the needle: repairing is
-        -- a waste of materials, replacing is the real answer.
-        R.replaceOnly = R.replaceOnly + 1
-        P.reasons[#P.reasons + 1] = "best fixer only +" .. math.floor(best.gain) .. "% -- use Quick replace"
-        return false
-    elseif not best then
-        R.skipReserve = R.skipReserve + 1  -- nothing plentiful enough / reserve rule
-        P.reasons[#P.reasons + 1] = "no material clears skill+reserve"
-        return false
-    end
-    return queueVanillaFix(R, P, fixingList, best)
-end
-
-local function skipLine(P)
-    local st = P.st
-    local line = "[EmpireQoL] QuickRepair skip " .. P.pid .. " (" .. tostring(P.cond) .. "%): " .. table.concat(P.reasons, "; ")
-    if st.skill + st.reserve + st.missing > 0 then
-        line = line .. " | fixers: " .. st.skill .. " skill-gated, " .. st.reserve .. " below reserve, " .. st.missing .. " missing"
-        if st.noTool > 0 then line = line .. " (" .. st.noTool .. " fixing(s) without their tool)" end
-    end
-    return line
-end
-
--- No base registered: say so once per click, with what the fallback actually reaches.
-local function noBaseHalo(R)
-    local base = nil
-    if EmpireBases and EmpireBases.nearBase then
-        pcall(function() base = EmpireBases.nearBase(R.playerObj) end)   -- within REACH outside the base counts too
-    elseif EmpireBases and EmpireBases.activeBase then
-        pcall(function() base = EmpireBases.activeBase(R.playerObj) end)
-    end
-    R.sourceTxt = (base and "base " .. tostring(base.name) or "proximity") .. " " .. #R.s.all .. " containers"
-    if base then return end
-    local msg = "No base set: using the " .. #R.s.all .. " containers within " .. tostring(EmpireQoL_ProximityRadius or 16)
-        .. " tiles. Numpad 0 > Set the base here"
-    pcall(function()
-        HaloTextHelper.addTextWithArrow(R.playerObj, msg, "[br/]", false, HaloTextHelper.getColorWhite())
-    end)
-end
-
-local MAX_PASSES = 4
-local _watcher = nil
-
-local function queueEmpty(playerObj)
-    local empty = true
-    pcall(function()
-        local q = ISTimedActionQueue.getTimedActionQueue(playerObj)
-        empty = (not q) or (not q.queue) or (#q.queue == 0)
-    end)
-    return empty
-end
-
-local function quickRepair(playerObj, vehicle, pass)
-    pass = pass or 1
-    if not playerObj or not vehicle then return end
-    local R = { playerObj = playerObj, inv = playerObj:getInventory(), vehicle = vehicle,
-                s = newStock(playerObj), fetched = {}, repaired = {}, committed = {},
-                skipReserve = 0, skipNoFix = 0, skipGate = 0, replaceOnly = 0 }
-    if pass == 1 then noBaseHalo(R) end
-    local skipNames = {}   -- DEBUG: "PartId (cond%): reason" per skipped part
-
-    local partCount = 0
-    pcall(function() partCount = vehicle:getPartCount() end)
-    for p = 0, partCount - 1 do
-        local part = nil
-        pcall(function() part = vehicle:getPartByIndex(p) end)
-        local invItem, cond = nil, 100
+local function readParts(vehicle)
+    local parts = {}
+    local count = tonumber(call(vehicle, "getPartCount", 0)) or 0
+    for i = 0, count - 1 do
+        local part = call(vehicle, "getPartByIndex", nil, i)
         if part then
-            pcall(function() invItem = part:getInventoryItem() end)
-            pcall(function() cond = part:getCondition() or 100 end)
-        end
-        -- NOTE: isRepairMechanic() is NOT consulted -- VRO flips that flag
-        -- lazily only when a part's menu is opened, so it lies for any part
-        -- the player hasn't clicked this session (bus seat bug, 2026-07-03).
-        if part and invItem and cond < COND_THRESHOLD then
-            local P = { part = part, invItem = invItem, cond = cond, pid = "part", ft = nil, reasons = {},
-                        st = { skill = 0, reserve = 0, missing = 0, noTool = 0 } }
-            pcall(function() P.pid = tostring(part:getId()) end)
-            pcall(function() P.ft = invItem:getFullType() end)
-            if not repairPart(R, P) and #P.reasons > 0 then
-                print(skipLine(P))
-                skipNames[#skipNames + 1] = P.pid .. " (" .. tostring(cond) .. "%): " .. table.concat(P.reasons, "; ")
-            end
+            local item = call(part, "getInventoryItem", nil)
+            local pid = tostring(call(part, "getId", "part"))
+            local condition = item and (tonumber(call(part, "getCondition", 0)) or 0) or 0
+            parts[#parts + 1] = {
+                part = part,
+                pid = pid,
+                item = item,
+                ft = item and itemType(item) or nil,
+                condition = condition,
+                initial = condition,
+                priority = partPriority(pid),
+            }
         end
     end
+    return parts
+end
 
-    local repaired, fetched = R.repaired, R.fetched
-    print("[EmpireQoL] QuickRepair pass " .. pass .. ": queued=" .. #repaired
-        .. " reserveOrStockSkips=" .. R.skipReserve
-        .. " skillGateSkips=" .. R.skipGate
-        .. " noFixRecipe=" .. R.skipNoFix
-        .. " replaceOnlyParts=" .. R.replaceOnly
-        .. " source=" .. tostring(R.sourceTxt or (#R.s.all .. " containers"))
-        .. (#fetched > 0 and (" | fetched: " .. table.concat(fetched, ", ")) or ""))
-    if DEBUG and #skipNames > 0 then
-        print("[EmpireQoL] QuickRepair skips: " .. table.concat(skipNames, " | "))
-    end
-    if R.s.moved and EmpireBaseCache and EmpireBaseCache.invalidate then
-        pcall(EmpireBaseCache.invalidate)   -- items left the base: the next read re-indexes
-    end
-    if #repaired > 0 then
-        pcall(function()
-            HaloTextHelper.addTextWithArrow(playerObj, "Quick repair pass " .. pass .. ": " .. #repaired .. " part(s) queued", "[br/]", true, HaloTextHelper.getColorGreen())
-        end)
-        print("[EmpireQoL] QuickRepair parts: " .. table.concat(repaired, ", "))
-        -- MULTI-PASS: repairs heal partial condition per fix. When the action
-        -- queue drains, run the next pass automatically until a pass queues 0.
-        if pass < MAX_PASSES then
-            if _watcher then Events.OnTick.Remove(_watcher); _watcher = nil end
-            local ticks = 0
-            _watcher = function()
-                ticks = ticks + 1
-                if ticks % 30 ~= 0 then return end  -- check twice a second, not every tick
-                if queueEmpty(playerObj) then
-                    Events.OnTick.Remove(_watcher); _watcher = nil
-                    quickRepair(playerObj, vehicle, pass + 1)
+local function refreshTemplates(partState, playerObj)
+    partState.templates = templatesFor(partState, playerObj)
+end
+
+-- Greedy re-scoring is intentional: after every proposed spend, scarcity
+-- changes, so the next sheet may be saved for brakes while common scrap fixes a
+-- door. Compatible spares compete in the same plan instead of running first.
+local function buildPlan(stock, parts, playerObj)
+    local plan = { steps = {}, costs = {}, replacements = {}, reservedItems = {}, capped = false }
+    for _, p in ipairs(parts) do refreshTemplates(p, playerObj) end
+
+    for _ = 1, MAX_PLAN_STEPS do
+        local best = nil
+        for _, p in ipairs(parts) do
+            if p.condition < TARGET_CONDITION then
+                for _, template in ipairs(p.templates or {}) do
+                    local costs = materialize(stock, template)
+                    if costs then
+                        local gain = gainFor(template, p.condition)
+                        local score = p.priority * gain * (1 + (TARGET_CONDITION - p.condition) / 100)
+                            / (0.25 + scarcity(stock, costs))
+                        if gain > 0 and (not best or score > best.score) then
+                            best = { kind = "repair", partState = p, template = template,
+                                     costs = costs, gain = gain, score = score }
+                        end
+                    end
+                end
+                local spare = bestSpare(stock, p, plan.reservedItems)
+                if spare then
+                    local score = p.priority * spare.rawScore
+                        * (1 + (TARGET_CONDITION - p.condition) / 100)
+                    if not best or score > best.score then
+                        best = { kind = "replace", partState = p, spare = spare,
+                                 gain = spare.gain, score = score }
+                    end
                 end
             end
-            Events.OnTick.Add(_watcher)
         end
-    else
+        if not best then return plan end
+
+        local p = best.partState
+        if best.kind == "replace" then
+            plan.reservedItems[best.spare.item] = true
+            plan.replacements[#plan.replacements + 1] = { partState = p, spare = best.spare }
+            stock.remaining[best.spare.ft] = math.max(0, available(stock, best.spare.ft) - usesOf(best.spare.item))
+            p.replacement = best.spare
+            p.item, p.ft, p.condition = best.spare.item, best.spare.ft, best.spare.condition
+            refreshTemplates(p, playerObj)
+        else
+            for ft, need in pairs(best.costs) do
+                stock.remaining[ft] = available(stock, ft) - need
+                addCost(plan.costs, ft, need)
+            end
+            p.condition = math.min(TARGET_CONDITION, p.condition + best.gain)
+            plan.steps[#plan.steps + 1] = {
+                partState = p,
+                label = best.template.label,
+                gain = best.gain,
+                costs = best.costs,
+            }
+        end
+    end
+    plan.capped = true
+    return plan
+end
+
+local function selectConsumption(stock, costs, excluded)
+    local selected = {}
+    for ft, need0 in pairs(costs) do
+        local need = need0
+        for _, entry in ipairs(loadType(stock, ft)) do
+            if need <= 0 then break end
+            if not excluded[entry.item] and usesOf(entry.item) > 0 then
+                local take = math.min(need, usesOf(entry.item))
+                selected[#selected + 1] = { item = entry.item, from = entry.from, ft = ft,
+                                           take = take, beforeUses = usesOf(entry.item) }
+                need = need - take
+            end
+        end
+        if need > 0 then return nil, "stock changed while planning: " .. tostring(ft) end
+    end
+    return selected
+end
+
+local function setDrainableUses(item, uses)
+    local delta = tonumber(call(item, "getUseDelta", 0)) or 0
+    if delta <= 0 or type(item.setUsedDelta) ~= "function" then return false end
+    item:setUsedDelta(math.max(0, uses) * delta)
+    if type(item.syncItemFields) == "function" then item:syncItemFields() end
+    return true
+end
+
+local function rollbackConsumption(journal)
+    for i = #journal, 1, -1 do
+        local rec = journal[i]
         pcall(function()
-            HaloTextHelper.addTextWithArrow(playerObj, "Quick repair: nothing repairable (see console)", "[br/]", false, HaloTextHelper.getColorWhite())
+            if rec.drainable then
+                if rec.removed then rec.from:addItem(rec.item) end
+                setDrainableUses(rec.item, rec.beforeUses)
+            elseif rec.removed then
+                rec.from:addItem(rec.item)
+            end
         end)
     end
 end
 
-Events.OnFillWorldObjectContextMenu.Add(function(playerNum, context, worldobjects, test)
-    if test then return end
-    pcall(function()
-        local player = getSpecificPlayer(playerNum)
-        if not (player and ISVehicleMenu and ISVehicleMenu.getVehicleToInteractWith) then return end
-        local veh = nil
-        pcall(function() veh = ISVehicleMenu.getVehicleToInteractWith(player) end)
-        if not veh then return end
-        -- only offer where base storage is actually reachable (cheap read: no base re-sweep per right-click)
-        local src = nil
-        local reader = EmpireQoL_BaseContainersCached or EmpireQoL_BaseContainers
-        pcall(function() src = reader(player) end)
-        if not src or #src == 0 then return end
-        context:addOption("Empire: Quick repair from base", player, function(p, v)
-            -- run OUTSIDE ISContextMenu.onMouseUp: vroTryPart reuses the
-            -- context-menu singleton, and mutating it mid-click crashed
-            local fired = false
-            local once
-            once = function()
-                if fired then return end
-                fired = true
-                Events.OnTick.Remove(once)
-                quickRepair(p, v)
+local function consumeSelected(selected)
+    local journal = {}
+    for _, take in ipairs(selected) do
+        local rec = { item = take.item, from = take.from, beforeUses = take.beforeUses,
+                      drainable = isDrainable(take.item), removed = false }
+        journal[#journal + 1] = rec
+        local ok = pcall(function()
+            if rec.drainable then
+                local left = take.beforeUses - take.take
+                assert(setDrainableUses(take.item, left), "cannot set drainable uses")
+                if left <= 0 then rec.from:Remove(take.item); rec.removed = true end
+            else
+                rec.from:Remove(take.item); rec.removed = true
             end
-            Events.OnTick.Add(once)
-        end, veh)
-    end)
-end)
+        end)
+        if not ok then rollbackConsumption(journal); return false, "storage consume failed" end
+    end
+    return true, journal
+end
 
--- exported for the combined FIX flow in 48_QuickReplace (replace, then repair);
--- the FIX watcher already calls this from OnTick, outside any menu handler
+local function installReplacement(vehicle, replacement, playerObj, journal)
+    local p, spareRec = replacement.partState, replacement.spare
+    local part, spare, source = p.part, spareRec.item, spareRec.from
+    local old = call(part, "getInventoryItem", nil)
+    local entry = { part = part, spare = spare, source = source, old = old, removed = false, oldStored = false }
+    journal[#journal + 1] = entry
+    local ok = pcall(function()
+        source:Remove(spare); entry.removed = true
+        if old then
+            if type(old.setItemCapacity) == "function" then
+                old:setItemCapacity(call(part, "getContainerContentAmount", 0))
+            end
+            part:setInventoryItem(nil)
+            local uninstall = call(part, "getTable", nil, "uninstall")
+            if uninstall and uninstall.complete and VehicleUtils and VehicleUtils.callLua then
+                VehicleUtils.callLua(uninstall.complete, vehicle, part, old)
+            end
+            source:addItem(old); entry.oldStored = true
+        end
+        local mechanics = 0
+        pcall(function() mechanics = playerObj:getPerkLevel(Perks.Mechanics) end)
+        part:setInventoryItem(spare, mechanics)
+        local install = call(part, "getTable", nil, "install")
+        if install and install.complete and VehicleUtils and VehicleUtils.callLua then
+            VehicleUtils.callLua(install.complete, vehicle, part)
+        end
+    end)
+    return ok
+end
+
+local function rollbackReplacements(journal)
+    for i = #journal, 1, -1 do
+        local rec = journal[i]
+        pcall(function()
+            rec.part:setInventoryItem(nil)
+            if rec.oldStored then rec.source:Remove(rec.old) end
+            if rec.old then rec.part:setInventoryItem(rec.old) end
+            if rec.removed then rec.source:addItem(rec.spare) end
+        end)
+    end
+end
+
+local function persistPart(vehicle, part, condition)
+    part:setCondition(condition)
+    local item = call(part, "getInventoryItem", nil)
+    if item and type(item.setCondition) == "function" then item:setCondition(condition) end
+    if item and type(part.doInventoryItemStats) == "function" then
+        part:doInventoryItemStats(item, call(part, "getMechanicSkillInstaller", 0))
+    end
+    if type(vehicle.transmitPartCondition) == "function" then vehicle:transmitPartCondition(part) end
+    if type(vehicle.transmitPartItem) == "function" then vehicle:transmitPartItem(part) end
+    if type(vehicle.transmitPartModData) == "function" then vehicle:transmitPartModData(part) end
+end
+
+local function costSummary(costs)
+    local rows = {}
+    for ft, uses in pairs(costs) do rows[#rows + 1] = tostring(ft) .. " x" .. tostring(uses) end
+    table.sort(rows)
+    return #rows > 0 and table.concat(rows, ", ") or "no raw materials"
+end
+
+local function finish(session, result)
+    if session and session.onDone then pcall(session.onDone, result or {}) end
+end
+
+local function halo(playerObj, message, good)
+    pcall(function()
+        HaloTextHelper.addTextWithArrow(playerObj, message, "[br/]", good == true,
+            good and HaloTextHelper.getColorGreen() or HaloTextHelper.getColorWhite())
+    end)
+end
+
+local function quickRepair(playerObj, vehicle, _step, session)
+    session = session or {}
+    if not playerObj or not vehicle then
+        local result = { invalid = true }; finish(session, result); return result
+    end
+    if isClient and isClient() then
+        halo(playerObj, "Empire workshop fix is unavailable on a multiplayer client", false)
+        local result = { multiplayer = true }; finish(session, result); return result
+    end
+
+    local stock = newStock(playerObj)
+    if #stock.containers == 0 then
+        halo(playerObj, "Quick fix: no base storage is available", false)
+        local result = { noBase = true }; finish(session, result); return result
+    end
+
+    local parts = readParts(vehicle)
+    local plan = buildPlan(stock, parts, playerObj)
+    if #plan.steps == 0 and #plan.replacements == 0 then
+        local damaged = 0
+        for _, p in ipairs(parts) do if p.condition < TARGET_CONDITION then damaged = damaged + 1 end end
+        local msg = damaged == 0 and "Quick fix: vehicle is already fully repaired"
+            or "Quick fix: base has no compatible spare or repair material"
+        halo(playerObj, msg, damaged == 0)
+        print("[EmpireQoL] WorkshopFix: no plan; damaged=" .. damaged .. " source=" .. stock.source)
+        local result = { repaired = 0, replaced = 0, damaged = damaged }
+        finish(session, result); return result
+    end
+
+    -- Preselect every material before mutating either storage or vehicle.
+    local selected, selectErr = selectConsumption(stock, plan.costs, plan.reservedItems)
+    if not selected then
+        halo(playerObj, "Quick fix cancelled: base stock changed; nothing was repaired", false)
+        print("[EmpireQoL] WorkshopFix cancelled before commit: " .. tostring(selectErr))
+        local result = { cancelled = true, error = selectErr }
+        finish(session, result); return result
+    end
+
+    local consumedOK, consumption = consumeSelected(selected)
+    if not consumedOK then
+        halo(playerObj, "Quick fix cancelled: storage transaction failed", false)
+        local result = { cancelled = true, error = consumption }
+        finish(session, result); return result
+    end
+
+    local replacementJournal = {}
+    local replacementsOK = true
+    for _, replacement in ipairs(plan.replacements) do
+        if not installReplacement(vehicle, replacement, playerObj, replacementJournal) then
+            replacementsOK = false; break
+        end
+    end
+    if not replacementsOK then
+        rollbackReplacements(replacementJournal)
+        rollbackConsumption(consumption)
+        halo(playerObj, "Quick fix cancelled: a compatible spare could not be installed", false)
+        local result = { cancelled = true, error = "replacement commit failed" }
+        finish(session, result); return result
+    end
+
+    local changed, points, remainingDamaged = 0, 0, 0
+    for _, p in ipairs(parts) do
+        local nowItem = call(p.part, "getInventoryItem", nil)
+        if nowItem and p.condition > p.initial then
+            persistPart(vehicle, p.part, p.condition)
+            changed = changed + 1
+            points = points + (p.condition - p.initial)
+        end
+        if (nowItem and p.condition < TARGET_CONDITION)
+            or (not nowItem and #compatibleTypes(p.part) > 0) then
+            remainingDamaged = remainingDamaged + 1
+        end
+    end
+    if type(vehicle.updatePartStats) == "function" then vehicle:updatePartStats() end
+    if type(vehicle.updateBulletStats) == "function" then vehicle:updateBulletStats() end
+    if EmpireBaseCache and EmpireBaseCache.invalidate then pcall(EmpireBaseCache.invalidate) end
+
+    local msg = "Workshop fixed " .. changed .. " part(s) instantly"
+        .. (#plan.replacements > 0 and (", " .. #plan.replacements .. " spare(s) installed") or "")
+        .. (remainingDamaged > 0 and ("; " .. remainingDamaged .. " still need stock") or "")
+    halo(playerObj, msg, true)
+    print("[EmpireQoL] WorkshopFix: repairedParts=" .. changed
+        .. " replacements=" .. #plan.replacements
+        .. " conditionPoints=" .. points
+        .. " remainingDamaged=" .. remainingDamaged
+        .. " planSteps=" .. #plan.steps
+        .. " source=" .. stock.source
+        .. " | consumed: " .. costSummary(plan.costs)
+        .. (plan.capped and " | planner cap reached" or ""))
+    if DEBUG then
+        for _, step in ipairs(plan.steps) do
+            print("[EmpireQoL] WorkshopFix choice " .. step.partState.pid .. ": " .. step.label
+                .. " +" .. step.gain .. " via " .. costSummary(step.costs))
+        end
+    end
+
+    local result = {
+        repaired = changed,
+        replaced = #plan.replacements,
+        conditionPoints = points,
+        remainingDamaged = remainingDamaged,
+        consumed = plan.costs,
+        steps = #plan.steps,
+        capped = plan.capped,
+    }
+    finish(session, result)
+    return result
+end
+
 EmpireQoL_QuickRepair = quickRepair
 
-print("[EmpireQoL] QuickRepair loaded: vanilla + VRO repair from base stock (best gain wins, min gain " .. MIN_GAIN .. "%, reserve " .. RESERVE .. ", VRO " .. (VROCore and "detected" or "absent") .. ")")
+print("[EmpireQoL] WorkshopFix loaded: instant whole-car allocation from base storage; no inventory shuffle or timed actions")

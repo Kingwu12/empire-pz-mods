@@ -29,6 +29,7 @@ local TAG = "[EmpireSolarBase] "
 M.BANK_SPRITE = "solarmod_tileset_01_0"   -- PSR WorldUtil.PSRTypes: the Battery Bank
 M.MAX_TILES = 8000
 M.START_TICKS = 600
+M.ASYNC_WORK = 96                           -- at most this many tile/key operations in one frame
 
 local floor = math.floor
 
@@ -122,120 +123,215 @@ local function chunkFor(cell, x, y, z)
     return chunkOf(cell, sq, x, y), sq
 end
 
--- One pass. Returns "on", "off", "unknown" or nil (nothing to do here).
-function M.check()
-    local result = nil
-    local ok, err = pcall(function()
-        if isClient and isClient() then return end
-        local cell = getCell and getCell()
-        if not cell then return end
-        local tiles, tileSet = tilesAndSet()
-        if not tiles then return end
-        local d = store()
-
-        -- 1. Is a bank on a painted base tile running? Each tile's square and whether a generator stands there are
-        -- kept for step 2a (one look at each square a pass)
-        local running, runAt = false, nil
-        local banksNow, sqs, gens = {}, {}, {}
-        for i, t in ipairs(tiles) do
-            local sq = cell:getGridSquare(t[1], t[2], t[3])
-            if sq then
-                local has, bank = generatorOn(sq)
-                sqs[i], gens[i] = sq, has
-                if bank then
-                    banksNow[t[4]] = true
-                    local on = false
-                    pcall(function() on = bank:isActivated() end)
-                    if on and not running then running, runAt = true, t[4] end
-                end
-            end
-        end
-        -- a bank remembered from before, on a base tile that is not loaded now: its state is unknown
-        local unknown = false
-        for k in pairs(d.banks) do
-            if not banksNow[k] then
-                local x, y, z = unkey(k)
-                if x and tileSet[k] and cell:getGridSquare(x, y, z) == nil then unknown = true
-                else d.banks[k] = nil end
-            end
-        end
-        for k in pairs(banksNow) do d.banks[k] = true end
-
-        if running then
-            -- 2a. Power every painted tile (re-added each pass: addGeneratorPos skips a position it already has)
-            local n, waiting = 0, 0
-            for i, t in ipairs(tiles) do
-                local sq = sqs[i]
-                local ch = sq and chunkOf(cell, sq, t[1], t[2])
-                if sq and ch then
-                    if not gens[i] then
-                        ch:addGeneratorPos(t[1], t[2], t[3])
-                        d.added[t[4]] = true
-                        n = n + 1
-                    end
-                else
-                    waiting = waiting + 1
-                end
-            end
-            -- a tile no longer painted: take its position back
-            local dropped = 0
-            for k in pairs(d.added) do
-                if not tileSet[k] then
-                    local x, y, z = unkey(k)
-                    local ch = x and chunkFor(cell, x, y, z)
-                    if ch then ch:removeGeneratorPos(x, y, z); d.added[k] = nil; dropped = dropped + 1
-                    elseif not x then d.added[k] = nil end
-                end
-            end
-            if not d.on then
-                d.on = true
-                say("base power ON from the battery bank at " .. tostring(runAt) .. ": " .. n .. " base tiles powered"
-                    .. (waiting > 0 and (", " .. waiting .. " more when you get near them") or ""))
-            end
-            result = "on"
-        elseif unknown then
-            result = "unknown"
-        else
-            -- 2b. No bank running: take back exactly what we added
-            local removed, left = 0, 0
-            for k in pairs(d.added) do
-                local x, y, z = unkey(k)
-                if not x then
-                    d.added[k] = nil
-                else
-                    local ch, sq = chunkFor(cell, x, y, z)
-                    if ch and not (sq and generatorOn(sq)) then
-                        ch:removeGeneratorPos(x, y, z)
-                        d.added[k] = nil
-                        removed = removed + 1
-                    elseif ch then
-                        d.added[k] = nil      -- a generator stands there now: its position is its own
-                    else
-                        left = left + 1       -- chunk not loaded: undone when it is
-                    end
-                end
-            end
-            if d.on then
-                d.on = false
-                say("base power OFF (no battery bank on the base is running): " .. removed .. " tiles back to normal"
-                    .. (left > 0 and (", " .. left .. " more when you get near them") or ""))
-            end
-            result = "off"
-        end
-    end)
-    if not ok and not M.failedOnce then M.failedOnce = true; say("check failed: " .. tostring(err)) end
-    return result
+-- A pass is a small state machine. M.check drains it synchronously for explicit callers/tests; the event hooks below
+-- advance only ASYNC_WORK entries per frame. On King's large painted base the old EveryTenMinutes callback put its entire
+-- 20-40 ms tile walk in one frame. The sliced path produces the same final state without that periodic hitch.
+local function beginCheck()
+    if isClient and isClient() then return nil end
+    local cell = getCell and getCell()
+    if not cell then return nil end
+    local tiles, tileSet = tilesAndSet()
+    if not tiles then return nil end
+    return { phase = "scan", cell = cell, tiles = tiles, tileSet = tileSet, d = store(), i = 1,
+        running = false, runAt = nil, unknown = false, banksNow = {}, bankNowKeys = {}, bankKeys = {},
+        sqs = {}, gens = {}, n = 0, waiting = 0, removed = 0, left = 0, addedKeys = {} }
 end
 
+local function finishCheck(w, result)
+    local d = w.d
+    if result == "on" and not d.on then
+        d.on = true
+        say("base power ON from the battery bank at " .. tostring(w.runAt) .. ": " .. w.n .. " base tiles powered"
+            .. (w.waiting > 0 and (", " .. w.waiting .. " more when you get near them") or ""))
+    elseif result == "off" and d.on then
+        d.on = false
+        say("base power OFF (no battery bank on the base is running): " .. w.removed .. " tiles back to normal"
+            .. (w.left > 0 and (", " .. w.left .. " more when you get near them") or ""))
+    end
+    w.result, w.done = result, true
+end
+
+local function stepCheck(w, limit)
+    local used = 0
+    while not w.done and used < limit do
+        if w.phase == "scan" then
+            local t = w.tiles[w.i]
+            if not t then
+                w.phase = "bankKeys"
+                w.iter, w.iterState, w.cursor = pairs(w.d.banks)
+            else
+                local sq = w.cell:getGridSquare(t[1], t[2], t[3])
+                if sq then
+                    local has, bank = generatorOn(sq)
+                    w.sqs[w.i], w.gens[w.i] = sq, has
+                    if bank then
+                        if not w.banksNow[t[4]] then w.bankNowKeys[#w.bankNowKeys + 1] = t[4] end
+                        w.banksNow[t[4]] = true
+                        local on = false
+                        pcall(function() on = bank:isActivated() end)
+                        if on and not w.running then w.running, w.runAt = true, t[4] end
+                    end
+                end
+                w.i, used = w.i + 1, used + 1
+            end
+        elseif w.phase == "bankKeys" then
+            local k = w.iter(w.iterState, w.cursor)
+            if k then
+                w.cursor = k
+                w.bankKeys[#w.bankKeys + 1] = k
+                used = used + 1
+            else
+                w.phase, w.i = "banks", 1
+            end
+        elseif w.phase == "banks" then
+            local k = w.bankKeys[w.i]
+            if not k then
+                w.phase, w.i = "remember", 1
+            else
+                if not w.banksNow[k] then
+                    local x, y, z = unkey(k)
+                    if x and w.tileSet[k] and w.cell:getGridSquare(x, y, z) == nil then w.unknown = true
+                    else w.d.banks[k] = nil end
+                end
+                w.i, used = w.i + 1, used + 1
+            end
+        elseif w.phase == "remember" then
+            local k = w.bankNowKeys[w.i]
+            if k then
+                w.d.banks[k] = true
+                w.i, used = w.i + 1, used + 1
+            elseif w.running then
+                w.phase, w.i, w.mode = "power", 1, "on"
+            elseif w.unknown then
+                finishCheck(w, "unknown")
+            else
+                w.phase, w.mode = "addedKeys", "off"
+                w.iter, w.iterState, w.cursor = pairs(w.d.added)
+            end
+        elseif w.phase == "power" then
+            local t = w.tiles[w.i]
+            if not t then
+                w.phase = "addedKeys"
+                w.iter, w.iterState, w.cursor = pairs(w.d.added)
+            else
+                local sq = w.sqs[w.i]
+                local ch = sq and chunkOf(w.cell, sq, t[1], t[2])
+                if sq and ch then
+                    if not w.gens[w.i] then
+                        ch:addGeneratorPos(t[1], t[2], t[3])
+                        w.d.added[t[4]] = true
+                        w.n = w.n + 1
+                    end
+                else
+                    w.waiting = w.waiting + 1
+                end
+                w.i, used = w.i + 1, used + 1
+            end
+        elseif w.phase == "addedKeys" then
+            local k = w.iter(w.iterState, w.cursor)
+            if k then
+                w.cursor = k
+                w.addedKeys[#w.addedKeys + 1] = k
+                used = used + 1
+            else
+                w.phase, w.i = w.mode == "on" and "drop" or "remove", 1
+            end
+        elseif w.phase == "drop" then
+            local k = w.addedKeys[w.i]
+            if not k then
+                finishCheck(w, "on")
+            else
+                if not w.tileSet[k] then
+                    local x, y, z = unkey(k)
+                    local ch = x and chunkFor(w.cell, x, y, z)
+                    if ch then ch:removeGeneratorPos(x, y, z); w.d.added[k] = nil
+                    elseif not x then w.d.added[k] = nil end
+                end
+                w.i, used = w.i + 1, used + 1
+            end
+        elseif w.phase == "remove" then
+            local k = w.addedKeys[w.i]
+            if not k then
+                finishCheck(w, "off")
+            else
+                local x, y, z = unkey(k)
+                if not x then
+                    w.d.added[k] = nil
+                else
+                    local ch, sq = chunkFor(w.cell, x, y, z)
+                    if ch and not (sq and generatorOn(sq)) then
+                        ch:removeGeneratorPos(x, y, z)
+                        w.d.added[k] = nil
+                        w.removed = w.removed + 1
+                    elseif ch then
+                        w.d.added[k] = nil      -- a generator stands there now: its position is its own
+                    else
+                        w.left = w.left + 1     -- chunk not loaded: undone when it is
+                    end
+                end
+                w.i, used = w.i + 1, used + 1
+            end
+        end
+    end
+end
+
+local function failed(err)
+    if not M.failedOnce then M.failedOnce = true; say("check failed: " .. tostring(err)) end
+end
+
+-- One immediate pass. Returns "on", "off", "unknown" or nil (nothing to do here).
+function M.check()
+    local w = nil
+    local ok, err = pcall(function() w = beginCheck() end)
+    if not ok then failed(err); return nil end
+    if not w then return nil end
+    ok, err = pcall(function() while not w.done do stepCheck(w, 1000000) end end)
+    if not ok then failed(err); return nil end
+    return w.result
+end
+
+local async, again, workerAdded = nil, false, false
+local workTick, startAsync
+local function stopWorker()
+    if not workerAdded then return end
+    workerAdded = false
+    pcall(function() Events.OnTick.Remove(workTick) end)
+end
+startAsync = function()
+    local ok, err = pcall(function() async = beginCheck() end)
+    if not ok then async = nil; failed(err); return end
+    if async and not workerAdded then
+        workerAdded = true
+        pcall(function() Events.OnTick.Add(workTick) end)
+    end
+end
+workTick = function()
+    if not async then stopWorker(); return end
+    local ok, err = pcall(function() stepCheck(async, M.ASYNC_WORK) end)
+    if not ok then async, again = nil, false; failed(err) end
+    if async and async.done then
+        async = nil
+        if again then again = false; startAsync() end
+    end
+    if not async then stopWorker() end
+end
+
+function M.requestCheck()
+    if async then again = true; return false end
+    startAsync()
+    return async ~= nil
+end
+function M.checkBusy() return async ~= nil end
+
 local countdown = M.START_TICKS
-local function onTick()
+local function startTick()
     countdown = countdown - 1
     if countdown > 0 then return end
-    pcall(function() Events.OnTick.Remove(onTick) end)
-    M.check()
+    pcall(function() Events.OnTick.Remove(startTick) end)
+    M.requestCheck()
 end
 
 pcall(function()
-    if Events and Events.EveryTenMinutes then Events.EveryTenMinutes.Add(M.check) end
-    if Events and Events.OnTick then Events.OnTick.Add(onTick) end
+    if Events and Events.EveryTenMinutes then Events.EveryTenMinutes.Add(M.requestCheck) end
+    if Events and Events.OnTick then Events.OnTick.Add(startTick) end
 end)

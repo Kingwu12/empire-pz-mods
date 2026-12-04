@@ -603,6 +603,10 @@ local want = "[EmpireCrewWork] Crew day 52: Charles 1 beef, 1 venison (skill 3, 
 expect("F 20:00: one line for the base, by name, made goods and why", lastLine("Crew day 52") == want, lastLine("Crew day 52"))
 expect("F 20:00: one halo with the short line", halos[#halos].msg:find("Crew day 52: Charles 1 beef, 1 venison; ", 1, true) == 1
   and halos[#halos].msg:find("Noah 0 (starving)", 1, true) ~= nil, halos[#halos] and halos[#halos].msg)
+local beforeRepeat = countLines("Crew day 52")
+local repeatReport = M.report(nil)
+expect("F the report write door is idempotent when two deferred hourly passes settle together",
+  #repeatReport == 0 and countLines("Crew day 52") == beforeRepeat)
 at(52, 21); fire("EveryHours")
 expect("F one report a day", countLines("Crew day 52") == 1)
 -- rows (the window's console fallback)

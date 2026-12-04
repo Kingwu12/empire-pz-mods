@@ -16,8 +16,8 @@
 -- economy window and NPC Crew's own windows) while a pin keeps them, no second one on a job without a need (King's two
 -- foresters; food short, logs short), the to-do lines (farm field, forest area, furnace, ...), apply through assignOne
 -- (one halo, trade leavers first, the bench handed over), the morning re-plan (one move a day at most, never a pinned
--- or hand-given member), away, unwell and asleep members marked and applied later, following, guard and Stay never
--- moved, the preview laid out without overlaps at several sizes and text sizes (2x font too), no she/her in what a
+-- or hand-given member), away, unwell and asleep members marked and applied later, following and guard never moved,
+-- Stay treated as idle (only a pin locks a placement), the preview laid out without overlaps at several sizes and text sizes (2x font too), no she/her in what a
 -- player reads, and a mutation of each key rule caught. Also (2 Dec 2026) one food-days figure: the real 76 and 78
 -- reloaded at the end, and the Economy tab's header, its Food lasts tile, the Hands off food line and the plan's "Food
 -- lasts N days" all read 76's foodDays from one state.
@@ -280,10 +280,11 @@ end
 BanditUtils = {GetCharacterID = function(z) return z.brain.npcUid end}
 
 local haulOn = true
+local atBaseCalls, wellbeingCalls = 0, 0
 BanditsNPC = {
   TRANSIENT_PROGRAMS = {NPCRoutine = true, NPCDowned = true},
   MayCommand = function(z) return z.brain.notMine ~= true end,
-  AtBase = function(z) return z.site, (z.site ~= nil and z.atBase) end,
+  AtBase = function(z) atBaseCalls = atBaseCalls + 1; return z.site, (z.site ~= nil and z.atBase) end,
   ResolvedProgram = function(b) return b.program and b.program.name end,
   HoldsPost = function(b) return false, BanditsNPC.ResolvedProgram(b) end,
   Base = {Zone = function(s) return s.zone end},
@@ -347,9 +348,9 @@ EmpireCrewWork = {
   state = function() return {members = WS.members} end,
   CFG = {SKILL_FIT = 3, SKILL_START = 1},
   FIT = {chemistry = {"doctor", "nurse"}, smithing = {"metalworker"}, reloading = {"soldier"}, mechanical = {"mechanic"}},
-  wellbeing = function(b) return 1, "", WS.off[b.npcUid], {}, false end,
+  wellbeing = function(b) wellbeingCalls = wellbeingCalls + 1; return 1, "", WS.off[b.npcUid], {}, false end,
   chainStatus = function() if not WS.pipes then return nil end return WS.chains end,
-  wanted = function() return WS.wanted end,
+  wanted = function(_, chains) WS.wantedChains = chains; return WS.wanted end,
   CHAINS = CHAINS, STATION = STATION,
   WANT = {{label = "Cookware"}, {label = "Brass"}, {label = "Paper"}},
 }
@@ -393,10 +394,11 @@ local function reset()
   crew, squares, sitesByKey, calls, crates, released, assigned = {}, {}, {}, {}, {}, {}, {}
   halos, lines = {}, {}
   md.EmpireCrewPlanner, md.EmpireCrewJobs = nil, nil
-  WS.on, WS.pipes, WS.chains, WS.wanted, WS.members, WS.off = true, false, {}, {}, {}, {}
+  WS.on, WS.pipes, WS.chains, WS.wanted, WS.members, WS.off, WS.wantedChains = true, false, {}, {}, {}, {}, nil
   FOOD = {}
   haulOn = false
   GAMEH = 24 * 40 + 8
+  atBaseCalls, wellbeingCalls = 0, 0
   NOW = NOW + 100000
   EmpireCrewPlanner.forget()
 end
@@ -458,6 +460,7 @@ function SC.bottleneck()
   WS.members.Cy = {sk = {chemistry = {lv = 6}}}
   WS.chains = chainsWith({})
   local p = PL.plan(PLAYER)
+  ok = chk("2 planner reuses its chain view when building wanted loot", WS.wantedChains == WS.chains) and ok
   ok = chk("2 no bottleneck: one medic, one smith, one reloader", countJob(p, "chemistry") == 1 and countJob(p, "smithing") == 1
     and countJob(p, "reloading") == 1, rowsText(p)) and ok
   ok = chk("2 the best medic is the one with 75's chemistry level", job(p, "Cy") == "chemistry", rowsText(p)) and ok
@@ -965,7 +968,7 @@ function SC.away()
   local p = PL.plan(PLAYER)
   ok = chk("9 out of the base area: planned and marked 'starts when back'", job(p, "Wes") == "farm" and row(p, "Wes").state == "away"
     and row(p, "Wes").note == "starts when back", rowsText(p)) and ok
-  ok = chk("9 unwell: planned and marked 'starts when well'", job(p, "Xia") == "forest" and row(p, "Xia").note == "starts when well",
+  ok = chk("9 unwell: planned and says why", job(p, "Xia") == "forest" and row(p, "Xia").note == "starts when well: starving",
     rowsText(p)) and ok
   assigned = {}
   local res = PL.apply(PLAYER, p)
@@ -983,11 +986,11 @@ function SC.away()
   return ok
 end
 
--- 10. never planned: following the player, on guard, told to stay, on a shift plan
+-- 10. never planned: following the player, on guard and on a shift plan. Stay is idle and gets planned.
 function SC.kept()
   local ok = true
   reset()
-  local S = site(100, 100, with(FIELDS))
+  local S = site(100, 100, with(FIELDS, FISH))
   WS.on = false
   npc("Yan", {site = S, prog = "NPCCompanion", skills = {farming = 9}})
   npc("Zed", {site = S, prog = "NPCFarm", sched = true})
@@ -997,12 +1000,63 @@ function SC.kept()
   ok = chk("10 following the player and on a shift plan: shown, never planned", row(p, "Yan").changed == false
     and row(p, "Yan").state == "kept" and row(p, "Yan").nowWord == "Following you" and row(p, "Zed").state == "kept"
     and tostring(row(p, "Zed").note):find("on a shift plan", 1, true) ~= nil, rowsText(p)) and ok
-  ok = chk("10 told to stay and on guard: shown, never planned", row(p, "Sal").state == "kept" and row(p, "Sal").changed == false
-    and row(p, "Sal").keptWord == "Staying put" and row(p, "Gus").state == "kept" and row(p, "Gus").keptWord == "On guard", rowsText(p)) and ok
+  ok = chk("10 told to stay is idle and planned; guard remains an explicit duty", row(p, "Sal").state ~= "kept" and row(p, "Sal").changed == true
+    and row(p, "Sal").nowWord == "Staying put" and row(p, "Gus").state == "kept" and row(p, "Gus").keptWord == "On guard", rowsText(p)) and ok
   assigned = {}
   PL.apply(PLAYER, p)
-  ok = chk("10 Assign all never touches them", #assigned == 0 and prog(sal) == "NPCStay" and prog(gus) == "NPCGuard",
+  ok = chk("10 Assign all gives the staying member work and never touches the guard", #assigned == 1 and prog(sal) ~= "NPCStay" and prog(gus) == "NPCGuard",
     table.concat(assigned, ",")) and ok
+  return ok
+end
+
+-- A no-op hour in a 20-person base must stay a job-only census. Full AtBase/wellbeing reads are reserved for an
+-- actual pending retry or the one morning plan; this is the live path that used to cost 60-185 ms every hour.
+reset()
+local perfSite = site(100, 100, with(FIELDS, FISH, FOREST))
+for i = 1, 20 do npc("Perf" .. i, {site = perfSite, prog = (i % 2 == 0) and "NPCFish" or "NPCForest"}) end
+PL.state().lastMorning = 41
+PL.hourly()
+expect("P hourly no-op with 20 crew skips full base and wellbeing reads", atBaseCalls == 0 and wellbeingCalls == 0,
+  tostring(atBaseCalls) .. "/" .. tostring(wellbeingCalls))
+
+-- An exhausted Clear trees area is gone from NPC Crew's zone list, but its saved haul queue remains real work. A large
+-- queue gets two foresters even with plentiful log stock; this does not create any new felling demand.
+function SC.backlog()
+  reset()
+  local saved = EmpireWoodYard
+  EmpireWoodYard = {pending = function() return {readyAreas = 1, workers = 2, work = 24} end}
+  local S = site(100, 100, {})
+  WS.on = false
+  FOOD = {daysLeft = 30, stock = 300, avg = 10}
+  npc("Ash", {site = S, skills = {strength = 9}})
+  npc("Bo", {site = S, skills = {strength = 8}})
+  local p = PL.plan(PLAYER)
+  local ok = chk("14b finished clearing: a large haul backlog gets two hands without a live forest area",
+    countJob(p, "forest") == 2 and tostring(row(p, "Bo").why):find("felled wood", 1, true) ~= nil, rowsText(p))
+  EmpireWoodYard = saved
+  return ok
+end
+
+-- 10b. 63's Base reserve is not a hand guard: Best jobs shows it as reserve and borrows it when demand opens.
+function SC.reserve()
+  local ok = true
+  reset()
+  local S = site(100, 100, with(FIELDS, FISH))
+  WS.on = false
+  FOOD.daysLeft = 41
+  local rex = npc("Rex", {site = S, prog = "NPCGuard", skills = {farming = 9}})
+  md.EmpireCrewJobs = {reserve = {Rex = {sk = tk(100, 100, 0), name = "Rex"}}}
+  local p = PL.plan(PLAYER)
+  ok = chk("10b stocked base: temporary guard is shown as Base reserve, not a hand guard",
+    row(p, "Rex").state ~= "kept" and row(p, "Rex").nowWord == "Base reserve"
+    and row(p, "Rex").reserve == true, rowsText(p)) and ok
+  FOOD.daysLeft = 2
+  p = PL.plan(PLAYER)
+  ok = chk("10b food short: reserve re-enters the assignment pool", row(p, "Rex").changed == true
+    and (job(p, "Rex") == "farm" or job(p, "Rex") == "fish"), rowsText(p)) and ok
+  PL.apply(PLAYER, p)
+  ok = chk("10b Assign all moves reserve onto production and clears the reserve mark",
+    prog(rex) ~= "NPCGuard" and not J.isReserve("Rex", prog(rex)), prog(rex)) and ok
   return ok
 end
 
@@ -1304,8 +1358,8 @@ function SC.ui()
       end
     end
   end
-  ok = chk("U no change: quiet rows (not lit) under 'No change', kept here, staying put and on guard said",
-    drew("No change (") ~= nil and quiet >= 3 and not lit and drew("kept here") ~= nil and drew("Staying put") ~= nil
+  ok = chk("U no change: quiet rows (not lit) under 'No change', kept here and on guard said",
+    drew("No change (") ~= nil and quiet >= 2 and not lit and drew("kept here") ~= nil
     and drew("On guard") ~= nil, quiet .. " quiet rows") and ok
   -- the counts by area on one line when the body font fits them there (one line reads fastest)
   local chipY, chipN = {}, 0
@@ -1315,6 +1369,12 @@ function SC.ui()
   local nY = 0
   for _ in pairs(chipY) do nY = nY + 1 end
   ok = chk("U the counts by area stay on one line when a smaller font fits them", chipN >= 6 and nY == 1, chipN .. " chips on " .. nY .. " lines") and ok
+  local smallerOne = false
+  for w = 200, winB.head.width do
+    local _, chipRows, chipFont = winB.head:chips(w)
+    if chipRows == 1 and chipFont == winB.m.F then smallerOne = true; break end
+  end
+  ok = chk("U the header tries the smaller font before accepting two chip rows", smallerOne) and ok
   winB:close()
   -- text follows the game's size
   local winL = openPreview("Large", 1280, 800, todoScene)
@@ -1405,7 +1465,7 @@ function SC.tool()
 end
 
 -- ===================== run =====================
-for _, k in ipairs({"food", "bottleneck", "fit", "keep", "hand", "double", "plenty", "pending", "todo", "apply", "morning", "away", "kept", "asleep", "ui", "tool"}) do
+for _, k in ipairs({"food", "bottleneck", "fit", "keep", "hand", "double", "backlog", "plenty", "pending", "todo", "apply", "morning", "away", "kept", "reserve", "asleep", "ui", "tool"}) do
   local okR, err = pcall(SC[k])
   if not okR then expect("scenario " .. k .. " ran", false, err) end
 end
@@ -1465,6 +1525,8 @@ local MUTANTS = {
   {"a second one on a job without a need (King's two foresters)", "double",
     {{"    if foodShort then food() end\n", "    round(SPARE, 99, function() return \"nothing else is ready\" end)\n    if foodShort then food() end\n"}}},
   {"logs running short not seen", "double", {{"    if P.logsShort then round({ \"forest\" }", "    if false then round({ \"forest\" }"}}},
+  {"finished clearing backlog is not given a second collector", "backlog",
+    {{"    if (tonumber(forestBacklog(B.sk).workers) or 0) > 1 then", "    if false then"}}},
   {"a second one's row doesn't say why", "double", {{"            r.why = (ORDINAL[r.nth] or \"another\") .. \" one: \" .. tostring(r.why or \"\")\n", ""}}},
   -- (2 Dec 2026, King: "jobs stay put")
   {"spare crew fill fishing with food plenty (the old last rounds)", "plenty",
@@ -1487,10 +1549,10 @@ local MUTANTS = {
   {"the morning moves everyone", "morning", {{"local res = applyRows(player, { best }, \"morning\")", "local res = applyRows(player, plan.rows, \"morning\")"}}},
   {"the morning moves one given a job by hand", "morning", {{"and r.clear and not r.swap and not r.hand then", "and r.clear and not r.swap then"}}},
   {"away members not marked", "away", {{"elseif m.away or not m.atBase then r.state, r.note = \"away\", \"starts when back\"", "elseif false then"}}},
-  {"pending never retried", "away", {{"    retryPending(player)\n    local d = store()", "    local d = store()"}}},
+  {"pending never retried", "away", {{"    if d and hasAny(d.pending) then retryPending(player) end\n", ""}}},
   {"kept members planned", "kept", {{"if m.kept or m.pinned then return false end", "if m.pinned then return false end"},
     {"    if m.kept then\n        r.job, r.jobWord, r.changed, r.state = m.cur, nowWord(m), false, \"kept\"", "    if false then\n        r.job, r.jobWord, r.changed, r.state = m.cur, nowWord(m), false, \"kept\""}}},
-  {"told to stay counts as free", "kept", {{"local FREE_WORD = { NPCRelax = \"Relaxing\" }", "local FREE_WORD = { NPCRelax = \"Relaxing\", NPCStay = \"Staying put\" }"}}},
+  {"told to stay is protected as an old permanent order", "kept", {{"local FREE_WORD = { NPCRelax = \"Relaxing\", NPCStay = \"Staying put\" }", "local FREE_WORD = { NPCRelax = \"Relaxing\" }"}}},
   {"a sleeper moved at once (woken for it)", "asleep", {{"    local why = asleepNow(z, brain)\n    if why then return why end\n", ""}}},
   {"a sleeper's row not marked", "asleep", {{"        elseif m.asleep then r.state, r.note = \"asleep\", \"asleep until 6:00\" end", "        end"}}},
   {"a sleeper on 81's night plan counts as on a shift plan", "asleep",

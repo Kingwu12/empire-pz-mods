@@ -54,7 +54,7 @@ expect("Numpad 0 opens the menu", win and win:isVisible() and uiManager[win])
 expect("menu is centred and sized by its content", win.x > 300 and win.height > 300 and win.height < 900)
 local allOff = true
 for _, b in ipairs(win.buttons) do if b.enable then allOff = false end end
-expect("with no feature installed every button is greyed out", allOff and #win.buttons == 43)   -- 43 with Crew pipelines and Crew hands off (1 Dec)
+expect("with no feature installed every button is greyed out", allOff and #win.buttons == 41)   -- one vehicle-fix action, not the old three
 expect("horde nights button reads plainly with 74_HordeNight missing", btn(win, "Horde nights").title == "Horde nights")
 fire("OnKeyPressed", 82)
 expect("Numpad 0 again closes it", not win:isVisible() and not uiManager[win] and UI.instance == nil)
@@ -316,7 +316,10 @@ do
   expect("prune: storage tags, zones, the menu entry and vanilla rows stay", not r:find("Storage", 1, true) and not r:find("Zones", 1, true)
     and not r:find("Menu", 1, true) and not r:find("Walk", 1, true), r)
   expect("prune: a context without removeOptionByName does not throw", select(1, pcall(EmpireMenu.pruneContext, {options = {{name = "Empire: Cheats"}}})) == true)
-  expect("menu: the vehicle actions sit in their own section", btn(win, "Unload it into the base") and btn(win, "FIX it") and btn(win, "Delete it"))
+  expect("menu: one Quick fix vehicle action replaces the old repair/replace/FIX trio",
+    btn(win, "Unload it into the base") and btn(win, "Quick fix vehicle") and btn(win, "Delete it")
+    and not pcall(btn, win, "Quick repair from base") and not pcall(btn, win, "Quick replace from spares")
+    and not pcall(btn, win, "FIX it"))
 end
 
 -- Place trailer (33_TrailerPlace, 1 Dec 2026): greyed with the reason, or starts on the nearest trailer

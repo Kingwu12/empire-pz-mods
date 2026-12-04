@@ -166,15 +166,32 @@ reset()
 table.insert(square(6030, 5230, 0).objs, bank(true))
 expect("bank outside the base: off, nothing powered", EmpireSolarBase.check() == "off" and count() == 0)
 
--- 12. the start tick: one check after ~10 s, then the tick handler is gone
+-- 12. the start tick queues a sliced check after ~10 s; the worker finishes it over later frames and leaves
 reset()
 b = bank(true); table.insert(square(6003, 5202, 0).objs, b)
 for _ = 1, 599 do fire("OnTick") end
 expect("nothing before 600 ticks", count() == 0)
 fire("OnTick")
-expect("after 600 ticks: checked once and the tick handler removed", powered(6000, 5200, 0) and nh("OnTick") == 0)
+expect("at 600 ticks: the check is queued, not run inside the startup frame", count() == 0 and EmpireSolarBase.checkBusy())
+local startFrames = 0
+while EmpireSolarBase.checkBusy() and startFrames < 100 do fire("OnTick"); startFrames = startFrames + 1 end
+expect("the startup worker powers the base and removes itself", powered(6000, 5200, 0) and nh("OnTick") == 0 and startFrames > 0,
+  "frames " .. startFrames .. ", handlers " .. nh("OnTick"))
 
--- 13. multiplayer client, no Empire Zones, a broken world: quiet
+-- 13. the ten-minute event takes a bounded slice per frame instead of walking the whole base in its firing frame
+reset()
+b = bank(true); table.insert(square(6003, 5202, 0).objs, b)
+EmpireSolarBase.ASYNC_WORK = 5
+fire("EveryTenMinutes")
+expect("ten-minute event only queues the base-power pass", count() == 0 and EmpireSolarBase.checkBusy())
+fire("OnTick")
+expect("one small worker slice does not finish the base walk", count() == 0 and EmpireSolarBase.checkBusy())
+local sliceFrames = 1
+while EmpireSolarBase.checkBusy() and sliceFrames < 1000 do fire("OnTick"); sliceFrames = sliceFrames + 1 end
+expect("sliced ten-minute pass reaches the same powered result over multiple frames",
+  powered(6000, 5200, 0) and powered(6041, 5200, 0) and sliceFrames > 10, "frames " .. sliceFrames)
+
+-- 14. multiplayer client, no Empire Zones, a broken world: quiet
 reset(); mp = true
 table.insert(square(6003, 5202, 0).objs, bank(true))
 expect("multiplayer client: nothing", EmpireSolarBase.check() == nil and count() == 0)
@@ -186,7 +203,7 @@ local ok = pcall(function() EmpireSolarBase.check(); EmpireSolarBase.check() end
 expect("a failing world read: no error out, one line", ok and saidN("check failed") == 1)
 getCell = gc
 
--- 14. (2 Dec 2026) King's log: this pass took about 50 ms every ten minutes. The painted tiles are read once per zone
+-- 15. (2 Dec 2026) King's log: this pass took about 50 ms every ten minutes. The painted tiles are read once per zone
 -- change (EmpireZones.version, bumped by every paint), and a pass looks at each tile's square once, not twice.
 local function costScene(src)
   reset(src)
@@ -215,7 +232,7 @@ expect("the same powering, the tiles read once per zone change, each square look
 local MUTANTS = {
   {"the tile list rebuilt every pass", "    if type(ver) == \"number\" and tilesCache.list and", "    if false and tilesCache.list and"},
   {"a paint not seen (the version ignored)", "tilesCache.ver == ver and tilesCache.zones == zs", "true"},
-  {"each square looked at twice", "                    if not gens[i] then", "                    if not generatorOn(sq) then"},
+  {"each square looked at twice", "                    if not w.gens[w.i] then", "                    if not generatorOn(sq) then"},
 }
 for _, mu in ipairs(MUTANTS) do
   local a, z2 = SRC:find(mu[2], 1, true)

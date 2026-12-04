@@ -19,8 +19,8 @@ function instanceof(o, cls) return o ~= nil and type(o) == "table" and rawget(o,
 
 -- containers
 local function cont(name, items)
-  local c = {name = name, list = items or {}}
-  c.getItems = function(self) return {size = function() return #c.list end, get = function(_, i) return c.list[i + 1] end} end
+  local c = {name = name, list = items or {}, reads = 0}
+  c.getItems = function(self) c.reads = c.reads + 1; return {size = function() return #c.list end, get = function(_, i) return c.list[i + 1] end} end
   c.addItem = function(self, it) c.list[#c.list + 1] = it end
   c.Remove = function(self, it) for i, x in ipairs(c.list) do if x == it then table.remove(c.list, i); return end end end
   c.has = function(self, it) for _, x in ipairs(c.list) do if x == it then return true end end return false end
@@ -48,7 +48,8 @@ local base = nil
 EmpireBases = {activeBase = function(p) return base end}
 local baseConts = {}
 local invalidated = 0
-EmpireBaseCache = {get = function() if base then return {containers = baseConts} end return nil end, invalidate = function() invalidated = invalidated + 1 end}
+local baseCacheView = nil
+EmpireBaseCache = {get = function() if base then return baseCacheView or {containers = baseConts} end return nil end, invalidate = function() invalidated = invalidated + 1 end}
 EmpireSortAll = {run = function() return true end}
 function getTimestampMs() return 0 end
 
@@ -117,9 +118,10 @@ local function expect(name, cond) n = n + 1; if cond then print("PASS " .. name)
 local S = EmpireAutoChores.state
 local N = EmpireAutoNeeds
 local function clear()
-  main.list = {}; baseConts[1] = cont("fridge"); baseConts[2] = cont("shelf"); eats, drinks = {}, {}; halos = {}
+  main.list = {}; baseConts = {cont("fridge"), cont("shelf")}; eats, drinks = {}, {}; halos = {}
   P.hunger, P.thirst, P.stuffed, P.moving = 0, 0, 0, false; N.state.nextTry = {eat = 0, drink = 0}; N.state.strikes = {eat = 0, drink = 0}; N.state.last = nil; N.state.said = {}
   base = nil; doing = false
+  baseCacheView = nil
 end
 fire("OnGameStart")
 
@@ -182,6 +184,53 @@ clear(); P.hunger = 0.5; base = {name = "Main"}; main.list = {food{type = "Carri
 fire("EveryTenMinutes"); expect("carried food first, base stock only when nothing is carried", #eats == 1 and eats[1].item.p.getType == "Carried" and #baseConts[1].list == 1)
 N.cfg.BASE_STOCK = false; clear(); P.hunger = 0.5; base = {name = "Main"}; baseConts[1].list = {food{type = "Fridge"}}
 fire("EveryTenMinutes"); expect("BASE_STOCK=false keeps the fridge shut", #eats == 0); N.cfg.BASE_STOCK = true
+
+-- 5b the base index narrows a huge base to need-related boxes; a dirty index waits for its sliced rebuild
+clear(); P.hunger = 0.5; base = {name = "Main"}
+local indexedFood = food{type = "IndexedCheese"}
+local foodBox, junkBoxes = cont("food", {indexedFood}), {}
+indexedFood.p.getContainer = foodBox
+baseConts = {foodBox}
+for i = 1, 100 do
+  local junk = obj({getFullType = "Base.Junk" .. i, getType = "Junk" .. i})
+  local box = cont("junk" .. i, {junk}); junkBoxes[#junkBoxes + 1] = box; baseConts[#baseConts + 1] = box
+end
+local byType = { ["Base.IndexedCheese"] = {sample = indexedFood, containers = {foodBox}, seenC = {[foodBox] = 10000}} }
+for i, box in ipairs(junkBoxes) do byType["Base.Junk" .. i] = {sample = box.list[1], containers = {box}} end
+baseCacheView = {containers = baseConts, byType = byType, generation = 1, dirty = false, sweeping = false}
+fire("EveryTenMinutes")
+local junkReads = 0; for _, box in ipairs(junkBoxes) do junkReads = junkReads + box.reads end
+expect("indexed needs takes the winning sample without scanning its 10,000-item food box or 100 junk boxes",
+  #eats == 1 and eats[1].item == indexedFood and foodBox.reads == 0 and junkReads == 0)
+
+clear(); P.hunger = 0.5; base = {name = "Main"}; indexedFood = food{type = "PendingCheese"}; foodBox = cont("food", {indexedFood})
+baseConts = {foodBox}; baseCacheView = {containers = baseConts, byType = {}, generation = 2, dirty = true, sweeping = true}
+fire("EveryTenMinutes")
+expect("dirty base index: waits without a whole-base scan or empty-stock backoff", #eats == 0 and foodBox.reads == 0 and N.state.nextTry.eat <= S.beat)
+baseCacheView.byType = {["Base.PendingCheese"] = {sample = indexedFood, containers = {foodBox}}}
+baseCacheView.generation, baseCacheView.dirty, baseCacheView.sweeping = 3, false, false
+fire("EveryTenMinutes")
+expect("completed sliced index: eats from the base on the next beat", #eats == 1 and eats[1].item == indexedFood)
+
+clear(); P.hunger = 0.5; base = {name = "Main"}; invalidated = 0
+byType = {}
+for i = 1, 9 do
+  local staleFood = food{type = "StaleFood" .. i, age = i}
+  local oldBox = cont("old food " .. i, {})
+  -- The cached samples were moved by a third-party mod without invalidating the index. Only the eight best-scoring
+  -- types are tried; the ninth must not turn this into an expensive whole-base scan or a false one-hour backoff.
+  staleFood.p.getContainer = main
+  byType["Base.StaleFood" .. i] = {sample = staleFood, count = 1, containers = {oldBox}, seenC = {[oldBox] = 1}}
+end
+baseCacheView = {containers = {}, byType = byType, generation = 4, dirty = false, sweeping = false}
+fire("EveryTenMinutes")
+expect("stale indexed samples request a sliced refresh instead of reporting no food", #eats == 0 and invalidated == 1
+  and N.state.nextTry.eat <= S.beat)
+
+clear(); P.thirst = 0.6; P.hunger = 0.4; base = {name = "Main"}; main.list = {food{type = "Bread"}}
+baseConts = {cont("water maybe")}; baseCacheView = {containers = baseConts, byType = {}, generation = 5, dirty = true, sweeping = true}
+fire("EveryTenMinutes")
+expect("a pending water index does not block carried food in the same beat", #drinks == 0 and #eats == 1)
 
 -- 6 sealed cans
 clear(); P.hunger = 0.5; base = {name = "Main"}

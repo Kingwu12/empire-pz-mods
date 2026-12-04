@@ -102,6 +102,8 @@ end
 -- (an excluded box, a production node or a crew job crate, is not: 1 Dec 2026 review). contSet[c] = how many items the
 -- box held when read (the build window keeps a box that has grown since: something filled it that the index did not
 -- see), rec.seenC[c] = how many of that type it holds, idx.typesOf[c] = its types (so a drop touches only those).
+-- rec.sample is one live InventoryItem reference of the type. Readers such as AutoNeeds can classify the roughly
+-- 2,700 types once, then inspect only food/water boxes instead of walking all ~24,000 items when hunger fires.
 local function indexContainer(idx, c)
     local items = c:getItems()
     if not items then idx.contSet[c] = 0; return 0 end
@@ -114,7 +116,7 @@ local function indexContainer(idx, c)
         local ft = it and it:getFullType()
         if ft then
             local rec = idx.byType[ft]
-            if not rec then rec = { count = 0, containers = {}, seenC = {} }; idx.byType[ft] = rec end
+            if not rec then rec = { count = 0, containers = {}, seenC = {}, sample = it }; idx.byType[ft] = rec end
             rec.count = rec.count + 1
             local had = rec.seenC[c]
             if had then rec.seenC[c] = had + 1
@@ -403,7 +405,8 @@ function EmpireBaseCache.get(force)
     local base = activeBaseFor(p)
     if not base then return nil end
     serve(base, p, force, false)
-    return { base = base, byType = state.byType, containers = state.containers, totalItems = state.totalItems }
+    return { base = base, byType = state.byType, containers = state.containers, totalItems = state.totalItems,
+        generation = state.gen, dirty = state.dirty == true, sweeping = sweep ~= nil }
 end
 
 -- A box the game still has: its object sits on a square the cell has loaded right now, and is still on it. Outside the
@@ -445,13 +448,15 @@ function EmpireBaseCache.getNear(force)
     if not base then return nil end
     if not outside then return EmpireBaseCache.get(force) end
     serve(base, p, force, true)
-    return { base = base, byType = state.byType, containers = liveList(), totalItems = state.totalItems, outside = true }
+    return { base = base, byType = state.byType, containers = liveList(), totalItems = state.totalItems, outside = true,
+        generation = state.gen, dirty = state.dirty == true, sweeping = sweep ~= nil }
 end
 
 -- peek() for the reach: the last-built boxes, live ones only. Never rebuilds (panel refresh paths).
 function EmpireBaseCache.peekNear()
     if #state.containers == 0 then return nil end
-    return { base = state.baseName, containers = liveList(), builtMs = state.builtMs, stale = true }
+    return { base = state.baseName, byType = state.byType, containers = liveList(), totalItems = state.totalItems,
+        builtMs = state.builtMs, generation = state.gen, dirty = state.dirty == true, sweeping = sweep ~= nil, stale = true }
 end
 
 -- The last index that was built, even when the player is NOT in the base right now (get() returns nil
@@ -459,7 +464,8 @@ end
 -- check the containers are still live (loaded square) before moving anything out of them.
 function EmpireBaseCache.peek()
     if #state.containers == 0 then return nil end
-    return { base = state.baseName, byType = state.byType, containers = state.containers, totalItems = state.totalItems, builtMs = state.builtMs, stale = true }
+    return { base = state.baseName, byType = state.byType, containers = state.containers, totalItems = state.totalItems,
+        builtMs = state.builtMs, generation = state.gen, dirty = state.dirty == true, sweeping = sweep ~= nil, stale = true }
 end
 
 -- Panel refresh paths: start a background rebuild if one is due (or the index is for another base). Never blocks.
@@ -495,19 +501,28 @@ end
 -- Which indexed boxes hold at least one of `types` (a set of full types). Returns { holding = set of boxes,
 -- known = every box the index read (box -> how many items it held then; an excluded box is not in it), count, total },
 -- worked out once per index. nil when the index is stale (items moved since) or missing: then the caller keeps every box.
+-- `allowStale` is for display-only narrowing. Craft panels may use the last complete index to choose which physical
+-- boxes the game's recipe logic should inspect while a sliced rebuild catches up; the craft click still uses get()
+-- and rebuildIfShort(), so stale narrowing is never trusted to consume stock.
 local _hold = { gen = -1, types = nil, res = nil }
-function EmpireBaseCache.containersHolding(types)
-    if not types or state.dirty or not state.baseName then return nil end
-    if _hold.res and _hold.gen == state.gen and _hold.types == types then return _hold.res end
+function EmpireBaseCache.containersHolding(types, allowStale)
+    if not types or (state.dirty and not allowStale) or not state.baseName then return nil end
+    if _hold.res and _hold.gen == state.gen and _hold.types == types then
+        _hold.res.stale = state.dirty == true or sweep ~= nil
+        return _hold.res
+    end
     local set, n = {}, 0
-    for ft, rec in pairs(state.byType) do
-        if types[ft] then
+    -- Walk the recipe's usually-small input set, not every one of the base's ~2,700 indexed item types.
+    for ft in pairs(types) do
+        local rec = state.byType[ft]
+        if rec then
             for _, c in ipairs(rec.containers) do
                 if not set[c] then set[c] = true; n = n + 1 end
             end
         end
     end
-    local res = { holding = set, known = state.contSet, count = n, total = #state.containers }
+    local res = { holding = set, known = state.contSet, count = n, total = #state.containers,
+        stale = state.dirty == true or sweep ~= nil }
     _hold.gen, _hold.types, _hold.res = state.gen, types, res
     return res
 end

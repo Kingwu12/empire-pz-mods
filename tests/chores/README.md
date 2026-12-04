@@ -217,8 +217,10 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   (mid-craft, busy, outside a base, unknown job, unloaded, MP); with crew work days on, work lines come first (5.56 and
   7.62x51 first, with their keep targets; 7.62x51 only on a tier-3 bench), off gives the old lines. Since 2 Dec (King:
   jobs stay put): sections 1-16 run with food for 2 days (76's food days stand-in); section 17: with 41 days nobody
-  relaxing is put on fishing or farming (click and hourly pass, one line "no job here needs more hands (food lasts 41
-  days)"), days not known: the first fisher and farmer only, 2 days: a second fisher (3 mutations).
+  relaxing is put on fishing or farming, days not known gives the first fisher and farmer only, 2 days gives a second
+  fisher (3 mutations). Productive reserve: anyone fit who still has no useful production becomes a Base reserve guard,
+  with the missing setup or surplus reason retained; reserve re-enters the pool as soon as demand opens, while a guard
+  posted by hand is never borrowed. 145 checks.
 - `crewwork_test.lua` (75_CrewWork + 62_CrewReloader): crew work days. Work lines registered once (23 lines, 3 not in the
   game), daily work points = 10 x skill x wellbeing x bench with carry-over, the PickNext gate (rotation, hunger,
   material lines untouched, the plan put back even on a throw), tier 3 vs 1, Start capped by points, an old frozen job,
@@ -372,7 +374,7 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   unused good, a delivery booked twice, the food's days from the pieces and not foodDays, 76's meal count and not the
   calories).
 - `crewplanner_test.lua` (80_CrewPlanner + 63_CrewAutoJobs, 76_CrewEconomy, 78_CrewEconomyUI; 75 stubbed): "Best jobs",
-  340 checks. Bottom-up: with food under 3 days the free member and a levelled reloader both farm and the reloader rung
+  348 checks. Bottom-up: with food under 3 days the free member and a levelled reloader both farm and the reloader rung
   waits for crew; with 30 days the reloader stays and the free member takes the forester rung. The ammo chain: one medic,
   smith and reloader; a gunpowder (grains) bottleneck gives a second medic, but not while the medics are short of nitre.
   Fit: each food job to the best at it, a Farmer by trade first (+2), a poor fisher who farms well farms; rows carry the
@@ -398,7 +400,8 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   before 6:00, one move (the lowest rung) at the first hour from 6:00, none again that day, the next day one more but
   never the member given a job by hand, never a kept member, the kept one moved once let go, none when switched off.
   Away / outside the base and unwell members planned, marked "starts when back / well", pending, applied the next game
-  hour once back. Following the player, on guard, told to stay and shift-plan members never planned or applied. Asleep
+  hour once back. Following the player, hand-posted guards and shift-plan members are never planned; Stay and Base reserve
+  are available, with the latter shown by name and borrowed when production needs a worker. Asleep
   in bed (81's bedtime stubbed): planned, "asleep until 6:00", pending, applied the first hour from 6:00. The preview
   (42 scenes: Small / Medium / Large x 1920x1080, 1280x800, 600x440, plus the game's 2x font at 1920x1080 and 1280x800,
   x a busy base with 12 long names, the to-do base, two members; the busy base also scrolled to the end): nothing
@@ -427,13 +430,14 @@ node runner.js ../../EmpireZones/42/media/lua/shared/EmpireZones_Core.lua zone_t
   and Auto come back, one console line each; no second switch-on that night; a member King switched off stays off. The
   bench worker 63 marked "done for today" gets "going to bed" from busyWhy at 22:00 (63's hourly pass runs first) and
   keeps the bench, and its move record survives the night. King's own plan (enabled by him, or his blocks) is never
-  touched; companions and guards off a plan are left out. Beds: one each, never two in one bed, never King's (66's
+  touched; companions and hand-posted guards off a plan are left out. Base reserve guards are workers: they claim a bed,
+  get guard / guard / sleep, sleep, and return to watch in the morning. Beds: one each, never two in one bed, never King's (66's
   mark), crew quarters first, a hand-set bed kept and shown "(given by hand)", a bed someone is lying in not given out.
   Changes: a bed picked up (the old scan skipped), King sleeping in a crew bed, a member dying or joining, a claim in
   another base, an away member (no plan, not counted, bed kept). The Beds line per base ("Base 1: Beds: 1 of 3 crew
   have a bed. Build or bring 2 more beds.") with its Crew quarters button; the card line ("average bed, crew
   quarters"). The Work areas kind: draw (NPC Crew's zone tool, 81's kind and name), list, who sleeps there, delete.
-  Load checks: installs once (8 area kinds), no she/her, MP off. 8 mutations, each caught (63's bedtime line, 63's
+  Load checks: installs once (9 area kinds), no she/her, MP off. 143 checks and 8 mutations, each caught (63's bedtime line, 63's
   sleeper line in tradePass, two in one bed, King's bed given, a picked-up bed given, the morning switch-off skipped,
   King's plan taken over, Auto not restored).
 - `homebags_test.lua` (64_HomeBags + 13_AutoChores): what you take out of a kept bag goes back after two idle looks (not during

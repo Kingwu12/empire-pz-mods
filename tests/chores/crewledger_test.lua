@@ -405,11 +405,16 @@ week(3, 9)
 DAY, HOURS = 10, 10 * 24
 BC.byType = {["Base.Log"] = {n = 20}, ["Base.Plank"] = {n = 30}, ["Base.Bass"] = {n = 9}}
 expect("H no snapshot yet: You / other not counted", L.other("Base.Log", 20) == nil)
+local realModel, snapshotModelCalls = L.model, 0
+L.model = function(...) snapshotModelCalls = snapshotModelCalls + 1; return realModel(...) end
 L.snapshot(10)
+L.model = realModel
 expect("H right after the count: not counted yet (under half a day)", L.other("Base.Log", 20) == nil)
 local snap = L.state().snap["10"]
 expect("H the day's first hour: a count of each good the books name", snap and snap.n["Base.Log"] == 20 and snap.src == "bc"
   and snap.n["water"] == nil)
+expect("H the hourly snapshot classifies its flow directly, without rebuilding the whole Economy window model", snapshotModelCalls == 0,
+  snapshotModelCalls)
 L.snapshot(10)
 expect("H once a day", L.state().snap["10"] == snap)
 -- King hauls 50 logs in by hand; a day later the crew logged 6 and sawed 4 into planks: 20 + 50 + 6 - 4 = 72

@@ -42,8 +42,8 @@
 --   FIT: each slot takes the member who fits it best: NPC Crew's own skill for base jobs (Skills.LevelRO) and
 --   +PROF_BONUS when the profession matches (a Farmer on the fields); for trades 75's trade level (its record, else
 --   SKILL_FIT when the old job fits, else SKILL_START) and +PROF_BONUS for the same profession.
---   NEVER MOVED: anyone following the player, on guard, told to stay (NPC Crew's Stay), on a shift plan or not ours to
---   command, and anyone King keeps (below). Away (not loaded), outside the base area, unwell or asleep crew are planned,
+--   NEVER MOVED: anyone following the player, on guard, on a shift plan or not ours to command, and anyone King keeps
+--   (below). Stay is an idle location and is planned normally. Away (not loaded), outside the base area, unwell or asleep crew are planned,
 --   and applied when back, well or up (81_CrewSleep's night plan: 22:00 to 6:00).
 --   KEEP (a pin): a click on a name in the preview keeps that member where they are (ModData EmpireCrewPlanner.pin[uid]),
 --   until the next click or until they go back to relaxing. Only a pin stops Assign all.
@@ -136,7 +136,7 @@ M._ui = PW
 
 -- ---------- words ----------
 local ROLE = { haul = "Sorter", farm = "Farmer", livestock = "Animal keeper", fish = "Fisher", forest = "Forester",
-    water = "Water carrier", cooking = "Cook", hunting = "Hunter", smithing = "Smith", chemistry = "Medic",
+    water = "Water carrier", cooking = "Cook", hunting = "Hunter", smithing = "Smith", chemistry = "Chemist",
     science = "Scientist", reloading = "Reloader", mechanical = "Mechanic", carpentry = "Carpenter",
     electronics = "Electrician", tailoring = "Tailor", farming = "Farmer (bench)" }
 M.ROLE = ROLE
@@ -146,7 +146,7 @@ local SKILL_OF = { haul = "hauling", farm = "farming", livestock = "animalcare",
     water = "fitness" }
 local SKILL_WORD = { hauling = "Hauling", farming = "Farming", animalcare = "Animal care", fishing = "Fishing",
     strength = "Strength", fitness = "Fitness" }
-local TRADE_WORD = { cooking = "Cooking", hunting = "Hunting", smithing = "Smithing", chemistry = "Medicine",
+local TRADE_WORD = { cooking = "Cooking", hunting = "Hunting", smithing = "Smithing", chemistry = "Chemistry",
     science = "Science", reloading = "Reloading", mechanical = "Mechanics", carpentry = "Carpentry",
     electronics = "Electronics", tailoring = "Tailoring", farming = "Farm produce" }
 -- a base job the NPC Crew profession fits (the Farmer works the fields)
@@ -172,11 +172,12 @@ local SPARE = { "farm", "fish", "livestock", "hunting", "forest", "mechanical", 
 -- NPC Crew programs
 local PROG_JOB = { NPCWork = "trade", NPCBoil = "trade", NPCHaul = "haul", NPCFarm = "farm", NPCLivestock = "livestock",
     NPCFish = "fish", NPCForest = "forest", NPCWater = "water" }
-local FREE_WORD = { NPCRelax = "Relaxing" }
--- (2 Dec 2026) told to stay is an order like follow and guard: never planned (63's hourly pass leaves them too)
-local KEPT_WORD = { NPCCompanion = "Following you", NPCGuard = "On guard", NPCStay = "Staying put" }
+local FREE_WORD = { NPCRelax = "Relaxing", NPCStay = "Staying put" }
+-- Follow and guard remain explicit duties. Stay is only a safe idle location; Best jobs' pin is the explicit way to
+-- keep a member where the plan has them, so an old Stay order can no longer strand a worker without a job.
+local KEPT_WORD = { NPCCompanion = "Following you", NPCGuard = "On guard" }
 -- the preview's top line: a kept member's order in one word
-local KEPT_SHORT = { ["Following you"] = "Following", ["On guard"] = "Guard", ["Staying put"] = "Staying",
+local KEPT_SHORT = { ["Following you"] = "Following", ["On guard"] = "Guard",
     ["on a shift plan"] = "Shift plan", ["not yours to command"] = "Not yours" }
 
 -- ---------- small helpers ----------
@@ -436,6 +437,13 @@ local function moved63()
     return type(t) == "table" and t or {}
 end
 
+local function reserve63(uid, prog)
+    local J = EmpireCrewJobs
+    if not (prog == "NPCGuard" and isFn(J, "isReserve")) then return false end
+    local ok, yes = pcall(J.isReserve, uid, prog)
+    return ok and yes == true
+end
+
 -- ---------- the crew, as the planner sees them ----------
 -- kept by King (a pin): never moved. Given a job by hand: the morning re-plan leaves them. A member following the
 -- player or relaxing has nothing to keep.
@@ -444,7 +452,10 @@ local function handOf(d, uid, m) return d.hand[uid] ~= nil and not m.kept and no
 
 -- m = { uid, name, b, z, away, st (profession), prog, cur (job key or nil), free, kept (why), pinned, hand,
 --       site, sk, atBase, busy, asleep, unwell, fit = {} }
-local function gather(a)
+-- `light` is the hourly ownership census. It only needs each member's current job, so it deliberately skips AtBase,
+-- busy/asleep checks and wellbeing. Those calls are correct for a real plan, but doing all of them for 16-20 people
+-- merely to notice a hand-assigned job was costing 60-185 ms every game hour in King's live base.
+local function gather(a, light)
     local entries = {}
     pcall(function() entries = a.Q.Collect(nil) or {} end)   -- Squad.Collect, BanditsNPCSquad.lua:56
     local d = store() or { pin = {}, hand = {}, ours = {}, seen = {}, where = {}, pending = {} }
@@ -461,6 +472,7 @@ local function gather(a)
                         raw = {} }
             m.st = stationOf(a, b)
             m.prog = jobName(a, b)
+            m.reserve = reserve63(uid, m.prog)
             local pj = m.prog and PROG_JOB[m.prog] or nil
             local rec = moved[uid]
             if type(rec) == "table" and m.prog == rec.prog and m.st then
@@ -472,13 +484,13 @@ local function gather(a)
                 m.free = true
             elseif pj then
                 m.cur = pj
-            elseif m.prog == nil or FREE_WORD[m.prog] then
+            elseif m.reserve or m.prog == nil or FREE_WORD[m.prog] then
                 m.free = true
             else
                 m.kept = KEPT_WORD[m.prog] or "busy with another order"
             end
             if z and not m.kept then m.kept = keptWhy(a, z) end
-            if z then
+            if z and not light then
                 local site, sk = baseOf(a, z)
                 if site then
                     m.site, m.sk, m.atBase = site, sk, true
@@ -498,6 +510,7 @@ local function gather(a)
         end
     end
     -- away or outside the base area: the base they were last seen at, 75's record, or their job's base
+    if light then return list, bases, order, entries end
     local W75 = nil
     if isFn(W, "state") then pcall(function() W75 = W.state() end) end
     for _, m in ipairs(list) do
@@ -645,7 +658,7 @@ local function fitOf(P, m, key)
     return lv + bonus, lv
 end
 
-local PROF_WORD = { farming = "Farmer", cooking = "Cook", chemistry = "Medic", science = "Scientist",
+local PROF_WORD = { farming = "Farmer", cooking = "Cook", chemistry = "Chemist", science = "Scientist",
     mechanical = "Mechanic", electronics = "Electrician", carpentry = "Builder", tailoring = "Tailor",
     reloading = "Reloader", smithing = "Blacksmith", hunting = "Hunter" }
 
@@ -909,6 +922,13 @@ local function logsShort(chains)
 end
 M.logsShort = logsShort
 
+local function forestBacklog(sk)
+    local W = EmpireWoodYard
+    if not (type(W) == "table" and type(W.pending) == "function") then return { workers = 0 } end
+    local ok, q = pcall(W.pending, sk)
+    return (ok and type(q) == "table") and q or { workers = 0 }
+end
+
 local function ladder(P, B)
     -- water: only with a water list (that is how the base says it needs a carrier)
     baseSlot(P, B, "water", T_WATER, WHY.water, { readyOnly = true })
@@ -918,6 +938,11 @@ local function ladder(P, B)
     -- would only take a worker off the chains. A member already sorting is planned onto a real job.
     -- raw materials
     baseSlot(P, B, "forest", T_RAW, WHY.forest)
+    -- A vanished/exhausted Clear trees zone can still have felled wood waiting. That queue is real work even when the
+    -- stock target says no more logs are needed; a substantial backlog gets one extra hand, never more than two total.
+    if (tonumber(forestBacklog(B.sk).workers) or 0) > 1 then
+        baseSlot(P, B, "forest", T_RAW, "finishes collecting the felled wood", { readyOnly = true })
+    end
     local W = P.W
     if W then
         -- a trade the ammo chain waits on goes first
@@ -1159,7 +1184,7 @@ M.needLine = needLine
 
 local function shortNeed(need)
     need = tostring(need or "")
-    if need:match("^every .+ here is taken$") then return "a free " .. (need:match("^every (.+) here is taken$")) end
+    if need:match("^every .+ here is taken$") then return "build another " .. (need:match("^every (.+) here is taken$")) end
     return (need:gsub("^draw a forest zone$", "draw a forest area"))
 end
 
@@ -1184,6 +1209,7 @@ local function whoText(list)
 end
 
 local function nowWord(m)
+    if m.reserve then return "Base reserve" end
     if m.kept and m.prog and KEPT_WORD[m.prog] then return KEPT_WORD[m.prog] end
     if m.cur then return ROLE[m.cur] or cap1(m.cur) end
     if m.free then return FREE_WORD[m.prog or ""] or "No job" end
@@ -1198,7 +1224,8 @@ local function rowOf(P, B, m)
     local job = (s and s.key) or m.cur
     local r = { uid = m.uid, name = m.name, sk = B and B.sk, now = m.cur, nowWord = nowWord(m), job = job,
                 jobWord = job and (ROLE[job] or cap1(job)) or nowWord(m), changed = job ~= nil and job ~= m.cur,
-                ready = true, state = "ok", swap = m.swap, tier = s and s.tier or nil, hand = m.hand or nil, why = "" }
+                ready = true, state = "ok", swap = m.swap, tier = s and s.tier or nil, hand = m.hand or nil,
+                reserve = m.reserve == true, why = "" }
     if m.kept then
         r.job, r.jobWord, r.changed, r.state = m.cur, nowWord(m), false, "kept"
         r.keptWord = (m.prog and KEPT_WORD[m.prog]) or m.kept
@@ -1214,8 +1241,10 @@ local function rowOf(P, B, m)
     end
     if not job then
         r.jobWord, r.state = nowWord(m), "free"
-        r.note = B and "nothing ready for them here" or "not at a crew base"
-        if B and P.foodPlenty then r.note = "nothing needs more hands: " .. tostring(P.food.why) end
+        r.note = B and (m.reserve and "standing watch; no useful production needs another worker"
+            or "nothing ready for them here") or "not at a crew base"
+        if B and P.foodPlenty then r.note = (m.reserve and "reserve watch: " or "nothing needs more hands: ")
+            .. tostring(P.food.why) end
         return r
     end
     r.skill = skillText(P, m, job)
@@ -1227,7 +1256,7 @@ local function rowOf(P, B, m)
         r.need, r.act = s and s.need, s and s.act
         if not r.ready then r.state, r.note = "waits", "waits for you: " .. shortNeed(r.need)
         elseif m.away or not m.atBase then r.state, r.note = "away", "starts when back"
-        elseif m.unwell then r.state, r.note = "unwell", "starts when well"
+        elseif m.unwell then r.state, r.note = "unwell", "starts when well: " .. tostring(m.unwell)
         elseif m.asleep then r.state, r.note = "asleep", "asleep until 6:00" end
         -- a clear gain (the morning re-plan moves only these): an idle member, food short, or SWAP_GAIN levels (and,
         -- set in the plan, leaving a job that has more workers now than it needs)
@@ -1284,7 +1313,7 @@ end
 -- the preview's top line: crew by area (the planned job), then waiting for King, idle and kept by an order
 local AREA_OF = { water = "Water", forest = "Logs" }
 for _, k in ipairs(FOOD_JOBS) do AREA_OF[k] = "Food" end
-local AREA_ORDER = { "Water", "Food", "Logs", "Benches", "Waiting", "Idle", "Following", "Guard", "Staying", "Shift plan",
+local AREA_ORDER = { "Water", "Food", "Logs", "Benches", "Reserve", "Waiting", "Idle", "Following", "Guard", "Staying", "Shift plan",
     "Not yours", "Other orders" }
 local AREA_KIND = { Food = "area", Water = "area", Logs = "area", Benches = "area", Waiting = "warn", Idle = "warn" }
 local function stripOf(rows)
@@ -1293,7 +1322,7 @@ local function stripOf(rows)
         local k
         if r.state == "kept" then k = KEPT_SHORT[r.keptWord or ""] or "Other orders"
         elseif r.state == "waits" then k = "Waiting"
-        elseif not r.job then k = "Idle"
+        elseif not r.job then k = r.reserve and "Reserve" or "Idle"
         else k = AREA_OF[r.job] or "Benches" end
         c[k] = (c[k] or 0) + 1
     end
@@ -1349,7 +1378,7 @@ local function chainInfo(P, player)
     local ok, ch = pcall(W.chainStatus, player)
     if ok and type(ch) == "table" then P.chains = ch end
     if P.chains and isFn(W, "wanted") then
-        local ok2, w = pcall(W.wanted, player)
+        local ok2, w = pcall(W.wanted, player, P.chains)
         if ok2 and type(w) == "table" then P.wanted = w end
     end
 end
@@ -1556,7 +1585,7 @@ end
 local function applyRow(a, d, player, r)
     if r.state == "waits" then pend(d, r, "waits for you"); return nil, "waits for you: " .. shortNeed(r.need) end
     if r.state == "away" then pend(d, r, "starts when back"); return nil, "starts when back" end
-    if r.state == "unwell" then pend(d, r, "starts when well"); return nil, "starts when well" end
+    if r.state == "unwell" then pend(d, r, tostring(r.note or "starts when well")); return nil, tostring(r.note or "starts when well") end
     local z, b = findLive(a, r.uid)
     if not b then return false, "not in the crew any more" end
     if not z then pend(d, r, "starts when back"); return nil, "starts when back" end
@@ -1773,10 +1802,12 @@ function M.hourly()
     local a = api()
     if not a then return end
     local player = getPlayer()
-    look((gather(a)))
-    retryPending(player)
     local d = store()
     local day, t = today()
+    -- Detect jobs King gave through NPC Crew's own windows with the cheap census. Full base/readiness/wellbeing work is
+    -- only justified when a pending move must be retried or the once-a-day morning planner actually runs.
+    look((gather(a, true)))
+    if d and hasAny(d.pending) then retryPending(player) end
     if d and day and t and M.morningOn() and d.lastMorning ~= day and t >= CFG.MORNING_HOUR and t < CFG.MORNING_HOUR + 6 then
         d.lastMorning = day
         M.morning(player)

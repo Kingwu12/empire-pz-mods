@@ -1,6 +1,6 @@
 -- Empire QoL - Crew hands off (1 Dec 2026): the crew's drops are filed into the Empire store, every crew base gets its
--- collection crate and manure crate, and every animal zone gets a keeper, trough roles and manure raking, without a
--- click. Built on the NPC Crew mod (Bandits).
+-- collection crate, fish freezer and manure crate, and every animal zone gets a keeper, trough roles and manure
+-- raking, without a click. Built on the NPC Crew mod (Bandits).
 -- King: "do we really need produce crate? for all jobs surely we just have the NPC connected to our empire storage
 --        system... they just put things whereever appropraite best... like if food or meat needs fridge it puts into
 --        fridge space... and all these storage shows int he crew UI too economy. and again atuomae as much as possible"
@@ -38,8 +38,11 @@
 --      freezer, compost bin or trough, never an appliance (M.applianceOf: barbecue, stove, oven, microwave, fireplace,
 --      campfire, grill, furnace, forge, kiln, generator and the like; King's log, 1 Dec 2026: the collection crate was
 --      set to a Barbecue), nothing in it, no other crew job or crew label, not one you keep the crew out of). Set
---      through NPC Crew's own door (Storage.SetIntake, the "Set collection crate" button). A base with an animal zone of
---      its own and no manure crate gets one the same way through Storage.SetDungCrate, the box nearest the pens. No box
+--      through NPC Crew's own door (Storage.SetIntake, the "Set collection crate" button). A base with no fish crate
+--      gets the nearest Empire freezer through Storage.SetFishCrate, so a catch is cold as soon as the fisher puts it
+--      down; it remains normal Empire storage, available to Crew restock, cooks and hunger without a filing pass. A
+--      base with an animal zone of its own and no manure crate gets one through Storage.SetDungCrate, the box nearest
+--      the pens. No box
 --      qualifies: nothing is set, and one halo and console line asks for an empty crate. A crate you set, changed or
 --      cleared is yours and is never touched (remembered in the save). The crate this file set moves on when it is gone
 --      or sits on an appliance (one console line; no box free: it stays, said once); a full collection crate stays while
@@ -52,9 +55,12 @@
 --          had taken off by hand. A keeper who died, left the crew or stopped keeping animals is replaced by the next;
 --        * every trough with no role gets one (Livestock.SetRule "troughs", the Animals tab's role buttons): a trough
 --          holding water is a water trough, one holding feed a feed trough; empty troughs nearest the zone's water barrel
---          are water first, then at least one feed trough, then they alternate. Never feed on a trough holding water;
+--          are water first, then at least one feed trough, then they alternate. Roles this file owns are balanced even
+--          when every trough was pre-filled with water; contents are never deleted, the selected trough transitions to
+--          feed after its water is used or emptied;
 --        * manure raking is switched on (Livestock.SetRule "manure"), unless you set it for the zone or the base.
---      A trough role or raking switch you set or changed is yours. Slaughter is never touched.
+--      A trough role or raking switch you set or changed is yours. This file does not touch slaughter; the bounded hourly
+--      86_CrewLivestockGovernor owns that separate decision loop and uses NPC Crew's safety gates.
 --   4. One console line per change: "[EmpireCrewHandsOff] beacon x,y,z: ...". EmpireCrewHandsOff.status(player) returns
 --      per base the drop crates (where, set by whom), the manure crate, each animal zone (keepers, raking, trough
 --      roles) and the last items filed and where they went.
@@ -138,7 +144,7 @@ local function store()
     local d = nil
     pcall(function() d = ModData.getOrCreate(STORE) end)
     if type(d) ~= "table" then return nil end
-    for _, k in ipairs({ "intake", "intakeHand", "dung", "dungHand", "keeper", "keeperHand", "trough", "troughHand",
+    for _, k in ipairs({ "intake", "intakeHand", "fish", "fishHand", "dung", "dungHand", "keeper", "keeperHand", "trough", "troughHand",
                          "manure", "manureHand" }) do
         if type(d[k]) ~= "table" then d[k] = {} end
     end
@@ -487,7 +493,7 @@ local function cratePass(a, ctx, d, site, sk, spec)
     if why == "full" then lead = "The " .. spec.name .. " is full. " elseif why == "gone" then lead = "The " .. spec.name .. " is gone. "
     elseif why == "appliance" then lead = "The " .. spec.name .. " is on a " .. on .. "; it stays there until a box is free. " end
     if #list == 0 then
-        local msg = lead .. M.noBoxText(spec.name)
+        local msg = lead .. (spec.noBox and spec.noBox() or M.noBoxText(spec.name))
         if say(ck, where .. msg) then halo(ctx.player, msg) end
     else
         lead = "no " .. spec.name .. " yet: "
@@ -570,6 +576,82 @@ local function intakePass(a, ctx, d, site, sk)
         set = function(st, key) return a.St.SetIntake(st, key) end,
         list = function(c, st, skip) return intakeCandidates(a, c, st, skip) end,
         stayFull = function() return M.filing() end,
+    })
+end
+
+-- The fish crate is an Empire freezer, not another warm landing box. NPC Crew deliberately allows its fish target to
+-- be any existing container; SetFishCrate dissolves a same-base generic crew-bin label and makes the target the fisher's
+-- fixed drop. It stays a normal Empire freezer (M.isDropBox is false for cold storage), so cooks and the hunger/restock
+-- layer see the catch immediately and no sorter pass is needed to make it safe.
+local function fishCandidates(a, ctx, site, skip)
+    local s = storageOf(site)
+    local claims = claimsAt(a, site)
+    local out = {}
+    for _, row in ipairs(storageRows(ctx)) do
+        local kind = string.lower(tostring(row.kind or ""))
+        local ad, key = nil, nil
+        if kind == "freezer" then ad, key = rowKey(a, row) end
+        if ad and key and key ~= skip and inReach(a, site, ad.x, ad.y) then
+            local why = claims[key]
+            local ownRole = s.intake == key or s.yieldCrate == key or s.dungCrate == key
+                or (type(s.intakes) == "table" and s.intakes[key] ~= nil)
+                or (type(s.orders) == "table" and s.orders[key] ~= nil)
+            local parked = false
+            if isFn(a.St, "ParkedSupply") then pcall(function() parked = a.St.ParkedSupply(key) == true end) end
+            -- "bin" is a generic NPC Crew category on this freezer. SetFishCrate is the official newest-choice-wins
+            -- door and removes that label. Every dedicated role is preserved and rejected.
+            if not ownRole and not parked and (why == nil or why == "bin") then
+                local free = roomOf(a, row.c, row)
+                if free and free >= CFG.ROOM_KG then
+                    local dx, dy = ad.x - site.x, ad.y - site.y
+                    out[#out + 1] = { key = key, dist = math.sqrt(dx * dx + dy * dy), free = free,
+                                      label = label(row, ad), why = "Empire freezer" }
+                end
+            end
+        end
+    end
+    table.sort(out, function(p, q)
+        if p.dist ~= q.dist then return p.dist < q.dist end
+        if p.free ~= q.free then return p.free > q.free end
+        return p.key < q.key
+    end)
+    return out
+end
+
+local function fishNeeded(a, site, sk)
+    local zone = nil
+    local SR = a.B.SiteRules
+    if isFn(SR, "FishZone") then pcall(function() zone = SR.FishZone(site) end) end
+    if zone ~= nil then return true end
+    if isFn(a.Q, "Collect") then
+        local crew = {}
+        pcall(function() crew = a.Q.Collect(nil) or {} end)
+        for _, e in ipairs(crew) do
+            local b = type(e) == "table" and e.brain or nil
+            if type(b) == "table" and b.fishSite == sk then return true end
+        end
+    end
+    return false
+end
+
+local function fishPass(a, ctx, d, site, sk)
+    -- Do not reserve a freezer at every crew beacon. A new target is needed only for a base that actually has a
+    -- fishing zone or an assigned fisher. An existing/manual target and one already owned here are still monitored.
+    local cur = storageOf(site).fishCrate
+    if (type(cur) ~= "string" or cur == "") and d.fish[sk] == nil and not fishNeeded(a, site, sk) then return end
+    if not isFn(a.St, "SetFishCrate") then
+        say("nofish", "fish freezers: NPC Crew's Storage.SetFishCrate is missing")
+        return
+    end
+    cratePass(a, ctx, d, site, sk, {
+        id = "fish", name = "fish freezer", from = "beacon", rec = d.fish, hand = d.fishHand,
+        current = function(st) local k = storageOf(st).fishCrate; if type(k) == "string" and k ~= "" then return k end return nil end,
+        set = function(st, key) return a.St.SetFishCrate(st, key) end,
+        list = function(c, st, skip) return fishCandidates(a, c, st, skip) end,
+        noBox = function()
+            return "No Empire freezer with room for the crew's fish within " .. CFG.RANGE
+                .. " tiles of the beacon. Add freezer space there."
+        end,
     })
 end
 
@@ -717,6 +799,7 @@ local function troughStep(a, ctx, d, site, sk, g)
     local where = "beacon " .. sk .. " zone " .. zoneName(g) .. ": "
     local have = { w = 0, f = 0 }
     local open = {}
+    local known = {}
     for _, t in ipairs(troughs) do
         local role = nil
         pcall(function() role = Lv.TroughRole(sk, g.lead, t.key) end)
@@ -728,11 +811,11 @@ local function troughStep(a, ctx, d, site, sk, g)
         end
         if role == "w" or role == "f" then
             have[role] = have[role] + 1
+            known[#known + 1] = { t = t, role = role, auto = (ours[t.key] == role) }
         elseif not hand[t.key] then
             open[#open + 1] = t
         end
     end
-    if #open == 0 then return end
     -- the zone's water barrel, when it has one, is the water source the keeper fills from
     local wx, wy = nil, nil
     if isFn(Lv, "Barrel") then
@@ -747,16 +830,16 @@ local function troughStep(a, ctx, d, site, sk, g)
         pcall(function() fill = Lv.TroughFill(t.t) end)
         local content = type(fill) == "table" and fill.content or "?"
         if content == "water" then
-            plan[#plan + 1] = { t = t, role = "w", why = "holds water" }
+            plan[#plan + 1] = { t = t, role = "w", why = "holds water", fill = fill }
         elseif content == "feed" then
-            plan[#plan + 1] = { t = t, role = "f", why = "holds feed" }
+            plan[#plan + 1] = { t = t, role = "f", why = "holds feed", fill = fill }
         elseif content == "empty" then
             local dd = 0
             if wx then
                 local dx, dy = (t.x or 0) - wx, (t.y or 0) - wy
                 dd = math.sqrt(dx * dx + dy * dy)
             end
-            empty[#empty + 1] = { t = t, dist = dd }
+            empty[#empty + 1] = { t = t, dist = dd, fill = fill }
         end   -- "?": unreadable, looked at again next pass
     end
     for _, p in ipairs(plan) do have[p.role] = have[p.role] + 1 end
@@ -771,8 +854,54 @@ local function troughStep(a, ctx, d, site, sk, g)
         elseif have.w <= have.f then role, why = "w", "empty, evens out water and feed"
         else role, why = "f", "empty, evens out water and feed" end
         have[role] = have[role] + 1
-        plan[#plan + 1] = { t = e.t, role = role, why = why }
+        plan[#plan + 1] = { t = e.t, role = role, why = why, fill = e.fill }
     end
+    -- A pen full of pre-filled water troughs used to receive only water roles forever. That leaves an animal keeper with
+    -- nowhere to put feed (the exact six-water-trough failure in King's 2 Dec save). Balance only roles this automation owns:
+    -- hand-set roles remain untouchable. Existing auto roles are eligible too, so an old save repairs itself. Prefer the
+    -- emptiest source trough; changing the role does not delete its contents, it simply reserves that trough for the other
+    -- supply once the current contents are used/emptied. One trough cannot do both, so it is left as its observed role.
+    for _, p in ipairs(plan) do known[#known + 1] = { t = p.t, role = p.role, auto = true, plan = p, fill = p.fill } end
+    if #troughs >= 2 then
+        local function amount(e)
+            local f = e.fill
+            if type(f) ~= "table" then pcall(function() f = Lv.TroughFill(e.t.t) end) end
+            if type(f) ~= "table" then return 1000000000 end
+            if f.content == "empty" then return 0 end
+            if e.role == "w" then
+                if tonumber(f.pct) then return tonumber(f.pct) end
+                if tonumber(f.water) then return tonumber(f.water) end
+            else
+                if tonumber(f.feed) then return tonumber(f.feed) end
+                if tonumber(f.items) then return tonumber(f.items) end
+            end
+            return 1000000000
+        end
+        local function flip(from, to)
+            local cands = {}
+            for _, e in ipairs(known) do if e.auto and e.role == from then cands[#cands + 1] = e end end
+            table.sort(cands, function(p, q)
+                local pa, qa = amount(p), amount(q)
+                if pa ~= qa then return pa < qa end
+                return tostring(p.t.key) < tostring(q.t.key)
+            end)
+            local e = cands[1]
+            if not e then return false end
+            local why = (to == "f") and "balances the pen: it had no room for feed" or
+                "balances the pen: it had no water trough"
+            if e.plan then
+                e.plan.role, e.plan.why = to, why
+            else
+                plan[#plan + 1] = { t = e.t, role = to, why = why, fill = e.fill }
+            end
+            e.role = to
+            have[from], have[to] = have[from] - 1, have[to] + 1
+            return true
+        end
+        while have.w > have.f + 1 do if not flip("w", "f") then break end end
+        while have.f > have.w + 1 do if not flip("f", "w") then break end end
+    end
+    if #plan == 0 then return end
     for _, p in ipairs(plan) do
         local ok, code = false, nil
         local okc, e2 = pcall(function() ok, code = Lv.SetRule(sk, g.lead, "troughs", p.role, p.t.key) end)
@@ -1313,6 +1442,8 @@ function M.auto()
         local sk = a.R.KeyFor(site.x, site.y, site.z or 0)
         local ok, err = pcall(intakePass, a, ctx, d, site, sk)
         if not ok then say(sk .. "|ierr", "beacon " .. sk .. ": collection crate failed: " .. tostring(err)) end
+        ok, err = pcall(fishPass, a, ctx, d, fresh(a, sk, site), sk)
+        if not ok then say(sk .. "|fisherr", "beacon " .. sk .. ": fish freezer failed: " .. tostring(err)) end
         ok, err = pcall(animalPass, a, ctx, d, fresh(a, sk, site), sk)
         if not ok then say(sk .. "|aerr", "beacon " .. sk .. ": animals failed: " .. tostring(err)) end
         ok, err = pcall(filePass, a, ctx, d, fresh(a, sk, site), sk)
@@ -1365,7 +1496,7 @@ function M.status(player)
         local b = { key = sk, x = site.x, y = site.y, z = site.z or 0,
                     collection = crateInfo(a, s.intake, by(s.intake, (d.intake or {})[sk])),
                     produce = crateInfo(a, s.yieldCrate, by(s.yieldCrate, farmCrate[sk])),
-                    fish = crateInfo(a, s.fishCrate, "you"),
+                    fish = crateInfo(a, s.fishCrate, by(s.fishCrate, (d.fish or {})[sk])),
                     dung = crateInfo(a, s.dungCrate, by(s.dungCrate, (d.dung or {})[sk])),
                     extra = {}, zones = {}, filed = {}, stuck = stuck[sk] }
         if type(s.intakes) == "table" then
@@ -1382,6 +1513,10 @@ function M.status(player)
             end)
             pcall(function() z.raking = a.Lv.Rule(sk, g.lead, "manure") == true end)
             pcall(function() z.slaughter = a.Lv.Rule(sk, g.lead, "kill") == true end)
+            pcall(function()
+                local G = EmpireCrewLivestock
+                if type(G) == "table" and type(G.statusFor) == "function" then z.governor = G.statusFor(sk, g.lead) end
+            end)
             if g.loaded ~= false and isFn(a.Lv, "TroughsOf") then
                 pcall(function()
                     for _, t in ipairs(a.Lv.TroughsOf(g) or {}) do
@@ -1408,6 +1543,10 @@ function M.setAuto(on)
     if on then
         local ok, err = pcall(M.auto)
         if not ok then print(TAG .. "auto failed: " .. tostring(err)) end
+        pcall(function()
+            local G = EmpireCrewLivestock
+            if type(G) == "table" and type(G.auto) == "function" then G.auto(false) end
+        end)
     end
     return on
 end
@@ -1454,4 +1593,5 @@ if type(Events) == "table" then
 end
 
 print("[EmpireQoL] Crew hands off loaded: the crew's drops are filed into the Empire store, crew bases get a collection"
-    .. " and manure crate, animal zones get keepers, trough roles and manure raking, every 10 game minutes in single player")
+    .. " crate, fish freezer and manure crate, animal zones get keepers, trough roles and manure raking, every 10 game"
+    .. " minutes in single player")
