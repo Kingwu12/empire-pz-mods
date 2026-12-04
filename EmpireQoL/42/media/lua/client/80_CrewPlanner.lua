@@ -156,7 +156,8 @@ local PROF_JOB = { farm = "farming" }
 local WHY = { haul = "keeps storage sorted", forest = "logs for charcoal and planks", water = "the base has a water list",
     mechanical = "scrap metal for bullet heads", tailoring = "ripped sheets and thread", carpentry = "planks and nails",
     electronics = "electronics scrap and wire", chemistry = "nitre and gunpowder", science = "nitre and gunpowder",
-    smithing = "bullet heads and casings", reloading = "rounds from the parts" }
+    smithing = "bullet heads and casings", reloading = "rounds from the parts",
+    backlog = "finishes collecting the felled wood" }
 
 -- the ladder's rungs
 local T_WATER, T_FOOD, T_UPKEEP, T_RAW, T_PROC, T_SPARE = 1, 2, 3, 4, 5, 6
@@ -922,11 +923,13 @@ local function logsShort(chains)
 end
 M.logsShort = logsShort
 
+-- 82_CrewWoodYard.pending: { readyAreas, work, workers } for the felled wood waiting in this base's finished clearings
+-- (remembered counts only, no tile read; nothing when 82 isn't there)
 local function forestBacklog(sk)
     local W = EmpireWoodYard
-    if not (type(W) == "table" and type(W.pending) == "function") then return { workers = 0 } end
+    if not (type(W) == "table" and type(W.pending) == "function") then return { readyAreas = 0, workers = 0 } end
     local ok, q = pcall(W.pending, sk)
-    return (ok and type(q) == "table") and q or { workers = 0 }
+    return (ok and type(q) == "table") and q or { readyAreas = 0, workers = 0 }
 end
 
 local function ladder(P, B)
@@ -940,8 +943,12 @@ local function ladder(P, B)
     baseSlot(P, B, "forest", T_RAW, WHY.forest)
     -- A vanished/exhausted Clear trees zone can still have felled wood waiting. That queue is real work even when the
     -- stock target says no more logs are needed; a substantial backlog gets one extra hand, never more than two total.
-    if (tonumber(forestBacklog(B.sk).workers) or 0) > 1 then
-        baseSlot(P, B, "forest", T_RAW, "finishes collecting the felled wood", { readyOnly = true })
+    -- The backlog is its own reason (82 says the areas are ready to carry), so the hand does not wait on a live forest
+    -- area: like the first forester's rung it is ready when 63 can hand the job out, else it waits on the same to-do
+    -- (the to-dos are one line per need), and a forester of this base already on it keeps it.
+    local q = forestBacklog(B.sk)
+    if (tonumber(q.readyAreas) or 0) > 0 and (tonumber(q.workers) or 0) > 1 then
+        baseSlot(P, B, "forest", T_RAW, WHY.backlog)
     end
     local W = P.W
     if W then

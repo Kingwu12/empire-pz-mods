@@ -42,7 +42,15 @@ local base = nil
 EmpireBases = {activeBase = function(p) return base end}
 local baseConts = {}
 local bcGets = 0
-EmpireBaseCache = {get = function() bcGets = bcGets + 1; if base then return {containers = baseConts} end return nil end, invalidate = function() end}
+-- 31_BaseCache as 13's auto-sort gate (eeb91ff, 3 Dec 2026) reads it: peek() is the last index built, whichever base it
+-- was for (nil before any), with that base's item count; warm() starts a background index of the base you are in (done
+-- well before the next beat); get() builds it for the base you are in.
+local indexed, bcWarms = "Main", 0
+local baseItems = {Main = 300}
+EmpireBaseCache = {get = function() bcGets = bcGets + 1; if base then indexed = base.name; return {containers = baseConts} end return nil end,
+  peek = function() if indexed then return {base = indexed, totalItems = baseItems[indexed] or 0} end return nil end,
+  warm = function() bcWarms = bcWarms + 1; if base then indexed = base.name end end,
+  invalidate = function() end}
 EmpireSortAll = {run = function() return true end}
 function getTimestampMs() return 0 end
 
@@ -237,12 +245,50 @@ reset(); plant{x = 101, y = 100, ripe = true}
 F.cfg.HARVEST = false; did = run(); expect("HARVEST=false leaves ripe plants", did == false); F.cfg.HARVEST = true
 F.cfg.ENABLED = false; did = run(); expect("ENABLED=false does nothing", did == false); F.cfg.ENABLED = true
 
--- 13 through the real beat: harvest now, file the crop next beat at base
-reset(); plant{x = 101, y = 100, ripe = true}; base = {name = "Main"}
+-- 13 through the real beat: harvest now, file the crop next beat at base (the base indexed, 300 items)
+reset(); plant{x = 101, y = 100, ripe = true}; base = {name = "Main"}; indexed = "Main"
 S.vacuumedSince = 0; S.lastSortBeat = S.beat - 99; S.carriedAtSort = 0
 local sorts = 0; EmpireSortAll.run = function() sorts = sorts + 1; return true end
 fire("EveryTenMinutes"); expect("beat: farm chore queues the harvest", kinds("harvest") == 1 and sorts == 0)
 queue = {}; fire("EveryTenMinutes"); expect("next beat: auto-sort files the crop (before more farm work)", sorts == 1)
+
+-- 13b-e: 13's giant auto-sort gate (eeb91ff, 3 Dec 2026) says when the crop is filed. It never sorts a base it has not
+-- counted (an arrival sort that walked a 28k-item base froze the game 4.39 s) and never auto-sorts one over
+-- SORT_MAX_BASE_ITEMS (12000): Numpad 3 (manual Smart Sort) files the crop there.
+-- the harvest beat at base `name` with `last` the last index built; then the crop is in the pack (the plant is picked)
+local function harvested(name, last)
+  reset(); plant{x = 101, y = 100, ripe = true}; base = {name = name}; indexed = last
+  S.vacuumedSince = 0; S.lastSortBeat = S.beat - 99; S.carriedAtSort = 0; sorts = 0
+  fire("EveryTenMinutes")
+  plants, queue, bcWarms = {}, {}, 0
+  return kinds("harvest") == 0 and S.vacuumedSince > 0
+end
+local function beat() queue = {}; fire("EveryTenMinutes") end
+-- 13b first arrival, nothing indexed yet: the sort beat starts 31's background index and files nothing; the beat after
+local h = harvested("Main", nil)
+beat()
+expect("13b not indexed yet: the sort beat only starts the background index", h and sorts == 0 and bcWarms == 1
+  and S.vacuumedSince > 0)
+beat(); expect("13b the beat after, auto-sort files the crop", sorts == 1)
+-- 13c a giant base: never auto-filed; the trigger is spent so it does not retry every beat
+baseItems.Big = 28168
+h = harvested("Big", "Big")
+beat(); beat(); beat()
+expect("13c a base over the safe limit: the crop is not auto-filed (manual Smart Sort files it), no retry", h and sorts == 0
+  and S.vacuumedSince == 0 and bcWarms == 0)
+-- 13d home at a small base after visiting the giant one (the last index is the giant's): the giant's count does not
+-- stop the sort here; the sort beat indexes this base, the beat after files the crop
+h = harvested("Main", "Big")
+beat()
+expect("13d small base, last index the giant's: that beat indexes this base, files nothing yet", h and sorts == 0
+  and bcWarms == 1 and S.vacuumedSince > 0)
+beat(); expect("13d the beat after, auto-sort files the crop", sorts == 1)
+-- 13e at the giant base with the small base's index still the last one: its small count does not let the giant through
+h = harvested("Big", "Main")
+beat(); beat(); beat()
+expect("13e giant base, last index the small one's: no auto-sort (the giant is counted first, then held back)", h
+  and sorts == 0 and bcWarms == 1 and S.vacuumedSince == 0)
+indexed = "Main"
 
 -- 14 throwing registry is contained
 reset(); CFarmingSystem.instance.getLuaObjectCount = function() error("boom") end

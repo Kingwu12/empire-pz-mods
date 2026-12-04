@@ -340,7 +340,7 @@ local function at(h, d) HOUR = h; if d then DAY = d end end
 local function tenMin() fire("EveryTenMinutes") end
 local function hourly() fire("EveryHours") end
 
-local CUR81, CUR63 = SRC, SRC2
+local CUR81, CUR63, CUR66 = SRC, SRC2, SRC3
 local J, CS
 local function fresh()
   Events = newEvents()
@@ -352,7 +352,7 @@ local function fresh()
   NOW = NOW + 100000
   makeNC()
   assert(load(CUR63, "63_CrewAutoJobs"))()
-  assert(load(SRC3, "66_KingsBed"))()
+  assert(load(CUR66, "66_KingsBed"))()
   assert(load(CUR81, "81_CrewSleep"))()
   J, CS = EmpireCrewJobs, EmpireCrewSleep
   fire("OnGameStart")
@@ -624,6 +624,19 @@ function SC.double()
     and prog(bo) == "NPCRoutine" and ada.routineTask.spot.x ~= bo.routineTask.spot.x, prog(ada) .. "/" .. prog(bo)) and ok
   ok = chk("5b arrival on the second side stays valid while the first side is occupied",
     BanditsNPC.Base.SeatFree(bo.spots.bed, boZ, "bed") == true) and ok
+  -- (3 Dec 2026) NPC Crew may ask on every pass of a sleeper's routine: the look for another member set on the same
+  -- side walks the crew at most once per CFG.SIDE_MS (real time), and answers the same in between
+  local realCollect, nCollect = BanditsNPC.Squad.Collect, 0
+  BanditsNPC.Squad.Collect = function(...) nCollect = nCollect + 1; return realCollect(...) end
+  NOW = NOW + CS.CFG.SIDE_MS
+  local r1 = BanditsNPC.Base.Resolve(bo, "bed", boZ)
+  local r2 = BanditsNPC.Base.Resolve(bo, "bed", boZ)
+  local n2 = nCollect
+  NOW = NOW + CS.CFG.SIDE_MS
+  local r3 = BanditsNPC.Base.Resolve(bo, "bed", boZ)
+  BanditsNPC.Squad.Collect = realCollect
+  ok = chk("5b the owned side resolves on every ask, the crew walked once per 2 s", r1 == bo.spots.bed and r2 == bo.spots.bed
+    and r3 == bo.spots.bed and n2 == 1 and nCollect == 2, tostring(n2) .. "/" .. tostring(nCollect)) and ok
   ok = chk("5b the card says this is one side of a double bed", CS.cardLine(ada) == "one side of a double bed, in the base",
     tostring(CS.cardLine(ada))) and ok
   return ok
@@ -771,11 +784,11 @@ expect("multiplayer: nothing runs", (function()
 end)())
 
 -- ---------- mutations: each key rule, broken, is caught ----------
-local function probe(src81, src63, scen)
+local function probe(src81, src63, scen, src66)
   MUTE = true
-  CUR81, CUR63 = src81, src63
+  CUR81, CUR63, CUR66 = src81, src63, src66 or SRC3
   local okL, res = pcall(SC[scen])
-  CUR81, CUR63 = SRC, SRC2
+  CUR81, CUR63, CUR66 = SRC, SRC2, SRC3
   MUTE = false
   return okL and res == true
 end
@@ -791,10 +804,18 @@ local MUTANTS = {
   {"the morning block runs instead of the switch-off", "81", "night", {{"return release(a, bandit, b, rec)", "return false"}}},
   {"King's own plan taken over", "81", "kings", {{"if sch.enabled == true and not (rec and rec.on) then return true end", ""}}},
   {"no Auto back in the morning", "81", "bench", {{"if rec.auto and isFn(a.P, \"SetAuto\") then", "if false then"}}},
+  -- (3 Dec 2026) the second side of a double bed: 66's one Base.Resolve wrapper asks 81 first
+  {"66 never asks 81, so NPC Crew's whole-bed hold keeps the second side out", "66", "double",
+    {{"if okS and mine == true and s then return s end", ""}}},
+  {"81 walks the crew on every ask for an owned side", "81", "double",
+    {{"if memo and t >= memo.at and t - memo.at < CFG.SIDE_MS then clash = memo.clash end", ""}}},
+  {"81 never answers for an owned side", "81", "double",
+    {{"    if clash then return nil, false end\n    return s, true", "    if clash then return nil, false end\n    return nil, false"}}},
 }
-expect("M the probes pass on the real sources", probe(SRC, SRC2, "move") and probe(SRC, SRC2, "beds") and probe(SRC, SRC2, "night"))
+expect("M the probes pass on the real sources", probe(SRC, SRC2, "move") and probe(SRC, SRC2, "beds") and probe(SRC, SRC2, "night")
+  and probe(SRC, SRC2, "double"))
 for _, mu in ipairs(MUTANTS) do
-  local src = (mu[2] == "63") and SRC2 or SRC
+  local src = (mu[2] == "63") and SRC2 or (mu[2] == "66") and SRC3 or SRC
   local applied = true
   for _, fr in ipairs(mu[4]) do
     local a, b2 = src:find(fr[1], 1, true)
@@ -803,6 +824,7 @@ for _, mu in ipairs(MUTANTS) do
   end
   if not applied then expect("M mutation '" .. mu[1] .. "' applies", false)
   elseif mu[2] == "63" then expect("M mutation '" .. mu[1] .. "' is caught", probe(SRC, src, mu[3]) == false)
+  elseif mu[2] == "66" then expect("M mutation '" .. mu[1] .. "' is caught", probe(SRC, SRC2, mu[3], src) == false)
   else expect("M mutation '" .. mu[1] .. "' is caught", probe(src, SRC2, mu[3]) == false) end
 end
 
